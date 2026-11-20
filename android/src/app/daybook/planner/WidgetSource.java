@@ -1,0 +1,93 @@
+package app.daybook.planner;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+final class WidgetSource {
+    final String key,label,title;
+    private final String listId,status;
+    private final boolean important;
+    private final String[] terms;
+    private WidgetSource(String key,String label,String title,String listId,String status,boolean important,String query){
+        this.key=key;this.label=label;this.title=title;this.listId=listId;this.status=status;this.important=important;
+        String normalized=normalize(query).trim();
+        terms=normalized.isEmpty()?new String[0]:normalized.split("\\s+");
+    }
+    static List<WidgetSource> sources(Map<String,String> lists,JSONObject settings){
+        List<WidgetSource> choices=new ArrayList<>();
+        choices.add(new WidgetSource("today","Today","Today","","open",false,""));
+        for(Map.Entry<String,String> list:lists.entrySet()){
+            choices.add(new WidgetSource("list/"+list.getKey(),"List · "+list.getValue(),list.getValue(),list.getKey(),"open",false,""));
+        }
+        JSONArray filters=settings.optJSONArray("filters");
+        if(filters!=null)for(int i=0;i<Math.min(filters.length(),20);i++){
+            JSONObject filter=filters.optJSONObject(i);
+            if(filter==null)continue;
+            String id=filter.optString("id"), name=filter.optString("name"), list=filter.optString("listId");
+            if(id.isEmpty()||name.isEmpty())continue;
+            if(!"inbox".equals(list)&&!lists.containsKey(list))list="";
+            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query")));
+        }
+        return choices;
+    }
+    boolean matches(JSONObject task,Map<String,String> lists,String today){
+        boolean done=task.optLong("completed")!=0;
+        if(task.optLong("deleted")!=0||task.optLong("skipped")!=0||("open".equals(status)&&done)||("done".equals(status)&&!done)||
+            (important&&!task.optBoolean("priority")))return false;
+        String taskList=task.optString("listId");
+        if(!listId.isEmpty()&&("inbox".equals(listId)?!taskList.isEmpty():!listId.equals(taskList)))return false;
+        if("today".equals(key)){
+            String due=task.optString("due");
+            return today.equals(task.optString("planned"))||(!due.isEmpty()&&due.compareTo(today)<=0);
+        }
+        if(terms.length==0)return true;
+        String list=lists.get(taskList);
+        StringBuilder search=new StringBuilder(task.optString("title")).append(' ').append(list==null?"Inbox":list)
+            .append(' ').append(task.optString("notes"));
+        JSONArray tags=task.optJSONArray("tags"), steps=task.optJSONArray("steps");
+        if(tags!=null)for(int i=0;i<tags.length();i++)search.append(' ').append(tags.optString(i));
+        if(steps!=null)for(int i=0;i<steps.length();i++){
+            JSONObject step=steps.optJSONObject(i);
+            if(step!=null)search.append(' ').append(step.optString("text"));
+        }
+        String text=normalize(search.toString());
+        String[] words=null;
+        for(String term:terms) {
+            if(text.contains(term))continue;
+            if(term.length()<=3)return false;
+            if(words==null)words=text.split("[^\\p{L}\\p{N}]+");
+            boolean matched=false;
+            for(String word:words)if(oneEdit(term,word)){matched=true;break;}
+            if(!matched)return false;
+        }
+        return true;
+    }
+    static int compare(JSONObject a,JSONObject b){
+        int result=Boolean.compare(a.optLong("completed")!=0,b.optLong("completed")!=0);
+        if(result==0)result=Boolean.compare(b.optBoolean("priority"),a.optBoolean("priority"));
+        if(result==0){
+            String da=a.optString("due"),db=b.optString("due");
+            result=(da.isEmpty()?"z":da).compareTo(db.isEmpty()?"z":db);
+        }
+        return result!=0?result:Long.compare(a.optLong("created"),b.optLong("created"));
+    }
+    private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
+    private static String normalize(String value){return MARKS.matcher(Normalizer.normalize(value,Normalizer.Form.NFD)).replaceAll("").toLowerCase(Locale.ROOT);}
+    private static boolean oneEdit(String a,String b){
+        if(Math.abs(a.length()-b.length())>1)return false;
+        if(a.length()>b.length()){String smaller=b;b=a;a=smaller;}
+        int i=0,j=0,edits=0;
+        while(i<a.length()&&j<b.length()){
+            if(a.charAt(i)==b.charAt(j)){i++;j++;continue;}
+            if(++edits>1)return false;
+            if(a.length()==b.length())i++;
+            j++;
+        }
+        return edits+(i<a.length()||j<b.length()?1:0)<=1;
+    }
+}

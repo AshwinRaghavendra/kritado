@@ -1,0 +1,141 @@
+package app.daybook.planner;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.Locale;
+import org.json.JSONObject;
+
+public final class ReminderReceiver extends BroadcastReceiver {
+    static final String COMPLETE="app.daybook.COMPLETE_LOCAL", SNOOZE="app.daybook.SNOOZE_LOCAL";
+    private static final String CHANNEL="task_reminders", FOCUS_CHANNEL="focus_sessions";
+    private static final DateTimeFormatter FORMAT=DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm",Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+
+    static String missedCutoff(){return LocalDateTime.now().minusDays(1).format(FORMAT);}
+    static boolean notificationsEnabled(NotificationManager manager){
+        NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
+        return manager.areNotificationsEnabled()&&(channel==null||channel.getImportance()!=NotificationManager.IMPORTANCE_NONE);
+    }
+    static boolean validMoment(String value){
+        if(value==null||value.length()!=16)return false;
+        try{LocalDateTime.parse(value,FORMAT);return true;}catch(DateTimeException invalid){return false;}
+    }
+    static PendingIntent action(Context context,String action,String id){
+        Intent intent=new Intent(context,ReminderReceiver.class).setAction(action).putExtra("id",id)
+            .setData(Uri.parse("daybook://local/"+action+"/"+id));
+        return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    @Override public void onReceive(Context context,Intent intent){
+        final PendingResult pending=goAsync();
+        new Thread(() -> {
+            try{
+                Context app=context.getApplicationContext();
+                String type=intent.getAction(), id=intent.getStringExtra("id");
+                if(Proximity.ARRIVAL.equals(type)&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")&&Proximity.allowed(app)&&
+                    intent.getBooleanExtra(android.location.LocationManager.KEY_PROXIMITY_ENTERING,false))
+                    Store.get(app).arrival(id,LocalDateTime.now().format(FORMAT));
+                if((COMPLETE.equals(type)||SNOOZE.equals(type))&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")){
+                    Store store=Store.get(app);
+                    if(COMPLETE.equals(type)){
+                        if(store.complete(id))MainActivity.workspaceChanged();
+                        AgendaWidget.refreshAll(app);
+                        Proximity.sync(app,false);
+                    }else store.snooze(id,LocalDateTime.now().plusMinutes(10).format(FORMAT));
+                    app.getSystemService(NotificationManager.class).cancel(id,1);
+                }
+                if(Intent.ACTION_BOOT_COMPLETED.equals(type)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(type))Proximity.sync(app,true);
+                refresh(app);
+            }catch(Exception error){android.util.Log.w("Kritado","Reminder action failed: "+error.getClass().getSimpleName());}
+            finally{pending.finish();}
+        },"Kritado reminders").start();
+    }
+
+    static synchronized void refresh(Context context){
+        Context app=context.getApplicationContext();
+        Store store=Store.get(app);
+        try {
+            AlarmManager alarms=app.getSystemService(AlarmManager.class);
+            NotificationManager nm=app.getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Task reminders",NotificationManager.IMPORTANCE_HIGH));
+            PendingIntent alarm=PendingIntent.getBroadcast(app,51,new Intent(app,ReminderReceiver.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+            alarms.cancel(alarm);
+            JSONObject settings=store.settings();
+            refreshFocus(app,alarms,nm,settings.optJSONObject("focus"));
+            if(!notificationsEnabled(nm))return;
+            boolean privateTitle=settings.optBoolean("reminderPrivacy");
+            LocalDateTime now=LocalDateTime.now();
+            LocalDateTime defer=quietUntil(now,settings);
+            if(defer!=null){schedule(alarms,alarm,epoch(defer));return;}
+            long next=Long.MAX_VALUE;
+            int sent=0;
+            try(Cursor c=store.reminderCursor(now.minusDays(1).format(FORMAT))){
+                while(c.moveToNext()){
+                    String id=c.getString(0), date=c.getString(2);
+                    if(!validMoment(date))continue;
+                    long epoch=epoch(LocalDateTime.parse(date,FORMAT));
+                    if(epoch>System.currentTimeMillis()){next=Math.min(epoch,next);break;}
+                    if(sent>=12){next=Math.min(System.currentTimeMillis()+45000,next);break;}
+                    JSONObject task=new JSONObject(c.getString(1));
+                    Intent open=new Intent(app,MainActivity.class).setAction("app.daybook.SHOW_TASK").putExtra("id",id)
+                        .setData(Uri.parse("daybook://task/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    PendingIntent tap=PendingIntent.getActivity(app,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+                    String title=privateTitle?"Task reminder":task.optString("title","Task reminder");
+                    nm.notify(id,1,new Notification.Builder(app,CHANNEL).setSmallIcon(R.drawable.app_icon)
+                        .setContentTitle(title).setContentText("Kritado reminder").setVisibility(Notification.VISIBILITY_PRIVATE)
+                        .setAutoCancel(true).setContentIntent(tap)
+                        .addAction(new Notification.Action.Builder(null,"Snooze 10 min",action(app,SNOOZE,id)).build())
+                        .addAction(new Notification.Action.Builder(null,"Complete",action(app,COMPLETE,id)).build()).build());
+                    store.delivered(id+"|"+date);sent++;
+                }
+            }
+            if(next!=Long.MAX_VALUE)schedule(alarms,alarm,next);
+        }catch(Exception e){android.util.Log.w("Kritado","Could not schedule reminders: "+e.getClass().getSimpleName());}
+    }
+    private static void refreshFocus(Context app,AlarmManager alarms,NotificationManager nm,JSONObject focus){
+        NotificationChannel channel=new NotificationChannel(FOCUS_CHANNEL,"Focus sessions",NotificationManager.IMPORTANCE_DEFAULT);
+        nm.createNotificationChannel(channel);
+        PendingIntent alarm=PendingIntent.getBroadcast(app,52,new Intent(app,ReminderReceiver.class).setAction("app.daybook.FOCUS_ENDED"),
+            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        alarms.cancel(alarm);
+        if(focus==null){nm.cancel("focus",2);return;}
+        long end=focus.optLong("until"), now=System.currentTimeMillis();
+        if(end<=0||end-now>24*60*60*1000L||now-end>30*60*1000L||!nm.areNotificationsEnabled()||
+            nm.getNotificationChannel(FOCUS_CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+        if(end>now){nm.cancel("focus",2);schedule(alarms,alarm,end);return;}
+        SharedPreferences delivered=app.getSharedPreferences("focus_session",Context.MODE_PRIVATE);
+        if(delivered.getLong("last",0)==end)return;
+        Intent open=new Intent(app,MainActivity.class).setAction("app.daybook.OPEN_FOCUS").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap=PendingIntent.getActivity(app,52,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        nm.notify("focus",2,new Notification.Builder(app,FOCUS_CHANNEL).setSmallIcon(R.drawable.app_icon)
+            .setContentTitle("break".equals(focus.optString("mode"))?"Break complete":"Focus session complete")
+            .setContentText("Kritado").setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(tap).build());
+        delivered.edit().putLong("last",end).apply();
+    }
+    private static LocalDateTime quietUntil(LocalDateTime now,JSONObject prefs){
+        try{
+            LocalDate vacation=LocalDate.parse(prefs.optString("vacationUntil"));
+            if(!vacation.isBefore(now.toLocalDate())&&vacation.getYear()<9999)return vacation.plusDays(1).atStartOfDay();
+        }catch(DateTimeException ignored){}
+        try{
+            LocalTime start=LocalTime.parse(prefs.optString("quietStart")), end=LocalTime.parse(prefs.optString("quietEnd")), time=now.toLocalTime();
+            if(start.isBefore(end) && !time.isBefore(start) && time.isBefore(end))return now.toLocalDate().atTime(end);
+            if(start.isAfter(end)){
+                if(!time.isBefore(start))return now.toLocalDate().plusDays(1).atTime(end);
+                if(time.isBefore(end))return now.toLocalDate().atTime(end);
+            }
+        }catch(DateTimeException ignored){}
+        return null;
+    }
+    private static long epoch(LocalDateTime dt){return dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();}
+    private static void schedule(AlarmManager alarms,PendingIntent alarm,long next){
+        try {
+            if(Build.VERSION.SDK_INT<31||alarms.canScheduleExactAlarms())alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,alarm);
+            else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,alarm);
+        }catch(SecurityException e){alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,alarm);}
+    }
+}

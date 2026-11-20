@@ -1,0 +1,59 @@
+package app.daybook.planner;
+
+import android.app.Activity;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProviderInfo;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.*;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class WidgetConfigActivity extends Activity {
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        setResult(RESULT_CANCELED);
+        int id=getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
+        AppWidgetProviderInfo info=AppWidgetManager.getInstance(this).getAppWidgetInfo(id);
+        if(info==null||!new ComponentName(this,AgendaWidget.class).equals(info.provider)){finish();return;}
+        setTitle("Kritado widget");
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int padding=Math.round(24*getResources().getDisplayMetrics().density);
+        content.setPadding(padding,padding*2,padding,padding);
+        TextView title=new TextView(this);
+        title.setText("Choose what to show");title.setTextSize(24);
+        if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
+        content.addView(title);
+        Spinner list=new Spinner(this);list.setContentDescription("Widget source");content.addView(list);
+        TextView status=new TextView(this);status.setText("Loading lists…");content.addView(status);
+        Button save=new Button(this);save.setText("Save widget");save.setEnabled(false);content.addView(save);
+        setContentView(content);
+        new Thread(()->{
+            try {
+                List<WidgetSource> sources=Store.get(this).widgetCatalog().sources;
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    List<String> labels=new ArrayList<>();
+                    int selected=0;
+                    String previous=AgendaWidget.savedSource(this,id);
+                    for(WidgetSource source:sources){
+                        if(source.key.equals(previous))selected=labels.size();
+                        labels.add(source.label);
+                    }
+                    ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+                    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                    list.setAdapter(adapter);list.setSelection(selected);status.setVisibility(View.GONE);save.setEnabled(true);
+                    save.setOnClickListener(view->{
+                        AgendaWidget.saveSource(this,id,sources.get(list.getSelectedItemPosition()).key);
+                        new Thread(()->AgendaWidget.refresh(this,id),"Kritado widget").start();
+                        setResult(RESULT_OK,new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id));
+                        finish();
+                    });
+                });
+            }catch(Exception error){runOnUiThread(()->status.setText("Could not load widget sources."));}
+        },"Kritado widget sources").start();
+    }
+}

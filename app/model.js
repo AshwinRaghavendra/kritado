@@ -1,0 +1,393 @@
+import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory } from './phase1.js';
+
+export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const COLORS = ['pine', 'ochre', 'ocean', 'plum', 'brick', 'slate'];
+export const MAX_BACKUP = 48 * 1024 * 1024;
+export const MAX_FILE = 5 * 1024 * 1024;
+const MAX_BACKUP_BASE64 = 40 * 1024 * 1024;
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+const momentPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const idPattern = /^[A-Za-z0-9:_-]{1,100}$/;
+
+export function dayKey(date = new Date()) {
+  if (!Number.isFinite(date.valueOf())) return '';
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((x, i) => String(x).padStart(i ? 2 : 4, '0')).join('-');
+}
+
+export function dateOf(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  const date = new Date(2000, 0, 1, 12);
+  date.setFullYear(y,m-1,d);
+  return date;
+}
+
+export function shiftDay(key, count) {
+  const date = dateOf(key);
+  date.setDate(date.getDate() + count);
+  return dayKey(date);
+}
+
+export function shiftMonth(key, count, anchor = dateOf(key).getDate()) {
+  const date = dateOf(key);
+  date.setDate(1);
+  date.setMonth(date.getMonth() + count);
+  const end = new Date(date);
+  end.setMonth(date.getMonth()+1,0);
+  const last = end.getDate();
+  date.setDate(Math.min(anchor, last));
+  return dayKey(date);
+}
+
+export function weekStart(key,firstDay=1) {
+  return shiftDay(key, -((dateOf(key).getDay() + 7 - firstDay) % 7));
+}
+
+export function daysBetween(a, b) {
+  return Math.round((dateOf(b) - dateOf(a)) / 86400000);
+}
+
+export function validDay(value) {
+  return typeof value === 'string' && datePattern.test(value) && !value.startsWith('0000-') && dayKey(dateOf(value)) === value;
+}
+
+const dateText = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+export const showDate = key => dateText.format(dateOf(key));
+const uid = () => crypto.randomUUID();
+
+export function makeTask(title, fields = {}) {
+  return {
+    id: uid(), title, listId: '', notes: '', steps: [], tags: [], attachments: [],
+    planned: '', due: '', reminder: '', priority: false, repeat: 'none', interval: 1,
+    repeatFrom: 'schedule', anchor: 0, series: '', occurrence: 0, seed: '',
+    created: Date.now(), completed: 0, deleted: 0, nextId: '', ...taskDetails(fields), ...fields
+  };
+}
+
+const captureDate = /(?:^|\s)(tomorrow|today|next week|\d{4}-\d{2}-\d{2})(\s+at\s+(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?)?\s*$/i;
+
+function recognizeDate(text,today) {
+  const match=captureDate.exec(text);
+  if(!match||!text.slice(0,match.index).trim())return [];
+  const token=match[1].toLowerCase();
+  const date=({today,tomorrow:shiftDay(today,1),'next week':shiftDay(today,7)})[token]||token;
+  if(!validDay(date))return [];
+  const start=match.index+match[0].search(/\S/), end=start+match[1].length;
+  const fields=[{kind:'planned',start,end,value:date}];
+  if(match[3]){
+    let hour=Number(match[3]);
+    const meridian=match[5]?.toLowerCase();
+    if(meridian&&hour>=1&&hour<=12)hour=hour%12+(meridian==='pm'?12:0);
+    else if(hour>23||meridian||(hour>=1&&hour<=12&&!match[4]))return [];
+    const time=end+match[2].search(/\S/);
+    fields.push({kind:'reminder',start:time,end:end+match[2].trimEnd().length,
+      value:date+'T'+String(hour).padStart(2,'0')+':'+(match[4]||'00')});
+  }
+  return fields;
+}
+
+export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
+  const fields=[];
+  if(!text.trim()||/[\r\n]/.test(text.trim()))return {title:text.trim(),fields,tags:[]};
+  const token=/(?:^|\s)(@(?:"[^"\r\n]{1,70}"|[\p{L}\p{N}_-]{1,70})|#[\p{L}\p{N}_-]{1,50})(?=\s|$)/gu;
+  const nameKey=value=>value.normalize('NFC').toLowerCase();
+  const listNames=new Map();
+  for(const list of lists) {
+    const name=nameKey(list.name);
+    listNames.set(name,listNames.has(name)?null:list.id);
+  }
+  let hasList=false, tagCount=0;
+  for(const match of text.matchAll(token)) {
+    const source=match[1], end=match.index+match[0].length, start=end-source.length;
+    if(source.startsWith('#')) {
+      if(tagCount<30){fields.push({kind:'tag',value:source.slice(1),start,end});tagCount++;}
+    } else if(!hasList) {
+      const id=listNames.get(nameKey(source.slice(1).replace(/^"|"$/g,'')));
+      if(id){fields.push({kind:'list',value:id,start,end});hasList=true;}
+    }
+  }
+  const masked=fields.reduce((s,f)=>s.slice(0,f.start)+' '.repeat(f.end-f.start)+s.slice(f.end),text);
+  for(const field of recognizeDate(masked,today)) {
+    if(!fields.some(other=>other.start<field.end&&field.start<other.end))fields.push(field);
+  }
+  fields.sort((a,b)=>a.start-b.start);
+  const literals=new Set(literalFields);
+  let cursor=0, title='';
+  const attributes={tags:[]};
+  for(const field of fields) {
+    field.source=text.slice(field.start,field.end);
+    field.key=[field.kind,field.start,field.source].join(':');
+    field.literal=literals.has(field.key);
+    if(field.literal)continue;
+    title+=text.slice(cursor,field.start);cursor=field.end;
+    if(field.kind==='tag')attributes.tags.push(field.value);
+    else attributes[field.kind]=field.value;
+  }
+  title=(title+text.slice(cursor)).replace(/\s{2,}/g,' ').trim();
+  return title?{title,fields,...attributes}:{title:text.trim(),fields:[],tags:[]};
+}
+
+export function parseCapture(text,today=dayKey()) {
+  const [plan,reminder]=recognizeDate(text,today);
+  return plan?{title:text.slice(0,plan.start).trim(),planned:plan.value,reminder:reminder?.value||''}:null;
+}
+
+function advance(key, task, anchor) {
+  if (task.repeat === 'weekly' && task.repeatDays?.length) {
+    const weekday = (dateOf(key).getDay() + 6) % 7 + 1;
+    const days = [...task.repeatDays].sort((a,b) => a - b);
+    const later = days.find(day => day > weekday);
+    return shiftDay(key, later ? later - weekday : 7 * task.interval - weekday + days[0]);
+  }
+  switch (task.repeat) {
+    case 'daily': return shiftDay(key, task.interval);
+    case 'weekly': return shiftDay(key, 7 * task.interval);
+    case 'monthly': return shiftMonth(key, task.interval, anchor);
+    case 'yearly': return shiftMonth(key, 12 * task.interval, anchor);
+    case 'weekdays': {
+      let result = key;
+      for (let i = 0; i < task.interval; i++) {
+        do { result = shiftDay(result, 1); } while ([0, 6].includes(dateOf(result).getDay()));
+      }
+      return result;
+    }
+    default: return '';
+  }
+}
+
+function recurrenceBase(task,today) {
+  const schedule=task.occurrenceSchedule||task;
+  return schedule.due||schedule.planned||schedule.reminder?.slice(0,10)||task.seed||today;
+}
+
+export function nextOccurrence(task, today = dayKey()) {
+  if (task.repeat === 'none' || task.repeatPaused || (task.repeatCount && task.occurrence + 1 >= task.repeatCount)) return null;
+  const base = recurrenceBase(task,today);
+  const from = task.repeatFrom === 'completion' ? today : base;
+  const anchor = task.repeatFrom === 'completion' ? dateOf(from).getDate() : (task.anchor || dateOf(base).getDate());
+  let seed = advance(from, task, anchor);
+  if (task.missed === 'next' && task.repeatFrom !== 'completion' && seed && seed < today) {
+    // Fast-forward stale daily schedules without allocating their missed tasks.
+    if (task.repeat === 'daily') {
+      const skip = Math.ceil(daysBetween(seed, today) / task.interval) * task.interval;
+      seed = shiftDay(seed, skip);
+    } else {
+      for (let i = 0; seed && seed < today && i < 40000; i++) seed = advance(seed, task, anchor);
+    }
+  }
+  if (!validDay(seed) || (task.repeatUntil && seed > task.repeatUntil) || (task.series || task.id).length + String(task.occurrence + 1).length + 1 > 100) return null;
+  const days = daysBetween(base, seed);
+  const schedule = task.occurrenceSchedule || task;
+  const series = task.series || task.id;
+  return makeTask(task.title, {
+    ...task, id: series + ':' + (task.occurrence + 1), series, seed, anchor,
+    occurrence: task.occurrence + 1, completed: 0, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
+    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', occurrenceSchedule:null,
+    planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,
+    due: schedule.due ? shiftDay(schedule.due, days) : '',
+    reminder: schedule.reminder ? shiftDay(schedule.reminder.slice(0, 10), days) + schedule.reminder.slice(10) : '',
+    extraReminders: (schedule.extraReminders || []).map(date => shiftDay(date.slice(0, 10), days) + date.slice(10)),
+    steps: task.steps.map(step => ({ ...step, done: false }))
+  });
+}
+
+// One-off moves keep the schedule and alert offsets used by subsequent occurrences.
+export function moveOccurrence(task, day, scope='plan', shiftAlerts=false, today=dayKey()) {
+  if (!validDay(day)) throw new Error('Choose a valid date.');
+  if(scope==='plan'&&task.planned===day)return task;
+  const isRepeat=task.repeat!=='none';
+  const original=task.occurrenceSchedule||scheduleSnapshot(task);
+  const base=scope==='plan'?(task.planned||day):(task.due||task.planned||task.reminder?.slice(0,10)||task.seed||today);
+  const offset=daysBetween(base,day);
+  const shifted=value=>value?shiftDay(value.slice(0,10),offset)+value.slice(10):'';
+  const moved={...task,agendaRank:0,agendaOrderDay:''};
+  if(scope==='plan') moved.planned=day;
+  else {
+    moved.planned=task.planned?shifted(task.planned):task.due?'':day;
+    moved.due=shifted(task.due);
+    if(shiftAlerts){moved.reminder=shifted(task.reminder);moved.extraReminders=(task.extraReminders||[]).map(shifted);}
+  }
+  if ([moved.planned,moved.due,moved.reminder,...(moved.extraReminders||[])].some(value=>value&&!validDay(value.slice(0,10))))
+    throw new Error('The new dates are outside the calendar range.');
+  if(isRepeat && scope==='series'){
+    moved.occurrenceSchedule=null; moved.seed=day; moved.anchor=0;
+  } else if(isRepeat) {
+    const basis={...task,occurrenceSchedule:original};
+    const next=nextOccurrence({...basis,repeatPaused:false,missed:''},today);
+    const boundary=next&&task.repeatFrom!=='completion'?next.seed:task.repeatUntil;
+    if (boundary && (day>boundary || (next&&task.repeatFrom!=='completion'&&day===boundary)))
+      throw new Error('Choose a date before the next occurrence'+(task.repeatUntil?' and within the repeat end date.':'.'));
+    moved.occurrenceSchedule=original;
+    if(!original.due&&!original.planned&&!original.reminder&&!moved.seed)moved.seed=today;
+  }
+  return moved;
+}
+
+// Calendar forecasts are bounded and never generate persisted occurrences.
+export function repeatForecast(tasks, first, last, today=dayKey()) {
+  const result=new Map(), series=new Map();
+  const start=first>today?first:today, horizon=shiftDay(today,90);
+  if(last>horizon)last=horizon;
+  if(last<start)return result;
+  for(const task of tasks) {
+    if(task.deleted||task.completed||task.skipped||task.repeat==='none')continue;
+    const id=task.series||task.id;
+    const current=series.get(id);
+    if(!current||task.occurrence>current.occurrence)series.set(id,task);
+  }
+  let remaining=16000;
+  for(const task of series.values()) {
+    if(task.repeatPaused||remaining<=0)continue;
+    const scheduled=recurrenceBase(task,today);
+    if(scheduled>last||daysBetween(scheduled,start)>366)continue;
+    const tentative=task.repeatFrom==='completion';
+    let date=scheduled;
+    const anchor=task.anchor||dateOf(date).getDate();
+    for(let i=1,shown=0;remaining>0&&shown<31;i++) {
+      if(task.repeatCount&&task.occurrence+i>=task.repeatCount)break;
+      remaining--;
+      const base=tentative&&date<today?today:date;
+      date=advance(base,task,tentative?dateOf(base).getDate():anchor);
+      if(!validDay(date)||date>last||(task.repeatUntil&&date>task.repeatUntil))break;
+      if(date<start)continue;
+      if(!result.has(date))result.set(date,[]);
+      result.get(date).push({id:task.id,title:task.title,tentative});
+      shown++;
+    }
+  }
+  return result;
+}
+
+const normalize = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+function oneEdit(a,b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length > b.length) [a,b] = [b,a];
+  let i=0, j=0, edits=0;
+  while (i<a.length && j<b.length) {
+    if (a[i]===b[j]) { i++; j++; continue; }
+    if (++edits>1) return false;
+    if (a.length===b.length) i++;
+    j++;
+  }
+  return edits + Number(i<a.length || j<b.length) <= 1;
+}
+export function matches(task, query, listName = '') {
+  const text = normalize([task.title, listName, task.notes, ...task.tags, ...task.steps.map(s => s.text)].join(' '));
+  const terms = normalize(query.trim()).split(/\s+/);
+  if (terms.every(term => text.includes(term))) return true;
+  const words = text.split(/[^\p{L}\p{N}]+/u);
+  return terms.every(term => text.includes(term) || (term.length > 3 && words.some(word => oneEdit(term,word))));
+}
+
+function string(value, length) { return typeof value === 'string' ? value.slice(0,length) : ''; }
+function timestamp(value) { return Number.isSafeInteger(value) && value >= 0 && value < 253402300799000 ? value : 0; }
+function key(value) { return typeof value === 'string' && idPattern.test(value) ? value : ''; }
+function day(value) { return validDay(value) ? value : ''; }
+function moment(value) {
+  return typeof value === 'string' && momentPattern.test(value) && day(value.slice(0,10)) && Number.isFinite(Date.parse(value)) && +value.slice(11,13)<24 ? value : '';
+}
+const steps = values => Array.isArray(values) ? values.slice(0,200).map(step => ({ text:string(step?.text,500),done:step?.done===true })).filter(step=>step.text) : [];
+const tags = values => Array.isArray(values) ? values.slice(0,30).map(tag=>string(tag,50).trim()).filter(Boolean) : [];
+
+export function readBackup(raw) {
+  if (typeof raw !== 'string' || raw.length > MAX_BACKUP) throw new Error('The backup exceeds the supported size.');
+  const data = JSON.parse(raw);
+  if (data?.format !== 'daybook' || data.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000) {
+    throw new Error('Choose a Kritado workspace backup.');
+  }
+  let bytes = 0;
+  const records = [];
+  const seen = new Set();
+  for (const record of data.records) {
+    const { kind, value } = record || {};
+    if (!value || !key(value.id) || !['task','list','template','attachment','settings'].includes(kind) || seen.has(kind + '/' + value.id)) {
+      throw new Error('The backup has an invalid or duplicate record.');
+    }
+    seen.add(kind+'/'+value.id);
+    let clean = { id: value.id };
+    if (kind === 'task') {
+      const title = string(value.title,500).trim();
+      if (!title) throw new Error('The backup contains a task without a title.');
+      clean = limitTaskHistory(makeTask(title, {
+        id:value.id, listId:key(value.listId), notes:string(value.notes,40000),
+        steps:steps(value.steps), tags:tags(value.tags),
+        attachments:Array.isArray(value.attachments) ? value.attachments.slice(0,25).map(key).filter(Boolean) : [],
+        planned:day(value.planned), due:day(value.due), reminder:moment(value.reminder),
+        priority:value.priority===true, repeat:['daily','weekdays','weekly','monthly','yearly'].includes(value.repeat)?value.repeat:'none',
+        interval:Math.max(1,Math.min(99,Math.trunc(value.interval)||1)), repeatFrom:value.repeatFrom==='completion'?'completion':'schedule',
+        anchor:Math.min(31,Math.max(0,Math.trunc(value.anchor)||0)), series:key(value.series), seed:day(value.seed),
+        occurrence:Math.max(0,Math.min(10000000,Math.trunc(value.occurrence)||0)),
+        created:timestamp(value.created),completed:timestamp(value.completed),deleted:timestamp(value.deleted), nextId:key(value.nextId),
+        ...taskDetails(value), repeatUntil:day(value.repeatUntil),
+        history:taskDetails(value).history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
+      }));
+    } else if (kind === 'list') {
+      clean.name=string(value.name,70).trim();
+      if (['all','inbox','unscheduled','completed','trash'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
+      if (!clean.name) throw new Error('The backup contains a list without a name.');
+      clean.color=COLORS.includes(value.color)?value.color:'pine';
+      clean.favorite=value.favorite===true;
+      Object.assign(clean,listDetails(value));
+    } else if (kind === 'template') {
+      clean.name=string(value.name,70).trim(); clean.title=string(value.title,500); clean.notes=string(value.notes,40000);
+      clean.steps=steps(value.steps);clean.tags=tags(value.tags);
+      Object.assign(clean,listTemplate(value));
+      if (!clean.name) throw new Error('The backup contains an unnamed template.');
+    } else if (kind === 'attachment') {
+      clean.name=string(value.name,180).replace(/[\\/:*?"<>|\x00-\x1F]/g,'_') || 'Attachment';
+      clean.mime=['image/png','image/jpeg','image/webp','application/pdf','text/plain','audio/webm'].includes(value.mime)?value.mime:'application/octet-stream';
+      clean.content=string(value.content,Math.ceil(MAX_FILE/3)*4);
+      bytes+=clean.content.length;
+      if (value.content!==clean.content || !clean.content || clean.content.length%4!==0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean.content) ||
+          clean.content.length / 4 * 3 - (clean.content.endsWith('==') ? 2 : Number(clean.content.endsWith('='))) > MAX_FILE || bytes>MAX_BACKUP_BASE64) {
+        throw new Error('The backup has an invalid attachment or exceeds the attachment limit.');
+      }
+    } else {
+      if(value.id !== 'preferences') throw new Error('The backup has invalid settings.');
+      clean.theme=['light','dark','system'].includes(value.theme)?value.theme:'system';
+      clean.density=value.density==='compact'?'compact':'comfortable';
+      clean.reminderPrivacy=value.reminderPrivacy===true;
+      clean.defaultList=key(value.defaultList);
+      Object.assign(clean,settingsDetails(value),{vacationUntil:day(value.vacationUntil)});
+    }
+    records.push({kind,value:clean});
+  }
+  const lookup = new Map(records.map(({kind,value}) => [kind+'/'+value.id,value]));
+  for (const {kind,value} of records) {
+    if (kind==='settings' && value.defaultList && !seen.has('list/'+value.defaultList)) value.defaultList = '';
+    if (kind!=='task') continue;
+    if (value.parentId && (value.parentId === value.id || !seen.has('task/'+value.parentId))) value.parentId = '';
+    if (!lookup.get('list/'+value.listId)?.sections.includes(value.section)) value.section = '';
+    if (value.listId && !seen.has('list/'+value.listId)) value.listId = '';
+    if (value.attachments.some(id => !seen.has('attachment/' + id))) throw new Error('The backup is missing an attached file.');
+  }
+  const visited = new Set();
+  for (const {kind,value} of records) {
+    if (kind !== 'task' || !value.parentId) continue;
+    const path = new Set();
+    let cursor = value;
+    while (cursor?.parentId && !visited.has(cursor.id)) {
+      if (path.has(cursor.id)) throw new Error('The backup contains a cycle in its subtasks.');
+      path.add(cursor.id);
+      cursor = lookup.get('task/'+cursor.parentId);
+    }
+    for (const id of path) visited.add(id);
+  }
+  return records;
+}
+
+export function calendarIndex(tasks) {
+  const index = new Map();
+  function entry(key) {
+    if (!index.has(key)) index.set(key, { plan:[], due:[], done:[] });
+    return index.get(key);
+  }
+  for (const task of tasks) {
+    if (task.deleted || task.skipped) continue;
+    if (task.completed) entry(dayKey(new Date(task.completed))).done.push(task);
+    else {
+      if(task.planned) entry(task.planned).plan.push(task);
+      if(task.due) entry(task.due).due.push(task);
+    }
+  }
+  return index;
+}

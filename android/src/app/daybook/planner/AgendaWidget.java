@@ -1,0 +1,96 @@
+package app.daybook.planner;
+
+import android.app.PendingIntent;
+import android.appwidget.*;
+import android.content.*;
+import android.net.Uri;
+import android.view.View;
+import android.widget.RemoteViews;
+import org.json.JSONObject;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class AgendaWidget extends AppWidgetProvider {
+    private static final int MAX_ROWS=8;
+    private static final int ROW_HEIGHT=40;
+    private static final int HEADER_AND_PADDING=76;
+    private static SharedPreferences settings(Context context){return context.getSharedPreferences("widgets",Context.MODE_PRIVATE);}
+    static String savedSource(Context context,int id){return settings(context).getString(Integer.toString(id),"today");}
+    static void saveSource(Context context,int id,String key){settings(context).edit().putString(Integer.toString(id),key).apply();}
+    @Override public void onDeleted(Context context,int[] ids){
+        SharedPreferences.Editor editor=settings(context).edit();
+        for(int id:ids)editor.remove(Integer.toString(id));
+        editor.apply();
+    }
+    @Override public void onUpdate(Context context,AppWidgetManager manager,int[] ids){
+        PendingResult result=goAsync();
+        new Thread(()->{try{render(context,manager,ids);}finally{result.finish();}},"Kritado widget").start();
+    }
+    @Override public void onAppWidgetOptionsChanged(Context context,AppWidgetManager manager,int id,android.os.Bundle options){
+        onUpdate(context,manager,new int[]{id});
+    }
+    static void refresh(Context context,int id){
+        AppWidgetManager manager=AppWidgetManager.getInstance(context);
+        render(context,manager,new int[]{id});
+    }
+    private static final java.util.concurrent.ScheduledExecutorService updates=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+    private static java.util.concurrent.ScheduledFuture<?> pending;
+    static synchronized void requestRefresh(Context context){
+        Context app=context.getApplicationContext();
+        if(pending!=null)pending.cancel(false);
+        pending=updates.schedule(()->refreshAll(app),180,java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+    static void refreshAll(Context context){
+        AppWidgetManager manager=AppWidgetManager.getInstance(context);
+        render(context,manager,manager.getAppWidgetIds(new ComponentName(context,AgendaWidget.class)));
+    }
+    private static synchronized void render(Context context,AppWidgetManager manager,int[] ids){
+        if(ids.length==0)return;
+        try{
+            Store store=Store.get(context);
+            Store.WidgetCatalog catalog=store.widgetCatalog();
+            String today=LocalDate.now().toString();
+            Map<String,List<JSONObject>> selections=new HashMap<>();
+            for(int id:ids){
+                WidgetSource source=catalog.source(savedSource(context,id));
+                List<JSONObject> tasks=selections.get(source.key);
+                if(tasks==null){tasks=store.widgetTasks(today,source,catalog,MAX_ROWS+1);selections.put(source.key,tasks);}
+                RemoteViews view=new RemoteViews(context.getPackageName(),R.layout.agenda_widget);
+                view.setTextViewText(R.id.widget_title,source.title);
+                int height=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,196);
+                int rows=Math.max(1,Math.min(MAX_ROWS,(height-HEADER_AND_PADDING)/ROW_HEIGHT));
+                view.removeAllViews(R.id.widget_rows);
+                for(int i=0;i<Math.min(rows,tasks.size());i++){
+                    JSONObject task=tasks.get(i);String taskId=task.getString("id");
+                    RemoteViews line=new RemoteViews(context.getPackageName(),R.layout.agenda_widget_row);
+                    int row=R.id.widget_row;
+                    String title=task.optString("title").replaceAll("\\s+"," ");
+                    boolean done=task.optLong("completed")!=0;
+                    line.setTextViewText(row,(done?"✓  ":"○  ")+title);
+                    line.setContentDescription(row,(done?"Open ":"Complete ")+title);
+                    PendingIntent action=done?PendingIntent.getActivity(context,0,new Intent(context,MainActivity.class)
+                        .setAction("app.daybook.SHOW_TASK").putExtra("id",taskId).setData(Uri.parse("daybook://task/"+taskId)),
+                        PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT):ReminderReceiver.action(context,ReminderReceiver.COMPLETE,taskId);
+                    line.setOnClickPendingIntent(row,action);
+                    view.addView(R.id.widget_rows,line);
+                }
+                view.setViewVisibility(R.id.widget_empty,tasks.isEmpty()?View.VISIBLE:View.GONE);
+                view.setTextViewText(R.id.widget_empty,"today".equals(source.key)?"No tasks planned or due.":"No matching tasks.");
+                Intent open=new Intent(context,MainActivity.class).setAction("app.daybook.OPEN_WIDGET")
+                    .putExtra("source",source.key).setData(Uri.parse("daybook://widget/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                Intent add=new Intent(context,MainActivity.class).setAction("app.daybook.QUICK_ADD");
+                PendingIntent openList=PendingIntent.getActivity(context,3,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+                if(tasks.size()>rows)view.setTextViewText(R.id.widget_title,source.title+" ↗");
+                view.setContentDescription(R.id.widget_title,"Open "+source.title+" in Kritado");
+                view.setOnClickPendingIntent(R.id.widget_title,openList);
+                Intent config=new Intent(context,WidgetConfigActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);
+                view.setOnClickPendingIntent(R.id.widget_root,openList);
+                view.setOnClickPendingIntent(R.id.widget_add,PendingIntent.getActivity(context,4,add,PendingIntent.FLAG_IMMUTABLE));
+                view.setOnClickPendingIntent(R.id.widget_settings,PendingIntent.getActivity(context,id,config,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
+                manager.updateAppWidget(id,view);
+            }
+        }catch(Exception e){android.util.Log.w("Kritado","Could not refresh widget: "+e.getClass().getSimpleName());}
+    }
+}

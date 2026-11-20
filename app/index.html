@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; media-src blob:; base-uri 'none'; form-action 'none';">
+<title>Kritado</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" id="rail" aria-label="Task lists">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</div>
+    <button class="primary rail-add" data-action="add"><span class="ui-icon icon-plus" aria-hidden="true"></span> New task <kbd>N</kbd></button>
+    <div id="rail-contents"></div>
+    <div class="rail-footer"><button data-action="settings" class="quiet settings-entry">Settings</button></div>
+  </aside>
+  <button id="rail-scrim" class="scrim" hidden aria-label="Close lists" data-action="toggle-rail"></button>
+  <main id="workspace">
+    <header class="topbar">
+      <span class="mobile-brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</span>
+      <div class="top-actions"><button class="quiet drafts-trigger" id="drafts-button" data-action="drafts" hidden>Drafts</button><button class="quiet search-open" data-action="search" aria-label="Find a task"><span class="ui-icon icon-search" aria-hidden="true"></span><span>Search tasks</span><kbd>Ctrl K</kbd></button><button class="icon mobile-settings" data-action="settings" aria-label="Settings"><span aria-hidden="true">⚙</span></button></div>
+    </header>
+    <div class="workspace-inner">
+      <section id="calendar-heading" class="calendar-heading" aria-label="Current task view"></section>
+      <div class="stage">
+        <section id="calendar" aria-label="Calendar"></section>
+        <section id="agenda" aria-label="Tasks"></section>
+      </div>
+    </div>
+  </main>
+  <nav class="mobile-nav" aria-label="Workspace">
+    <button class="nav-item" data-action="workspace-today" aria-pressed="true"><span class="ui-icon icon-today" aria-hidden="true"></span><span>Today</span></button>
+    <button class="nav-item" data-action="open-calendar" aria-pressed="false"><span class="ui-icon icon-calendar" aria-hidden="true"></span><span>Calendar</span></button>
+    <button class="nav-item" data-action="toggle-rail" aria-controls="rail" aria-expanded="false"><span class="ui-icon icon-list" aria-hidden="true"></span><span>Lists</span></button>
+    <button class="nav-item nav-add" data-action="add"><span class="ui-icon icon-plus" aria-hidden="true"></span><span>Add task</span></button>
+  </nav>
+</div>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet-body" id="sheet-content"></div>
+</dialog>
+<div id="toast" class="toast" role="status" hidden><span id="toast-text"></span><button id="toast-undo" data-action="undo" hidden>Undo</button></div>
+<section id="print-document" aria-hidden="true"></section>
+<template id="loading-template"><p class="loading">Opening your workspace…</p></template>
+<script type="module" src="app.js"></script>
+</body>
+</html>

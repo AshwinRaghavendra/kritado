@@ -1,0 +1,13 @@
+{
+  "name": "kritado",
+  "version": "1.4.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:windows": "node scripts/build.mjs windows",
+    "build:android": "node scripts/build.mjs android",
+    "windows": "node scripts/run.mjs windows",
+    "android": "node scripts/run.mjs android"
+  }
+}

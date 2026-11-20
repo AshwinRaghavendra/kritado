@@ -1,0 +1,3 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="220dp"
+    android:minHeight="174dp" android:initialLayout="@layout/agenda_widget" android:resizeMode="horizontal|vertical"
+    android:configure="app.daybook.planner.WidgetConfigActivity" android:widgetFeatures="reconfigurable|configuration_optional" android:widgetCategory="home_screen" android:updatePeriodMillis="1800000"/>
