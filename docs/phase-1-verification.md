@@ -47,3 +47,13 @@ Physical-device photo picker and widget behavior, including launcher resizing, r
 ## Kritado 1.4.1
 
 Windows and the Android emulator upgraded the existing installation and opened Kritado. The Android APK retained the existing application ID and signing key. A legacy workspace backup fixture loaded, and calendar exports kept their existing event UID while showing Kritado as the producer. Release packages use the Kritado name.
+
+## Kritado 1.5.0 appearance
+
+Both native hosts passed the appearance, planning, and Phase 1 suites. Appearance checks cover keyboard selection, cancelling a preview, persistence across reload, backup compatibility, and task and list semantics on the calendar. Text and control color pairs met 4.5:1 in the five light and five dark combinations tested. Settings fit within a simulated 320 px viewport with Larger text enabled. A synthetic checklist export on Windows used the dark Clay palette.
+
+The Windows desktop and Android emulator were upgraded in place to 1.5.0. The visual check used synthetic tasks.
+
+## Kritado 1.5.1 typography
+
+Both app hosts verified that the month heading and body use the single bundled Atkinson Hyperlegible Next family. The month heading and navigation fit at 320 px with Larger text enabled. The native Windows font probe reported Atkinson in WinForms and GDI. The Windows PDF checklist embedded only Atkinson in the test fixture, and the rendered checkboxes aligned with the task text. Both release builds were upgraded in place and opened on Windows and the Android emulator. Rerun the appearance and month-title checks with `node scripts/verify.mjs windows --appearance150` or `node scripts/verify.mjs android --appearance150` against the isolated debug apps.

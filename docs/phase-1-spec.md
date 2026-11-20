@@ -42,3 +42,17 @@ Local task links carry only the task ID and open an existing task on the same de
 ## Kritado rename
 
 Show Kritado in the shared interface, app launchers, windows, widgets, notifications, and newly exported filenames. Use Kritado in release package names. Upgrade the existing installation using the same Windows workspace, WebView origin, Android package and signing key, and backup format. Keep existing task-link URLs and calendar event identifiers compatible. Refresh the Windows task-link handler only if the user previously enabled the app-owned registration.
+
+## Kritado appearance and planning polish
+
+| Workflow | Expected behavior |
+|---|---|
+| Appearance | Choose Indigo, Pine, Clay, Plum, or Graphite independently of System, Light, or Dark. Preview appearance immediately in Settings. Save to persist across launches and through workspace backup and restore. Closing or cancelling Settings restores the previous appearance. Existing workspaces default to Indigo. |
+| List color | Select a named color using a visible swatch and retain it in existing list records. Show the color with the list name in navigation and grouped agendas. Calendar list colors can be turned off independently. |
+| Today and Calendar | Keep task entry and complete controls in place. Show daily progress for the selected agenda when it contains tasks. Distinguish planned tasks, deadlines, completed tasks, and repeat previews by shape as well as color. Keep names and counts accessible without relying on color. |
+| Share and print | Use the active palette for a shared checklist image. Preserve the printer-friendly checklist. |
+| Accessibility | Verify readable light and dark palette combinations, keyboard-operable controls, mobile touch targets, and layout at narrow widths with larger text. |
+
+## Single-family typography
+
+Kritado uses Atkinson Hyperlegible Next for app-owned text across headings, task rows, controls, the timer, widgets, reminders, and generated checklists. Size and weight distinguish titles, labels, and body text. At larger text sizes, the month title and controls may wrap without horizontal scrolling or overlapping. Checklist completion marks use geometric shapes in images and PDF output. System-owned dialogs and system glyph fallback use the platform's typography.

@@ -92,7 +92,7 @@ function android() {
   const j=name=>java?join(java,'bin',exe(name)):exe(name);
   const tools=versioned(join(sdk,'build-tools'),'36.0.0','Android build-tools');
   const jar=join(versioned(join(sdk,'platforms'),'android-36','Android platform'),'android.jar');
-  const build=join(temp,'android');
+  const build=join(temp,'android',version);
   const android=join(root,'android');
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');
   ensure(build,gen,classes,dex,assets,output);
@@ -109,8 +109,12 @@ function android() {
     writeFileSync(manifest,xml);
   }
   const resources=join(build,'resources.zip');
+  const resourceInput=join(build,'res');
   const linked=join(build,'linked.apk');
-  run(join(tools,exe('aapt2')),['compile','--dir',join(android,'res'),'-o',resources]);
+  cpSync(join(android,'res'),resourceInput,{recursive:true});
+  ensure(join(resourceInput,'font'));
+  copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(resourceInput,'font','atkinson.ttf'));
+  run(join(tools,exe('aapt2')),['compile','--dir',resourceInput,'-o',resources]);
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.daybook.planner',
     ...(testing?['--debug-mode']:[]),resources]);
   run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java')]);

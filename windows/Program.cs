@@ -41,7 +41,8 @@ namespace Daybook {
                 MessageBox.Show("Kritado is already running. Open it from the notification area.","Kritado");return;
             }
             using(session)
-            using(var form=new Planner(profile,launch,taskId))Application.Run(form);
+            using(var typography=new AppTypography())
+            using(var form=new Planner(profile,launch,taskId,typography.Font))Application.Run(form);
         }
         [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
         private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
@@ -77,8 +78,9 @@ namespace Daybook {
         private int widgetRevision;
         private const int Hotkey=29;
 
-        internal Planner(string profile,string launch,string taskId){
+        internal Planner(string profile,string launch,string taskId,Font font){
             initialLaunch=launch;initialTaskId=taskId;
+            if(font!=null)Font=font;
             Text=TaskLinks.WindowCaption;Width=1210;Height=865;MinimumSize=new Size(340,500);StartPosition=FormStartPosition.CenterScreen;
             BackColor=Color.White;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;
@@ -88,7 +90,7 @@ namespace Daybook {
             catch(IOException){}
             web.Dock=DockStyle.Fill; web.DefaultBackgroundColor=BackColor;Controls.Add(web);
             tray.Text="Kritado";tray.Icon=Icon;tray.Visible=true;
-            var menu=new ContextMenuStrip();
+            var menu=new ContextMenuStrip{Font=Font};
             menu.Items.Add("Open Kritado",null,(s,e)=>Reveal());
             menu.Items.Add("New task",null,(s,e)=>{Reveal();Emit(new{ @event="quickAdd" });});
             menu.Items.Add("Task widget",null,(s,e)=>ToggleWidget());
@@ -193,7 +195,7 @@ namespace Daybook {
             }
             checklist=new ChecklistWindow(()=>{Reveal();Emit(new{@event="quickAdd"});},id=>Emit(new{@event="completeTask",id=id}),
                 id=>{Reveal();Emit(new{@event="showTask",id=id});},ChangeWidgetSource,
-                ()=>{Reveal();Emit(new{@event="openWidget",source=widgetSource});});
+                ()=>{Reveal();Emit(new{@event="openWidget",source=widgetSource});}){Font=Font};
             checklist.Show();RefreshWidget();
         }
         private void ChangeWidgetSource(string source){
@@ -229,7 +231,7 @@ namespace Daybook {
                 tray.ShowBalloonTip(7000,title,"Kritado reminder",ToolTipIcon.Info);
                 reminderWindow=new ReminderWindow(reminder,()=>{Reveal();Emit(new{@event="showTask",id=reminder.Id});},
                     ()=>{try{store.Snooze(reminder.Id);}catch(IOException){MessageBox.Show("Could not snooze the reminder.","Kritado");}},
-                    ()=>Emit(new{@event="completeTask",id=reminder.Id}));
+                    ()=>Emit(new{@event="completeTask",id=reminder.Id})){Font=Font};
                 reminderWindow.Show();
             }catch(Exception error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
             finally{checking=false;}

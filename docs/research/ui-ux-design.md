@@ -2,7 +2,7 @@
 
 ### Current implementation
 
-The [v1 task-first revision](../v1-spec.md#task-first-interface-revision) records the revised layout. The research and earlier visual direction below document the design exploration.
+The [v1 task-first revision](../v1-spec.md#task-first-interface-revision) records the revised layout. Kritado 1.5.1 uses one type family, five color themes with independent light and dark settings, and optional list colors on the calendar. The [appearance specification](../phase-1-spec.md#kritado-appearance-and-planning-polish) and [1.5.1 verification](../phase-1-verification.md#kritado-151-typography) describe the shipped behavior.
 
 Research snapshot dated November 19, 2026. The design problem is to make capture, daily planning, and recovery feel effortless even after the user has accumulated years of tasks. The existing [release phases](../release-phases.md) determine feature scope. This brief proposes how those features should surface and what to validate with users.
 
@@ -57,7 +57,7 @@ Use the same task actions and terminology across layouts. On a wide desktop or t
 
 Use a paper planner as a reference for visual hierarchy. A clear date heading gives Today an anchor. Tasks sit in a continuous, readable list, grouped by purpose. Use thin separators and align completion controls, titles, and due information consistently. Let titles wrap, and reserve the narrow width for content a user needs to act on.
 
-- **Typography.** Try Instrument Serif for the date heading and Atkinson Hyperlegible Next for task titles, controls, and metadata. Validate numerals, wrapping, text scaling, and localized scripts. Use native fallbacks where the font or language calls for them.
+- **Typography.** Use Atkinson Hyperlegible Next across app-owned surfaces. Give date headings a heavier weight in the same family and use size and weight to distinguish task titles, controls, and metadata. Validate numerals, wrapping, text scaling, and localized scripts. Use platform glyph fallback when the selected script requires it.
 - **Color.** Try a warm background with pine-green selection and a separate overdue color. Keep status words such as **Overdue** and **Sync paused** visible alongside any color cue.
 - **Spacing.** Use a 4-unit spacing scale with a more generous default touch layout. A compact desktop mode can reduce vertical whitespace and retain clear focus and hit areas.
 - **Motion.** Use brief feedback for completion and transitions that preserve orientation when detail opens. Respect reduced-motion settings and keep feedback available through text or state changes.

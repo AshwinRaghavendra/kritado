@@ -59,7 +59,158 @@ const screenshot=async name=>{
 try{
   await send('Runtime.enable');
   await waitFor('.date-cell');
-  if(process.argv.includes('--followup140')){
+  if(process.argv.includes('--appearance150')){
+    const dataset=()=>evaluate(()=>({
+      palette:document.documentElement.dataset.palette,
+      theme:document.documentElement.dataset.theme,
+      text:document.documentElement.dataset.text
+    }));
+    const prefs=async()=>(await call('load')).find(row=>row.kind==='settings')?.value||{};
+    const change=(selector,value)=>evaluate((s,v)=>{
+      const input=document.querySelector(s);input.value=v;input.dispatchEvent(new Event('change',{bubbles:true}));
+    },selector,value);
+    const choose=key=>click('#settings-form input[name=palette][value='+key+']');
+    const settings=()=>click('[data-action=settings]');
+    const close=async()=>{
+      await click('#sheet [data-action=close]');
+      await waitFor('#sheet:not([open])');
+    };
+    const initial=await dataset(), storedInitial=await prefs();
+    await settings();await choose('clay');await change('#settings-form [name=theme]','dark');
+    assert.equal((await dataset()).palette,'clay');
+    assert.equal((await dataset()).theme,'dark');
+    assert.equal((await prefs()).palette,storedInitial.palette);
+    await close();
+    assert.deepEqual(await dataset(),initial);
+
+    await settings();await choose('pine');await change('#settings-form [name=theme]','light');
+    if(await evaluate(()=>!document.querySelector('[name=calendarListColors]').checked))await click('[name=calendarListColors]');
+    await submit('settings-form');
+    assert.equal((await prefs()).palette,'pine');
+    await send('Page.reload');
+    await waitFor('#inline-title');
+    assert.equal((await dataset()).palette,'pine');
+    assert.equal((await dataset()).theme,'light');
+    await settings();
+    await evaluate(()=>document.querySelector('#settings-form input[name=palette]:checked').focus());
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+    assert.equal((await dataset()).palette,'clay');
+    await close();
+    assert.equal((await dataset()).palette,'pine');
+    const restored=await evaluate(async(pref)=>{
+      const {readBackup}=await import('/model.js');
+      const restore=value=>readBackup(JSON.stringify({format:'daybook',version:1,records:[{kind:'settings',value:{id:'preferences',...value}}]}))[0].value;
+      return [restore(pref).palette,restore({palette:'unknown'}).palette,restore({}).calendarListColors,restore({calendarListColors:false}).calendarListColors];
+    },await prefs());
+    assert.deepEqual(restored,['pine','indigo',true,false]);
+
+    const contrast=await evaluate(async()=>{
+      const theme=document.documentElement;
+      const previous={...theme.dataset};
+      const luminance=hex=>{
+        const digits=hex.slice(1);
+        const channels=digits.length===3?[...digits].map(digit=>digit+digit):digits.match(/../g);
+        const values=channels.map(value=>parseInt(value,16)/255)
+          .map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4);
+        return .2126*values[0]+.7152*values[1]+.0722*values[2];
+      };
+      const {APP_PALETTES}=await import('/phase1.js'), failures=[];
+      for(const palette of Object.keys(APP_PALETTES)){
+        for(const mode of ['light','dark']){
+          theme.dataset.palette=palette;theme.dataset.theme=mode;theme.dataset.contrast='normal';
+          const css=getComputedStyle(theme);
+          for(const [ink,background] of [
+            ['ink','bg'],['muted','bg'],['muted','surface'],['ink','rail'],['accent','bg'],
+            ['accent','selected'],['on-accent','accent'],['danger','danger-bg']
+          ]){
+            const colors=[ink,background].map(key=>luminance(css.getPropertyValue('--'+key).trim())).sort((a,b)=>b-a);
+            const ratio=(colors[0]+.05)/(colors[1]+.05);
+            if(!(ratio>=4.5))failures.push({palette,mode,ink,background,ratio});
+          }
+        }
+      }
+      Object.assign(theme.dataset,previous);
+      return failures;
+    });
+    assert.deepEqual(contrast,[]);
+
+    await click('[data-action=list-new]');
+    const name='Release prep';
+    const previousLists=new Set((await call('load')).filter(row=>row.kind==='list').map(row=>row.value.id));
+    await fill('#list-name',name);
+    await click('#list-form [name=color][value=brick]');
+    await submit('list-form');
+    const list=(await call('load')).find(row=>row.kind==='list'&&row.value.name===name&&!previousLists.has(row.value.id)).value;
+    assert.equal(list.color,'brick');
+    const today=await evaluate(async(listId)=>{
+      const m=await import('/model.js'), {native}=await import('/native.js');
+      const planned=m.dayKey();
+      const fixtures=[
+        m.makeTask('Review printed checklist',{listId,planned,due:planned,duration:20,priority:true}),
+        m.makeTask('Pack the beta build',{listId,planned,duration:45}),
+        m.makeTask('Record the release notes',{listId,planned,completed:Date.now()})
+      ];
+      await native('commit',{drop:[],upsert:fixtures.map(value=>({kind:'task',value}))});
+      dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'workspaceChanged'}}));
+      return planned;
+    },list.id);
+    await click('[data-action=mode][data-id=week]');
+    const day='.date-cell[data-id="'+today+'"]';
+    await waitFor(day+' .marker.plan.brick');
+    assert.equal(await text('.agenda-completion span'),'1 of 3 done');
+    assert(await evaluate(s=>document.querySelector(s).getAttribute('aria-label').includes('1 due'),day));
+    await evaluate(()=>document.querySelector('#toast').hidden=true);
+    await screenshot('appearance-week');
+    await settings();
+    await click('[name=calendarListColors]');
+    await submit('settings-form');
+    assert.equal((await prefs()).calendarListColors,false);
+    assert(await evaluate(s=>!document.querySelector(s+' .marker.plan.brick')&&!!document.querySelector(s+' .marker.plan'),day));
+    await evaluate(()=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'today'}})));
+    await settings();await choose('plum');await change('#settings-form [name=theme]','dark');
+    await screenshot('appearance-settings');
+    if(await evaluate(()=>!document.querySelector('[name=largeText]').checked))await click('#settings-form [name=largeText]');
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:690,deviceScaleFactor:1,mobile:true});
+    try{
+      assert(await evaluate(()=>{
+        const sheet=document.querySelector('#sheet'), panel=document.querySelector('#sheet-content');
+        return document.documentElement.dataset.text==='large'&&
+          sheet.getBoundingClientRect().width<=window.innerWidth&&panel.scrollWidth<=panel.clientWidth+1;
+      }));
+    }finally{await send('Emulation.clearDeviceMetricsOverride');}
+    await close();
+    assert.deepEqual(await dataset(),{palette:'pine',theme:'light',text:initial.text});
+    await click('[data-action=open-calendar]');
+    await waitFor('.month-grid');
+    const typography=await evaluate(async()=>{
+      await document.fonts.ready;
+      const family=getComputedStyle(document.body).fontFamily;
+      const heading=getComputedStyle(document.querySelector('#calendar-heading h1'));
+      return {family,headingFamily:heading.fontFamily,headingWeight:heading.fontWeight,
+        loaded:[...document.fonts].filter(face=>face.status==='loaded').map(face=>face.family)};
+    });
+    assert.match(typography.family,/Atkinson Hyperlegible Next/);
+    assert.equal(typography.headingFamily,typography.family);
+    assert.equal(typography.headingWeight,'700');
+    assert.equal(typography.loaded.length,1);
+    assert.match(typography.loaded[0],/Atkinson Hyperlegible Next/);
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:690,deviceScaleFactor:1,mobile:true});
+    try{
+      assert(await evaluate(()=>{
+        const textSize=document.documentElement.dataset.text;
+        document.documentElement.dataset.text='large';
+        const heading=document.querySelector('#calendar-heading'), title=heading.querySelector('h1'), tools=heading.querySelector('.calendar-tools');
+        const titleBox=title.getBoundingClientRect(), toolsBox=tools.getBoundingClientRect();
+        document.documentElement.dataset.text=textSize;
+        return titleBox.right<=window.innerWidth&&toolsBox.right<=window.innerWidth&&
+          (titleBox.bottom<=toolsBox.top||titleBox.right<=toolsBox.left);
+      }));
+    }finally{await send('Emulation.clearDeviceMetricsOverride');}
+    await screenshot('month-typography');
+    assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+    console.log(platform+': appearance preview and cancel, persistence, backup, five palette contrast pairs, list swatches, and 320px settings passed.');
+  }else if(process.argv.includes('--followup140')){
     const model=await evaluate(async()=>{
       const m=await import('/model.js'), h=await import('/handoff.js');
       const original=m.makeTask('Monthly bill',{id:'month-end',repeat:'monthly',planned:'2027-01-30',due:'2027-01-31',

@@ -3,7 +3,7 @@ import {
   DAYS, COLORS, MAX_FILE, MAX_BACKUP, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, daysBetween
 } from './model.js';
-import { taskDetails, listDetails, settingsDetails, listTemplate, taskLocation, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes, limitTaskHistory } from './phase1.js';
+import { APP_PALETTES, taskDetails, listDetails, settingsDetails, listTemplate, taskLocation, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes, limitTaskHistory } from './phase1.js';
 import {loadDrafts,writeDrafts,readEditor,writeEditor} from './drafts.js';
 
 import {calendarChoices,eventDetails,calendarFile,readCalendarFile,httpsLink} from './handoff.js';
@@ -48,6 +48,11 @@ const remove = (kind,id) => ({kind,id});
 const preferences = () => ({ id:'preferences',theme:'system',density:'comfortable',defaultList:'',reminderPrivacy:false,...settingsDetails({}),...data.settings.get('preferences') });
 const tasks = () => [...data.task.values()];
 const listName = id => data.list.get(id)?.name || 'Inbox';
+const listColor = id => {
+  const color=data.list.get(id)?.color;
+  return COLORS.includes(color)?color:'';
+};
+const listDot = color => color?'<i class="list-dot '+color+'" aria-hidden="true"></i>':'';
 const counts = rows => rows.length;
 const selected = (a,b) => a === b ? ' selected' : '';
 const checked = value => value ? ' checked' : '';
@@ -159,15 +164,20 @@ function openDraft(key) {
   } else if(key==='capture'||key.startsWith('capture:'))openCapture(false,null,key);
 }
 
+const systemDark=matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
-  const {theme,density,highContrast,largeText} = preferences();
-  document.documentElement.dataset.theme = theme === 'system'
-    ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme;
-  document.documentElement.dataset.density = density;
-  document.documentElement.dataset.contrast = highContrast ? 'high' : 'normal';
-  document.documentElement.dataset.text = largeText ? 'large' : 'normal';
+  const saved=preferences();
+  const fields=$('sheet').open?$('settings-form')?.elements:null;
+  const mode=fields?.theme.value||saved.theme;
+  const appearance=document.documentElement.dataset;
+  const palette=fields?.palette.value||saved.palette;
+  appearance.palette=Object.hasOwn(APP_PALETTES,palette)?palette:'indigo';
+  appearance.theme=mode==='dark'||(mode==='system'&&systemDark.matches)?'dark':'light';
+  appearance.density=fields?.density.value||saved.density;
+  appearance.contrast=(fields?.highContrast.checked??saved.highContrast)?'high':'normal';
+  appearance.text=(fields?.largeText.checked??saved.largeText)?'large':'normal';
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+systemDark.addEventListener('change',applyTheme);
 
 function notify(message, callback) {
   clearTimeout(toastTimer);
@@ -184,15 +194,18 @@ function dialog(content, focus) {
   $('sheet-content').innerHTML = content;
   sheet.classList.toggle('task-editor', Boolean($('task-form')));
   if (!sheet.open) sheet.showModal();
+  applyTheme();
   requestAnimationFrame(() => $(focus || 'sheet-title')?.focus());
 }
 function sheetHeader(title, eyebrow) {
   return '<header class="sheet-header"><div>'+(eyebrow?'<div class="eyebrow">'+escape(eyebrow)+'</div>':'')+
     '<h2 id="sheet-title" tabindex="-1">'+escape(title)+'</h2></div><button type="button" class="icon" data-action="close" aria-label="Close">×</button></header>';
 }
-function closeSheet(){ if ($('sheet').open){flushDrafts();editor=null;$('sheet').close();} }
+function closeSheet(){
+  if($('sheet').open){flushDrafts();editor=null;$('sheet').close();applyTheme();}
+}
 $('sheet').addEventListener('cancel', () => {flushDrafts();editor=null;});
-$('sheet').addEventListener('close', () => { stopMedia(); clearInterval(focusInterval); focusInterval=0; if (sheetReturn?.isConnected && !sheetReturn.closest('[hidden]')) sheetReturn.focus(); });
+$('sheet').addEventListener('close', () => { applyTheme();stopMedia(); clearInterval(focusInterval); focusInterval=0; if (sheetReturn?.isConnected && !sheetReturn.closest('[hidden]')) sheetReturn.focus(); });
 function announceError(error) {
   const errorBox = $('form-error');
   if (errorBox) { errorBox.textContent = error.message || 'Something went wrong.'; errorBox.hidden = false; }
@@ -269,7 +282,7 @@ function renderRail(all) {
     scopeButton('trash','Trash','',null,'ui-icon icon-trash') + '</div>' +
     '<div class="rail-section"><div class="rail-label rail-label-flex">Lists<button class="mini-icon" data-action="list-new" aria-label="New list"><span class="ui-icon icon-plus" aria-hidden="true"></span></button></div>' +
     [...grouped].map(([name,items]) => (name === 'My lists' ? '' : '<div class="list-group-label">'+escape(name)+'</div>') +
-      items.map(l => scopeButton(l.id,l.name,'',tally.get(l.id) || null,'list-dot ' + l.color)).join('')).join('') + '</div>' +
+      items.map(l => scopeButton(l.id,l.name,'',tally.get(l.id) || null,'list-dot '+listColor(l.id))).join('')).join('') + '</div>' +
     (preferences().filters.length ? '<div class="rail-section"><div class="rail-label">Saved filters</div>'+preferences().filters.map(f =>
       '<button class="scope" data-action="apply-filter" data-id="'+escape(f.id)+'"><span class="ui-icon icon-search" aria-hidden="true"></span><span>'+escape(f.name)+'</span></button>').join('')+'</div>' : '');
   $('rail').classList.toggle('open', state.rail);
@@ -294,7 +307,8 @@ function renderHeading() {
     ? fmt(state.date, today ? { weekday:'long', month:'long', day:'numeric' } : { month:'long', day:'numeric', year:'numeric' })
     : data.list.has(state.scope) && state.mode !== 'day' ? rangeLabel() : '';
   const dateToolbar = state.scope === 'all' || data.list.has(state.scope);
-  $('calendar-heading').innerHTML = '<div class="heading-main"><h1>' + escape(title) + '</h1>' +
+  const titleDot=listDot(listColor(state.scope));
+  $('calendar-heading').innerHTML = '<div class="heading-main"><h1>'+titleDot+escape(title)+'</h1>'+
     (dateLine ? '<p class="heading-date">' + escape(dateLine) + '</p>' : '') + '</div>' +
     (dateToolbar ? '<div class="calendar-tools"><div class="segmented" aria-label="Calendar mode">' +
       ['day','week','month'].map(m => '<button data-action="mode" data-id="' + m + '" aria-pressed="' + (state.mode===m) + '">' + m[0].toUpperCase() + m.slice(1) + '</button>').join('') +
@@ -304,13 +318,25 @@ function renderHeading() {
       '<button class="icon" aria-label="Previous ' + state.mode + '" data-action="previous"><span class="ui-icon icon-prev" aria-hidden="true"></span></button>' +
       '<button class="icon" aria-label="Next ' + state.mode + '" data-action="next"><span class="ui-icon icon-next" aria-hidden="true"></span></button></div>') + '</div>' : '');
 }
-function dateButton(key, cells, forecast, month, outside=false) {
+function dateButton(key,cells,forecast,month,useColors,outside=false) {
   const c=cells.get(key);
   const p=c?.plan.length||0, d=c?.due.length||0, done=c?.done.length||0;
   const selectedDay=key===state.date, current=key===now(), projected=forecast.get(key)||[];
-  const markers='<div class="date-markers" aria-hidden="true">'+(p?'<i class="marker plan"></i>':'')+(d?'<i class="marker due"></i>':'')+(done?'<i class="marker done"></i>':'')+(projected.length?'<i class="marker repeat-marker"></i>':'')+'</div>';
-  const preview=(month||state.mode==='week')&&c&&(p||d)
-    ? '<span class="cell-preview">'+escape((c.plan[0]||c.due[0]).title)+'</span>' : projected.length?'<span class="cell-preview projected">'+escape(projected[0].title)+'</span>':'';
+  const planMarks=new Set();
+  if(p){
+    if(useColors){
+      for(const task of c.plan){
+        planMarks.add(listColor(task.listId));
+        if(planMarks.size===3)break;
+      }
+    }else planMarks.add('');
+  }
+  const markers='<div class="date-markers" aria-hidden="true">'+[...planMarks].map(color=>'<i class="marker plan '+color+'"></i>').join('')+
+    (d?'<i class="marker due"></i>':'')+(done?'<i class="marker done"></i>':'')+(projected.length?'<i class="marker repeat-marker"></i>':'')+'</div>';
+  const first=c?.plan[0]||c?.due[0];
+  const preview=(month||state.mode==='week')&&first
+    ? '<span class="cell-preview '+(p?(useColors?listColor(first.listId):''):'due')+'">'+escape(first.title)+'</span>'
+    : projected.length?'<span class="cell-preview projected">'+escape(projected[0].title)+'</span>':'';
   return '<button class="date-cell '+(month?'month-cell ':'')+(outside?'outside ':'')+(selectedDay?'chosen ':'')+(current?'current':'')+
     '" aria-label="'+escape(longDate(key)+(p?', '+p+' planned':'')+(d?', '+d+' due':'')+(done?', '+done+' completed':'')+(projected.length?', '+projected.length+' repeat previews':''))+
     '" aria-pressed="'+selectedDay+'" data-action="date" data-id="'+key+'">'+
@@ -327,13 +353,16 @@ function calendarRange() {
 function renderCalendar(cells,forecast,range) {
   const showsDates = state.scope === 'all' || (state.mode !== 'day' && data.list.has(state.scope));
   $('calendar').hidden = !showsDates || (state.mode === 'day' && !state.datesOpen);
-  const {first,last,month}=range;
+  const {first,last,month}=range, useColors=preferences().calendarListColors!==false;
   const buttons=[];
   for(let date=first;date<=last;date=shiftDay(date,1)){
-    buttons.push(dateButton(date,cells,forecast,month,month&&date.slice(0,7)!==state.date.slice(0,7)));
+    buttons.push(dateButton(date,cells,forecast,month,useColors,month&&date.slice(0,7)!==state.date.slice(0,7)));
   }
   $('calendar').innerHTML=(month?'<div class="month-weekdays">'+Array.from({length:7},(_,i)=>weekDayFormat.format(dateOf(shiftDay(first,i)))).map(d=>'<span>'+d+'</span>').join('')+'</div>':'')+
-    '<div class="calendar-grid '+(month?'month-grid':'week-strip')+'">'+buttons.join('')+'</div>';
+    '<div class="calendar-grid '+(month?'month-grid':'week-strip')+'">'+buttons.join('')+'</div>'+
+    '<ul class="calendar-legend" aria-label="Calendar markers">'+
+    [['plan','Planned'],['due','Due'],['done','Completed'],['repeat-marker','Repeat preview']].map(([marker,label])=>
+      '<li><i class="marker '+marker+'" aria-hidden="true"></i>'+label+'</li>').join('')+'</ul>';
 }
 
 const sortTasks = (a,b) => Number(b.priority)-Number(a.priority) || (a.due||'9999').localeCompare(b.due||'9999') || a.created-b.created;
@@ -349,7 +378,7 @@ function untimedPlans(t) {
 function row(t, context='') {
   const list=data.list.get(t.listId);
   const meta=[];
-  if(list&&!(context==='agenda'&&groupToday())) meta.push('<span class="task-list"><i class="list-dot '+list.color+'"></i>'+escape(list.name)+'</span>');
+  if(list&&state.scope!==t.listId&&!(context==='agenda'&&groupToday())) meta.push('<span class="task-list">'+listDot(listColor(t.listId))+escape(list.name)+'</span>');
   if(t.due&&!t.completed) meta.push('<span class="'+(overdue(t)?'late':'')+'">'+(overdue(t)?'Overdue · ':'Due ')+escape(showDate(t.due)+(t.dueTime?' · '+formatClock(t.due,t.dueTime):''))+'</span>');
   if(t.plannedTime && !t.completed) meta.push('<span>'+escape(formatClock(t.planned,t.plannedTime,t.duration))+'</span>');
   else if(t.duration&&!t.completed) meta.push('<span>'+t.duration+' min</span>');
@@ -384,9 +413,9 @@ function row(t, context='') {
       '<button class="quiet agenda-step" data-action="toggle-step" data-id="'+escape(t.id)+':'+i+'" aria-pressed="'+step.done+
       '"><span class="agenda-step-mark" aria-hidden="true">'+(step.done?'✓':'○')+'</span>'+escape(step.text)+'</button>').join('')+'</div>':'');
 }
-function section(label, rows, empty, accent='', context='') {
+function section(label,rows,empty,accent='',context='',color='') {
   const slice=rows.slice(0,state.limit);
-  return '<div class="agenda-group"><div class="group-head"><h3>'+escape(label)+'</h3>'+
+  return '<div class="agenda-group"><div class="group-head">'+listDot(color)+'<h3>'+escape(label)+'</h3>'+
     (rows.length?'<span class="group-count '+accent+'">'+counts(rows)+'</span>':'')+'</div>'+
     (rows.length?slice.map(t=>row(t,context)).join(''):'<p class="group-empty">'+escape(empty)+'</p>')+
     (rows.length>slice.length?'<button class="quiet more" data-action="more">Show more</button>':'')+'</div>';
@@ -528,6 +557,10 @@ function renderAgenda(all, visible, cells, forecast) {
     const workload=estimates.length?'<p class="agenda-estimate">'+
       escape(estimateLabel+' estimated'+
         (remaining?' · '+remaining+' without estimates':''))+'</p>':'';
+    const total=open.length+c.done.length;
+    const completion=total?'<div class="agenda-completion"><span>'+c.done.length+' of '+total+' done</span>'+
+      '<progress max="'+total+'" value="'+c.done.length+'" aria-label="Tasks completed for this day"></progress></div>':'';
+    const summary=completion||workload?'<div class="agenda-summary">'+completion+workload+'</div>':'';
     let groups='';
     if(groupToday()&&open.length){
       const byList=new Map();
@@ -536,14 +569,14 @@ function renderAgenda(all, visible, cells, forecast) {
         byList.get(t.listId).push(t);
       }
       groups=[...byList].sort(([a],[b])=>listName(a).localeCompare(listName(b))).map(([id,entries])=>
-        section(listName(id),entries,'','','agenda')).join('')+
+        section(listName(id),entries,'','','agenda',listColor(id))).join('')+
         (open.length>state.limit?'<button class="quiet more" data-action="more">Show more</button>':'');
     } else {
       groups=(due.length?section(date===now()?'Due & overdue':'Due this day',due,'','urgent','agenda'):'')+
         section('Planned',planned,'No tasks planned for this day.','','agenda')+
         (unfinished.length?section('Unfinished plans',unfinished,'','','agenda'):'');
     }
-    content=workload+groups+
+    content=summary+groups+
       ((isList||state.scope==='inbox') ? section('No date',unplanned.sort(sortTasks),'No unscheduled tasks.'):'')+
       (c.done.length ? section('Completed',c.done.sort((a,b)=>b.completed-a.completed),''):'');
   }
@@ -1014,7 +1047,9 @@ function repeatPreview(){
 function openList(id) {
   const l=data.list.get(id);
   dialog(sheetHeader(l?'Edit list':'New list','WORKSPACE')+'<form id="list-form" data-id="'+escape(id||'')+'"><label>Name<input name="name" id="list-name" maxlength="70" required value="'+escape(l?.name||'')+'" placeholder="e.g. Groceries"></label>'+
-    '<label>Color<select name="color">'+COLORS.map(c=>'<option'+selected(c,l?.color||'pine')+'>'+c+'</option>').join('')+'</select></label>'+
+    '<fieldset class="color-field"><legend>List color</legend><div class="list-colors">'+COLORS.map(color=>
+      '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===(l?.color||'pine'))+'>'+
+      listDot(color)+'<span>'+color[0].toUpperCase()+color.slice(1)+'</span></label>').join('')+'</div></fieldset>'+
     '<label>Group<input name="group" maxlength="50" value="'+escape(l?.group)+'" placeholder="Work or Personal"></label>'+
     '<label>Sections<textarea name="sections" rows="2" maxlength="1220" placeholder="One section per line">'+escape(l?.sections?.join('\n'))+'</textarea></label>'+
     '<label>Sort tasks<select name="sort">'+[['priority','Importance, then deadline'],['manual','Manual'],['title','Task title'],['due','Deadline']].map(([k,v])=>'<option value="'+k+'"'+selected(l?.sort||'priority',k)+'>'+v+'</option>').join('')+'</select></label>'+
@@ -1180,31 +1215,40 @@ async function applyCarryover() {
 }
 function openSettings() {
   const pref=preferences();
-  dialog(sheetHeader('Settings','KRITADO')+
-    '<form id="settings-form"><div class="form-grid"><label>Appearance<select name="theme"><option value="system"'+selected(pref.theme,'system')+'>System</option>'+
+  dialog(sheetHeader('Settings')+
+    '<form id="settings-form"><fieldset class="color-field"><legend>Color theme</legend><div class="palettes">'+
+    Object.entries(APP_PALETTES).map(([key,name])=>'<label class="palette-choice" data-palette="'+key+'">'+
+      '<input type="radio" name="palette" value="'+key+'"'+checked(key===pref.palette)+'>'+
+      '<span class="palette-sample" aria-hidden="true"><i></i><b></b></span><span>'+name+'</span></label>').join('')+'</div></fieldset>'+
+    '<div class="form-grid"><label>Appearance<select name="theme"><option value="system"'+selected(pref.theme,'system')+'>System</option>'+
     '<option value="light"'+selected(pref.theme,'light')+'>Light</option><option value="dark"'+selected(pref.theme,'dark')+'>Dark</option></select></label>'+
     '<label>Density<select name="density"><option value="comfortable"'+selected(pref.density,'comfortable')+'>Comfortable</option><option value="compact"'+selected(pref.density,'compact')+'>Compact</option></select></label></div>'+
+    '<div class="settings-toggles"><label class="check-label"><input name="highContrast" type="checkbox"'+checked(pref.highContrast)+'> High contrast</label>'+
+    '<label class="check-label"><input name="largeText" type="checkbox"'+checked(pref.largeText)+'> Larger text</label>'+
+    '<label class="check-label"><input name="calendarListColors" type="checkbox"'+checked(pref.calendarListColors!==false)+'> List colors on calendar</label></div>'+
+    '<details class="settings-section"><summary>Planning</summary><div class="settings-fields">'+
     '<label>First day of the week<select name="firstDay">'+[['locale','System region'],['mon','Monday'],['sun','Sunday']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.firstDay,k)+'>'+v+'</option>').join('')+'</select></label>'+
     '<label>Default list for Quick Add<select name="defaultList">'+options(pref.defaultList)+'</select></label>'+
+
+    '<label>Unfinished plans<select name="carry">'+[['show','Show in Unfinished plans'],['hide','Hide on Today'],['move','Move to today automatically']].map(([k,v])=>
+      '<option value="'+k+'"'+selected(pref.carry,k)+'>'+v+'</option>').join('')+'</select></label>'+
+    '</div></details><details class="settings-section"><summary>Reminders</summary><div class="settings-fields">'+
     '<label class="check-label"><input name="private" type="checkbox"'+checked(pref.reminderPrivacy)+'> Hide task titles in reminder notifications</label>'+
     '<div class="form-grid"><label>Quiet hours start<input type="time" name="quietStart" value="'+escape(pref.quietStart)+'"></label>'+
     '<label>Quiet hours end<input type="time" name="quietEnd" value="'+escape(pref.quietEnd)+'"></label></div>'+
-    '<label>Pause reminders through<input type="date" name="vacationUntil" value="'+escape(pref.vacationUntil)+'"></label>'+
-    '<label>Unfinished plans<select name="carry">'+[['show','Show in Unfinished plans'],['hide','Hide on Today'],['move','Move to today automatically']].map(([k,v])=>
-      '<option value="'+k+'"'+selected(pref.carry,k)+'>'+v+'</option>').join('')+'</select></label>'+
-    '<div class="form-grid"><label class="check-label"><input name="highContrast" type="checkbox"'+checked(pref.highContrast)+'> High contrast</label>'+
-    '<label class="check-label"><input name="largeText" type="checkbox"'+checked(pref.largeText)+'> Larger text</label></div>'+
+    '<label>Pause reminders through<input type="date" name="vacationUntil" value="'+escape(pref.vacationUntil)+'"></label>'+    '<p id="notification-status" class="hint" aria-live="polite"></p><button type="button" class="outline" data-action="notifications">Check reminders</button>'+
+    '</div></details><details class="settings-section"><summary>Tools</summary><div class="settings-fields">'+
     '<div class="settings-controls"><button type="button" class="outline" data-action="focus">Focus and review</button>'+
     '<button type="button" class="outline" data-action="list-templates">List templates</button>'+
     (!isAndroid?'<button type="button" class="outline" data-action="widget">Task widget</button>'+
       '<button type="button" class="outline" data-action="enable-task-links">Enable task links on Windows</button>':'')+'</div>'+
-    '<p id="notification-status" class="hint" aria-live="polite"></p><button type="button" class="outline" data-action="notifications">Check reminders</button>'+
-    '<div class="settings-divider"></div><h3>Backups</h3><p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
+    '</div></details><details class="settings-section"><summary>Backups and imports</summary><div class="settings-fields">'+
+    '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
     '<label>Remind me to export<select name="backupInterval">'+[[0,'Off'],[7,'Weekly'],[30,'Every 30 days'],[90,'Every 90 days']].map(([n,label])=>
       '<option value="'+n+'"'+selected(pref.backupInterval,n)+'>'+label+'</option>').join('')+'</select></label>'+
     '<div class="settings-controls"><button type="button" class="outline" data-action="backup">Export backup</button><button type="button" class="outline" data-action="import">Restore backup</button><button type="button" class="outline" data-action="import-tasks">Import CSV or text</button><button type="button" class="outline" data-action="import-calendar">Import calendar file</button><button type="button" class="outline" data-action="export-csv">Export task CSV</button></div>'+
-    formError()+formActions('Save settings')+'</form>','sheet-title');
+    '</div></details>'+formError()+formActions('Save settings')+'</form>','sheet-title');
 }
 function shareRows(completed, list) {
   const all=tasks().filter(t=>!t.deleted);
@@ -1241,7 +1285,8 @@ async function printChecklist(savePdf=false) {
   if(!rows.length)throw new Error('Choose a checklist with tasks to print.');
   if(rows.length>1000)throw new Error('Choose a list or day with at most 1,000 tasks to print.');
   $('print-document').innerHTML='<h1>'+escape(shareTitle(form))+'</h1><ul>'+rows.map(task=>
-    '<li><span class="print-mark" aria-hidden="true">'+(task.completed?'✓':'□')+'</span><span>'+escape(task.title)+'</span></li>').join('')+'</ul>';
+    '<li><span class="print-mark'+(task.completed?' done':'')+'" aria-hidden="true"></span><span>'+escape(task.title)+'</span></li>').join('')+'</ul>';
+  await document.fonts.ready;
   if(savePdf){if(await native('saveChecklistPdf'))notify('Checklist PDF saved');}
   else await native('printChecklist');
 }
@@ -1253,12 +1298,23 @@ async function share(asImage,local=false) {
     await document.fonts.ready;
     const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
     canvas.width=960;canvas.height=240+Math.min(30,items.length)*63;
-    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#2854ca';ctx.fillRect(0,0,960,18);
-    ctx.font='700 23px system-ui, sans-serif';ctx.fillText('KRITADO',56,69);
-    ctx.fillStyle='#182034';ctx.font='58px system-ui, sans-serif';ctx.fillText(title,56,144,840);
-    ctx.font='32px system-ui, sans-serif';
+    const style=getComputedStyle(document.documentElement);
+    const background=style.getPropertyValue('--bg').trim(), accent=style.getPropertyValue('--accent').trim();
+    const ink=style.getPropertyValue('--ink').trim(), line=style.getPropertyValue('--line').trim();
+    ctx.fillStyle=background;ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle=accent;ctx.fillRect(0,0,960,14);
+    const font=style.fontFamily;
+    ctx.font='700 23px '+font;ctx.fillText('KRITADO',56,69);
+    ctx.fillStyle=ink;ctx.font='700 54px '+font;ctx.fillText(title,56,144,840);
+    ctx.font='32px '+font;
     for(const [i,t] of items.slice(0,30).entries()){
-      const y=185+i*63;ctx.fillStyle='#e4e8ef';ctx.fillRect(56,y,848,1);ctx.fillStyle='#2854ca';ctx.fillText(t.completed?'✓':'○',56,y+45);ctx.fillStyle='#182034';
+      const y=185+i*63;ctx.fillStyle=line==='currentColor'?ink:line;ctx.fillRect(56,y,848,1);
+      ctx.strokeStyle=accent;ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(67,y+34,10,0,Math.PI*2);ctx.stroke();
+      if(t.completed){
+        ctx.beginPath();ctx.moveTo(62,y+34);ctx.lineTo(66,y+38);ctx.lineTo(73,y+30);ctx.stroke();
+      }
+      ctx.fillStyle=ink;
       let label=t.title.replace(/\s+/g,' ');while(ctx.measureText(label).width>790) label=label.slice(0,-2)+'…';
       ctx.fillText(label,101,y+45);
     }
@@ -1733,6 +1789,7 @@ document.addEventListener('input',e=>{
   if(e.target.form?.id==='task-form'&&/^(repeat|interval|due|planned|reminder|missed)/.test(e.target.name))repeatPreview();
 });
 document.addEventListener('change',e=>{
+  if(e.target.form?.id==='settings-form')applyTheme();
   if(e.target.form?.id==='plan-form')previewPlan();
   if(e.target.form?.id==='event-form'){
     if(e.target.name==='preset')updateEventPreset();
@@ -1847,15 +1904,21 @@ document.addEventListener('submit',e=>{
       const id=form.dataset.id||crypto.randomUUID();
       const details=listDetails({group:values.get('group'),sections:values.get('sections').split(/\r?\n/),sort:values.get('sort'),grocery:values.has('grocery')});
       const detached=tasks().filter(t=>t.listId===id&&t.section&&!details.sections.includes(t.section)).map(t=>put('task',{...t,section:'',rank:0}));
-      await commit([put('list',{id,name,color:values.get('color'),favorite:values.has('favorite'),...details}),...detached]);
+      const color=COLORS.includes(values.get('color'))?values.get('color'):'pine';
+      await commit([put('list',{id,name,color,favorite:values.has('favorite'),...details}),...detached]);
       state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List saved');
     }else if(form.id==='settings-form'){
       const f=new FormData(form), pref=preferences(), quietStart=f.get('quietStart'),quietEnd=f.get('quietEnd');
-      if(Boolean(quietStart)!==Boolean(quietEnd))throw new Error('Set both quiet hours times or clear both.');
+      if(Boolean(quietStart)!==Boolean(quietEnd)){
+        form.elements.quietStart.closest('details').open=true;
+        form.elements.quietStart.focus();
+        throw new Error('Set both quiet hours times or clear both.');
+      }
       if(pref.carry!==f.get('carry'))carryoverDay='';
       const backupInterval=Number(f.get('backupInterval'));
       await commit([put('settings',{...pref,backupInterval,backupSince:pref.backupSince||(backupInterval?now():''),
         theme:f.get('theme'),density:f.get('density'),defaultList:f.get('defaultList'),
+        palette:settingsDetails({palette:f.get('palette')}).palette,calendarListColors:f.has('calendarListColors'),
         reminderPrivacy:f.has('private'),quietStart,quietEnd,carry:f.get('carry'),vacationUntil:f.get('vacationUntil'),
         highContrast:f.has('highContrast'),largeText:f.has('largeText'),firstDay:f.get('firstDay')})]);closeSheet();notify('Settings saved');
     }

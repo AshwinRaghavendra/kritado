@@ -51,7 +51,11 @@ const text = (s, limit) => typeof s === 'string' ? s.slice(0, limit).trim() : ''
 const id = s => typeof s === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(s) ? s : '';
 const integer = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
 
+export const APP_PALETTES = Object.freeze({indigo:'Indigo', pine:'Pine', clay:'Clay', plum:'Plum', graphite:'Graphite'});
+
 export const settingsDetails = value => ({
+  palette: Object.hasOwn(APP_PALETTES,value.palette) ? value.palette : 'indigo',
+  calendarListColors: value.calendarListColors !== false,
   firstDay: ['mon','sun'].includes(value.firstDay)?value.firstDay:'locale',
   carry: ['show', 'hide', 'move'].includes(value.carry) ? value.carry : 'show',
   quietStart: clock(value.quietStart), quietEnd: clock(value.quietEnd), vacationUntil: text(value.vacationUntil, 10),
