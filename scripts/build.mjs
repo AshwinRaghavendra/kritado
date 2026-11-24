@@ -1,13 +1,15 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, existsSync, cpSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, existsSync, cpSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { installAndroidBrand } from './brand.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = join(root, '.build');
 const output = join(root, 'dist');
+const brand = join(root,'app','kritado-mark.svg');
 const { version } = JSON.parse(readFileSync(join(root,'package.json'), 'utf8'));
 const [, , platform = 'all', ...flags] = process.argv;
 const testing = flags.includes('--test');
@@ -29,9 +31,26 @@ function versioned(path, requested, label) {
   return join(path,requested);
 }
 
-function windows() {
+function installAppAssets(destination) {
+  ensure(destination,join(destination,'fonts'));
+  const assets=['index.html','app.css','kritado-mark.svg','fonts/Atkinson.ttf','fonts/Atkinson-OFL.txt',
+    'app.js','model.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js',
+    'sync.js','sync-files.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','backup.js','ui.js','welcome.js','calendar-handoff.js'];
+  for(const asset of assets)copyFileSync(join(root,'app',asset),join(destination,asset));
+  const page=readFileSync(join(root,'docs','privacy','index.html'),'utf8');
+  const policy=/<main>\s*([\s\S]+?)\s*<\/main>/i.exec(page)?.[1];
+  if(!policy||/<(?:script|iframe|form|object|template)\b/i.test(policy))throw new Error('The offline privacy policy needs a static main section.');
+  const index=join(destination,'index.html');
+  const markup=readFileSync(index,'utf8');
+  const placeholder='<template id="privacy-policy"></template>';
+  if(!markup.includes(placeholder))throw new Error('The app needs its offline privacy policy template.');
+  writeFileSync(index,markup.replace(placeholder,()=>'<template id="privacy-policy">\n'+policy+'\n</template>'));
+}
+
+function windows(stage) {
   if (process.platform !== 'win32') throw new Error('Build the Windows app on Windows.');
-  const bin=join(output,testing?'Kritado-Windows-test':('Kritado-Windows-x64-'+version));
+  const folder=testing?'Kritado-Windows-test':('Kritado-Windows-x64-'+version);
+  const bin=join(stage,folder);
   const windowsDir=process.env.WINDIR||'C:/Windows';
   const tar=join(windowsDir,'System32','tar.exe');
   const deps=join(temp,'deps');
@@ -57,9 +76,33 @@ function windows() {
     if(read.status!==0||!read.stdout.length)throw new Error('Cannot extract '+entry+' from WebView2.');
     writeFileSync(join(bin,name),read.stdout);
   }
-  cpSync(join(root,'app'),join(bin,'app'),{recursive:true});
+  // The portable .NET Framework host ships the pinned x64 MSAL broker and its dependencies.
+  const packages=JSON.parse(readFileSync(join(root,'scripts','windows-auth-packages.json'),'utf8'));
+  for(const item of packages){
+    const id=item.id.toLowerCase(),name=id+'.'+item.version+'.nupkg',archive=join(deps,name);
+    if(!existsSync(archive)){
+      run('curl.exe',['-fLsS','--retry','2','https://api.nuget.org/v3-flatcontainer/'+id+'/'+item.version+'/'+name,'-o',archive+'.download']);
+      renameSync(archive+'.download',archive);
+    }
+    if(createHash('sha256').update(readFileSync(archive)).digest('hex')!==item.sha256)
+      throw new Error('Invalid package checksum for '+item.id);
+    for(const path of [...item.files,...item.notices]){
+      const target=item.notices.includes(path)?join('licenses',item.id+'-'+path):
+        path.startsWith('runtimes/')?path:path.split('/').pop();
+      const read=spawnSync(tar,['-xOf',archive,path],{windowsHide:true,maxBuffer:32*1024*1024});
+      if(read.status!==0||!read.stdout.length)throw new Error('Cannot extract '+path+' from '+name);
+      ensure(join(bin,target,'..'));writeFileSync(join(bin,target),read.stdout);
+    }
+  }
+  copyFileSync(join(root,'windows','Kritado.exe.config'),join(bin,'Kritado.exe.config'));
+  installAppAssets(join(bin,'app'));
   const framework=join(windowsDir,'Microsoft.NET','Framework64','v4.0.30319');
-  const icon=join(root,'windows','daybook.ico');
+  const branding=join(stage,'brand');
+  ensure(branding);
+  const icon=join(branding,'kritado.ico'), renderer=join(branding,'BrandIcon.exe');
+  run(join(framework,'csc.exe'),['/nologo','/out:'+renderer,'/reference:System.Xml.Linq.dll','/reference:System.Xaml.dll',
+    '/reference:'+join(framework,'WPF','WindowsBase.dll'),'/reference:'+join(framework,'WPF','PresentationCore.dll'),join(root,'scripts','BrandIcon.cs')]);
+  run(renderer,[brand,icon]);
   const sdk=process.env.WindowsSdkDir||join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Windows Kits','10');
   const newest=(folder,suffix)=>existsSync(folder)?readdirSync(folder).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))
     .map(entry=>join(folder,entry,suffix)).find(existsSync):null;
@@ -72,19 +115,23 @@ function windows() {
   if(!winmd||contracts.some(ref=>!ref))throw new Error('Install the Windows 10 or 11 SDK with Windows Runtime metadata to build Kritado.');
   run(join(framework,'csc.exe'),[
     '/nologo','/target:winexe','/platform:x64','/optimize+', '/out:'+join(bin,'Kritado.exe'),
-    ...(existsSync(icon)?['/win32icon:'+icon]:[]),
+    '/win32icon:'+icon,
     ...(testing?['/define:TESTING']:[]),
     '/reference:'+winmd,...contracts.map(ref=>'/reference:'+ref),...['System.Runtime','System.Runtime.InteropServices.WindowsRuntime','System.Runtime.WindowsRuntime'].map(name=>'/reference:'+join(framework,name+'.dll')),
     ...['WindowsBase','PresentationCore','PresentationFramework'].map(name=>'/reference:'+join(framework,'WPF',name+'.dll')),
-    '/reference:'+join(framework,'WPF','System.Speech.dll'),'/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
+    '/reference:'+join(framework,'WPF','System.Speech.dll'),'/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Security.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
+    '/reference:System.Net.Http.dll','/reference:'+join(bin,'Microsoft.Identity.Client.dll'),'/reference:'+join(bin,'Microsoft.Identity.Client.Broker.dll'),
     '/reference:'+join(bin,'Microsoft.Web.WebView2.Core.dll'),'/reference:'+join(bin,'Microsoft.Web.WebView2.WinForms.dll'),
     ...sources(join(root,'windows'),'.cs')
   ]);
-  if (!testing) run(tar,['-cf',join(output,'Kritado-Windows-x64-'+version+'.zip'),'-a','-C',output,'Kritado-Windows-x64-'+version]);
-  console.log('Windows app: '+join(bin,'Kritado.exe'));
+  const zip=folder+'.zip';
+  if(!testing)run(tar,['-a','-cf',join(stage,zip),'-C',stage,folder]);
+  cpSync(bin,join(output,folder),{recursive:true});
+  if(!testing)renameSync(join(stage,zip),join(output,zip));
+  console.log('Windows app: '+join(output,folder,'Kritado.exe'));
 }
 
-function android() {
+function android(stage) {
   const win=process.platform==='win32';
   const sdk=process.env.ANDROID_HOME||process.env.ANDROID_SDK_ROOT||(win?join(homedir(),'AppData','Local','Android','Sdk'):join(homedir(),'Android','Sdk'));
   const java=process.env.JAVA_HOME||(win?'C:/Program Files/Android/Android Studio/jbr':'');
@@ -92,14 +139,14 @@ function android() {
   const j=name=>java?join(java,'bin',exe(name)):exe(name);
   const tools=versioned(join(sdk,'build-tools'),'36.0.0','Android build-tools');
   const jar=join(versioned(join(sdk,'platforms'),'android-36','Android platform'),'android.jar');
-  const build=join(temp,'android',version);
+  const build=join(stage,'android');
   const android=join(root,'android');
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');
   ensure(build,gen,classes,dex,assets,output);
-  cpSync(join(root,'app'),join(assets,'app'),{recursive:true});
+  installAppAssets(join(assets,'app'));
   let manifest=join(android,'AndroidManifest.xml');
   if(testing){
-    const appId='app.daybook.planner';
+    const appId='app.kritado.planner';
     const xml=readFileSync(manifest,'utf8')
       .replace('package="'+appId+'"','package="'+appId+'.test"')
       .replace(/android:name="\.(\w+)"/g,'android:name="'+appId+'.$1"')
@@ -112,10 +159,11 @@ function android() {
   const resourceInput=join(build,'res');
   const linked=join(build,'linked.apk');
   cpSync(join(android,'res'),resourceInput,{recursive:true});
+  installAndroidBrand(brand,resourceInput);
   ensure(join(resourceInput,'font'));
   copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(resourceInput,'font','atkinson.ttf'));
   run(join(tools,exe('aapt2')),['compile','--dir',resourceInput,'-o',resources]);
-  run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.daybook.planner',
+  run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
     ...(testing?['--debug-mode']:[]),resources]);
   run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java')]);
   const classesJar=join(build,'classes.jar');
@@ -125,16 +173,26 @@ function android() {
   const aligned=join(build,'aligned.apk');
   run(join(tools,exe('zipalign')),['-f','4',linked,aligned]);
   // This local build uses an Android development signature. Use a separately managed distribution key for releases.
-  const debugKey=join(temp,'daybook-development.keystore');
+  const debugKey=join(temp,'kritado-development.keystore');
   if (!existsSync(debugKey)) run(j('keytool'),['-genkeypair','-alias','androiddebugkey','-keyalg','RSA','-keysize','2048','-validity','10000','-keystore',debugKey,
     '-storepass','android','-keypass','android','-dname','CN=Kritado Development,O=Local Build,C=US','-storetype','JKS','-noprompt']);
-  const apk=join(output,testing?'Kritado-Android-test.apk':'Kritado-Android-'+version+'.apk');
+  const name=testing?'Kritado-Android-test.apk':'Kritado-Android-'+version+'.apk';
+  const apk=join(stage,name);
   const sign=join(tools,'lib','apksigner.jar');
   run(j('java'),['-jar',sign,'sign','--ks',debugKey,'--ks-key-alias','androiddebugkey','--ks-pass','pass:android','--key-pass','pass:android','--out',apk,aligned]);
   run(j('java'),['-jar',sign,'verify',apk]);
-  console.log('Android APK: '+apk);
+  renameSync(apk,join(output,name));
+  if(existsSync(apk+'.idsig'))renameSync(apk+'.idsig',join(output,name+'.idsig'));
+  console.log('Android APK: '+join(output,name));
 }
 if (!['windows','android','all'].includes(platform)) throw new Error('Use windows, android, or all.');
 for (const file of sources(join(root,'app'),'.js')) run(process.execPath,['--check',file]);
-if(platform!=='android')windows();
-if(platform!=='windows')android();
+ensure(temp,output);
+const stage=mkdtempSync(join(temp,'package-'));
+try{
+  if(platform!=='android')windows(stage);
+  if(platform!=='windows')android(stage);
+}finally{
+  // This invocation owns the directory returned by mkdtempSync.
+  rmSync(stage,{recursive:true,force:true});
+}

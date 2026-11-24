@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import android.content.Context;
 import android.database.Cursor;

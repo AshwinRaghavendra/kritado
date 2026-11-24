@@ -4,7 +4,7 @@ using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 
-namespace Daybook {
+namespace Kritado {
     internal sealed class AppTypography : IDisposable {
         private const uint PrivateResource=0x10;
         private readonly PrivateFontCollection fonts=new PrivateFontCollection();

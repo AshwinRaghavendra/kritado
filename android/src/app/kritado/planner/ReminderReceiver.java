@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import android.app.*;
 import android.content.*;
@@ -12,7 +12,7 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public final class ReminderReceiver extends BroadcastReceiver {
-    static final String COMPLETE="app.daybook.COMPLETE_LOCAL", SNOOZE="app.daybook.SNOOZE_LOCAL";
+    static final String COMPLETE="app.kritado.COMPLETE_LOCAL", SNOOZE="app.kritado.SNOOZE_LOCAL";
     private static final String CHANNEL="task_reminders", FOCUS_CHANNEL="focus_sessions";
     private static final DateTimeFormatter FORMAT=DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm",Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
 
@@ -27,7 +27,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
     }
     static PendingIntent action(Context context,String action,String id){
         Intent intent=new Intent(context,ReminderReceiver.class).setAction(action).putExtra("id",id)
-            .setData(Uri.parse("daybook://local/"+action+"/"+id));
+            .setData(Uri.parse("kritado://local/"+action+"/"+id));
         return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
     @Override public void onReceive(Context context,Intent intent){
@@ -36,19 +36,14 @@ public final class ReminderReceiver extends BroadcastReceiver {
             try{
                 Context app=context.getApplicationContext();
                 String type=intent.getAction(), id=intent.getStringExtra("id");
-                if(Proximity.ARRIVAL.equals(type)&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")&&Proximity.allowed(app)&&
-                    intent.getBooleanExtra(android.location.LocationManager.KEY_PROXIMITY_ENTERING,false))
-                    Store.get(app).arrival(id,LocalDateTime.now().format(FORMAT));
                 if((COMPLETE.equals(type)||SNOOZE.equals(type))&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")){
                     Store store=Store.get(app);
                     if(COMPLETE.equals(type)){
                         if(store.complete(id))MainActivity.workspaceChanged();
                         AgendaWidget.refreshAll(app);
-                        Proximity.sync(app,false);
                     }else store.snooze(id,LocalDateTime.now().plusMinutes(10).format(FORMAT));
                     app.getSystemService(NotificationManager.class).cancel(id,1);
                 }
-                if(Intent.ACTION_BOOT_COMPLETED.equals(type)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(type))Proximity.sync(app,true);
                 refresh(app);
             }catch(Exception error){android.util.Log.w("Kritado","Reminder action failed: "+error.getClass().getSimpleName());}
             finally{pending.finish();}
@@ -81,11 +76,11 @@ public final class ReminderReceiver extends BroadcastReceiver {
                     if(epoch>System.currentTimeMillis()){next=Math.min(epoch,next);break;}
                     if(sent>=12){next=Math.min(System.currentTimeMillis()+45000,next);break;}
                     JSONObject task=new JSONObject(c.getString(1));
-                    Intent open=new Intent(app,MainActivity.class).setAction("app.daybook.SHOW_TASK").putExtra("id",id)
-                        .setData(Uri.parse("daybook://task/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    Intent open=new Intent(app,MainActivity.class).setAction("app.kritado.SHOW_TASK").putExtra("id",id)
+                        .setData(Uri.parse("kritado://task/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     PendingIntent tap=PendingIntent.getActivity(app,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
                     String title=privateTitle?"Task reminder":task.optString("title","Task reminder");
-                    nm.notify(id,1,new Notification.Builder(app,CHANNEL).setSmallIcon(R.drawable.app_icon)
+                    nm.notify(id,1,new Notification.Builder(app,CHANNEL).setSmallIcon(R.drawable.app_icon_glyph)
                         .setContentTitle(title).setContentText("Kritado reminder").setVisibility(Notification.VISIBILITY_PRIVATE)
                         .setAutoCancel(true).setContentIntent(tap)
                         .addAction(new Notification.Action.Builder(null,"Snooze 10 min",action(app,SNOOZE,id)).build())
@@ -99,7 +94,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
     private static void refreshFocus(Context app,AlarmManager alarms,NotificationManager nm,JSONObject focus){
         NotificationChannel channel=new NotificationChannel(FOCUS_CHANNEL,"Focus sessions",NotificationManager.IMPORTANCE_DEFAULT);
         nm.createNotificationChannel(channel);
-        PendingIntent alarm=PendingIntent.getBroadcast(app,52,new Intent(app,ReminderReceiver.class).setAction("app.daybook.FOCUS_ENDED"),
+        PendingIntent alarm=PendingIntent.getBroadcast(app,52,new Intent(app,ReminderReceiver.class).setAction("app.kritado.FOCUS_ENDED"),
             PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         alarms.cancel(alarm);
         if(focus==null){nm.cancel("focus",2);return;}
@@ -109,9 +104,9 @@ public final class ReminderReceiver extends BroadcastReceiver {
         if(end>now){nm.cancel("focus",2);schedule(alarms,alarm,end);return;}
         SharedPreferences delivered=app.getSharedPreferences("focus_session",Context.MODE_PRIVATE);
         if(delivered.getLong("last",0)==end)return;
-        Intent open=new Intent(app,MainActivity.class).setAction("app.daybook.OPEN_FOCUS").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent open=new Intent(app,MainActivity.class).setAction("app.kritado.OPEN_FOCUS").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent tap=PendingIntent.getActivity(app,52,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        nm.notify("focus",2,new Notification.Builder(app,FOCUS_CHANNEL).setSmallIcon(R.drawable.app_icon)
+        nm.notify("focus",2,new Notification.Builder(app,FOCUS_CHANNEL).setSmallIcon(R.drawable.app_icon_glyph)
             .setContentTitle("break".equals(focus.optString("mode"))?"Break complete":"Focus session complete")
             .setContentText("Kritado").setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(tap).build());
         delivered.edit().putLong("last",end).apply();

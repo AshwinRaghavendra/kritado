@@ -1,18 +1,42 @@
-// Drafts live in the app's local WebView profile and are excluded from workspace exports.
-const key='daybook.drafts.v1', limit=900000;
-export function loadDrafts() {
-  try{
-    const raw=localStorage.getItem(key);
-    if(!raw||raw.length>limit)return new Map();
-    const entries=JSON.parse(raw);
-    return new Map(entries.filter(([id,draft])=>typeof id==='string'&&id.length<=120&&draft&&typeof draft.label==='string'));
-  }catch{return new Map();}
+// This WebView cache is used by Android and by older Windows builds. Drafts stay out of workspace exports.
+const key='kritado.drafts.v1', limit=900000;
+export function parseDrafts(raw) {
+  if(!raw||raw.length>limit)return new Map();
+  const entries=JSON.parse(raw);
+  if(!Array.isArray(entries))return new Map();
+  return new Map(entries.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&
+    entry[0].length<=120&&entry[1]&&typeof entry[1].label==='string'));
 }
-export function writeDrafts(drafts) {
+
+export function removeRetiredTaskFields(drafts) {
+  let changed=false;
+  for(const [key,draft] of drafts){
+    const values=draft.snapshot?.values;
+    if(!key.startsWith('task:')||!values)continue;
+    for(const field of ['latitude','longitude','radius']){
+      if(Object.hasOwn(values,field)){delete values[field];changed=true;}
+    }
+  }
+  return changed;
+}
+
+export function loadDrafts() {
+  try{return parseDrafts(localStorage.getItem(key));}catch{return new Map();}
+}
+
+export function encodeDrafts(drafts) {
   const contents=JSON.stringify([...drafts]);
   if(contents.length>limit)throw new Error('Draft storage is full. Save or discard a draft before quitting.');
-  if(drafts.size)localStorage.setItem(key,contents);
-  else localStorage.removeItem(key);
+  return contents;
+}
+
+export function writeDrafts(drafts) {
+  if(drafts.size)localStorage.setItem(key,encodeDrafts(drafts));
+  else clearLocalDrafts();
+}
+
+export function clearLocalDrafts() {
+  localStorage.removeItem(key);
 }
 
 export function readEditor(form) {

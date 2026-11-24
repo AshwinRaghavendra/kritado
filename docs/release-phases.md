@@ -2,7 +2,11 @@
 
 The launch sequence is local use, cross-device sync and optional on-device models, then integrations. The [feature research](research/task-app-research.md) supplies the inventory. Use the phase boundaries below when specifying each feature and its acceptance criteria. Launch platforms and the detailed behavior of individual features remain open.
 
+The [product and governance proposal](product-and-governance-plan.md) defines the proposed fork policy, independent task and journal experiences, parity criteria and assistant access.
+
 ## Phase 1 — Standalone app
+
+See the [November 2026 acceptance audit](phase-1-closeout.md) for implementation coverage and the remaining device checks.
 
 Build the features that work without sign-in and without sync. A user can install the app, manage their tasks offline, and move their data manually using local export and restore.
 
@@ -11,7 +15,7 @@ Build the features that work without sign-in and without sync. A user can instal
 | Capture | Quick add, inbox, shortcuts, multiline and bulk entry, local date parsing with preview and correction, widgets, system share capture, and local dictation or image capture where supported on launch platforms. Photo-to-list text recognition fits here when it meets the lightweight model criteria below. |
 | Tasks and organization | Task lifecycle and bulk edits, undo and recovery, notes, links, attachments and previews, voice notes, checklist steps, subtasks, custom fields, local activity history, groups, lists, sections, tags, favorites, manual ordering, templates, and private work/personal organization. |
 | Planning and views | Calendar is the main workspace, with Day, Week, and Month modes and a Today shortcut. Use list, Inbox, Unscheduled, and Completed controls within it. Include overdue work, daily selection and carryover, planned dates, deadlines, time blocks, search, and saved filters. Evaluate alternate layouts only as secondary views within a list. |
-| Recurrence and reminders | Local recurrence rules, occurrence history, missed-task handling, notification actions, snooze, quiet hours, diagnostics, and location reminders where the device supports them locally. |
+| Recurrence and reminders | Local recurrence rules, occurrence history, missed-task handling, notification actions, snooze, quiet hours, and diagnostics. |
 | Household and focus | Personal grocery and chore lists, reusable templates, offline shopping, focus timer and Pomodoro, time tracking, weekly summaries, habits, streaks, vacation mode, and other local productivity features in the inventory. |
 | Files and recovery | Local SQLite storage, crash recovery, Trash, history, export, file import with preview and reporting, local backups, and restore. Importing an existing file fits here when its format is supported and can be parsed offline. |
 | Device experience | App shortcuts and deep links, native widgets, notification actions, accessibility, localization, appearance, and local storage and performance safeguards on supported platforms. Built-in rules that operate on local task data also fit here. |

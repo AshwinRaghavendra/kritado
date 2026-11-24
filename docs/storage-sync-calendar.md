@@ -46,7 +46,7 @@ Run foreground sync on app open or resume, shortly after edits, and on demand. M
 
 Start with **Add to Calendar** on mobile. The user selects a time and calendar and confirms in the system editor. iOS supports event creation through EventKitUI, and Android supports opening a calendar app with an insert intent. Starting with system editors avoids requesting broad calendar access for event creation. The user can use a calendar already configured on the phone while leaving task sync off or choosing a different sync provider. [Apple EventKit](https://developer.apple.com/documentation/EventKit/accessing-calendar-using-eventkit-and-eventkitui), [Android Calendar Provider](https://developer.android.com/identity/providers/calendar-provider)
 
-A due date records when work must be finished. A calendar block records when the user plans to work on it. Keep those values separate. The first calendar integration in Phase 3 would create events on request. Reading calendar events, managing linked event updates, and two-way sync require separate product decisions.
+A due date records when work must be finished. A calendar block records when the user plans to work on it. Keep those values separate. The user-reviewed Add to Calendar handoff belongs to Phase 1. Reading calendars for an optional busy-time overlay, managing linked event updates and two-way sync are separate Phase 3 decisions. See the [product design principle](product-and-governance-plan.md#design-principle-use-the-device-people-already-have).
 
 ## Performance and correctness gates
 

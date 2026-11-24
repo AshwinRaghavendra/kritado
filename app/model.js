@@ -1,4 +1,4 @@
-import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory } from './phase1.js';
+import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, JOURNAL_TYPES, MAX_JOURNAL_BODY } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const COLORS = ['pine', 'ochre', 'ocean', 'plum', 'brick', 'slate'];
@@ -63,6 +63,12 @@ export function makeTask(title, fields = {}) {
   };
 }
 
+export function makeJournal(day, fields = {}) {
+  if(!validDay(day))throw new Error('Choose a valid journal date.');
+  const clock=Date.now();
+  return {id:fields.id||'j:'+uid(),...journalDetails({created:clock,updated:clock,...fields,day})};
+}
+
 const captureDate = /(?:^|\s)(tomorrow|today|next week|\d{4}-\d{2}-\d{2})(\s+at\s+(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?)?\s*$/i;
 
 function recognizeDate(text,today) {
@@ -105,7 +111,19 @@ export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
       if(id){fields.push({kind:'list',value:id,start,end});hasList=true;}
     }
   }
-  const masked=fields.reduce((s,f)=>s.slice(0,f.start)+' '.repeat(f.end-f.start)+s.slice(f.end),text);
+  let masked=fields.reduce((s,f)=>s.slice(0,f.start)+' '.repeat(f.end-f.start)+s.slice(f.end),text);
+  // Accept a trailing repeat phrase, optionally followed by a recognized date and time.
+  const repeatPhrase=/\s+(every (?:day|weekday|week|month|year)|daily|weekly|monthly|yearly)(?=\s|$)/ig;
+  const frequencies={day:'daily',weekday:'weekdays',week:'weekly',month:'monthly',year:'yearly'};
+  for(const match of masked.matchAll(repeatPhrase)){
+    const end=match.index+match[0].length, tail=masked.slice(end);
+    if(!masked.slice(0,match.index).trim())continue;
+    if(tail.trim() && recognizeDate('x '+tail.trim(),today)[0]?.start!==2)continue;
+    const phrase=match[1].toLowerCase(), start=end-match[1].length;
+    fields.push({kind:'repeat',value:frequencies[phrase.slice(6)]||phrase,start,end});
+    masked=masked.slice(0,start)+' '.repeat(end-start)+masked.slice(end);
+    break;
+  }
   for(const field of recognizeDate(masked,today)) {
     if(!fields.some(other=>other.start<field.end&&field.start<other.end))fields.push(field);
   }
@@ -181,7 +199,7 @@ export function nextOccurrence(task, today = dayKey()) {
   return makeTask(task.title, {
     ...task, id: series + ':' + (task.occurrence + 1), series, seed, anchor,
     occurrence: task.occurrence + 1, completed: 0, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
-    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', occurrenceSchedule:null,
+    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', occurrenceSchedule:null, dailySelection:'',
     planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,
     due: schedule.due ? shiftDay(schedule.due, days) : '',
     reminder: schedule.reminder ? shiftDay(schedule.reminder.slice(0, 10), days) + schedule.reminder.slice(10) : '',
@@ -288,18 +306,27 @@ function moment(value) {
 const steps = values => Array.isArray(values) ? values.slice(0,200).map(step => ({ text:string(step?.text,500),done:step?.done===true })).filter(step=>step.text) : [];
 const tags = values => Array.isArray(values) ? values.slice(0,30).map(tag=>string(tag,50).trim()).filter(Boolean) : [];
 
-export function readBackup(raw) {
+// Earlier builds used the app name as metadata in this timestamped envelope.
+function isEarlierBackup(data) {
+  return typeof data.format === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(data.format) &&
+    Object.keys(data).length === 4 && typeof data.exported === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(data.exported) &&
+    Number.isFinite(Date.parse(data.exported));
+}
+
+export function readBackup(raw, individualSyncRecord=false) {
   if (typeof raw !== 'string' || raw.length > MAX_BACKUP) throw new Error('The backup exceeds the supported size.');
   const data = JSON.parse(raw);
-  if (data?.format !== 'daybook' || data.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000) {
+  if (data?.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000 ||
+      (data.format !== 'kritado' && !isEarlierBackup(data))) {
     throw new Error('Choose a Kritado workspace backup.');
   }
-  let bytes = 0;
+  let bytes = 0, journalCount = 0;
   const records = [];
   const seen = new Set();
   for (const record of data.records) {
     const { kind, value } = record || {};
-    if (!value || !key(value.id) || !['task','list','template','attachment','settings'].includes(kind) || seen.has(kind + '/' + value.id)) {
+    if (!value || !key(value.id) || !['task','list','template','attachment','settings','journal'].includes(kind) || seen.has(kind + '/' + value.id)) {
       throw new Error('The backup has an invalid or duplicate record.');
     }
     seen.add(kind+'/'+value.id);
@@ -320,9 +347,17 @@ export function readBackup(raw) {
         ...taskDetails(value), repeatUntil:day(value.repeatUntil),
         history:taskDetails(value).history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
       }));
+    } else if (kind === 'journal') {
+      if(++journalCount>20000)throw new Error('This backup contains too many journal entries.');
+      if(!/^j:[A-Za-z0-9_-]{1,98}$/.test(value.id)||!validDay(value.day)||
+        typeof value.body!=='string'||value.body.length>MAX_JOURNAL_BODY||!JOURNAL_TYPES.includes(value.type)||
+        ['created','updated','deleted'].some(field=>value[field]!==timestamp(value[field]))) {
+        throw new Error('The backup contains an invalid journal entry.');
+      }
+      Object.assign(clean,journalDetails(value));
     } else if (kind === 'list') {
       clean.name=string(value.name,70).trim();
-      if (['all','inbox','unscheduled','completed','trash'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
+      if (['all','inbox','unscheduled','completed','trash','journal'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
       if (!clean.name) throw new Error('The backup contains a list without a name.');
       clean.color=COLORS.includes(value.color)?value.color:'pine';
       clean.favorite=value.favorite===true;
@@ -351,9 +386,12 @@ export function readBackup(raw) {
     }
     records.push({kind,value:clean});
   }
+  // References in incremental sync may arrive in a later batch.
+  if(individualSyncRecord)return records;
   const lookup = new Map(records.map(({kind,value}) => [kind+'/'+value.id,value]));
   for (const {kind,value} of records) {
     if (kind==='settings' && value.defaultList && !seen.has('list/'+value.defaultList)) value.defaultList = '';
+    if (kind==='journal'&&value.attachments?.some(id=>!seen.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
     if (kind!=='task') continue;
     if (value.parentId && (value.parentId === value.id || !seen.has('task/'+value.parentId))) value.parentId = '';
     if (!lookup.get('list/'+value.listId)?.sections.includes(value.section)) value.section = '';

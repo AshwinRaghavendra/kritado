@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import org.json.*;
 import java.time.*;
@@ -48,7 +48,7 @@ final class Occurrences {
         if(nextId.length()>100)return null;
         JSONObject next=new JSONObject(task.toString()).put("id",nextId).put("series",series).put("seed",seed.toString())
             .put("anchor",anchor).put("occurrence",occurrence+1).put("completed",0).put("deleted",0).put("skipped",0).put("nextId","")
-            .put("rank",0).put("agendaRank",0).put("agendaOrderDay","").put("calendarSource","").put("occurrenceSchedule",JSONObject.NULL).put("history",new JSONArray()).put("focusMinutes",0).put("created",stamp)
+            .put("rank",0).put("agendaRank",0).put("agendaOrderDay","").put("dailySelection","").put("calendarSource","").put("occurrenceSchedule",JSONObject.NULL).put("history",new JSONArray()).put("focusMinutes",0).put("created",stamp)
             .put("planned",planned.isEmpty()?seed.toString():shift(planned,offset)).put("due",shift(due,offset)).put("reminder",shift(reminder,offset));
         JSONArray steps=next.optJSONArray("steps");
         if(steps!=null)for(int i=0;i<steps.length();i++)steps.getJSONObject(i).put("done",false);

@@ -1,0 +1,18 @@
+import {dateOf,dayKey} from './model.js';
+
+export const $ = id => document.getElementById(id);
+export const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+export const fmt = (date, options) => dateOf(date).toLocaleDateString(undefined, options);
+export const longDate = date => fmt(date, { weekday:'long',month:'long',day:'numeric',year:'numeric' });
+export const now = () => dayKey();
+export const weekDayFormat = new Intl.DateTimeFormat(undefined,{weekday:'short'});
+export const timeFormat = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'});
+
+export function formatClock(day,time,minutes=0) {
+  if (!day||!time) return '';
+  const date=new Date(day+'T'+time);
+  if (!Number.isFinite(date.valueOf())) return time;
+  return minutes ? timeFormat.format(date)+' – '+timeFormat.format(new Date(date.getTime()+minutes*60000)) : timeFormat.format(date);
+}
+
+export function formError(){return '<p class="form-error" id="form-error" role="alert" hidden></p>';}

@@ -1,11 +1,11 @@
 # v1 build and verification
 
-The Windows and Android packages are installable development builds of Daybook 1.0.0. They open a fresh local workspace on a fresh install. The screenshots from verification contain fictional tasks.
+The Windows and Android packages are installable development builds of Kritado 1.0.0. They open a fresh local workspace on a fresh install. The screenshots from verification contain fictional tasks.
 
 | Platform | Artifact | Distribution status |
 |---|---|---|
-| Windows x64 | `dist/Daybook-Windows-x64.zip` | Portable, unsigned executable. Extract the complete folder and run Daybook.exe with the Microsoft Edge WebView2 Runtime installed. |
-| Android 8+ | `dist/Daybook-Android-1.0.0.apk` | Non-debuggable APK with a local development signature. Use a distribution signing key for public releases. |
+| Windows x64 | Original 1.0.0 ZIP | Portable, unsigned executable. Extract the complete folder and run the app executable with the Microsoft Edge WebView2 Runtime installed. |
+| Android 8+ | Original 1.0.0 APK | Non-debuggable APK with a local development signature. Use a distribution signing key for public releases. |
 
 ## Behavior checked
 

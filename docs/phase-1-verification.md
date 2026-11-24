@@ -1,6 +1,6 @@
 # Phase 1 verification and security review
 
-The Windows and Android 1.1.0 development packages use the existing Daybook workspace. The Android verification package uses a separate application ID, and the Windows verification build uses a separate profile. Test fixtures are synthetic.
+The Windows and Android 1.1.0 development packages use the existing Kritado workspace. The Android verification package uses a separate application ID, and the Windows verification build uses a separate profile. Test fixtures are synthetic.
 
 ## Verified
 
@@ -21,18 +21,18 @@ The Windows and Android 1.1.0 development packages use the existing Daybook work
 | Storage | SQLite uses write-ahead logging with full synchronization. Related changes commit atomically. Android prevents a stale editor from overwriting a completion performed by a widget or notification. Windows loads system SQLite from the system DLL search path. |
 | Build | The Windows WebView2 SDK archive is pinned and SHA-256 checked. Android package signatures are verified during the build. Runtime code loads bundled assets and Android has no internet permission. |
 
-Task and attachment storage rely on the device’s local profile or sandbox and OS storage protection. JSON backups and CSV exports are readable by anyone with access to the exported file. Exported data can include precise arrival coordinates. The Android APK uses a local development key, and the Windows executable is unsigned.
+Windows 1.7.0 protects saved task content, attachments, and drafts with per-user DPAPI. Android uses app-private storage under Android device protection. Text, JSON, and CSV export files are readable by anyone with access to them. The Android APK uses a local development key, and the Windows executable is unsigned.
 
 ## Platform verification still open
 
-- Physical Android testing for GPS arrival, alarm delivery across power modes, dictation, camera and microphone capture, and launcher-specific widget behavior.
-- Physical Windows camera, microphone, and installed offline speech engine checks. Windows reminders require the app to be running in the window or notification area.
+- Physical Android testing for alarm delivery across power modes, dictation, camera and microphone capture, and launcher-specific widget behavior.
+- Physical Windows camera, microphone, and installed offline speech engine checks. Since 1.10, Windows also offers an opt-in scheduled wake after Quit. [Delivery and session requirements](device-first-refactor.md)
 - Full TalkBack and Narrator audits. The UI text is English. Calendar dates and times use regional formats, and the first day of the week can follow the system region.
 - Photo-to-text recognition requires an offline model that passes the Phase 1 install-size and latency criteria. Camera capture works independently of recognition.
 
 To rerun the native smoke or new Phase 1 cases, use `node scripts/verify.mjs windows` or `node scripts/verify.mjs android` against an isolated debug build. Add `--phase1` for the new feature scenarios.
 
-## Daybook 1.4.0 follow-up
+## Kritado 1.4.0 follow-up
 
 - The `--followup140`, `--phase1`, `--upstream120`, and `--handoffs130` suites passed against isolated Windows and Android builds. The follow-up suite covers grouping and workload totals, keyboard and touch-accessible plan actions, Undo, inline checklist steps, estimates without a date, URL validation, one-off recurrence, and calendar-file parsing.
 - The fresh Windows smoke test passed with 10,015 records. On this machine, the fixture took 1.24 seconds to import and the measured save p95 was 9 milliseconds.
@@ -40,7 +40,7 @@ To rerun the native smoke or new Phase 1 cases, use `node scripts/verify.mjs win
 - The Windows share picker opened for a synthetic checklist. Command-line Quick Add and a device task link routed to the existing Windows instance. The corresponding Android task link opened the requested task. Native focus completion alerts were observed on both hosts.
 - Windows and Android 1.4.0 development packages were built. Windows opened the standard profile after a graceful update, and Android upgraded and launched on the emulator using the existing package and data.
 
-Calendar import reports entries with unsupported fields and skips input it cannot safely map. In particular, custom time zone definitions, calendar recurrence overrides, and rules that would change meaning under Daybook's date model need source-specific verification before support is expanded. A dedicated Microsoft To Do file importer needs the published export format and sample files. [Microsoft migration guidance](https://support.microsoft.com/en-us/planner/to-do-to-planner)
+Calendar import reports entries with unsupported fields and skips input it cannot safely map. In particular, custom time zone definitions, calendar recurrence overrides, and rules that would change meaning under Kritado's date model need source-specific verification before support is expanded. A dedicated Microsoft To Do file importer needs the published export format and sample files. [Microsoft migration guidance](https://support.microsoft.com/en-us/planner/to-do-to-planner)
 
 Physical-device photo picker and widget behavior, including launcher resizing, remain to be checked. iOS remains for the Mac build.
 
@@ -57,3 +57,42 @@ The Windows desktop and Android emulator were upgraded in place to 1.5.0. The vi
 ## Kritado 1.5.1 typography
 
 Both app hosts verified that the month heading and body use the single bundled Atkinson Hyperlegible Next family. The month heading and navigation fit at 320 px with Larger text enabled. The native Windows font probe reported Atkinson in WinForms and GDI. The Windows PDF checklist embedded only Atkinson in the test fixture, and the rendered checkboxes aligned with the task text. Both release builds were upgraded in place and opened on Windows and the Android emulator. Rerun the appearance and month-title checks with `node scripts/verify.mjs windows --appearance150` or `node scripts/verify.mjs android --appearance150` against the isolated debug apps.
+
+## Kritado 1.6.0 Phase 1 fit and finish
+
+| Workflow | Verification |
+|---|---|
+| Today and task organization | On Windows and the Android emulator, picking a future task preserved its plan and deadline. The agenda, native widget data source, and share preview included the task. Bulk selection and Undo worked, picks from an earlier day were excluded, and the next recurring occurrence started without a pick. Inline subtasks could be expanded, completed and undone with focus and dates preserved. |
+| Calendar and accessible interaction | On both hosts, arrow keys moved the selected date and focus together. Home and End went to the boundaries of the current week. The selected date was the calendar's single tab stop. Appearance and typography checks also passed at a simulated 320 px width. |
+| Privacy and platform handoffs | Both builds opened the policy from bundled assets. Calendar handoff and import, task-link and capture flows, checklists, missed-reminder handling, and native widget data passed their existing host suites. |
+| Durability and performance | The fresh Windows smoke suite passed capture, typo-tolerant search, recurrence and Undo, transaction rollback, attachment round trip, and blocked WebView network access. On this machine, 10,015 records took 1.34 seconds to import and the measured save p95 was 16 ms. |
+| Development upgrade | Kritado 1.6.0 opened the existing Windows workspace. The Android emulator upgraded in place under the existing application ID and development signature and reported target SDK 36. |
+
+Rerun `--fit160`, `--appearance150`, `--followup140`, `--phase1`, `--upstream120`, and `--handoffs130` with `node scripts/verify.mjs windows` or `node scripts/verify.mjs android` against the isolated builds.
+
+Physical-device checks remain listed above. A dedicated Microsoft To Do file importer still needs representative exported files. Photo recognition still needs an offline model that meets the Phase 1 criteria. The iOS build and device verification need the Mac. Store submission needs distribution packages and signing, plus a live privacy policy URL and a privacy contact method.
+
+## Kritado 1.6.1 internal naming
+
+- Windows and Android built using the Kritado native namespaces, WebView origin, storage names, and link scheme. The source tree and compiled 1.6.1 packages passed a scan for the previous name.
+- Both isolated native hosts restored a synthetic version-1 backup using the earlier build's metadata. The task, list, repeat rule, checklist completion, dates, and attachment survived. A native `kritado-task://` launch opened the restored task on each host.
+- All six feature regression suites passed on both hosts. The Windows fresh-workspace smoke and 10,015-record benchmark passed, with a measured 6 ms save p95. The Android smoke reached the visual snapshots, then timed out during its large-workspace benchmark.
+- The 1.6.1 APK opened on the Android emulator under `app.kritado.planner`. The earlier installation remained available for export. Windows builds were verified in an isolated profile. See the [workspace transfer steps](../README.md#move-a-workspace-from-a-build-before-161).
+
+## Kritado 1.7.0 notes export and local protection
+
+- Isolated Windows and Android builds opened their native save pickers. Each saved UTF-8 text file preserved the fixture's multiline notes, checklist state, and attachment name. Restorable backup data preserved the attachment contents.
+- Windows upgraded a populated earlier SQLite schema. The task, reminder metadata, attachment, and recovered draft survived restart. A byte scan of the migrated SQLite database and WAL found none of the original fixture strings or the deleted-record marker.
+- Windows passed fresh smoke and four feature checks. The 10,015-record archive took 5.0 seconds to import and 4.0 seconds to load, with a measured 5 ms p95 local save. Android passed the four feature checks on the API 36.1 emulator.
+- The Android release declares exclusions for cloud backup and device transfer. Local storage protection comes from Android's app sandbox and device encryption. Kritado's explicit export files are readable on both platforms.
+
+## Kritado 1.7.1 Markdown exports
+
+TXT was selected by default in task details and workspace settings. The Windows native save dialog wrote the saved task as Markdown, with a follow-up check confirming the unsaved note stayed open in the editor. Android's system picker wrote a workspace export with list headings, Unicode notes, checklist states, and tasks outside Trash. A formatter check covered a 39,000-character note, escaped markup, attachment names, list grouping, and byte-for-byte compatibility with the 1.7.0 TXT export. Android 1.7.1 upgraded in place on the emulator.
+
+
+The [November 21 closeout](phase-1-closeout.md) covers the remaining standalone task workflows and the current Windows and Android deployments.
+
+### 1.11.3 reminder removal
+
+Upgraded isolated Windows and Android 1.11.2 workspaces containing a task with coordinates, a note, two time-based reminders and an unfinished editor draft. On both hosts the two alarm rows, note and draft title survived. The saved task, new backup and draft omitted the retired coordinates. Android schema 4 also removed the old places table. The packaged APK (version code 25) declares no location permissions or GPS feature. The Phase 1 and fit-and-finish suites passed on both hosts, including older backup import, recurrence and the bundled privacy policy.

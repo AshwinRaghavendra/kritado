@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Daybook {
+namespace Kritado {
     internal sealed class WidgetSource {
         internal readonly string Key, Label;
         private readonly string listId, status;
@@ -24,7 +24,7 @@ namespace Daybook {
             if(listId!=""&&(listId=="inbox"?id!="":listId!=id))return false;
             if(today){
                 string due=Store.Read(task,"due");
-                return Store.Read(task,"planned")==day||due!=""&&String.CompareOrdinal(due,day)<=0;
+                return Store.Read(task,"dailySelection")==day||Store.Read(task,"planned")==day||due!=""&&String.CompareOrdinal(due,day)<=0;
             }
             if(terms.Length==0)return true;
             string name;

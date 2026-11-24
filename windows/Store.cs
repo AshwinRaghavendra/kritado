@@ -6,12 +6,12 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace Daybook {
-    internal sealed class Store : IDisposable {
+namespace Kritado {
+    internal sealed partial class Store : IDisposable {
         internal const int FileLimit = 5 * 1024 * 1024;
         internal const int BackupLimit = 48 * 1024 * 1024;
         internal const int MessageLimit = 72 * 1024 * 1024;
-        internal static readonly HashSet<string> Kinds = new HashSet<string>(new[]{"task","list","template","attachment","settings"});
+        internal static readonly HashSet<string> Kinds = new HashSet<string>(new[]{"task","list","template","attachment","settings","journal"});
         internal static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = MessageLimit, RecursionLimit = 64 }; }
         private readonly IntPtr db;
         private readonly object mutex = new object();
@@ -25,22 +25,94 @@ namespace Daybook {
                 if(db!=IntPtr.Zero)Native.sqlite3_close(db);
                 throw new IOException("Could not open local task storage.");
             }
-            Native.sqlite3_busy_timeout(db,5000);
-            Query("PRAGMA journal_mode=WAL");
-            Execute("PRAGMA synchronous=FULL");
-            Execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,content TEXT,reminder TEXT,PRIMARY KEY(kind,id))");
-            Execute("CREATE INDEX IF NOT EXISTS pending_reminder ON records(reminder) WHERE reminder IS NOT NULL");
-            Execute("CREATE TABLE IF NOT EXISTS delivered(token TEXT PRIMARY KEY NOT NULL)");
+            try{
+                Native.sqlite3_busy_timeout(db,5000);
+                Query("PRAGMA journal_mode=WAL");
+                Execute("PRAGMA synchronous=FULL");
+                Query("PRAGMA secure_delete=ON");
+                Execute("PRAGMA temp_store=MEMORY");
+                Initialize();
+            }catch{
+                Native.sqlite3_close(db);
+                throw;
+            }
+        }
+        private void Initialize(){
             Execute("BEGIN IMMEDIATE");
-            try {
+            int version;
+            try{
+                Execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,content TEXT,reminder TEXT,PRIMARY KEY(kind,id))");
+                Execute("CREATE INDEX IF NOT EXISTS pending_reminder ON records(reminder) WHERE reminder IS NOT NULL");
+                Execute("CREATE TABLE IF NOT EXISTS delivered(token TEXT PRIMARY KEY NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,PRIMARY KEY(taskId,at))");
                 Execute("CREATE INDEX IF NOT EXISTS alarm_time ON alarms(at)");
-                if(Query("PRAGMA user_version")[0][0]=="0"){
+                Execute("CREATE TABLE IF NOT EXISTS local_state(name TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL)");
+                Execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY,workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER DEFAULT 0,clock INTEGER DEFAULT 0,pending TEXT)");
+                Execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
+                Execute("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)");
+                Execute("CREATE TABLE IF NOT EXISTS sync_seen(name TEXT PRIMARY KEY)");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_insert AFTER INSERT ON records WHEN NEW.kind IN ('task','list') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_delete AFTER DELETE ON records WHEN OLD.kind IN ('task','list') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
+                Execute("CREATE TABLE IF NOT EXISTS sync_scope(workspace TEXT PRIMARY KEY)");
+                Execute("CREATE TABLE IF NOT EXISTS sync_chunks(name TEXT PRIMARY KEY,body TEXT NOT NULL)");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_insert AFTER INSERT ON records WHEN NEW.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_delete AFTER DELETE ON records WHEN OLD.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
+                version=Int32.Parse(Query("PRAGMA user_version")[0][0]);
+                if(version<0||version>4)throw new IOException("This workspace needs a newer version of Kritado.");
+                if(version==0)
                     Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed) SELECT id,reminder,0 FROM records WHERE reminder IS NOT NULL");
-                    Execute("PRAGMA user_version=1");
+                if(version<2){
+                    Execute("ALTER TABLE records ADD COLUMN contentSize INTEGER NOT NULL DEFAULT 0");
+                    using(var select=new Statement(this,"SELECT payload,content FROM records WHERE kind=? AND id=?"))
+                    using(var update=new Statement(this,"UPDATE records SET payload=?,content=?,contentSize=? WHERE kind=? AND id=?")){
+                        foreach(var key in Query("SELECT kind,id FROM records")){
+                            var row=select.Rows(key)[0];
+                            update.Run(LocalProtection.Encrypt(row[0]),LocalProtection.Encrypt(row[1]),
+                                (row[1]==null?0:row[1].Length).ToString(System.Globalization.CultureInfo.InvariantCulture),key[0],key[1]);
+                        }
+                    }
+                    Execute("PRAGMA user_version=2");
                 }
                 Execute("COMMIT");
             }catch{Execute("ROLLBACK");throw;}
+            if(version<3){
+                // Version 2 is safe to reopen if cleanup was interrupted after committing encryption.
+                Checkpoint();
+                Execute("VACUUM");
+                Checkpoint();
+                Execute("PRAGMA user_version=3");
+            }
+            if(version<4){
+                Execute("BEGIN IMMEDIATE");
+                try{
+                    using(var select=new Statement(this,"SELECT payload FROM records WHERE kind='task' AND id=?"))
+                    using(var update=new Statement(this,"UPDATE records SET payload=? WHERE kind='task' AND id=?")){
+                        foreach(var row in Query("SELECT id FROM records WHERE kind='task'")){
+                            var task=DecodeRecord(select.Rows(row)[0][0]);
+                            if(task.Remove("location"))update.Run(LocalProtection.Encrypt(json.Serialize(task)),row[0]);
+                        }
+                    }
+                    Execute("PRAGMA user_version=4");
+                    Execute("COMMIT");
+                }catch{Execute("ROLLBACK");throw;}
+            }
+        }
+        private void Checkpoint(){
+            if(Query("PRAGMA wal_checkpoint(TRUNCATE)")[0][0]!="0")
+                throw new IOException("Close other copies of Kritado and reopen it to finish protecting the workspace.");
+        }
+        private Dictionary<string,object> DecodeRecord(string value){
+            return Object(json.DeserializeObject(LocalProtection.Decrypt(value)));
+        }
+        internal string ReadDrafts(){
+            lock(mutex){
+                var rows=Query("SELECT value FROM local_state WHERE name='drafts'");
+                return rows.Count==0?null:LocalProtection.Decrypt(rows[0][0]);
+            }
+        }
+        internal void WriteDrafts(string value){
+            if(value.Length>900000)throw new ArgumentException("The saved drafts exceed the storage limit.");
+            lock(mutex)Execute("INSERT OR REPLACE INTO local_state(name,value) VALUES('drafts',?)",LocalProtection.Encrypt(value));
         }
         internal static string Read(Dictionary<string,object> d,string key) {
             object value;return d.TryGetValue(key,out value)&&value is string?(string)value:"";
@@ -64,12 +136,17 @@ namespace Daybook {
             if(map==null) throw new ArgumentException("Invalid record.");
             return map;
         }
-        internal void Commit(Dictionary<string,object> d) {
+        internal HashSet<string> Commit(Dictionary<string,object> d) {
+            var changed=Flag(d,"replace")?new HashSet<string>(Kinds):new HashSet<string>();
             var upserts=(IList)d["upsert"];var drops=(IList)d["drop"];
             if(upserts.Count>100000||drops.Count>100000)throw new ArgumentException("Too many records.");
             lock(mutex) {
                 Execute("BEGIN IMMEDIATE");
                 try {
+                    object rawTxn;var txn=d.TryGetValue("syncTxn",out rawTxn)?Object(rawTxn):null;
+                    if(txn!=null && Query("SELECT 1 FROM sync_control WHERE rev=? AND workspace=?",Convert.ToString(txn["rev"]),Read(txn,"workspace")).Count==0)
+                        throw new ArgumentException("Sync state changed. Retry.");
+                    if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect OneDrive before replacing this workspace.");
                     if(Flag(d,"replace")){
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
                     }
@@ -77,15 +154,18 @@ namespace Daybook {
                         foreach(object item in drops) {
                             var row=Object(item);
                             string type=Kind(Read(row,"kind")), key=Id(Read(row,"id"));
+                            changed.Add(type);
                             delete.Run(type,key);
                             if(type=="task")Execute("DELETE FROM alarms WHERE taskId=?",key);
                         }
                     }
                     bool checkedAttachment=false;
-                    using(var save = new Statement(this,"INSERT OR REPLACE INTO records(kind,id,payload,content,reminder) VALUES(?,?,?,?,?)")) {
+                    using(var save = new Statement(this,"INSERT OR REPLACE INTO records(kind,id,payload,content,reminder,contentSize) VALUES(?,?,?,?,?,?)")) {
                         foreach(object item in upserts) {
                             var row=Object(item);var val=Object(row["value"]);
                             var kind=Kind(Read(row,"kind"));var id=Id(Read(val,"id"));
+                            changed.Add(kind);
+                            if(kind=="task")val.Remove("location");
                             string content=null,reminder=null;
                             if(kind=="attachment"){
                                 checkedAttachment=true;
@@ -94,25 +174,28 @@ namespace Daybook {
                                 val.Remove("content");
                             }
                             string payload=json.Serialize(val);
-                            if(payload.Length>240000)throw new ArgumentException("One record is too long.");
+                            if(payload.Length>(kind=="journal"?760000:240000))throw new ArgumentException("One record is too long.");
                             string stamp=Read(val,"reminder");DateTime unused;
                             if(kind=="task"&&Number(val,"completed")==0&&Number(val,"deleted")==0&&
                                 DateTime.TryParseExact(stamp,"yyyy-MM-dd'T'HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out unused))reminder=stamp;
-                            save.Run(kind,id,payload,content,reminder);
+                            save.Run(kind,id,LocalProtection.Encrypt(payload),LocalProtection.Encrypt(content),reminder,
+                                (content==null?0:content.Length).ToString(System.Globalization.CultureInfo.InvariantCulture));
                             if(kind=="task")IndexAlarms(id,val);
                         }
                     }
                     if(checkedAttachment&&AttachmentSize()>40*1024*1024)throw new ArgumentException("Workspace attachments exceed the size limit.");
+                    if(txn!=null)SyncUpdate(txn);
                     Execute("COMMIT");
                 } catch { Execute("ROLLBACK");throw; }
             }
+            return changed;
         }
         internal List<object> Load(bool withContent) {
             lock(mutex) {
                 var items=new List<object>();
                 foreach(var row in Query("SELECT kind,payload"+(withContent?",content":"")+" FROM records")){
-                    var value=Object(json.DeserializeObject(row[1]));
-                    if(withContent&&row[2]!=null)value["content"]=row[2];
+                    var value=DecodeRecord(row[1]);
+                    if(withContent&&row[2]!=null)value["content"]=LocalProtection.Decrypt(row[2]);
                     items.Add(new {kind=row[0],value=value});
                 }
                 return items;
@@ -122,7 +205,7 @@ namespace Daybook {
             lock(mutex){
                 var rows=Query("SELECT payload,content FROM records WHERE kind='attachment' AND id=?",Id(id));
                 if(rows.Count==0)return null;
-                var value=Object(json.DeserializeObject(rows[0][0]));value["content"]=rows[0][1];return value;
+                var value=DecodeRecord(rows[0][0]);value["content"]=LocalProtection.Decrypt(rows[0][1]);return value;
             }
         }
         private static bool ValidAttachment(string content){
@@ -163,7 +246,7 @@ namespace Daybook {
         internal void Snooze(string id){
             lock(mutex){
                 var tasks=Query("SELECT payload FROM records WHERE kind='task' AND id=?",Id(id));
-                if(tasks.Count>0&&Open(Object(json.DeserializeObject(tasks[0][0]))))AddAlarm(id,Minute(DateTime.Now.AddMinutes(10)),true);
+                if(tasks.Count>0&&Open(DecodeRecord(tasks[0][0])))AddAlarm(id,Minute(DateTime.Now.AddMinutes(10)),true);
             }
         }
         private List<WidgetSource> WidgetSources(Dictionary<string,string> lists){
@@ -171,7 +254,7 @@ namespace Daybook {
             foreach(var entry in lists)sources.Add(new WidgetSource("list/"+entry.Key,"List · "+entry.Value,entry.Key));
             var settings=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
             object raw;
-            if(settings.Count>0&&Object(json.DeserializeObject(settings[0][0])).TryGetValue("filters",out raw)&&raw is IList){
+            if(settings.Count>0&&DecodeRecord(settings[0][0]).TryGetValue("filters",out raw)&&raw is IList){
                 foreach(object item in (IList)raw){
                     var filter=item as Dictionary<string,object>;
                     if(filter==null)continue;
@@ -187,7 +270,7 @@ namespace Daybook {
             lock(mutex) {
                 var lists=new Dictionary<string,string>();
                 foreach(var row in Query("SELECT id,payload FROM records WHERE kind='list' ORDER BY id")){
-                    lists[row[0]]=Read(Object(json.DeserializeObject(row[1])),"name");
+                    lists[row[0]]=Read(DecodeRecord(row[1]),"name");
                 }
                 var sources=WidgetSources(lists);
                 var source=sources.Find(option=>option.Key==sourceKey)??sources[0];
@@ -196,12 +279,12 @@ namespace Daybook {
                 string today=DateTime.Now.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
                 using(var statement=new Statement(this,"SELECT payload FROM records WHERE kind='task' ORDER BY id")){
                     foreach(var row in statement.ReadRows(new string[0])) {
-                        var task=Object(json.DeserializeObject(row[0]));
+                        var task=DecodeRecord(row[0]);
                         if(Number(task,"deleted")!=0||Number(task,"skipped")!=0)continue;
                         bool done=Number(task,"completed")!=0;
                         if(!source.Matches(task,lists,today,done))continue;
                         var item=new Reminder{Id=Read(task,"id"),Title=Read(task,"title"),Completed=done,Priority=Flag(task,"priority"),
-                            Due=Read(task,"due"),Created=Number(task,"created")};
+                            Due=Read(task,"due"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
                         var index=tasks.FindIndex(existing=>CompareWidgetTasks(item,existing)<0);
                         if(index<0&&tasks.Count<rowLimit)tasks.Add(item);
                         else if(index>=0)tasks.Insert(index,item);
@@ -213,6 +296,7 @@ namespace Daybook {
         }
         private static int CompareWidgetTasks(Reminder a,Reminder b){
             int result=a.Completed.CompareTo(b.Completed);
+            if(result==0)result=b.Picked.CompareTo(a.Picked);
             if(result==0)result=b.Priority.CompareTo(a.Priority);
             if(result==0)result=String.CompareOrdinal(a.Due==""?"z":a.Due,b.Due==""?"z":b.Due);
             return result!=0?result:a.Created.CompareTo(b.Created);
@@ -223,14 +307,14 @@ namespace Daybook {
             internal string Selected;
         }
         internal int AttachmentSize() {
-            lock(mutex) return Int32.Parse(Query("SELECT coalesce(sum(length(content)),0) FROM records WHERE kind='attachment'")[0][0]);
+            lock(mutex) return Int32.Parse(Query("SELECT coalesce(sum(contentSize),0) FROM records WHERE kind='attachment'")[0][0]);
         }
         internal List<object> MissedReminders() {
             lock(mutex) {
                 var reminders=new List<object>();
                 foreach(var row in Query("SELECT a.taskId,r.payload,max(a.at),count(*) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at<? AND d.token IS NULL GROUP BY a.taskId ORDER BY max(a.at) DESC,a.taskId LIMIT 50",
                     Minute(DateTime.Now.AddDays(-1)))) {
-                    var task=Object(json.DeserializeObject(row[1]));
+                    var task=DecodeRecord(row[1]);
                     reminders.Add(new {id=row[0],title=Read(task,"title"),at=row[2],count=Int32.Parse(row[3])});
                 }
                 return reminders;
@@ -239,16 +323,52 @@ namespace Daybook {
         internal void DismissMissed(string taskId){
             lock(mutex)Execute("INSERT OR IGNORE INTO delivered(token) SELECT taskId||'|'||at FROM alarms WHERE taskId=? AND at<?",Id(taskId),Minute(DateTime.Now.AddDays(-1)));
         }
+        internal bool WakeEnabled(){
+            lock(mutex)return Query("SELECT 1 FROM local_state WHERE name='reminderWake'").Count!=0;
+        }
+        internal void SetWakeEnabled(bool enabled){
+            lock(mutex)Execute(enabled?"INSERT OR REPLACE INTO local_state(name,value) VALUES('reminderWake','1')":"DELETE FROM local_state WHERE name='reminderWake'");
+        }
+        internal DateTime? NextAlert(){
+            lock(mutex){
+                DateTime now=DateTime.Now;
+                var prefs=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
+                var settings=prefs.Count>0?DecodeRecord(prefs[0][0]):new Dictionary<string,object>();
+                var rows=Query("SELECT a.at FROM alarms a LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND d.token IS NULL ORDER BY a.at LIMIT 1",Minute(now.AddDays(-1)));
+                DateTime? next=null;
+                DateTime at;
+                if(rows.Count>0&&DateTimeAt(rows[0][0],out at)){
+                    if(at<now)at=now;
+                    DateTime until;
+                    if(DateTime.TryParseExact(Read(settings,"vacationUntil"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out until)&&at.Date<=until&&until<DateTime.MaxValue.Date)at=until.AddDays(1);
+                    TimeSpan end;
+                    if(Quiet(settings,at)&&TimeSpan.TryParse(Read(settings,"quietEnd"),out end)){
+                        var resume=at.Date+end;
+                        at=resume<=at?resume.AddDays(1):resume;
+                    }
+                    next=at;
+                }
+                object raw;
+                if(settings.TryGetValue("focus",out raw)&&raw is Dictionary<string,object>){
+                    double end=Number(Object(raw),"until");
+                    if(end>0&&end<=253402300799000d&&Query("SELECT token FROM delivered WHERE token=?","focus-session/"+end.ToString("0",System.Globalization.CultureInfo.InvariantCulture)).Count==0){
+                        var focus=DateTimeOffset.FromUnixTimeMilliseconds((long)end).LocalDateTime;
+                        if(focus>now.AddMinutes(-30)&&(!next.HasValue||focus<next.Value))next=focus;
+                    }
+                }
+                return next;
+            }
+        }
         internal Reminder TakeDue() {
             lock(mutex) {
                 DateTime now=DateTime.Now;
                 var preferences=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
-                var settings=preferences.Count>0?Object(json.DeserializeObject(preferences[0][0])):new Dictionary<string,object>();
+                var settings=preferences.Count>0?DecodeRecord(preferences[0][0]):new Dictionary<string,object>();
                 if(Quiet(settings,now))return null;
                 var rows=Query("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at BETWEEN ? AND ? AND d.token IS NULL ORDER BY a.at LIMIT 1",
                     Minute(now.AddDays(-1)),Minute(now));
                 if(rows.Count==0)return null;
-                var row=rows[0];var task=Object(json.DeserializeObject(row[1]));
+                var row=rows[0];var task=DecodeRecord(row[1]);
                 bool hidden=Flag(settings,"reminderPrivacy");
                 Execute("INSERT OR IGNORE INTO delivered(token) VALUES(?)",row[0]+"|"+row[2]);
                 Execute("DELETE FROM alarms WHERE snoozed=1 AND taskId=? AND at=?",row[0],row[2]);
@@ -261,7 +381,7 @@ namespace Daybook {
                 var rows=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
                 if(rows.Count==0)return null;
                 object raw;
-                var preferences=Object(json.DeserializeObject(rows[0][0]));
+                var preferences=DecodeRecord(rows[0][0]);
                 if(!preferences.TryGetValue("focus",out raw)||!(raw is Dictionary<string,object>))return null;
                 var focus=Object(raw);
                 double end=Number(focus,"until"), now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -282,7 +402,7 @@ namespace Daybook {
             TimeSpan now=date.TimeOfDay;
             return start<end?now>=start&&now<end:now>=start||now<end;
         }
-        internal sealed class Reminder { internal string Id,Title,Due; internal bool Completed,Priority; internal double Created; }
+        internal sealed class Reminder { internal string Id,Title,Due; internal bool Completed,Priority,Picked; internal double Created; }
         private void Execute(string sql,params string[] values) { using(var stmt=new Statement(this,sql))stmt.Run(values); }
         private List<string[]> Query(string sql,params string[] values) {
             using(var stmt=new Statement(this,sql))return stmt.Rows(values);

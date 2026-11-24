@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -43,7 +43,7 @@ final class WidgetSource {
         if(!listId.isEmpty()&&("inbox".equals(listId)?!taskList.isEmpty():!listId.equals(taskList)))return false;
         if("today".equals(key)){
             String due=task.optString("due");
-            return today.equals(task.optString("planned"))||(!due.isEmpty()&&due.compareTo(today)<=0);
+            return today.equals(task.optString("dailySelection"))||today.equals(task.optString("planned"))||(!due.isEmpty()&&due.compareTo(today)<=0);
         }
         if(terms.length==0)return true;
         String list=lists.get(taskList);
@@ -67,8 +67,10 @@ final class WidgetSource {
         }
         return true;
     }
-    static int compare(JSONObject a,JSONObject b){
+    int compare(JSONObject a,JSONObject b,String today){
         int result=Boolean.compare(a.optLong("completed")!=0,b.optLong("completed")!=0);
+        if(result==0&&"today".equals(key))
+            result=Boolean.compare(today.equals(b.optString("dailySelection")),today.equals(a.optString("dailySelection")));
         if(result==0)result=Boolean.compare(b.optBoolean("priority"),a.optBoolean("priority"));
         if(result==0){
             String da=a.optString("due"),db=b.optString("due");

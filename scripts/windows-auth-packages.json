@@ -1,0 +1,161 @@
+[
+  {
+    "id": "Microsoft.Bcl.AsyncInterfaces",
+    "version": "6.0.0",
+    "sha256": "e3df87fe2170a7e01f0880af59caa8f6eb380b3c40a4f282dfb43912aaf0f895",
+    "files": [
+      "lib/net461/Microsoft.Bcl.AsyncInterfaces.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "Microsoft.Identity.Client",
+    "version": "4.92.0",
+    "sha256": "42c90600df3d5681af6e7badadb2d6b7afc389ae5cbd485b664688b251ef0e43",
+    "files": [
+      "lib/net472/Microsoft.Identity.Client.dll"
+    ],
+    "notices": []
+  },
+  {
+    "id": "Microsoft.Identity.Client.Broker",
+    "version": "4.92.0",
+    "sha256": "fb0cbf9fa1b04bbd50e9845d20ba2fb3426b3194f85f730712ba2e7c493b7636",
+    "files": [
+      "lib/net462/Microsoft.Identity.Client.Broker.dll"
+    ],
+    "notices": []
+  },
+  {
+    "id": "Microsoft.Identity.Client.NativeInterop",
+    "version": "0.20.7",
+    "sha256": "f3a24b5fda3da5e17669370863e665bad0eb24e0c4d2e8a46a894c75406d4269",
+    "files": [
+      "lib/net462/Microsoft.Identity.Client.NativeInterop.dll",
+      "runtimes/win-x64/native/msalruntime.dll"
+    ],
+    "notices": [
+      "LICENSE"
+    ]
+  },
+  {
+    "id": "Microsoft.IdentityModel.Abstractions",
+    "version": "8.14.0",
+    "sha256": "6e40aecf55a3e7a37e2c758bbc728b702b4846a04afb7939bc3daa7c1ef15ca9",
+    "files": [
+      "lib/net472/Microsoft.IdentityModel.Abstractions.dll"
+    ],
+    "notices": []
+  },
+  {
+    "id": "System.Buffers",
+    "version": "4.5.1",
+    "sha256": "c30b3dd2c7e2f4cee4b823d692fd42118309b42ab1f5007f923d329a5b0d6b12",
+    "files": [
+      "lib/net461/System.Buffers.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Diagnostics.DiagnosticSource",
+    "version": "6.0.1",
+    "sha256": "5e2f30ad48d5962a33fff4cf423147a9c57f406853aa74df51c96db0d95c089e",
+    "files": [
+      "lib/net461/System.Diagnostics.DiagnosticSource.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Formats.Asn1",
+    "version": "8.0.1",
+    "sha256": "99acbf5a0f9eb269b5375e244131b81123018be19028fa7466bac1a3fa3a3973",
+    "files": [
+      "lib/net462/System.Formats.Asn1.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Memory",
+    "version": "4.5.5",
+    "sha256": "10f43da352a29fb2b3188e4edd4dcf5100194c8b526e4f61fe2e2b5623775a22",
+    "files": [
+      "lib/net461/System.Memory.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Numerics.Vectors",
+    "version": "4.5.0",
+    "sha256": "a9d49320581fda1b4f4be6212c68c01a22cdf228026099c20a8eabefcf90f9cf",
+    "files": [
+      "lib/net46/System.Numerics.Vectors.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Runtime.CompilerServices.Unsafe",
+    "version": "6.0.0",
+    "sha256": "6c41b53e70e9eee298cff3a02ce5acdd15b04125589be0273f0566026720a762",
+    "files": [
+      "lib/net461/System.Runtime.CompilerServices.Unsafe.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Text.Encodings.Web",
+    "version": "6.0.0",
+    "sha256": "51e9831c61684081bb39b430465ba155fe8082d42291f1c4a0f2c2ea06c5c91a",
+    "files": [
+      "lib/net461/System.Text.Encodings.Web.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Text.Json",
+    "version": "6.0.10",
+    "sha256": "5228d88747711631629cc3d24c9a1bf7aa1a464366f96b1afbb15f83a9919ec7",
+    "files": [
+      "lib/net461/System.Text.Json.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  },
+  {
+    "id": "System.Threading.Tasks.Extensions",
+    "version": "4.5.4",
+    "sha256": "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678",
+    "files": [
+      "lib/net461/System.Threading.Tasks.Extensions.dll"
+    ],
+    "notices": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ]
+  }
+]

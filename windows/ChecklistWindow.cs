@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace Daybook {
+namespace Kritado {
     internal sealed class ChecklistWindow : Form {
         private readonly FlowLayoutPanel body=new FlowLayoutPanel();
         private readonly Action add;

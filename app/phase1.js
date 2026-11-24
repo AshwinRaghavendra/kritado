@@ -3,6 +3,7 @@ export const taskDetails = value => ({
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
   duration: integer(value.duration, 1440), parentId: id(value.parentId),
   agendaRank: integer(value.agendaRank, 2000000000), agendaOrderDay: dateOnly(value.agendaOrderDay),
+  dailySelection: dateOnly(value.dailySelection),
   calendarSource: typeof value.calendarSource === 'string' && /^[a-f0-9]{64}$/.test(value.calendarSource) ? value.calendarSource : '',
   occurrenceSchedule: value.occurrenceSchedule && typeof value.occurrenceSchedule === 'object' ? scheduleSnapshot(value.occurrenceSchedule) : null,
   section: text(value.section, 60), rank: integer(value.rank, 2000000000),
@@ -12,7 +13,7 @@ export const taskDetails = value => ({
   skipped: Number.isSafeInteger(value.skipped) && value.skipped > 0 && value.skipped < 253402300799000 ? value.skipped : 0,
   extraReminders: Array.isArray(value.extraReminders) ? [...new Set(value.extraReminders.filter(localMoment))].slice(0, 4) : [],
   fields: Array.isArray(value.fields) ? value.fields.slice(0, 12).map(f => ({ name: text(f?.name, 60), value: text(f?.value, 300) })).filter(f => f.name) : [],
-  grocery: text(value.grocery, 60), aisle: text(value.aisle, 60), location: taskLocation(value.location),
+  grocery: text(value.grocery, 60), aisle: text(value.aisle, 60),
   habit: value.habit === true, focusMinutes: integer(value.focusMinutes, 1000000),
   history: Array.isArray(value.history) ? value.history.slice(0, 6).map(h => ({
     at: Number.isSafeInteger(h?.at) && h.at > 0 && h.at < 253402300799000 ? h.at : 0,
@@ -23,20 +24,76 @@ export const taskDetails = value => ({
   })).filter(h => h.at && h.title) : []
 });
 
+export const MAX_JOURNAL_BODY = 40000;
+export const JOURNAL_TYPES = Object.freeze(['entry','taskNote','daily','weekly']);
+export const journalDetails = value => ({
+  day: dateOnly(value.day),
+  type: JOURNAL_TYPES.includes(value.type)?value.type:'entry',
+  body: typeof value.body==='string'?value.body.slice(0,MAX_JOURNAL_BODY):'',
+  created: journalTime(value.created), updated: journalTime(value.updated), deleted: journalTime(value.deleted),
+  ...(Array.isArray(value.taskIds)?{taskIds:[...new Set(value.taskIds.slice(0,MAX_JOURNAL_TASKS).map(id).filter(Boolean))]}:{}),
+  ...(Array.isArray(value.history)?{history:journalHistory(value.history)}:{}),
+  ...journalMetadata(value)
+});
+export const MAX_JOURNAL_TASKS = 50;
+export const MAX_JOURNAL_FILES = 25;
+
+export function journalMetadata(value) {
+  return {
+    ...(typeof value.title==='string'?{title:text(value.title,160)}:{}),
+    ...(Array.isArray(value.tags)?{tags:journalTags(value.tags)}:{}),
+    ...(typeof value.place==='string'?{place:text(value.place,100)}:{}),
+    ...(Number.isInteger(value.mood)?{mood:integer(value.mood,5)}:{}),
+    ...(typeof value.favorite==='boolean'?{favorite:value.favorite}:{}),
+    ...(typeof value.formatted==='boolean'?{formatted:value.formatted}:{}),
+    ...(Array.isArray(value.attachments)?{attachments:[...new Set(value.attachments.slice(0,MAX_JOURNAL_FILES).map(id).filter(Boolean))]}:{}),
+    ...(Array.isArray(value.trackers)?{trackers:value.trackers.slice(0,8).map(row=>({
+      name:text(row?.name,45), value:text(row?.value,100)
+    })).filter(row=>row.name&&row.value)}:{})
+  };
+}
+
+export function journalTags(tags) {
+  const labels=new Map();
+  for(const raw of tags.slice(0,30)){
+    const label=text(raw,32), key=label.normalize('NFKC').toLowerCase();
+    if(label&&!labels.has(key)&&labels.size<12)labels.set(key,label);
+  }
+  return [...labels.values()];
+}
+
+export function journalTemplates(value) {
+  if(!Array.isArray(value))return [];
+  const seen=new Set();
+  return value.slice(0,10).flatMap(row=>{
+    const key=id(row?.id), name=text(row?.name,60), body=text(row?.body,1500);
+    if(!key||!name||!body||seen.has(key))return [];
+    seen.add(key);
+    return [{id:key,name,body}];
+  });
+}
+
+export function journalHistory(versions) {
+  let remaining=80000;
+  const history=[];
+  for(const version of versions.slice(0,6)){
+    const at=journalTime(version?.at), body=version?.body;
+    if(!at||typeof body!=='string'||body.length>MAX_JOURNAL_BODY)continue;
+    if(body.length>remaining)break;
+    history.push({at,body});
+    remaining-=body.length;
+  }
+  return history;
+}
+
+const journalTime = value => Number.isSafeInteger(value)&&value>=0&&value<253402300799000?value:0;
+
 export const listDetails = value => ({
   group: text(value.group, 50),
   sections: Array.isArray(value.sections) ? [...new Set(value.sections.map(x => text(x, 60)).filter(Boolean))].slice(0, 20) : [],
-  sort: ['manual', 'title', 'due', 'priority'].includes(value.sort) ? value.sort : 'priority',
+  sort: ['manual', 'title', 'due', 'priority', 'created', 'today'].includes(value.sort) ? value.sort : 'priority',
   grocery: value.grocery === true
 });
-
-export function taskLocation(value) {
-  if (!value || !Number.isFinite(value.latitude) || !Number.isFinite(value.longitude) ||
-      Math.abs(value.latitude)>90 || Math.abs(value.longitude)>180 || !Number.isInteger(value.radius) ||
-      value.radius<150 || value.radius>5000) return null;
-  const {latitude,longitude,radius}=value;
-  return {latitude,longitude,radius};
-}
 
 export const localMoment = s => typeof s === 'string' && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(s) &&
   Number.isFinite(Date.parse(s + ':00Z')) && new Date(s + ':00Z').toISOString().slice(0, 16) === s;
@@ -54,19 +111,23 @@ const integer = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, ma
 export const APP_PALETTES = Object.freeze({indigo:'Indigo', pine:'Pine', clay:'Clay', plum:'Plum', graphite:'Graphite'});
 
 export const settingsDetails = value => ({
+  smartCapture: value.smartCapture !== false, keepCaptureText: value.keepCaptureText === true,
   palette: Object.hasOwn(APP_PALETTES,value.palette) ? value.palette : 'indigo',
   calendarListColors: value.calendarListColors !== false,
   firstDay: ['mon','sun'].includes(value.firstDay)?value.firstDay:'locale',
   carry: ['show', 'hide', 'move'].includes(value.carry) ? value.carry : 'show',
   quietStart: clock(value.quietStart), quietEnd: clock(value.quietEnd), vacationUntil: text(value.vacationUntil, 10),
   highContrast: value.highContrast === true, largeText: value.largeText === true,
-  todayByList: value.todayByList === true,
+  todayByList: value.todayByList === true, journalPreviews: value.journalPreviews === true,
+  journalTemplates: journalTemplates(value.journalTemplates),
+  home: ['tasks','journal'].includes(value.home)?value.home:'both',
+  welcomeSeen: value.welcomeSeen === true,
   backupInterval: [7,30,90].includes(value.backupInterval)?value.backupInterval:0,
   backupSince: dateOnly(value.backupSince), lastBackup: dateOnly(value.lastBackup),
   backupDismissed: dateOnly(value.backupDismissed),
   filters: Array.isArray(value.filters) ? value.filters.slice(0, 20).map(f => ({
     id:id(f?.id), name:text(f?.name, 60), query:text(f?.query, 120), listId:id(f?.listId),
-    status:['open', 'done', 'all'].includes(f?.status) ? f.status : 'all', important:f?.important === true
+    status:['open', 'done', 'all', 'planned', 'suggested'].includes(f?.status) ? f.status : 'all', important:f?.important === true
   })).filter(f => f.id && f.name) : [],
   focus: value.focus && typeof value.focus === 'object' ? {
     taskId:id(value.focus.taskId), started:integer(value.focus.started, 253402300799000),
@@ -76,9 +137,7 @@ export const settingsDetails = value => ({
 
 export function listTemplate(value) {
   if (!value.list || !Array.isArray(value.items)) return {};
-  return {
-    list: listDetails(value.list),
-    items: value.items.slice(0, 50).map(t => ({
+  const items = value.items.slice(0, 50).map(t => ({
       key:id(t?.key||t?.id), parentKey:id(t?.parentKey||t?.parentId),
       repeat:['daily','weekdays','weekly','monthly','yearly'].includes(t?.repeat)?t.repeat:'none',
       interval:Math.max(1,integer(t?.interval,99)), repeatFrom:t?.repeatFrom==='completion'?'completion':'schedule',
@@ -87,8 +146,23 @@ export function listTemplate(value) {
       tags:Array.isArray(t?.tags) ? t.tags.slice(0, 12).map(tag => text(tag, 50)).filter(Boolean) : [],
       steps:Array.isArray(t?.steps) ? t.steps.slice(0, 10).map(step => ({ text:text(step?.text, 200), done:false })).filter(step => step.text) : [],
       aisle:text(t?.aisle, 60), grocery:text(t?.grocery, 60)
-    })).filter(t => t.title)
-  };
+    })).filter(t => t.title);
+  const parents = new Map();
+  for (const item of items) {
+    if (!item.key) continue;
+    if (parents.has(item.key)) throw new Error('A list template contains duplicate task keys.');
+    parents.set(item.key, {parentId:item.parentKey});
+  }
+  for (const item of items) {
+    if (item.parentKey && !parents.has(item.parentKey)) {
+      item.parentKey = '';
+      if (item.key) parents.get(item.key).parentId = '';
+    }
+  }
+  for (const item of items) {
+    if (!canParent(item.key, item.parentKey, parents)) throw new Error('A list template has a parent cycle.');
+  }
+  return {list:listDetails(value.list), items};
 }
 
 export function readTaskFile(raw, csv) {
@@ -106,7 +180,10 @@ export function readTaskFile(raw, csv) {
     due:index('due','due date','duedate'), dueTime:index('due time'), reminder:index('reminder'),
     tags:index('tags'), list:index('list','list name'), priority:index('priority','important'), completed:index('completed')
   };
-  return rows.map(row => Object.fromEntries(Object.entries(fields).map(([k, i]) => [k, (row[i] || '').trim()])));
+  return rows.map(row => Object.fromEntries(Object.entries(fields).map(([key, index]) => {
+    const value = row[index] || '';
+    return [key, key === 'notes' ? value : value.trim()];
+  })));
 }
 
 function parseCsv(input) {

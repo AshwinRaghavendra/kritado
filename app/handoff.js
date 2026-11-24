@@ -1,4 +1,4 @@
-import {dayKey, shiftDay, validDay, dateOf} from './model.js';
+import {MAX_BACKUP,dayKey, shiftDay, validDay, dateOf} from './model.js';
 import {localMoment} from './phase1.js';
 
 const dateLine=date=>date.replaceAll('-','');
@@ -33,7 +33,7 @@ export function eventDetails(task, fields) {
     throw new Error('That local time does not occur on this date. Choose another time.');
   }
   const alert=['0','5','15','30','60','1440'].includes(fields.alert)?Number(fields.alert):null;
-  return {uid:task.id+'@daybook.local',title,date,endDate:tomorrow,allDay,start:start.valueOf(),end:end.valueOf(),alert,
+  return {uid:task.id+'@kritado.local',title,date,endDate:tomorrow,allDay,start:start.valueOf(),end:end.valueOf(),alert,
     notes:fields.notes?(task.notes||'').slice(0,40000):''};
 }
 
@@ -222,4 +222,96 @@ export function readCalendarFile(raw) {
   }
   if(!closed||stack.length)throw malformed();
   return {records,skipped};
+}
+
+function taskNoteFields(task, list) {
+  const status=task.deleted?'In Trash':task.completed?'Completed':task.skipped?'Skipped':'Open';
+  const fields=[['Status',status]];
+  if(list)fields.push(['List',list+(task.section?' / '+task.section:'')]);
+  else if(task.section)fields.push(['Section',task.section]);
+  if(task.planned)fields.push(['Planned',task.planned+(task.plannedTime?' '+task.plannedTime:'')]);
+  if(task.due)fields.push(['Due',task.due+(task.dueTime?' '+task.dueTime:'')]);
+  if(task.tags?.length)fields.push(['Tags',task.tags.join(', ')]);
+  return fields;
+}
+
+const attachmentNames=(task, name)=>(task.attachments||[]).map(name).filter(Boolean);
+
+export function taskNotesText(tasks, listName, attachmentName) {
+  const lines=[];
+  for(const task of tasks){
+    lines.push(task.title, ...taskNoteFields(task,listName(task.listId)).map(([key,value])=>key+': '+value));
+    if(task.notes)lines.push('', 'Notes', task.notes);
+    if(task.steps?.length)lines.push('', 'Checklist', ...task.steps.map(step=>(step.done?'[x] ':'[ ] ')+step.text));
+    const names=attachmentNames(task,attachmentName);
+    if(names.length)lines.push('', 'Attachment names', ...names.map(name=>'- '+name));
+    lines.push('', '--------------------', '');
+  }
+  return 'Kritado task export\n\n'+lines.join('\n');
+}
+
+const markdownText=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+  .replace(/[\\\x60*_\[\]#~|]/g,'\\$&');
+
+function markdownNotes(notes) {
+  return notes.split(/\r\n?|\n/).map(line=>markdownText(line)
+    .replace(/^[ \t]+/g,prefix=>prefix.replaceAll(' ','&#32;').replaceAll('\t','&#9;'))
+    .replace(/^[-+=]/,'\\$&')
+    .replace(/^(\d+)([.)])(?=[ \t])/,'$1\\$2')).join('  \n');
+}
+
+export function joinJournalExport(parts,separator='',limit=MAX_BACKUP) {
+  const encoder=new TextEncoder(), chunks=[];
+  const separatorBytes=encoder.encode(separator).byteLength;
+  let remaining=limit;
+  for(const part of parts){
+    if(chunks.length)remaining-=separatorBytes;
+    remaining-=encoder.encode(part).byteLength;
+    if(remaining<0)throw new Error('This export is too large. Choose a shorter date range.');
+    chunks.push(part);
+  }
+  return chunks.join(separator);
+}
+
+export function journalText(entries,markdown,kind,details=()=>[]) {
+  function* lines(){
+    yield (markdown?'# ':'')+'Kritado journal';yield '';
+    let day='';
+    for(const entry of entries){
+      if(entry.day!==day){
+        day=entry.day;
+        yield (markdown?'## ':'')+day;yield '';
+      }
+      const title=entry.title||kind(entry),meta=details(entry);
+      yield (markdown?'### ':'')+(markdown?markdownText(title.replace(/[\r\n]+/g,' ')):title);yield '';
+      if(meta.length){
+        for(const line of meta)yield markdown?markdownNotes(line):line;
+        yield '';
+      }
+      yield markdown?markdownNotes(entry.body):entry.body;yield '';
+    }
+  }
+  return joinJournalExport(lines(),'\n');
+}
+
+export function taskNotesMarkdown(tasks, listName, attachmentName) {
+  const groups=new Map();
+  for(const task of tasks){
+    if(!groups.has(task.listId))groups.set(task.listId,[]);
+    groups.get(task.listId).push(task);
+  }
+  const inline=value=>markdownText(value.replace(/[\r\n]+/g,' '));
+  const lines=['# Kritado task export', ''];
+  for(const [id,group] of groups){
+    lines.push('## '+inline(listName(id)), '');
+    for(const task of group){
+      lines.push('### '+inline(task.title), '');
+      lines.push(...taskNoteFields(task).map(([key,value])=>'- **'+key+'** '+inline(value)), '');
+      if(task.notes)lines.push('#### Notes', '', markdownNotes(task.notes), '');
+      if(task.steps?.length)lines.push('#### Checklist', '', ...task.steps.map(step=>'- '+(step.done?'[x] ':'[ ] ')+inline(step.text)), '');
+      const names=attachmentNames(task,attachmentName);
+      if(names.length)lines.push('#### Attachment names', '', ...names.map(name=>'- '+inline(name)), '');
+    }
+  }
+  return lines.join('\n');
 }

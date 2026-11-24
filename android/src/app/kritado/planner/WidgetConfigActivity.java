@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;

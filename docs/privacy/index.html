@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How the Kritado app handles tasks, permissions, and data on your device.">
+  <meta name="color-scheme" content="light dark">
+  <title>Kritado Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #fbfaf7;
+      --ink: #24252b;
+      --quiet: #535561;
+      --divider: #dedbd2;
+      --accent: #344bae;
+      --note: #eef0fb;
+      font-family: system-ui, sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #1c202b;
+        --ink: #f4f0eb;
+        --quiet: #c5bfc9;
+        --divider: #484c5c;
+        --accent: #b1c0ff;
+        --note: #282f47;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); line-height: 1.65; }
+    main { width: min(100% - 2rem, 44rem); margin-inline: auto; padding-block: clamp(2rem, 7vw, 4.5rem); }
+    header { padding-bottom: 1.35rem; border-bottom: 1px solid var(--divider); }
+    h1, h2 { line-height: 1.18; letter-spacing: -.025em; }
+    h1 { font-size: clamp(2rem, 6vw, 3.2rem); margin: 0 0 .6rem; }
+    h2 { font-size: 1.3rem; margin: 0 0 .55rem; }
+    p, ul { margin: 0 0 .85rem; }
+    header p:last-child, section > :last-child { margin-bottom: 0; }
+    ul { padding-inline-start: 1.3rem; }
+    li + li { margin-top: .3rem; }
+    .date { font-size: .9375rem; color: var(--quiet); }
+    section { margin-top: 1.8rem; }
+    .summary {
+      border: 1px solid var(--divider);
+      border-inline-start: .25rem solid var(--accent);
+      border-radius: .55rem;
+      padding: 1rem clamp(1rem, 4vw, 1.4rem);
+      background: var(--note);
+    }
+    .folder { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Kritado Privacy Policy</h1>
+      <p class="date">Effective date <time datetime="2026-11-24">November 24, 2026</time></p>
+      <p>This Privacy Policy explains how Kritado handles information when you use the app on Windows or Android.</p>
+    </header>
+
+    <section class="summary" aria-labelledby="summary">
+      <h2 id="summary">Summary</h2>
+      <p>Kritado is designed to work offline. Kritado does not collect personal information from your use of the app.</p>
+      <ul>
+        <li>You can use Kritado without creating an account.</li>
+        <li>Kritado stores your tasks and settings on your device.</li>
+        <li>Kritado uses no in-app analytics, advertising SDKs, or tracking SDKs.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="local-storage">
+      <h2 id="local-storage">Information stored on your device</h2>
+      <p>Kritado stores your tasks, lists, notes, journal entries, checklists, attachments, completion history, preferences, and reminder settings locally. Unfinished drafts also stay on your device. On Windows, Kritado encrypts task content, journal entries, attachments, and drafts for your signed-in Windows account. Record identifiers and reminder times are stored separately for scheduling. On Android, Kritado uses the app’s private storage under Android device protection and excludes it from automatic cloud backup and device transfer.</p>
+      <p>If you choose to take a photo, record a voice note, or import a file, Kritado uses the camera, microphone, or file picker for that action. Content you attach is stored with your workspace. Dictation uses on-device speech recognition when available.</p>
+    </section>
+
+    <section aria-labelledby="notifications">
+      <h2 id="notifications">Notifications</h2>
+      <p>Kritado schedules task reminders and focus timer alerts on your device. Android may ask you to allow notifications and scheduled alarms. Task reminders can show a task title. To hide it, use <strong>Settings → Reminders → Hide task titles in reminder notifications</strong>.</p>
+      <p>On Windows, you can allow Task Scheduler to start Kritado for a reminder after you quit. Windows stores the next time and executable path under your user account.</p>
+    </section>
+
+    <section aria-labelledby="network">
+      <h2 id="network">Network use</h2>
+      <p>Kritado works offline. If you enable OneDrive sync, the app contacts Microsoft to sign in and transfers encrypted tasks, lists, journal entries, attachments, templates and portable preferences to a dedicated folder in your personal OneDrive. Microsoft handles sign-in and storage under its privacy policy. The same Microsoft account can restore synced data on another device. The app folder contains both the encrypted changes and their recovery key. Anyone with read access to the folder can recover the data. Local drafts, sign-in credentials, permission grants, and active focus timers are excluded from sync. Disconnecting stops sync on that device. Deleting an item removes it from the synced workspace. Earlier sync files in OneDrive can still contain its data. To erase the cloud workspace, first disconnect all devices, then remove its app folder from OneDrive and its recycle bin. If you open a link, your browser handles the visit. The operating system and app store have their own privacy practices.</p>
+    </section>
+
+    <section aria-labelledby="sharing">
+      <h2 id="sharing">Data sharing</h2>
+      <p>Kritado does not sell your personal information or share it with advertisers. When you choose to share a checklist, export a file, print, or add an event to a calendar, the content goes to the app, service, or location you select. The recipient or storage provider handles that copy under its own privacy practices.</p>
+      <p>Readable exports can be opened by anyone with access to them. A protected workspace backup is encrypted on your device. Restoring it requires your passphrase. Kritado does not receive or recover the passphrase. Task text exports can include detailed notes. A journal export includes private entries and their details in the date range you select. It can include dated task notes and, for HTML, embedded photos if you choose. Workspace backups can include private journal entries, notes, and attachment contents.</p>
+    </section>
+
+    <section aria-labelledby="retention">
+      <h2 id="retention">Data retention and deletion</h2>
+      <p>Tasks and settings stay on your device until you remove them. To delete a task and its edit history, move it to Trash, open it there, and choose <strong>Delete permanently</strong>.</p>
+      <p>To erase the entire workspace on Android, clear Kritado's app storage or uninstall it. On Windows, quit Kritado before removing the local <strong class="folder">%LOCALAPPDATA%&#92;Kritado</strong> workspace folder. These actions delete the local workspace, so export a backup first if you want to keep a copy. Copies you saved or shared remain at their destinations until you remove them there.</p>
+    </section>
+
+    <section aria-labelledby="children">
+      <h2 id="children">Children's privacy</h2>
+      <p>Kritado is a general-purpose task app. Its no-collection policy applies to all users, including children.</p>
+    </section>
+
+    <section aria-labelledby="security">
+      <h2 id="security">Security</h2>
+      <p>Kritado limits data exposure by using local app storage and working offline. Your device's security settings and the destinations you choose for exports help determine who can access your data.</p>
+    </section>
+
+    <section aria-labelledby="changes">
+      <h2 id="changes">Changes to this privacy policy</h2>
+      <p>We may update this policy if Kritado's features, permissions, or data practices change. The effective date at the top of this page will show when the policy was updated.</p>
+    </section>
+  </main>
+</body>
+</html>

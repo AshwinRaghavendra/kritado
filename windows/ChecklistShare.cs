@@ -4,7 +4,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Streams;
 
-namespace Daybook {
+namespace Kritado {
     internal sealed class ChecklistShare : IDisposable {
         private readonly IntPtr window;
         private readonly ShareInterop interop;

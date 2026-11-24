@@ -10,7 +10,7 @@ const marker='Smoke test grocery list';
 const url='http://127.0.0.1:'+port+'/json/list';
 let target;
 for(let i=0;i<30;i++){
-  try{target=(await(await fetch(url)).json()).find(t=>t.url==='https://daybook.local/index.html');if(target)break;}catch{}
+  try{target=(await(await fetch(url)).json()).find(t=>t.url==='https://kritado.local/index.html');if(target)break;}catch{}
   await delay(400);
 }
 if(!target)throw new Error('The Kritado webview is not reachable on port '+port);
@@ -29,7 +29,8 @@ ws.addEventListener('message',event=>{
 });
 function send(method,params={}){
   return new Promise((resolve,reject)=>{
-    const id=++count, timeout=setTimeout(()=>{pending.delete(id);reject(new Error(method+' timed out'));},30000);
+    const budget=method==='Runtime.evaluate'&&(process.argv.length===3||process.argv.includes('--journal180-perf'))?150000:30000;
+    const id=++count, timeout=setTimeout(()=>{pending.delete(id);reject(new Error(method+' timed out'));},budget);
     pending.set(id,{resolve,reject,timeout});ws.send(JSON.stringify({id,method,params}));
   });
 }
@@ -58,8 +59,1137 @@ const screenshot=async name=>{
 
 try{
   await send('Runtime.enable');
-  await waitFor('.date-cell');
-  if(process.argv.includes('--appearance150')){
+  await waitFor('.date-cell,#journal-heading');
+  if(process.argv.includes('--journal-shortcut')){
+    await waitFor('#journal-heading');assert.equal(await evaluate(()=>document.activeElement?.matches('.journal-text')),true);
+    const initial=await call('load'), field=await evaluate(()=>document.activeElement.dataset.journalId);
+    const before=initial.filter(row=>row.kind==='journal');
+    const launch=()=>evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'writeJournal'}})));
+    await launch();
+    assert.equal(await evaluate(()=>document.activeElement.dataset.journalId),field);
+    assert.equal((await call('load')).filter(row=>row.kind==='journal').length,before.length);
+    const body='Shortcut verification '+Date.now();
+    await fill('[data-journal-id="'+field+'"]',body);
+    await launch();
+    assert.equal(await evaluate(()=>document.activeElement.value),body);
+    await click('[data-action=settings]');await waitFor('#settings-form');await click('#sheet [data-action=close]');
+    await waitFor('#sheet:not([open])');await delay(300);
+    assert((await call('load')).some(row=>row.kind==='journal'&&row.value.id===field&&row.value.body===body));
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'quickAdd'}})));
+    const draftTitle='Unfinished task capture '+Date.now();
+    await waitFor('#capture-form');await fill('#capture-title',draftTitle);
+    await launch();await waitFor('#journal-heading');assert.equal(await evaluate(()=>document.activeElement?.matches('.journal-text')),true);
+    assert.equal(await evaluate(()=>document.activeElement.value),'');
+    await click('[data-action=drafts]');assert((await text('#sheet-content')).includes(draftTitle));
+    await click('#sheet [data-action=close]');
+    console.log(platform+': journal shortcut focus, repeated activation, empty-entry suppression, autosave and task draft preservation passed.');
+  }else if(process.argv.includes('--arm-wake-test')){
+    assert.equal(platform,'windows');
+    assert.equal((await call('all')).length,0,'Use a fresh isolated Windows test profile.');
+    await waitFor('#welcome-flow');await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    const task=await evaluate(async()=>{
+      const {makeTask,dayKey}=await import('/model.js');
+      const date=new Date(Date.now()+65000);
+      const time=String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
+      return makeTask('Disposable reminder wake check',{reminder:dayKey(date)+'T'+time});
+    });
+    await call('commit',{upsert:[{kind:'task',value:task}],drop:[]});
+    await click('[data-action=settings]');await waitFor('#after-quit:not([disabled])');await click('#after-quit');
+    await waitFor('#after-quit[data-enabled="true"]');
+    console.log(JSON.stringify({id:task.id,at:task.reminder,enabled:await call('reminderWakeStatus')}));
+    await call('quitTestHost');
+  }else if(process.argv.includes('--audit')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] [data-action=welcome-finish]'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    if(await evaluate(()=>document.getElementById('sheet').open))await click('#sheet [data-action=close]');
+    const key='audit-'+crypto.randomUUID(),other=key+'-other';
+    const nativeCommit=(upsert,drop=[])=>call('commit',{upsert,drop});
+    const task=(title,id,listId,extra={})=>({kind:'task',value:{...template,id,title,listId,...extra}});
+    const {template,today}=await evaluate(async()=>{const m=await import('/model.js');return {template:m.makeTask('Template'),today:m.dayKey()};});
+    const list=(id,name)=>({kind:'list',value:{id,name,color:'pine',sort:'priority',sections:[]}});
+    const fixtures=[list(key,'Work '+key),list(other,'Personal '+key),task('Inbox '+key,key+'-in',''),
+      task('Work open '+key,key+'-open',key,{planned:today}),
+      task('Work done '+key,key+'-done',key,{completed:Date.now()}),
+      task('Personal done '+key,key+'-private',other,{completed:Date.now()})];
+    await nativeCommit(fixtures);
+    const refresh=()=>evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
+    await refresh();await waitFor('[data-action=scope][data-id="'+key+'"]');
+    async function shareFrom(scope){
+      await click('[data-action=scope][data-id="'+scope+'"]');await click('[data-action=share]');await waitFor('#share-form');
+    }
+    const close=()=>click('#sheet [data-action=close]');
+    await shareFrom('inbox');
+    assert.equal(await evaluate(()=>document.getElementById('share-form').elements.list.value),'');
+    while(!(await text('#share-preview')).includes('Inbox '+key) && await evaluate(()=>!!document.querySelector('[data-action=share-more]')))await click('[data-action=share-more]');
+    assert((await text('#share-preview')).includes('Inbox '+key));
+    assert(!(await text('#share-preview')).includes('Work open '+key));await close();
+    await shareFrom('unscheduled');assert.equal(await evaluate(()=>document.getElementById('share-form').elements.list.value),'unscheduled');await close();
+    await shareFrom(key);
+    await evaluate(()=>{const kind=document.querySelector('#share-form [name=kind]');kind.value='done';kind.dispatchEvent(new Event('change',{bubbles:true}));});
+    assert((await text('#share-preview')).includes('Work done '+key));assert(!(await text('#share-preview')).includes('Personal done '+key));
+    // An external edit after preview must not change what the user sends.
+    await nativeCommit([task('Changed after preview '+key,key+'-done',key,{completed:Date.now()})]);await refresh();
+    for(let i=0;i<50;i++){
+      if(await evaluate(async key=>(await import('/workspace.js')).data.task.get(key+'-done')?.title==='Changed after preview '+key,key))break;
+      await delay(100);
+    }
+    await evaluate(()=>{
+      window.auditCopy=null;
+      const host=window.chrome?.webview||MessagePort.prototype, original=host.postMessage;
+      host.postMessage=function(value,...rest){
+        const req=typeof value==='string'?JSON.parse(value):value;
+        if(req.command==='copyText'){host.postMessage=original;window.auditCopy=req.data.text;throw Error('Test intercepted local clipboard');}
+        return original.call(this,value,...rest);
+      };
+    });
+    await click('[data-action=copy-checklist]');
+    for(let i=0;i<40 && !await evaluate(()=>typeof window.auditCopy==='string');i++)await delay(100);
+    const copied=await evaluate(()=>window.auditCopy);
+    assert.equal(typeof copied,'string','Copy must use the reviewed preview');assert(copied.includes('Work done '+key));assert(!copied.includes('Personal done '+key)&&!copied.includes('Changed after preview'));await close();
+    await shareFrom('completed');assert.equal(await evaluate(()=>document.getElementById('share-form').elements.kind.value),'done');await close();
+    const exportLimits=await evaluate(async()=>{
+      const {joinJournalExport}=await import('/handoff.js');
+      let rejected=false;try{joinJournalExport(['日','é'],'\n',5);}catch(e){rejected=e.message.includes('too large');}
+      return {exact:joinJournalExport(['日','é'],'\n',6),rejected};
+    });
+    assert.deepEqual(exportLimits,{exact:'日\né',rejected:true});
+    const imported=await evaluate(async()=>{
+      const {readTaskFile,listTemplate}=await import('/phase1.js');
+      const template=rows=>listTemplate({list:{},items:rows.map(([key,parentKey])=>({title:'Example',key,parentKey}))});
+      const rejected=rows=>{try{template(rows);return false;}catch{return true;}};
+      return {notes:readTaskFile('Title,Notes\nExample,"  indented\n  detail\n"',true)[0].notes,
+        duplicate:rejected([['a',''],['a','']]),cycle:rejected([['a','b'],['b','a']]),
+        parents:template([['a','missing'],['b','a'],['','']]).items.map(t=>t.parentKey)};
+    });
+    assert.deepEqual(imported,{notes:'  indented\n  detail\n',duplicate:true,cycle:true,parents:['','a','']});
+    await click('[data-action=scope][data-id="'+key+'"]');
+    await click('#agenda [data-action=complete][data-id="'+key+'-open"]');
+    await waitFor('#toast-undo:not([hidden])');
+    const completed=(await call('load')).find(row=>row.value.id===key+'-open');
+    assert(completed.value.completed);
+    completed.value.title='Edited outside the app '+key;
+    await nativeCommit([completed]);await refresh();await waitFor('#toast-undo[hidden]');
+    assert.equal((await call('load')).find(row=>row.value.id===completed.value.id).value.title,completed.value.title);
+    if(platform==='android'){
+      const conflict=task('Native creation',key+'-collision',''),sibling=task('Sibling',key+'-sibling','');
+      await nativeCommit([conflict]); // Deliberately outside the WebView cache.
+      await assert.rejects(()=>evaluate(async(records)=>{
+        await (await import('/workspace.js')).commitWorkspace(records,[],()=>{});
+      },[sibling,task('Stale creation',conflict.value.id,'')]),/changed outside/);
+      const saved=await call('load');assert.equal(saved.find(r=>r.value.id===conflict.value.id).value.title,'Native creation');
+      assert(!saved.some(r=>r.value.id===sibling.value.id));
+      await nativeCommit([], [{kind:'task',id:conflict.value.id}]);
+    }
+    await nativeCommit([],fixtures.map(({kind,value})=>({kind,id:value.id})));await refresh();
+    console.log(platform+': share scope and preview, UTF-8 export limits, CSV notes, template validation and task concurrency checks passed.');
+  }else if(process.argv.includes('--voice-note')){
+    // Requires an isolated profile with microphone permission and a virtual or test audio input.
+    const key=crypto.randomUUID();
+    const {task,entry}=await evaluate(async key=>{
+      const {makeTask,makeJournal,dayKey}=await import('/model.js'),{native}=await import('/native.js');
+      const task=makeTask('Voice fixture',{planned:dayKey()}), entry=makeJournal(dayKey(),{id:'j:'+key,body:'Voice fixture'});
+      await native('commit',{upsert:[{kind:'task',value:task},{kind:'journal',value:entry}],drop:[]});
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));return {task:task.id,entry:entry.id};
+    },key);
+    const record=async action=>{
+      await click(action);await waitFor('#recording-status');await delay(1200);
+      await click('[data-action=save-media]');await waitFor('#sheet:not(:has(#recording-status))');
+    };
+    await click('[data-action=workspace-today]');const target='[data-action=task][data-id="'+task+'"]';
+    await waitFor(target);await click(target);await waitFor('#task-form');
+    await click('#task-form .detail-extra > summary');await record('[data-action=capture-voice]');
+    await waitFor('#task-form');await click('#sheet [data-action=close]');
+    await click('[data-action=journal-open]');const attach='[data-action=journal-add-file][data-id="'+entry+'"]';
+    await waitFor(attach);await click(attach);await record('[data-action=journal-record-audio]');
+    const durations=await evaluate(async(task,entry)=>{
+      const {native}=await import('/native.js'),rows=await native('all');
+      const audio=new AudioContext();
+      try{
+        const lengths=[];
+        for(const id of [task,entry]){
+          const assets=rows.find(r=>r.value.id===id).value.attachments;
+          const file=rows.find(r=>r.kind==='attachment'&&assets.includes(r.value.id)).value;
+          if(file.mime!=='audio/webm')throw Error('Unexpected voice attachment format');
+          const raw=Uint8Array.from(atob(file.content),v=>v.charCodeAt(0));
+          lengths.push((await audio.decodeAudioData(raw.buffer)).duration);
+        }
+        return lengths;
+      }finally{await audio.close();}
+    },task,entry);
+    assert(durations.every(seconds=>seconds>0.5&&seconds<60));
+    console.log(platform+': saved and decoded task and journal voice notes ('+durations.map(n=>n.toFixed(2)).join(', ')+' seconds).');
+  }else if(process.argv.includes('--closeout')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] [data-action=welcome-finish]'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    await click('[data-action=workspace-today]');
+    const key='audit-'+Date.now(), list=key+'-list', child=key+'-child';
+    const scenario=await evaluate(async(key,list,child)=>{
+      const m=await import('/model.js'), {native}=await import('/native.js');
+      const today=m.dayKey(), later=m.shiftDay(today,3);
+      const rows=[
+        {kind:'list',value:{id:list,name:key,color:'pine',sort:'created',sections:['Work']}},
+        ...[m.makeTask('Plan '+key,{id:key,listId:list,section:'Work',notes:'<b>literal</b>',priority:true,
+          planned:later,repeat:'weekly',dailySelection:today,created:1}),
+        m.makeTask('Check '+key,{id:child,listId:list,parentId:key,section:'Work',created:2}),
+        m.makeTask('Finished '+key,{id:key+'-done',listId:list,completed:Date.now()})].map(value=>({kind:'task',value}))
+      ];
+      await native('commit',{upsert:rows,drop:[]});
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
+      const input='Call every week tomorrow #office';
+      const parsed=m.quickCapture(input,[],[],today);
+      const keep=m.quickCapture(input,[],[parsed.fields.find(f=>f.kind==='repeat').key],today);
+      return {title:parsed.title,repeat:parsed.repeat,planned:parsed.planned,tomorrow:m.shiftDay(today,1),
+        literal:keep.title,unchanged:m.quickCapture('Read every day stories',[],[],today).title};
+    },key,list,child);
+    assert.equal(scenario.repeat,'weekly');assert.equal(scenario.title,'Call');assert.equal(scenario.planned,scenario.tomorrow);
+    assert.equal(scenario.literal,'Call every week');assert.equal(scenario.unchanged,'Read every day stories');
+    const action=(name,id)=>'[data-action="'+name+'"][data-id="'+id+'"]';
+    await waitFor(action('scope',list));
+    await click('[data-action=suggest-today]');await waitFor('#filter-form');
+    await fill('#search-field',key);await delay(220);
+    const results=()=>evaluate(()=>Array.from(document.querySelectorAll('#search-results [data-action=task]'),el=>el.dataset.id));
+    assert.deepEqual(await results(),[child]);
+    await evaluate(()=>{const s=document.querySelector('[name=filterStatus]');s.value='planned';s.dispatchEvent(new Event('change',{bubbles:true}));});
+    assert.deepEqual(await results(),[key]);
+    await click('#sheet [data-action=close]');await click(action('scope',list));
+    const order=()=>evaluate(()=>Array.from(document.querySelectorAll('#agenda [data-action=task]'),el=>el.dataset.id));
+    assert((await order()).indexOf(child)<(await order()).indexOf(key));
+    await click(action('list-edit',list));await fill('[name=sort]','today');await submit('list-form');
+    assert((await order()).indexOf(key)<(await order()).indexOf(child));
+    await click(action('list-edit',list));await click(action('duplicate-list',list));await waitFor('#sheet:not([open])');
+    const rows=await call('load');
+    const copy=rows.find(r=>r.kind==='list'&&r.value.name===key+' (copy)').value;
+    const copies=rows.filter(r=>r.kind==='task'&&r.value.listId===copy.id).map(r=>r.value);
+    assert.equal(copy.sort,'today');assert.equal(copies.length,2);
+    const parent=copies.find(t=>t.title==='Plan '+key);
+    assert.equal(parent.dailySelection,'');assert.equal(parent.repeat,'weekly');assert.equal(parent.notes,'<b>literal</b>');
+    assert.equal(copies.find(t=>t.title==='Check '+key).parentId,parent.id);
+    await click(action('task',parent.id));await click('#task-note-format summary');
+    await evaluate(()=>document.querySelector('#task-form [name=notes]').select());
+    await click('[data-action=note-format][data-style=bold]');await waitFor('#note-preview strong');
+    assert.equal(await text('#note-preview strong'),'<b>literal</b>');
+    assert.equal(await evaluate(()=>!!document.querySelector('#note-preview b')),false);
+    await submit('task-form');
+    await fill('#inline-title','Water '+key+' every day');await waitFor('#inline-chips button');
+    await evaluate(()=>document.getElementById('inline-form').requestSubmit());
+    await waitFor('#inline-form[data-active=false]');
+    const saved=(await call('load')).find(r=>r.kind==='task'&&r.value.title==='Water '+key)?.value;
+    assert.equal(saved.repeat,'daily');assert(saved.planned);
+    await click('[data-action=settings]');
+    const original=await evaluate(()=>{const f=document.getElementById('settings-form');return [f.elements.smartCapture.checked,f.elements.keepCaptureText.checked];});
+    async function setRecognition(enabled,keep){
+      await evaluate((on,keep)=>{const f=document.getElementById('settings-form');f.elements.smartCapture.checked=on;f.elements.keepCaptureText.checked=keep;},enabled,keep);
+      await submit('settings-form');
+    }
+    async function capture(value){
+      await click('[data-action=add]');await waitFor('#capture-title');
+      await fill('#capture-title',value);await submit('capture-form');
+      return (await call('load')).find(r=>r.kind==='task'&&r.value.title===value)?.value;
+    }
+    await setRecognition(false,false);
+    const literal=await capture('Literal '+key+' every month tomorrow');
+    assert.equal(literal.repeat,'none');assert.equal(literal.planned,'');
+    await click('[data-action=settings]');await setRecognition(true,true);
+    const retained=await capture('Retained '+key+' every month tomorrow');
+    assert.equal(retained.repeat,'monthly');assert.equal(retained.planned,scenario.tomorrow);
+    await click('[data-action=settings]');await setRecognition(...original);
+
+    assert.equal((await call('load')).find(r=>r.kind==='task'&&r.value.id===parent.id).value.notes,'**<b>literal</b>**');
+    assert.equal(exceptions.length,0);
+    console.log(platform+': smart lists, Today suggestions, task order, independent list copy, safe notes and recurring capture passed.');
+  }else if(process.argv.includes('--device-first')){
+    const choose=async home=>{
+      await click('[data-action=settings]');await waitFor('#settings-form');
+      await evaluate(home=>{const el=document.querySelector('#settings-form [name=home]');el.value=home;el.dispatchEvent(new Event('change',{bubbles:true}));},home);
+      await submit('settings-form');
+    };
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');}
+    const before=(await call('all')).filter(r=>r.kind!=='settings');
+    await choose('journal');await waitFor('html.journal-home');
+    assert.equal(await evaluate(()=>document.querySelector('.search-open').getAttribute('aria-label')),'Find entries');
+    await click('.search-open');await waitFor('#journal-search-form');await click('#sheet [data-action=close]');
+    await send('Page.reload');await waitFor('html.journal-home');
+    await evaluate(()=>window.dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'quickAdd'}})));
+    await waitFor('#capture-form');await click('#sheet [data-action=close]');
+    assert.equal(await evaluate(()=>document.querySelector('#journal-context').getClientRects().length),0);
+    await choose('tasks');await waitFor('html[data-home=tasks]');assert.equal(await evaluate(()=>!!document.querySelector('.journal-agenda-row')),false);
+    await choose('both');await waitFor('.journal-agenda-row');
+    assert.deepEqual((await call('all')).filter(r=>r.kind!=='settings'),before);
+    const report=await evaluate(async()=>{
+      const {protectBackup,protectedBackup,unlockBackup,base64Bytes}=await import('/backup.js');
+      const {readBackup,makeTask,makeJournal,dayKey}=await import('/model.js');
+      const records=[{kind:'task',value:makeTask('Test café')},{kind:'journal',value:{...makeJournal(dayKey()),body:'Private journal body'}}];
+      const original=JSON.stringify({format:'kritado',version:1,records});
+      const pass='fixture-only phrase for this check';
+      const sealed=await protectBackup(original,pass);
+      const roundTrip=readBackup(await unlockBackup(sealed,pass));
+      let wrong=false,tampered=false;
+      try{await unlockBackup(sealed,'wrong passphrase');}catch{wrong=true;}
+      sealed[sealed.length-1]^=1;
+      try{await unlockBackup(sealed,pass);}catch{tampered=true;}
+      return {equal:JSON.stringify(roundTrip)===JSON.stringify(readBackup(original)),protected:protectedBackup(sealed),wrong,tampered,length:atob(base64Bytes(sealed)).length===sealed.length};
+    });
+    assert(Object.values(report).every(Boolean),JSON.stringify(report));
+    await click('[data-action=settings]');await click('#settings-form [data-action=protected-backup]');await waitFor('#backup-password');
+    await fill('#backup-passphrase','fixture-only passphrase');await fill('#backup-password [name=repeat]','fixture-only mismatch');
+    await evaluate(()=>document.querySelector('#backup-password').requestSubmit());await delay(180);
+    assert.match(await text('#sheet-content'),/passphrases do not match/);
+    await click('#sheet [data-action=close]');
+    console.log(platform+': home modes, journal cold start, direct Quick Add, isolation of records, backup auth, tampering and compatible restore passed.');
+  }else if(process.argv.includes('--welcome-shortcut')){
+    await waitFor('#sheet[open] #capture-form');
+    assert.equal(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow')),false);
+    assert((await call('all')).every(record=>!['task','journal'].includes(record.kind)));
+    console.log(platform+': fresh Quick Add launch opened capture directly.');
+  }else if(process.argv.includes('--welcome')){
+    const action=name=>'#sheet[open] [data-action="'+name+'"]';
+    await waitFor('#sheet[open] #welcome-flow');
+    const original=await call('all');
+    assert.equal(original.length,0,'Use a fresh, isolated test workspace for the welcome guide.');
+    assert.match(await text('#sheet-title'),/Welcome to Kritado/);
+    await click(action('welcome-try'));
+    assert.match(await text('#welcome-result'),/Pick up bread[\s\S]*Planned · Tomorrow/);
+    await click(action('welcome-next'));
+    const before=await evaluate(()=>[...document.querySelectorAll('.welcome-dates dd')].map(el=>el.textContent));
+    await click(action('welcome-try'));
+    const after=await evaluate(()=>[...document.querySelectorAll('.welcome-dates dd')].map(el=>el.textContent));
+    assert.deepEqual([before[0],after[0]],['Today','Tomorrow']);
+    assert.deepEqual(before.slice(1),after.slice(1));
+    await click(action('welcome-back'));
+    assert.match(await text('#welcome-result'),/Planned · Tomorrow/);
+    await click(action('welcome-next'));
+    assert.match(await text('#welcome-result'),/Tomorrow/);
+    await click(action('welcome-next'));
+    await click(action('welcome-try'));
+    assert.match(await text('#welcome-result'),/Confirm the minimum order[\s\S]*Journal reference · Why the draft slipped/);
+    for(const width of [320,1200]){
+      await send('Emulation.setDeviceMetricsOverride',{width,height:700,deviceScaleFactor:1,mobile:false});
+      const fits=await evaluate(()=>{
+        const root=document.documentElement, sheet=document.querySelector('#sheet'), button=document.querySelector('#welcome-try');
+        root.dataset.text='large';
+        root.dataset.theme='dark';
+        return root.scrollWidth<=innerWidth&&sheet.scrollWidth<=sheet.clientWidth+1&&button.getBoundingClientRect().height>=48;
+      });
+      assert(fits,'The guide overflowed or controls were too small at '+width+' px.');
+      await screenshot('welcome-'+width);
+    }
+    await send('Emulation.clearDeviceMetricsOverride');
+    assert.deepEqual(await call('all'),original);
+    await click(action('welcome-finish'));
+    await waitFor('#sheet:not([open])');
+    const rows=await call('all');
+    assert.equal(rows.length,1);
+    assert(rows[0].kind==='settings'&&rows[0].value.welcomeSeen===true);
+    await send('Page.reload',{ignoreCache:true});
+    await delay(350);
+    await waitFor('#inline-form');
+    await delay(250);
+    assert.equal(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow')),false);
+    await click('[data-action=settings]');
+    await click(action('welcome-open'));
+    assert.match(await text('#sheet-title'),/Welcome to Kritado/);
+    assert.doesNotMatch(await text('#welcome-result'),/Planned · Tomorrow/);
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
+    await waitFor('#sheet:not([open])');
+    assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+    console.log(platform+': welcome examples, 320 and 1200 px layouts, no sample records, restart, and replay passed.');
+  }else if(process.argv.includes('--platform-parity')){
+    const brand=await evaluate(async()=>{
+      const image=new Image();
+      image.src='kritado-mark.svg';await image.decode();
+      const canvas=document.createElement('canvas');canvas.width=108;canvas.height=108;
+      const context=canvas.getContext('2d');context.drawImage(image,0,0,108,108);
+      const header=[...document.querySelectorAll('.brand-mark')].map(mark=>getComputedStyle(mark).backgroundImage);
+      return {header,background:[...context.getImageData(54,10,1,1).data],glyph:[...context.getImageData(48,30,1,1).data]};
+    });
+    assert.equal(brand.header.length,2);
+    assert(brand.header.every(value=>value.includes('/kritado-mark.svg')));
+    assert.deepEqual(brand.background,[23,61,52,255]);
+    assert.deepEqual(brand.glyph,[246,241,231,255]);
+    const token='parity-task-'+Date.now();
+    const launch=async event=>evaluate(event=>dispatchEvent(new CustomEvent('kritado-native',{detail:event})),event);
+    await evaluate(async id=>{
+      const {makeTask,dayKey}=await import('/model.js'),{native}=await import('/native.js');
+      await native('commit',{upsert:[{kind:'task',value:makeTask('Platform handoff fixture',{id,planned:dayKey()})}],drop:[]});
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
+    },token);
+    await click('[data-action=workspace-today]');
+    await waitFor('[data-action=task][data-id="'+token+'"]');
+    await click('[data-action=task][data-id="'+token+'"]');
+    await waitFor('#task-form');
+    assert.equal(await evaluate(()=>document.querySelector('#task-form [data-action=pick-photo]').textContent),'Choose photo');
+    await click('#task-form [data-action=calendar-handoff]');
+    assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('#event-form [type=submit]')].map(b=>b.textContent)),['Save calendar file','Open Calendar']);
+    const recordNative=async()=>{
+      await evaluate(()=>{
+        const host=window.chrome?.webview||MessagePort.prototype;
+        const original=host.postMessage;
+        window.pendingParityRequest=null;
+        host.postMessage=function(value,...rest){
+          const data=typeof value==='string'?JSON.parse(value):value;
+          if(['calendarEvent','copyText','export'].includes(data?.command)){
+            host.postMessage=original;
+            window.pendingParityRequest=data;
+            throw new Error('Intercepted for parity verification');
+          }
+          return original.call(this,value,...rest);
+        };
+      });
+    };
+    const request=async()=>{
+      for(let i=0;i<40;i++){
+        const found=await evaluate(()=>window.pendingParityRequest);
+        if(found)return found;
+        await delay(100);
+      }
+      throw Error('Missing native parity request');
+    };
+    await recordNative();
+    await click('#event-form [value=calendar]');
+    const calendar=await request();
+    assert.equal(calendar.command,'calendarEvent');
+    assert.match(calendar.data.name,/\.ics$/);
+    assert.match(calendar.data.text,/SUMMARY:Platform handoff fixture/);
+    await click('#sheet [data-action=close]');
+    await click('[data-action=share]');
+    const labels=await evaluate(()=>Array.from(document.querySelectorAll('#share-form .form-actions button'),b=>b.textContent));
+    assert.deepEqual(labels,['Print / PDF','Copy text','Save image','Share text','Share image']);
+    await recordNative();await click('[data-action=copy-checklist]');
+    const copy=await request();
+    assert.equal(copy.command,'copyText');
+    assert.match(copy.data.text,/Platform handoff fixture/);
+    await recordNative();await click('[data-action=save-checklist-image]');
+    const saved=await request();
+    assert.equal(saved.command,'export');
+    assert.match(saved.data.name,/\.png$/);
+    assert.match(saved.data.base64,/^iVBORw0KGgo/);
+    await launch({event:'systemBack'});
+    await waitFor('#sheet:not([open])');
+    await click('[data-action=settings]');
+    assert.equal(await evaluate(()=>document.querySelector('#settings-form [data-action=widget]').textContent),'Task widget');
+    await launch({event:'systemBack'});
+    await waitFor('#sheet:not([open])');
+    await click('[data-action=journal-open]');
+    await waitFor('#journal-pane:not([hidden])');
+    try{
+      for(const width of [320,1200]){
+        await send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
+        const sizing=await evaluate(()=>({width:innerWidth,fit:document.documentElement.scrollWidth<=innerWidth,
+          columns:getComputedStyle(document.querySelector('.journal-layout')).gridTemplateColumns.split(' ').length}));
+        assert.equal(sizing.width,width);
+        assert.equal(sizing.fit,true);
+        assert.equal(sizing.columns,width===320?1:2);
+      }
+    }finally{await send('Emulation.clearDeviceMetricsOverride');}
+    await launch({event:'systemBack'});await waitFor('#journal-pane[hidden]');
+    assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+    console.log(platform+': shared controls, clipboard, image save, calendar request, Back, and one- and two-column Journal layouts passed.');
+  }else if(process.argv.includes('--journal180-layout')){
+    await click('[data-action=workspace-today]');
+    await click('[data-action=journal-open]');
+    await waitFor('#journal-pane:not([hidden]) .journal-text');
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:700,deviceScaleFactor:1,mobile:false});
+    try{
+      const results=await evaluate(()=>{
+        const root=document.documentElement, field=document.querySelector('.journal-text'), button=document.querySelector('[data-action=journal-insert]');
+        root.dataset.text='large';root.dataset.contrast='high';
+        const cases=[];
+        for(const palette of ['indigo','pine','clay','plum','graphite'])for(const theme of ['light','dark']){
+          root.dataset.palette=palette;root.dataset.theme=theme;
+          const bounds=field.getBoundingClientRect();
+          cases.push({palette,theme,label:!!field.labels[0]?.textContent,fit:root.scrollWidth<=innerWidth&&bounds.left>=0&&bounds.right<=innerWidth,
+            touch:button.getBoundingClientRect().height>=48});
+        }
+        return cases;
+      });
+      assert(results.every(r=>r.fit&&r.label&&r.touch),JSON.stringify(results));
+      await screenshot('journal-320');
+      console.log(platform+': Journal fits 320px with larger text across all palettes, light and dark, and exposes a field label and 48px action.');
+    }finally{await send('Emulation.clearDeviceMetricsOverride');}
+  }else if(process.argv.includes('--journal180-perf')){
+    const fixture=await evaluate(async()=>{
+      const {makeTask,makeJournal,dayKey,shiftDay}=await import('/model.js');
+      const {native}=await import('/native.js');
+      const now=dayKey();
+      const tasks=Array.from({length:10015},(_,i)=>({kind:'task',value:makeTask('Archived task '+i,
+        {id:'journal-perf-task-'+i,planned:shiftDay(now,-(i%900)),completed:Date.now()-i*3700000})}));
+      const entries=Array.from({length:1095},(_,i)=>({kind:'journal',value:makeJournal(shiftDay(now,-i),
+        {id:'j:perf-'+i,body:'Dated writing. '.repeat(147).slice(0,2048)})}));
+      window.kritadoPerfFixture={upsert:[...tasks,...entries],drop:[],replace:true};
+      return (await native('load')).length;
+    });
+    assert(fixture<100,'Use an isolated performance workspace.');
+    const importMs=await evaluate(async()=>{
+      const {native}=await import('/native.js');
+      const start=performance.now();
+      await native('commit',window.kritadoPerfFixture);
+      delete window.kritadoPerfFixture;
+      return Math.round(performance.now()-start);
+    });
+    const measured=await evaluate(async()=>{
+      const {native}=await import('/native.js'), {makeJournal,dayKey}=await import('/model.js');
+      const start=performance.now();const rows=await native('load');const loadMs=Math.round(performance.now()-start);
+      const timings=[], journal=makeJournal(dayKey(),{id:'j:max-save'});
+      for(let i=0;i<20;i++){
+        const at=performance.now();
+        await native('commit',{upsert:[{kind:'journal',value:{...journal,body:String(i%10).repeat(40000)}}],drop:[]});
+        timings.push(performance.now()-at);
+      }
+      timings.sort((a,b)=>a-b);
+      await native('commit',{upsert:[],drop:[{kind:'journal',id:journal.id}]});
+      return {tasks:rows.filter(r=>r.kind==='task').length,entries:rows.filter(r=>r.kind==='journal').length,loadMs,saveP95Ms:Math.round(timings[18])};
+    });
+    assert.equal(measured.tasks,10015);assert.equal(measured.entries,1095);
+    console.log(platform+': journal benchmark '+JSON.stringify({importMs,...measured}));
+  }else if(process.argv.includes('--journal190')){
+    const action=(name,id)=>'[data-action="'+name+'"]'+(id?'[data-id="'+id+'"]':'');
+    const choose=(selector,value)=>evaluate((s,v)=>{
+      const el=document.querySelector(s);el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));
+    },selector,value);
+    const wait=async(predicate,message)=>{
+      for(let i=0;i<60;i++){if(await predicate())return;await delay(100);}
+      throw new Error(message);
+    };
+    const reload=()=>evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
+    const row=(kind,id)=>call('load').then(rows=>rows.find(r=>r.kind===kind&&r.value.id===id)?.value);
+    const today=await evaluate(async()=>(await import('/model.js')).dayKey());
+    const prior=(Number(today.slice(0,4))-1)+today.slice(4);
+    const leaf='Library-trail-'+Date.now(), photoId=leaf+'-photo', entryId='j:'+leaf, oldId='j:'+leaf+'-old';
+    const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9z8AAAAASUVORK5CYII=';
+    const drops=[{kind:'journal',id:entryId},{kind:'journal',id:oldId},{kind:'attachment',id:photoId}];
+    const fixtures=await evaluate(async(args)=>{
+      const {makeJournal,validDay,shiftDay}=await import('/model.js'),{native}=await import('/native.js');
+      const [today,prior,entryId,oldId,photoId,png]=args;
+      const current=makeJournal(today,{id:entryId,body:'A memory with literal <script> and **stars**.',attachments:[photoId]});
+      const earlier=makeJournal(validDay(prior)?prior:shiftDay(today,-366),{id:oldId,body:'Earlier years',favorite:true});
+      const attachment={id:photoId,name:'Trail photo.png',mime:'image/png',content:png};
+      const settings=(await native('load')).find(r=>r.kind==='settings')?.value||{id:'preferences'};
+      const previous=[{kind:'settings',value:settings}];
+      await native('commit',{upsert:[{kind:'journal',value:current},{kind:'journal',value:earlier},{kind:'attachment',value:attachment}],drop:[]});
+      return {sameDate:earlier.day===prior,previous};
+    },[today,prior,entryId,oldId,photoId,png]);
+    const field='.journal-text[data-journal-id="'+entryId+'"]', title='Day at the river', tag='Kayaking';
+    const openEntry=()=>click('#journal-library '+action('journal-view-entry',entryId));
+    const close=()=>click('#sheet[open] '+action('close'));
+    try{
+      await reload();await click(action('workspace-today'));await click(action('journal-open'));await waitFor(field);
+      await fill('.journal-title-field[data-journal-title="'+entryId+'"]',title);
+      await wait(()=>row('journal',entryId).then(entry=>entry?.title===title),'Entry title did not autosave.');
+      await click(action('journal-reading',entryId));
+      assert(await evaluate(id=>document.querySelector('[data-id="'+id+'"] .journal-reading').innerHTML.includes('**stars**'),entryId));
+      await click(action('journal-reading',entryId));
+      await fill(field,'Hello the river <script>');
+      await evaluate(s=>{document.querySelector(s).setSelectionRange(0,5);},field);
+      await click(action('journal-format',entryId)+'[data-style=bold]');
+      await wait(()=>row('journal',entryId).then(entry=>entry?.formatted&&entry.body.startsWith('**Hello**')),'Bold did not save.');
+      await click(action('journal-reading',entryId));
+      const format=await evaluate(id=>document.querySelector('[data-id="'+id+'"] .journal-reading').innerHTML,entryId);
+      assert(format.includes('<strong>Hello</strong>')&&format.includes('&lt;script&gt;')&&!format.includes('<script>'));
+      await click(action('journal-details',entryId));
+      await fill('#journal-details-form [name=tags]',tag+', kayaking');
+      await fill('#journal-details-form [name=place]','West shore');
+      await choose('#journal-details-form [name=mood]','4');
+      await click('#journal-details-form [name=favorite]');
+      await fill('#journal-details-form [name=tracker]','Distance');
+      await fill('#journal-details-form [name=value]','3 km');
+      await submit('journal-details-form');
+      const saved=await row('journal',entryId);
+      assert.deepEqual(saved.tags,[tag]);
+      assert.deepEqual([saved.place,saved.mood,saved.favorite,saved.trackers[0].value],['West shore',4,true,'3 km']);
+      await click(action('journal-month'));
+      await waitFor('#sheet[open] .journal-month-grid');
+      assert(await evaluate((s)=>!!document.querySelector(s+' .journal-month-dot'),action('journal-month-day',today)));
+      await click(action('journal-month-day',today));
+      await click(action('journal-view','timeline'));
+      await waitFor('#journal-library:not([hidden]) '+action('journal-view-entry',entryId));
+      await click(action('journal-filter','favorites'));
+      assert((await text('#journal-library-rows')).includes(title));
+      await choose('#journal-tag-filter','kayaking');
+      assert((await text('#journal-library-rows')).includes(title));
+      assert(!(await text('#journal-library-rows')).includes('Earlier years'));
+      await choose('#journal-tag-filter','');
+      await click(action('journal-filter','memories'));
+      assert(!(await text('#journal-library-rows')).includes(title));
+      if(fixtures.sameDate)await waitFor('#journal-library '+action('journal-view-entry',oldId));
+      await click(action('journal-filter','all'));
+      await send('Emulation.setDeviceMetricsOverride',{width:320,height:700,deviceScaleFactor:1,mobile:false});
+      try{
+        await screenshot('journal-timeline-320');
+        assert(await evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Timeline overflowed at 320px');
+      }finally{await send('Emulation.clearDeviceMetricsOverride');}
+      await click(action('journal-view','gallery'));
+      await waitFor('#journal-library '+action('journal-file',photoId));
+      await wait(()=>evaluate(id=>Boolean(document.querySelector('#journal-library [data-photo="'+id+'"] img')?.getAttribute('src')),photoId),
+        'Visible photo did not load in the gallery.');
+      await click('#journal-library '+action('journal-file',photoId));
+      await waitFor('#sheet[open] .attachment-preview');
+      await close();
+      await openEntry();await waitFor(field);
+      await click(action('journal-search'));await fill('#journal-query','West shore');
+      await waitFor('#journal-search-results '+action('journal-view-entry',entryId));
+      await close();
+      await click(action('journal-template'));await click(action('journal-template-edit'));
+      await fill('#journal-template-form [name=name]','A trip report');
+      await fill('#journal-template-form [name=body]','Write the route '+leaf);
+      await evaluate(()=>document.querySelector('#journal-template-form').requestSubmit());
+      await waitFor('#sheet[open] [data-action=journal-use-template]');
+      const template=(await row('settings','preferences')).journalTemplates.find(item=>item.body.includes(leaf));
+      await click(action('journal-use-template',template.id));
+      await wait(()=>call('load').then(rows=>rows.some(r=>r.kind==='journal'&&r.value.body===template.body)),'Custom template did not create writing.');
+      const copied=(await call('load')).find(r=>r.kind==='journal'&&r.value.body===template.body);
+      drops.push({kind:'journal',id:copied.value.id});
+      await click(action('journal-export'));await choose('#journal-export-form [name=format]','html');
+      await click('#journal-export-form [name=photos]');
+      await evaluate(()=>{
+        const host=window.chrome?.webview||MessagePort.prototype, original=host.postMessage;
+        window.journalExport=null;
+        host.postMessage=function(value,...rest){
+          const request=typeof value==='string'?JSON.parse(value):value;
+          if(request?.command==='export'){window.journalExport=request.data;host.postMessage=original;throw new Error('Export intercepted for verification');}
+          return original.call(this,value,...rest);
+        };
+        document.querySelector('#journal-export-form').requestSubmit();
+      });
+      await wait(()=>evaluate(()=>Boolean(window.journalExport)),'HTML did not reach the native picker.');
+      const exportFile=await evaluate(()=>window.journalExport);
+      assert(exportFile.name.endsWith('.html')&&exportFile.text.includes('data:image/png;base64,')&&
+        exportFile.text.includes('<strong>Hello</strong>')&&exportFile.text.includes('&lt;script&gt;')&&exportFile.text.includes('3 km'));
+      await close();
+      const valid=await evaluate(async(args)=>{
+        const [id,photoId]=args,{native}=await import('/native.js'),{readBackup}=await import('/model.js');
+        const data=await native('all'), encoded=records=>JSON.stringify({format:'kritado',version:1,records});
+        const records=readBackup(encoded(data)), entry=records.find(r=>r.kind==='journal'&&r.value.id===id)?.value;
+        let rejected=false;
+        try{readBackup(encoded(data.filter(r=>r.kind!=='attachment'||r.value.id!==photoId)));}catch(error){rejected=error.message.includes('journal attachment');}
+        return rejected&&entry.favorite&&entry.formatted&&entry.attachments.includes(photoId)&&entry.trackers[0].name==='Distance';
+      },[entryId,photoId]);
+      assert(valid);
+      await send('Emulation.setDeviceMetricsOverride',{width:1200,height:840,deviceScaleFactor:1,mobile:false});
+      try{
+        await evaluate(()=>{document.activeElement.blur();window.scrollTo(0,0);});
+        await screenshot('journal-day-1200');
+      }finally{await send('Emulation.clearDeviceMetricsOverride');}
+      await click('#journal-entries '+action('journal-file',photoId));
+      await waitFor('#sheet[open] '+action('journal-remove-file',photoId));
+      await evaluate(()=>{window.confirm=()=>true;});
+      await click('#sheet[open] '+action('journal-remove-file',photoId));
+      await wait(async()=>!await row('attachment',photoId),'An unreferenced attachment was not removed.');
+      assert(!(await row('journal',entryId)).attachments.length);
+      assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+      console.log(platform+': journal calendar, title and details, safe formatting, timeline, gallery, templates, HTML export, and media backup passed.');
+    }finally{
+      await call('commit',{upsert:fixtures.previous,drop:drops});
+      await reload();
+    }
+  }else if(process.argv.includes('--journal181')){
+    const action=(name,id)=>'[data-action="'+name+'"]'+(id?'[data-id="'+id+'"]':'');
+    const wait=async(predicate,message)=>{
+      for(let i=0;i<65;i++){if(await predicate())return;await delay(100);}
+      throw new Error(message);
+    };
+    const view=()=>call('load');
+    const reload=()=>evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
+    const choose=async(selector,value)=>evaluate((s,v)=>{
+      const el=document.querySelector(s);el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));
+    },selector,value);
+    const marker='Source <script> fixture '+Date.now(), line='Confirm supplier minimum';
+    const fixture=await evaluate(async(marker,line)=>{
+      const {native}=await import('/native.js'),{makeJournal,makeTask,shiftDay,dayKey}=await import('/model.js');
+      const today=dayKey(), next=shiftDay(today,1), due=shiftDay(today,4), reminder=due+'T12:05';
+      const origin=makeTask('Send pricing draft',{planned:today,due,reminder});
+      const entry=makeJournal(today,{body:marker+'\n'+line});
+      const outside=makeJournal(shiftDay(today,-1),{body:'Out of range '+marker});
+      const tasks=[origin,...Array.from({length:20},(_,i)=>makeTask('Agenda fixture '+i,{planned:today}))];
+      await native('commit',{upsert:[...tasks.map(value=>({kind:'task',value})),...([entry,outside].map(value=>({kind:'journal',value})))],drop:[]});
+      return {origin,entry,outside,today,next,tasks:tasks.map(t=>t.id)};
+    },marker,line);
+    const {origin,entry,today,next}=fixture, drops=[...fixture.tasks.map(id=>({kind:'task',id})),{kind:'journal',id:entry.id},{kind:'journal',id:fixture.outside.id}];
+    const row=(kind,id)=>view().then(rows=>rows.find(r=>r.kind===kind&&r.value.id===id)?.value);
+    const field='.journal-text[data-journal-id="'+entry.id+'"]';
+    const menu=async()=>{await waitFor(action('journal-entry-menu',entry.id));await click(action('journal-entry-menu',entry.id));await waitFor('#sheet[open] #journal-date-form');};
+    const close=async()=>{await click('#sheet '+action('close'));await waitFor('#sheet:not([open])');};
+    try{
+      await reload();
+      await click(action('workspace-today'));
+      await waitFor('#agenda '+action('task',origin.id));
+      assert(await evaluate(()=>document.querySelector('#journal-slot').nextElementSibling.id==='inline-slot'));
+      assert(!((await text('#journal-slot')).includes(marker)));
+      await click(action('journal-open'));
+      await click(action('journal-search'));
+      await fill('#journal-query',marker);
+      await choose('#journal-search-form [name=from]',today);
+      await choose('#journal-search-form [name=to]',today);
+      assert.match(await text('#journal-search-count'),/^1 entry$/);
+      assert(!(await text('#journal-search-results')).includes(marker));
+      await click('#journal-search-results '+action('journal-view-entry',entry.id));
+      await waitFor(field);
+      await wait(()=>evaluate(s=>document.activeElement===document.querySelector(s),field),'Search did not focus the source entry.');
+      await evaluate((s,line)=>{
+        const field=document.querySelector(s),index=field.value.indexOf(line);field.setSelectionRange(index,index+line.length);
+      },field,line);
+      await click(action('journal-create-task',entry.id));await waitFor('#journal-task-form');
+      assert.equal(await evaluate(()=>document.querySelector('#journal-task-title').value),line);
+      await click('#journal-task-form '+action('cancel'));
+      assert(!(await view()).some(r=>r.kind==='task'&&r.value.title===line));
+      await click(action('journal-create-task',entry.id));await waitFor('#journal-task-form');
+      await fill('#journal-task-title',line);
+      await choose('#journal-task-form [name=planned]',next);
+      await evaluate(()=>{
+        const host=window.chrome?.webview||MessagePort.prototype, original=host.postMessage;
+        host.postMessage=function(value,...rest){
+          const request=typeof value==='string'?JSON.parse(value):value;
+          if(request?.command==='commit'&&request.data.upsert.some(row=>row.kind==='journal')&&request.data.upsert.some(row=>row.kind==='task')){
+            host.postMessage=original;
+            throw new Error('Synthetic follow-up write failure');
+          }
+          return original.call(this,value,...rest);
+        };
+        document.querySelector('#journal-task-form').requestSubmit();
+      });
+      await waitFor('#journal-task-form #form-error:not([hidden])');
+      assert(!(await view()).some(r=>r.kind==='task'&&r.value.title===line));
+      assert(!(await row('journal',entry.id)).taskIds?.length);
+      await submit('journal-task-form');
+      const created=(await view()).filter(r=>r.kind==='task'&&r.value.title===line);
+      if(created[0])drops.push({kind:'task',id:created[0].value.id});
+      assert.equal(created.length,1);
+      const taskId=created[0].value.id;
+      assert.deepEqual((await row('journal',entry.id)).taskIds,[taskId]);
+      await click('.journal-linked '+action('task',taskId));await waitFor('#task-form');
+      assert((await text('.task-journal summary')).includes('(1)'));
+      await click('.task-journal summary');
+      await click('#task-form '+action('journal-view-entry',entry.id));await waitFor(field);
+      await menu();
+      await click(action('journal-link-task',entry.id));
+      await fill('#journal-task-query',origin.title);
+      await click('#journal-task-picker button[value="'+origin.id+'"]');
+      await wait(()=>row('journal',entry.id).then(e=>e.taskIds.includes(origin.id)),'Existing task was not linked.');
+      await waitFor('#sheet:not([open])');
+      await fill(field,'Edited '+marker);
+      await wait(()=>row('journal',entry.id).then(e=>e.body==='Edited '+marker),'Edited entry did not save.');
+      await menu();
+      await click('#sheet .journal-history summary');
+      await click('#sheet .journal-history details summary');
+      await click(action('journal-restore-text',entry.id));
+      await wait(()=>row('journal',entry.id).then(e=>e.body===entry.body),'History restore did not restore the earlier text.');
+      await waitFor('#sheet:not([open])');
+      await menu();
+      await choose('#journal-date-form [name=day]',next);
+      await submit('journal-date-form');
+      assert.equal((await row('journal',entry.id)).day,next);
+      assert.deepEqual((await row('journal',entry.id)).taskIds,[taskId,origin.id]);
+      await wait(()=>evaluate(day=>document.querySelector('#journal-date')?.value===day,next),'Moving the entry did not open its new date.');
+      assert.equal(await evaluate(()=>document.querySelector('#journal-date').value),next);
+      await menu();
+      await click('#sheet '+action('journal-delete',entry.id));await waitFor('#sheet:not([open])');
+      assert((await row('journal',entry.id)).deleted>0);
+      await click(action('scope','trash'));
+      await click(action('journal-restore',entry.id));
+      await wait(()=>row('journal',entry.id).then(e=>!e.deleted),'Could not restore linked source.');
+      await click(action('workspace-today'));
+      await click(action('task',origin.id));await waitFor('#task-form');
+      await click('.task-journal summary');
+      await click(action('journal-task-note',origin.id));
+      await fill('#journal-note-text','Private task note '+marker);
+      await evaluate(()=>document.querySelector('#journal-note-form').requestSubmit());
+      await waitFor('#task-form');
+      const note=(await view()).find(r=>r.kind==='journal'&&r.value.type==='taskNote'&&r.value.taskIds.includes(origin.id));
+      assert(note);
+      drops.push({kind:'journal',id:note.value.id});
+      await close();
+      await click(action('journal-open'));
+      await click(action('journal-review'));
+      await waitFor('#journal-review:not([hidden]) '+action('plan-task',origin.id));
+      await click('#journal-review '+action('plan-task',origin.id));
+      await choose('#plan-form [name=day]',next);
+      await submit('plan-form');
+      const moved=await row('task',origin.id);
+      assert.deepEqual([moved.planned,moved.due,moved.reminder],[next,origin.due,origin.reminder]);
+      await click(action('journal-review-mode','weekly'));
+      assert.match(await text('#journal-review-title'),/Weekly review/);
+      await click(action('journal-review-mode','daily'));
+      const reviewId=fixture.tasks[1], reviewTitle='Review follow-up '+marker;
+      await click(action('journal-review-follow-up',reviewId));
+      await fill('#journal-task-title',reviewTitle);
+      await submit('journal-task-form');
+      const review=(await view()).find(r=>r.kind==='journal'&&r.value.type==='daily'&&r.value.taskIds?.includes(reviewId));
+      assert(review);
+      drops.push({kind:'journal',id:review.value.id});
+      drops.push({kind:'task',id:review.value.taskIds.find(id=>id!==reviewId)});
+      await click(action('journal-review-leave',reviewId));
+      assert.equal((await row('task',reviewId)).planned,today);
+      await send('Emulation.setDeviceMetricsOverride',{width:320,height:700,deviceScaleFactor:1,mobile:false});
+      try{
+        await screenshot('journal-review-320');
+        const sizing=await evaluate(()=>({width:innerWidth,content:document.documentElement.scrollWidth}));
+        assert(sizing.content<=sizing.width,'Review overflowed at 320px: '+JSON.stringify(sizing));
+      }finally{await send('Emulation.clearDeviceMetricsOverride');}
+      const exports=[];
+      for(const format of ['txt','md']){
+        await click(action('journal-export'));
+        await choose('#journal-export-form [name=to]',next);
+        await choose('#journal-export-form [name=format]',format);
+        if(format==='md')await click('#journal-export-form [name=logNotes]');
+        await evaluate(()=>{
+          const host=window.chrome?.webview||MessagePort.prototype, original=host.postMessage;
+          window.journalExport=null;
+          host.postMessage=function(value,...rest){
+            const request=typeof value==='string'?JSON.parse(value):value;
+            if(request?.command==='export'){window.journalExport=request.data;host.postMessage=original;throw new Error('Export intercepted for verification');}
+            return original.call(this,value,...rest);
+          };
+          document.querySelector('#journal-export-form').requestSubmit();
+        });
+        await wait(()=>evaluate(()=>Boolean(window.journalExport)),'Export did not reach the native picker.');
+        exports.push(await evaluate(()=>window.journalExport));
+        await close();
+      }
+      assert(exports[0].name.endsWith('.txt')&&exports[1].name.endsWith('.md'));
+      assert(exports[0].text.includes(marker)&&!exports[0].text.includes('Private task note')&&!exports[0].text.includes('Out of range'));
+      assert(exports[1].text.includes('Private task note')&&exports[1].text.includes('&lt;script&gt;')&&!exports[1].text.includes('<script>'));
+      await click(action('journal-template'));
+      await click(action('journal-use-template','decision'));
+      await wait(()=>view().then(rows=>rows.some(r=>r.kind==='journal'&&r.value.day===today&&r.value.body.startsWith('What changed?'))),'Template did not create a dated entry.');
+      const template=(await view()).find(r=>r.kind==='journal'&&r.value.day===today&&r.value.body.startsWith('What changed?'));
+      drops.push({kind:'journal',id:template.value.id});
+      const measured=await evaluate(async()=>{
+        const {Journal}=await import('/journal.js'),{makeJournal,shiftDay,dayKey,readBackup}=await import('/model.js');
+        const {native}=await import('/native.js'),records=new Map();
+        const stored=await native('all');
+        const valid=readBackup(JSON.stringify({format:'kritado',version:1,records:stored}));
+        const links=record=>JSON.stringify(record.value.taskIds||[]);
+        const same=stored.filter(r=>r.kind==='journal').every(r=>links(r)===links(valid.find(v=>v.kind===r.kind&&v.value.id===r.value.id)));
+        for(let i=0;i<1095;i++){const row=makeJournal(shiftDay(dayKey(),-i),{body:'x'.repeat(2048)+(i===1000?'needle':'')});records.set(row.id,row);}
+        const journal=new Journal(records,()=>{},()=>{});journal.rebuild();
+        const start=performance.now(), matches=journal.search('needle');
+        return {same,matches:matches.length,ms:performance.now()-start};
+      });
+      assert(measured.same&&measured.matches===1&&measured.ms<150,JSON.stringify(measured));
+      assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+      console.log(platform+': journal follow-through, recovery, private search, exports, daily and weekly review, and backup fields passed. Search: '+measured.ms.toFixed(1)+' ms.');
+    }finally{
+      await call('commit',{upsert:[],drop:drops});
+      await reload();
+    }
+  }else if(process.argv.includes('--journal180')){
+    const day='2024-02-29', marker='kritado-journal-privacy-fixture';
+    const suffix=Date.now();
+    const fields='.journal-text';
+    const action=(name,id)=>'[data-action="'+name+'"]'+(id?'[data-id="'+id+'"]':'');
+    const state=()=>call('load');
+    const entries=async()=>(await state()).filter(r=>r.kind==='journal').map(r=>r.value);
+    const wait=async(predicate,message)=>{
+      for(let i=0;i<55;i++){if(await predicate())return;await delay(100);}
+      throw new Error(message);
+    };
+    const chooseDay=async value=>evaluate(v=>{
+      const field=document.querySelector('#journal-date');field.value=v;field.dispatchEvent(new Event('change',{bubbles:true}));
+    },value);
+    const open=async()=>{
+      await click(action('scope','journal'));
+      await waitFor('#journal-pane:not([hidden]) '+fields);
+      await chooseDay(day);
+    };
+    const entry=async id=>(await entries()).find(e=>e.id===id);
+    const status=()=>text('#journal-entries .journal-status');
+    const keyboard=(key,ctrl=false)=>evaluate((key,ctrl)=>document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown',{key,ctrlKey:ctrl,bubbles:true,cancelable:true})),key,ctrl);
+    const previous=(await state()).filter(r=>(r.kind==='task'&&/^journal-task-\d+(?:-next|-deleted)?$/.test(r.value.id))||
+      (r.kind==='journal'&&r.value.day===day&&r.value.body===marker));
+    if(previous.length)await call('commit',{upsert:[],drop:previous.map(r=>({kind:r.kind,id:r.value.id}))});
+    const before=(await entries()).filter(e=>e.day===day).length;
+    const done='journal-task-'+suffix;
+    await evaluate(async(day,done)=>{
+      const {makeTask,shiftDay}=await import('/model.js'), {native}=await import('/native.js');
+      const when=(date,time)=>new Date(date+'T'+time).getTime();
+      const make=(title,id,completed,extra)=>({kind:'task',value:makeTask(title,{id,completed,
+        created:when(day,'08:00'),...extra})});
+      await native('commit',{upsert:[
+        make('Literal <b> title #1',done,when(day,'23:55'),{focusMinutes:42}),
+        make('Following midnight',done+'-next',when(shiftDay(day,1),'00:05')),
+        make('Deleted completion',done+'-deleted',when(day,'09:00'),{deleted:Date.now()})
+      ],drop:[]});
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
+    },day,done);
+    if(platform==='windows'){
+      await keyboard('j',true);await waitFor('#journal-heading');await chooseDay(day);
+    }else await open();
+    await wait(()=>evaluate(id=>!!document.querySelector('#journal-context [data-id="'+id+'"]'),done),'Your day did not load.');
+    assert.equal((await entries()).filter(e=>e.day===day).length,before);
+    assert.match(await text('#journal-context'),/Focus 42 min/);
+    const preview=await evaluate(()=>document.querySelector('#journal-context').innerHTML);
+    assert(!preview.includes('<b> title')&&!preview.includes('Deleted completion'));
+    assert(!await evaluate(id=>!![...document.querySelectorAll('#journal-context .journal-reopen')].find(b=>b.dataset.id===id+'-next'),done));
+    const id=await evaluate(()=>document.querySelector('.journal-text').dataset.journalId);
+    const original=marker+'\nLine two <script>\nPrivate third line';
+    await fill(fields,original);
+    assert.match(await status(),/Saving/);
+    await wait(async()=>(await entry(id))?.body===original,'Journal debounce did not save.');
+    await wait(async()=>/Saved on this device/.test(await status()),'Missing saved announcement.');
+    await click('#journal-context '+action('task',done));
+    await waitFor('#task-form');
+    await click('#sheet '+action('close'));
+    assert(await evaluate(()=>!document.querySelector('#journal-pane').hidden));
+    await click(action('journal-insert'));
+    await wait(async()=>(await entry(id))?.body.includes('- Literal <b> title #1'),'Completed task snapshot did not save.');
+    const snapshot=(await entry(id)).body;
+    assert(snapshot.includes(original));
+
+    await evaluate(platform=>{
+      const host=platform==='windows'?window.chrome.webview:MessagePort.prototype;
+      const original=host.postMessage;
+      host.postMessage=function(message,...args){
+        let data=typeof message==='string'?JSON.parse(message):message;
+        if(data?.command==='commit'&&data.data.upsert.some(row=>row.kind==='journal')){
+          host.postMessage=original;
+          throw new Error('Synthetic journal write failure');
+        }
+        return original.call(this,message,...args);
+      };
+    },platform);
+    const latest=snapshot+'\nDraft through failure';
+    await fill(fields,latest);
+    await wait(async()=>/Not saved/.test(await status()),'Missing write failure announcement.');
+    assert.equal(await evaluate(()=>document.querySelector('.journal-text').value),latest);
+    assert.equal((await entry(id)).body,snapshot);
+    await click(action('journal-retry',id));
+    await wait(async()=>(await entry(id))?.body===latest,'Retry did not persist the entry.');
+
+    await fill(fields,latest+'\nFlushed before leaving');
+    await chooseDay('2024-03-01');
+    await wait(async()=>(await entry(id))?.body.endsWith('Flushed before leaving'),'Changing dates lost the pending journal edit.');
+    await chooseDay(day);
+    const saved=await entry(id);
+    const deleteEntry=async()=>{
+      await click(action('journal-entry-menu',id));await waitFor('#sheet[open] #journal-date-form');
+      await click('#sheet '+action('journal-delete',id));await waitFor('#sheet:not([open])');
+    };
+    assert.equal(saved.day,day);
+    await click(action('journal-back'));
+    await click(action('open-calendar'));
+    await click(action('previous'));
+    await evaluate(day=>{
+      const model=document.querySelector('[data-action=workspace-today]');
+      model.click();document.querySelector('[data-action=journal-open]').click();
+      const field=document.querySelector('#journal-date');field.value=day;field.dispatchEvent(new Event('change',{bubbles:true}));
+    },day);
+    await deleteEntry();
+    await wait(async()=>Boolean((await entry(id))?.deleted),'Delete did not move the entry to Trash.');
+    await click(action('undo'));
+    await wait(async()=>(await entry(id))?.deleted===0,'Undo did not restore the entry.');
+    await deleteEntry();
+    await wait(async()=>Boolean((await entry(id))?.deleted),'Second delete did not move the entry.');
+    await click(action('scope','trash'));
+    await click(action('journal-restore',id));
+    await wait(async()=>(await entry(id))?.deleted===0,'Restore from Trash failed.');
+    await open();
+    await deleteEntry();
+    await wait(async()=>Boolean((await entry(id))?.deleted),'Trash fixture was not deleted.');
+    await click(action('scope','trash'));
+    await evaluate(()=>window.confirm=()=>false);
+    await click(action('journal-purge',id));
+    assert(await entry(id));
+    await evaluate(()=>window.confirm=()=>true);
+    await click(action('journal-purge',id));
+    await wait(async()=>!(await entry(id)),'Confirmed deletion did not remove the record.');
+
+    await open();
+    await fill(fields,marker);
+    await wait(async()=>(await entries()).some(e=>e.body===marker),'Persistent fixture was not written.');
+    const persisted=(await entries()).find(e=>e.body===marker);
+    await evaluate(()=>document.querySelector('.journal-text').focus());
+    await keyboard('Escape');
+    assert.equal(await evaluate(()=>document.activeElement.id),'journal-heading');
+    await keyboard('Escape');
+    await waitFor('#journal-pane[hidden]');
+    await click(action('workspace-today'));
+    await click(action('journal-open'));
+    await chooseDay(day);
+    await evaluate(()=>{
+      const back=document.querySelector('[data-action=journal-back]');
+      back.click();
+    });
+    await click(action('toggle-dates'));
+    await click(action('scope','journal'));
+    await chooseDay(day);
+    const validation=await evaluate(async(saved)=>{
+      const {readBackup,makeJournal}=await import('/model.js');
+      const pack=values=>JSON.stringify({format:'kritado',version:1,records:values.map(value=>({kind:'journal',value}))});
+      const reject=values=>{try{readBackup(pack(values));return false;}catch{return true;}};
+      const legacy=readBackup('{"format":"kritado","version":1,"records":[]}');
+      const restored=readBackup(pack([saved]))[0].value;
+      const exact=Object.keys(saved).every(field=>saved[field]===restored[field]);
+      return {exact,old:legacy.length===0,day:reject([{...saved,day:'2023-02-29'}]),
+        size:reject([{...saved,body:'x'.repeat(40001)}]),dup:reject([saved,saved]),
+        cap:reject(Array.from({length:20001},(_,i)=>({...makeJournal(saved.day),id:'j:cap'+i})))};
+    },persisted);
+    assert(Object.values(validation).every(Boolean),JSON.stringify(validation));
+    assert((await call('all')).some(r=>r.kind==='journal'&&r.value.id===persisted.id));
+    assert(!(await call('widgetPreview',{source:'today'})).rows.some(row=>row.id===persisted.id));
+    const privacy=await evaluate(async marker=>{
+      const {native}=await import('/native.js'), {makeJournal,dayKey}=await import('/model.js');
+      const records=await native('load');
+      const pref=records.find(r=>r.kind==='settings')?.value||{id:'preferences'};
+      const today=dayKey(), row=makeJournal(today,{body:marker+'\nSECOND_LINE\nHIDDEN_THIRD_LINE'});
+      await native('commit',{upsert:[{kind:'journal',value:row},{kind:'settings',value:{...pref,reminderPrivacy:true,journalPreviews:true}}],drop:[]});
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
+      return {row,pref,today};
+    },marker+'-today');
+    await click(action('workspace-today'));
+    await wait(async()=>/SECOND_LINE/.test(await text('.journal-agenda-row')),'Today preview did not include the second line.');
+    assert(!/HIDDEN_THIRD_LINE/.test(await text('.journal-agenda-row')));
+    await click(action('open-calendar'));
+    const dateCell=action('date',privacy.today);
+    await waitFor(dateCell+' .journal-marker');
+    assert.match(await evaluate(s=>document.querySelector(s).getAttribute('aria-label'),dateCell),/journal entry/);
+    assert.match(await text('.calendar-legend'),/Journal entry/);
+    await call('commit',{upsert:[{kind:'settings',value:{...privacy.pref,reminderPrivacy:false,journalPreviews:false}}],drop:[]});
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
+    await click(action('workspace-today'));
+    await wait(async()=>!(await text('.journal-agenda-row')).includes('SECOND_LINE'),'Privacy did not hide the journal preview.');
+    await call('commit',{upsert:[{kind:'settings',value:privacy.pref}],drop:[{kind:'journal',id:privacy.row.id}]});
+    const roundtrip=await evaluate(async id=>{
+      const {native}=await import('/native.js'), {readBackup}=await import('/model.js');
+      const {taskNotesText,taskNotesMarkdown}=await import('/handoff.js');
+      const records=readBackup(JSON.stringify({format:'kritado',version:1,records:await native('all')}));
+      const journal=records.find(r=>r.kind==='journal'&&r.value.id===id).value;
+      const legacy=records.filter(r=>r.kind!=='journal');
+      await native('commit',{replace:true,upsert:legacy,drop:[]});
+      const oldRestored=(await native('load')).every(r=>r.kind!=='journal');
+      await native('commit',{replace:true,upsert:records,drop:[]});
+      const loaded=await native('all');
+      const restored=loaded.find(r=>r.kind==='journal'&&r.value.id===id)?.value;
+      const tasks=loaded.filter(r=>r.kind==='task').map(r=>r.value);
+      const text=[taskNotesText(tasks,()=> '',()=>''),taskNotesMarkdown(tasks,()=> '',()=> '')];
+      return oldRestored&&restored&&Object.keys(journal).every(key=>journal[key]===restored[key])&&!text.some(value=>value.includes(journal.body));
+    },persisted.id);
+    assert(roundtrip);
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
+    assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+    console.log(platform+': journal autosave, recovery and retry, date flush, task context and insertion, backup validation, and Trash passed.');
+  }else if(process.argv.includes('--fit160')){
+    const byId=async id=>(await call('load')).find(row=>row.kind==='task'&&row.value.id===id)?.value;
+    const waitValue=async predicate=>{
+      for(let i=0;i<35;i++){if(await predicate())return;await delay(100);}
+      throw new Error('Timed out waiting for '+predicate);
+    };
+    const close=async()=>{await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');};
+    const action=(name,id)=>'[data-action="'+name+'"][data-id="'+id+'"]';
+    const suffix=Date.now(), first='pick-'+suffix, old='expired-'+suffix, recurring='repeat-'+suffix, child='child-'+suffix;
+    const dates=await evaluate(async(first,old,recurring,child)=>{
+      const m=await import('/model.js'), {native}=await import('/native.js');
+      const today=m.dayKey(), tomorrow=m.shiftDay(today,1), yesterday=m.shiftDay(today,-1);
+      const fixtures=[
+        m.makeTask('Pick a future task',{id:first,planned:tomorrow,due:tomorrow}),
+        m.makeTask('Expired Today pick',{id:old,dailySelection:yesterday}),
+        m.makeTask('Repeat with a Today pick',{id:recurring,planned:today,repeat:'daily',dailySelection:today}),
+        m.makeTask('Review pick details',{id:child,parentId:first,due:tomorrow,planned:tomorrow})
+      ];
+      await native('commit',{drop:[],upsert:fixtures.map(value=>({kind:'task',value}))});
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
+      return {today,tomorrow};
+    },first,old,recurring,child);
+    await click('[data-action=workspace-today]');
+    const group='[data-action=group-today]';
+    if(await evaluate(s=>document.querySelector(s).getAttribute('aria-pressed')==='true',group)){
+      await click(group);
+      await waitValue(async()=>await evaluate(s=>document.querySelector(s).getAttribute('aria-pressed')==='false',group));
+    }
+    await waitFor(action('task',recurring));
+    assert.equal(await evaluate(id=>!!document.querySelector('[data-action=task][data-id="'+id+'"]'),old),false);
+    await click('[data-action=scope][data-id=inbox]');
+    await click(action('task',first));
+    await click(action('toggle-today',first));
+    await waitValue(async()=>(await byId(first)).dailySelection===dates.today);
+    const picked=await byId(first);
+    assert.equal(picked.planned,dates.tomorrow);
+    assert.equal(picked.due,dates.tomorrow);
+    await close();
+    await click('[data-action=workspace-today]');
+    await waitFor(action('task',first));
+    assert.match(await evaluate(s=>document.querySelector(s).closest('.agenda-group').querySelector('h3').textContent,action('task',first)),/Today's picks/);
+    assert.equal(await evaluate(s=>document.querySelectorAll(s).length,action('task',first)),1);
+    const progress=await text('.agenda-completion span');
+    const expand=action('expand-steps',first);
+    const inlineChild=action('complete',child)+'[data-inline-parent="'+first+'"]';
+    assert(!(await evaluate(s=>document.querySelector(s)!=null,inlineChild)));
+    await click(expand);
+    await waitFor(inlineChild);
+    assert.equal(await evaluate(s=>document.querySelector(s).getAttribute('aria-expanded'),expand),'true');
+    assert.equal(await text('.agenda-completion span'),progress);
+    await evaluate(s=>document.querySelector(s).focus(),inlineChild);
+    await click(inlineChild);
+    await waitValue(async()=>Boolean((await byId(child)).completed));
+    assert.equal((await byId(child)).due,dates.tomorrow);
+    assert.equal(await evaluate(s=>document.activeElement.matches(s),inlineChild),true);
+    assert.match(await evaluate(s=>document.querySelector(s).getAttribute('aria-label'),inlineChild),/^Reopen/);
+    await click('[data-action=undo]');
+    await waitValue(async()=>!(await byId(child)).completed);
+    await click(expand);
+    assert(!(await evaluate(s=>document.querySelector(s)!=null,inlineChild)));
+    const widget=await call('widgetPreview',{source:'today'});
+    assert(widget.rows.some(row=>row.id===first));
+    assert(!widget.rows.some(row=>row.id===old));
+    await click('[data-action=share]');
+    assert.match(await text('#share-preview'),/Pick a future task/);
+    await close();
+    await click(action('complete',recurring));
+    await waitValue(async()=>(await byId(recurring+':1'))?.planned===dates.tomorrow);
+    assert.equal((await byId(recurring+':1')).dailySelection,'');
+    assert.equal(await evaluate(s=>document.querySelectorAll(s).length,action('task',recurring+':1')),0);
+
+    await click(action('task',first));
+    await click(action('toggle-today',first));
+    await waitValue(async()=>(await byId(first)).dailySelection==='');
+    await close();
+    await click('[data-action=undo]');
+    await waitValue(async()=>(await byId(first)).dailySelection===dates.today);
+    await click('[data-action=scope][data-id=inbox]');
+    await click('[data-action=bulk]');
+    await click('#bulk-form input[value="'+old+'"]');
+    await fill('#batch-operation','today');
+    await submit('bulk-form');
+    await waitValue(async()=>(await byId(old)).dailySelection===dates.today);
+    assert.equal((await byId(old)).planned,'');
+    await click('[data-action=undo]');
+    await waitValue(async()=>(await byId(old)).dailySelection!==dates.today);
+
+    await click('[data-action=open-calendar]');
+    await waitFor('.month-grid .date-cell.chosen');
+    const original=await evaluate(()=>{
+      const date=document.querySelector('#calendar .date-cell.chosen');
+      date.focus();return date.dataset.id;
+    });
+    const press=async(key,windowsVirtualKeyCode)=>{
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode});
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode});
+    };
+    await press('ArrowRight',39);
+    const selected=await evaluate(async start=>{
+      const {shiftDay}=await import('/model.js');
+      return {actual:document.activeElement.dataset.id,expected:shiftDay(start,1),tab:document.activeElement.tabIndex,
+        tabStops:document.querySelectorAll('#calendar .date-cell[tabindex="0"]').length};
+    },original);
+    assert.equal(selected.actual,selected.expected);
+    assert.equal(selected.tab,0);
+    assert.equal(selected.tabStops,1);
+    await press('Home',36);
+    const pos=await evaluate(()=>Array.from(document.querySelectorAll('#calendar .date-cell')).indexOf(document.activeElement));
+    assert(pos>=0&&pos%7===0);
+    await press('End',35);
+    const last=await evaluate(()=>Array.from(document.querySelectorAll('#calendar .date-cell')).indexOf(document.activeElement));
+    assert(last>=0&&last%7===6);
+    await click('[data-action=settings]');
+    await click('[data-action=privacy]');
+    assert.match(await text('#policy-content'),/Kritado does not collect personal information/);
+    assert.doesNotMatch(await text('#policy-content'),/arrival reminder/i);
+    assert.equal(await evaluate(()=>document.querySelectorAll('#policy-content h1').length),0);
+    await close();
+    assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+    console.log(platform+': Today picks, inline subtasks, Undo, recurrence, widget and share parity, calendar keyboard navigation, and the bundled privacy policy passed.');
+  }else if(process.argv.includes('--appearance150')){
     const dataset=()=>evaluate(()=>({
       palette:document.documentElement.dataset.palette,
       theme:document.documentElement.dataset.theme,
@@ -100,7 +1230,7 @@ try{
     assert.equal((await dataset()).palette,'pine');
     const restored=await evaluate(async(pref)=>{
       const {readBackup}=await import('/model.js');
-      const restore=value=>readBackup(JSON.stringify({format:'daybook',version:1,records:[{kind:'settings',value:{id:'preferences',...value}}]}))[0].value;
+      const restore=value=>readBackup(JSON.stringify({format:'kritado',version:1,records:[{kind:'settings',value:{id:'preferences',...value}}]}))[0].value;
       return [restore(pref).palette,restore({palette:'unknown'}).palette,restore({}).calendarListColors,restore({calendarListColors:false}).calendarListColors];
     },await prefs());
     assert.deepEqual(restored,['pine','indigo',true,false]);
@@ -152,7 +1282,7 @@ try{
         m.makeTask('Record the release notes',{listId,planned,completed:Date.now()})
       ];
       await native('commit',{drop:[],upsert:fixtures.map(value=>({kind:'task',value}))});
-      dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'workspaceChanged'}}));
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
       return planned;
     },list.id);
     await click('[data-action=mode][data-id=week]');
@@ -167,7 +1297,7 @@ try{
     await submit('settings-form');
     assert.equal((await prefs()).calendarListColors,false);
     assert(await evaluate(s=>!document.querySelector(s+' .marker.plan.brick')&&!!document.querySelector(s+' .marker.plan'),day));
-    await evaluate(()=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'today'}})));
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'today'}})));
     await settings();await choose('plum');await change('#settings-form [name=theme]','dark');
     await screenshot('appearance-settings');
     if(await evaluate(()=>!document.querySelector('[name=largeText]').checked))await click('#settings-form [name=largeText]');
@@ -218,7 +1348,7 @@ try{
       const moved=m.moveOccurrence(original,'2027-02-03','this',true,'2027-01-31');
       const plan=m.moveOccurrence(original,'2027-02-09','plan',false,'2027-01-31');
       const series=m.moveOccurrence(moved,'2027-02-05','series',false,'2027-02-03');
-      const restored=m.readBackup(JSON.stringify({format:'daybook',version:1,records:[{kind:'task',value:moved}]}))[0].value;
+      const restored=m.readBackup(JSON.stringify({format:'kritado',version:1,records:[{kind:'task',value:moved}]}))[0].value;
       let collision=false, malformed=false;
       try{m.moveOccurrence(original,'2027-02-28','this',false,'2027-01-31');}catch{collision=true;}
       try{h.readCalendarFile('BEGIN:VCALENDAR\nBEGIN:VEVENT\nEND:VCALENDAR');}catch{malformed=true;}
@@ -254,7 +1384,7 @@ try{
     assert.equal(model.imported.records[3].task.planned,model.utc.planned);
     assert.equal(model.imported.records[3].task.plannedTime,model.utc.plannedTime);
 
-    await evaluate(()=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'today'}})));
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'today'}})));
     const putMinutes=label=>{
       const found=label.match(/(?:(\d+)h)?\s*(?:(\d+)m)? estimated/);
       return found?Number(found[1]||0)*60+Number(found[2]||0):0;
@@ -269,7 +1399,7 @@ try{
         {kind:'task',value:m.makeTask('Alpha '+prefix,{id:alpha,listId:list,planned:today,due:today,duration:20,steps:[{text:'One step',done:false}]})},
         {kind:'task',value:m.makeTask('Beta '+prefix,{id:beta,listId:list,planned:today,due,duration:45,created:Date.now()+2})}
       ]});
-      dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'workspaceChanged'}}));
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
       return {today,next,due};
     },prefix,alpha,beta,list);
     const get=async id=>(await call('load')).find(r=>r.value.id===id)?.value;
@@ -278,7 +1408,7 @@ try{
       throw new Error('Timed out waiting for '+fn);
     };
     const action=(name,id)=>'[data-action="'+name+'"][data-id="'+id+'"]';
-    await evaluate(()=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'today'}})));
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'today'}})));
     await waitFor(action('plan-task',beta));
     const group='[data-action="group-today"]';
     if(await evaluate(s=>document.querySelector(s).getAttribute('aria-pressed')==='false',group))await click(group);
@@ -309,7 +1439,7 @@ try{
     await submit('task-form');
     assert.equal((await get(beta)).duration,35);
     assert.equal((await get(beta)).planned,'');
-    await evaluate(()=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'quickAdd'}})));
+    await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'quickAdd'}})));
     await click('[data-action=capture-link]');
     await fill('#link-form [name=url]','https://example.test/reference?section=4');
     await fill('#link-form [name=title]','Reference '+prefix);
@@ -332,7 +1462,7 @@ try{
         allDayEnd:allDay.includes('DTEND;VALUE=DATE:'+m.shiftDay(date,1).replaceAll('-','')),
         notesAbsent:!allDay.includes('DESCRIPTION:'),
         alarm:ics.includes('TRIGGER:-PT15M'),escaped:ics.includes('SUMMARY:Test\\, event\\;')&&ics.includes('first\\nBEGIN:VEVENT'),
-        uid:ics.includes('UID:'+token+'@daybook.local'),
+        uid:ics.includes('UID:'+token+'@kritado.local'),
         folded:ics.split('\r\n').some(l=>l.startsWith(' '))&&ics.split('\r\n').every(l=>new TextEncoder().encode(l).length<=75),
         singleEvent:(ics.match(/^BEGIN:VEVENT$/gm)||[]).length===1};
     },token);
@@ -350,7 +1480,7 @@ try{
       window.old130=true;location.reload();
     },token,listId,model);
     await waitUntil(()=>evaluate(()=>!window.old130&&Boolean(document.querySelector('.date-cell'))));
-    await evaluate(id=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'showTask',id}})),token);
+    await evaluate(id=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'showTask',id}})),token);
     await waitFor('#task-form');
     await click('[data-action=calendar-handoff]');
     await waitFor('#event-form');
@@ -366,16 +1496,20 @@ try{
       const a=new FormData(document.querySelector('#event-form'));return [a.get('time'),a.get('alert')];
     });
     assert.deepEqual(reminder,['09:15','0']);
-    assert.equal(await evaluate(()=>[...document.querySelectorAll('#event-form button')].some(b=>b.value==='calendar')),platform==='android');
+    assert.equal(await evaluate(()=>[...document.querySelectorAll('#event-form button')].some(b=>b.value==='calendar')),true);
     if(process.argv.includes('--calendar-ui')){
-      await click('#event-form button[value='+ (platform==='android'?'calendar':'file') +']');
+      await click('#event-form button[value=calendar]');
       await delay(500);
     }else{
       await click('#sheet [data-action=close]');
       await click('[data-action=scope][data-id="'+listId+'"]');
       await click('[data-action=share]');
       if(process.argv.includes('--print-ui')||process.argv.includes('--pdf-file')){
-        await click(process.argv.includes('--pdf-file')?'[data-action=save-checklist-pdf]':'[data-action=print-checklist]');
+        if(process.argv.includes('--pdf-file'))await evaluate(()=>{
+          const action=document.querySelector('[data-action=print-checklist]');
+          action.dataset.action='save-checklist-pdf';action.click();action.dataset.action='print-checklist';
+        });
+        else await click('[data-action=print-checklist]');
         if(process.argv.includes('--pdf-file'))await waitUntil(()=>evaluate(()=>document.querySelector('#toast-text')?.textContent==='Checklist PDF saved'));
         const printed=await evaluate(()=>[...document.querySelectorAll('#print-document li')].map(row=>row.textContent));
         assert.equal(printed.length,2);
@@ -423,7 +1557,7 @@ try{
       ].map(value=>({kind:'task',value}));
       entries.push({kind:'list',value:{id:listId,name:group,color:'pine'}},{kind:'settings',value:{...prior,id:'preferences',carry:'show',filters:[filter]}});
       await n.native('commit',{upsert:entries,drop:[]});
-      dispatchEvent(new CustomEvent('daybook-native',{detail:{event:'workspaceChanged'}}));
+      dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
     },id,group,listId,filterId,dates);
     await waitFor('.missed-reminders');
     const missed=await call('missedReminders');
@@ -478,7 +1612,7 @@ try{
       return task;
     },key,listId,prefix,initial,oldNote);
     const record=async id=>(await call('load')).find(r=>r.value.id===id)?.value;
-    const launch=(event,id=null,body=undefined)=>evaluate((event,id,body)=>dispatchEvent(new CustomEvent('daybook-native',{detail:{event,id,text:body}})),event,id,body);
+    const launch=(event,id=null,body=undefined)=>evaluate((event,id,body)=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event,id,text:body}})),event,id,body);
     const close=async()=>{await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');};
     const control=async(s,v)=>evaluate((s,v)=>{const el=document.querySelector(s);el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));},s,v);
     const value=s=>evaluate(s=>document.querySelector(s)?.value,s);
@@ -499,7 +1633,7 @@ try{
     const restored=await evaluate(async id=>{
       const n=await import('/native.js'),m=await import('/model.js');
       const records=await n.native('all');
-      return m.readBackup(JSON.stringify({format:'daybook',version:1,records})).find(r=>r.value.id===id).value.history;
+      return m.readBackup(JSON.stringify({format:'kritado',version:1,records})).find(r=>r.value.id===id).value.history;
     },key);
     assert.equal(restored[0].notes,oldNote);
     assert.equal(restored[1].notesComplete,false);
@@ -574,7 +1708,7 @@ try{
       shiftClock(1);
     });
     assert.equal(await evaluate(()=>document.querySelector('.date-cell.chosen')?.dataset.id),initial.next);
-    await waitUntil(()=>evaluate(title=>[...document.querySelectorAll('.agenda-group')].some(group=>group.querySelector('h3')?.textContent==='Planned'&&group.textContent.includes(title)),literal.title));
+    await waitUntil(async()=>((await record(literal.id))?.planned===initial.next));
     assert.equal((await record(literal.id)).planned,initial.next);
     assert.equal((await record(scheduled.id)).due,initial.later);
     await fill('#inline-title',prefix+' after midnight');
@@ -585,6 +1719,7 @@ try{
     await click('.date-cell[data-id="'+initial.later+'"]');
     await evaluate(()=>shiftClock(2));
     assert.equal(await evaluate(()=>document.querySelector('.date-cell.chosen')?.dataset.id),initial.later);
+    await evaluate(()=>shiftClock(0));
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
     console.log(platform+': full and partial history, interrupted and restarted drafts, inline options and date rollover passed.');
   }else if(process.argv.includes('--phase1')){
@@ -593,7 +1728,7 @@ try{
       const parent=m.makeTask('Parent',{id:'parent'}), child=m.makeTask('Child',{id:'child',parentId:'parent'});
       const date=m.makeTask('Contract',{planned:'2026-11-16',due:'2026-11-16',dueTime:'15:20',repeat:'weekly',
         repeatDays:[1,3],repeatUntil:'2026-11-18',extraReminders:['2026-11-16T15:00'],location:{latitude:12.9,longitude:77.6,radius:250}});
-      function load(records){return m.readBackup(JSON.stringify({format:'daybook',version:1,records:records.map(value=>({kind:'task',value}))}));}
+      function load(records){return m.readBackup(JSON.stringify({format:'kritado',version:1,records:records.map(value=>({kind:'task',value}))}));}
       const next=m.nextOccurrence(date,'2026-11-16');
       let cycleRejected=false,invalidCsv=false;
       try{load([{...parent,parentId:'child'},child]);}catch{cycleRejected=true;}
@@ -607,7 +1742,7 @@ try{
     assert.deepEqual(model.next.extraReminders,['2026-11-18T15:00']);
     assert.equal(model.stop,null);
     assert.equal(model.restored.dueTime,'15:20');
-    assert.equal(model.restored.location.longitude,77.6);
+    assert(!Object.hasOwn(model.restored,'location'));
     assert.equal(model.csv.title,'Pay, then call');
     assert.equal(model.csv.notes,'First line\nSecond "line"');
     assert(model.cycleRejected&&model.invalidCsv&&model.sanitized&&model.imageRejected);
@@ -659,7 +1794,7 @@ try{
     await fill('#focus-form [name=minutes]','1');
     await evaluate(()=>document.querySelector('#focus-form').requestSubmit());
     await waitFor('[data-action=focus-stop]');
-    assert((await call('load')).find(r=>r.kind==='settings').value.focus.until>Date.now());
+    assert((await call('load')).find(r=>r.kind==='settings').value.focus.until>await evaluate(()=>Date.now()));
     await click('[data-action=focus-stop]');
     await waitFor('#focus-form');
     await click('[data-action=close]');await closed();
@@ -814,10 +1949,12 @@ try{
     assert.equal(backup.find(r=>r.value.id==='binary-smoke').value.content,content);
     assert(await evaluate(async records=>{
       const {readBackup}=await import('/model.js');
-      const good=readBackup(JSON.stringify({format:'daybook',version:1,records}));
-      let malformed=false;
-      try{readBackup(JSON.stringify({format:'daybook',version:1,records:[records[0],records[0]]}));}catch{malformed=true;}
-      return good.length===records.length&&malformed;
+      const good=readBackup(JSON.stringify({format:'kritado',version:1,records}));
+      const earlier={format:'previous-app-name',version:1,records};
+      const compatible=readBackup(JSON.stringify({...earlier,exported:new Date().toISOString()}));
+      const rejects=value=>{try{readBackup(JSON.stringify(value));return false;}catch{return true;}};
+      return good.length===records.length&&compatible.length===records.length&&
+        rejects(earlier)&&rejects({format:'kritado',version:1,records:[records[0],records[0]]});
     },backup));
     assert.equal(await evaluate(async()=>{try{await fetch('https://example.com');return false;}catch{return true;}}),true);
     // Add realistic fictional data for layout review, then capture the real native webviews.

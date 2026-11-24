@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import android.app.PendingIntent;
 import android.content.Intent;
@@ -12,7 +12,7 @@ public final class QuickAddTile extends TileService {
         else openQuickAdd();
     }
     private void openQuickAdd(){
-        Intent add=new Intent(this,MainActivity.class).setAction("app.daybook.QUICK_ADD")
+        Intent add=new Intent(this,MainActivity.class).setAction("app.kritado.QUICK_ADD")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if(Build.VERSION.SDK_INT>=34){
             PendingIntent launch=PendingIntent.getActivity(this,71,add,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);

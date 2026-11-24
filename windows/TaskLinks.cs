@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace Daybook {
+namespace Kritado {
     internal static class TaskLinks {
 #if TESTING
         internal const string WindowCaption="Kritado Test";
@@ -12,8 +12,8 @@ namespace Daybook {
         internal const string WindowCaption="Kritado";
 #endif
         private const int CopyData=0x004a;
-        private const int TaskLinkMessage=0x44424b;
-        private const string Prefix="daybook-task://open/";
+        private const int TaskLinkMessage=0x4b5254;
+        private const string Prefix="kritado-task://open/";
         private static readonly Regex Id=new Regex(@"\A[A-Za-z0-9:_-]{1,100}\z",RegexOptions.CultureInvariant);
 
         internal static string Parse(string link){
@@ -21,8 +21,8 @@ namespace Daybook {
             string id=link.Substring(Prefix.Length);
             return Id.IsMatch(id)?id:"";
         }
-        private const string RegistrationPath=@"Software\Classes\daybook-task";
-        private const string OwnerKey="Daybook.Owner", Owner="Daybook.Planner";
+        private const string RegistrationPath=@"Software\Classes\kritado-task";
+        private const string OwnerKey="Kritado.Owner", Owner="Kritado.Planner";
 
         internal static void Enable(){
             using(var existing=Registry.CurrentUser.OpenSubKey(RegistrationPath)){

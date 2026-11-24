@@ -36,5 +36,5 @@ if (platform === 'windows') {
   }
   run(process.execPath, ['scripts/build.mjs','android']);
   run(adb,['-s',target,'install','-r',join(root,'dist','Kritado-Android-'+version+'.apk')]);
-  run(adb,['-s',target,'shell','am','start','-n','app.daybook.planner/.MainActivity']);
+  run(adb,['-s',target,'shell','am','start','-n','app.kritado.planner/.MainActivity']);
 } else throw new Error('Usage: node scripts/run.mjs windows|android [device-id]');

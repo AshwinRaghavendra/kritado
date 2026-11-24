@@ -1,17 +1,20 @@
 # Kritado
 
-Kritado is a standalone to-do app for Windows and Android. It opens on Today with a checklist and inline task entry. Week and Month show the calendar. The app works offline and stores the workspace in a private SQLite database on each device.
+Kritado is an offline task planner and private journal for Windows and Android. Choose **Tasks**, **Journal**, or **Tasks + Journal** in the welcome guide or Settings. Existing workspaces open in the combined Today view. Week and Month show the task calendar. Choose **Write in journal** from the Windows taskbar Jump List, notification-area menu, or Android launcher shortcut to start writing for today. Reopening the shortcut while writing keeps your place. The app works offline and stores the workspace in a private SQLite database on each device.
+
+Read the [privacy policy](docs/privacy/index.html) in the repo or open **Settings → Privacy policy** in Kritado.
+
+See the [device-first refactor and verification](docs/device-first-refactor.md) for home modes, protected backups and native reminder delivery.
 
 ## Run a local build
 
-Open Git Bash on Windows:
+From the repository root, run this command in Git Bash on Windows.
 
 ```bash
-cd /e/Source/todolist
 npm run windows
 ```
 
-This builds and launches the Windows app. If an older Kritado window is running, choose **Quit Kritado** or **Quit Daybook** from its notification-area menu before launching the new one. Closing the window keeps it running for reminders. Windows builds need Node.js 22 or later and the Windows 10 or 11 SDK with the Windows Runtime contracts. Running the built app needs the Microsoft Edge WebView2 Runtime and .NET Framework 4.6.2 or later. Use **Ctrl+Shift+N** for Quick Add when the shortcut is available.
+This builds and launches the Windows app. If an older Kritado window is running, choose **Quit Kritado** from its notification-area menu before launching the new one. Closing the window keeps it running for reminders. In **Settings → Reminders** you can enable Windows reminders after Quit for this installation. Keep the executable in its current folder. Windows builds need Node.js 22 or later and the Windows 10 or 11 SDK with the Windows Runtime contracts. Running the built app needs the Microsoft Edge WebView2 Runtime and .NET Framework 4.6.2 or later. Use **Ctrl+Shift+N** for Quick Add when the shortcut is available.
 
 For Android, start a virtual device in Android Studio’s Device Manager or connect an authorized test phone. Then run:
 
@@ -25,7 +28,46 @@ With multiple devices connected, select one explicitly:
 npm run android -- emulator-5554
 ```
 
-The command builds, updates, and opens the app on the selected device. It uses `adb install -r` to keep app data. An update must use the same signing key as the installed build. Android builds need JDK 17 or later, Android SDK Platform 36, and Build-Tools 36.0.0. The scripts find the standard Android Studio directories on Windows. Set `JAVA_HOME` or `ANDROID_HOME` for nondefault installations.
+Use one emulator or connected phone and one active Kritado installation for testing. The command builds and opens the standard Kritado package on the selected device. An in-place update preserves app data when the installed application ID and signing key match. If you are moving from a build before 1.6.1, follow the [workspace transfer steps](#move-a-workspace-from-a-build-before-161). Android builds need JDK 17 or later, Android SDK Platform 36, and Build-Tools 36.0.0. The scripts find the standard Android Studio directories on Windows. Set `JAVA_HOME` or `ANDROID_HOME` for nondefault installations.
+
+## Try the Phase 1 task workflows
+
+- In Quick Add, type **Water plants every week tomorrow**. Review the repeat and date chips before saving. Settings → Planning controls recognition and whether recognized words stay in the title.
+- Choose **Suggestions** on Today to review unfinished work. **Search tasks** browses across lists, including open, completed, important, or planned work. Save a filter to reopen it from the sidebar.
+- In **Edit list**, sort by newest first or Today’s picks, or choose **Duplicate saved list** to copy its open tasks and subtasks. The copy omits reminders, location alerts and task history.
+- Open a task and expand **Format and preview notes** to apply emphasis, headings, lists or quotes. Save the task to keep the edits.
+
+See the [Phase 1 inventory and verification](docs/phase-1-closeout.md).
+
+## Move a workspace from a build before 1.6.1
+
+1. Open the earlier installation. Save any drafts you want to transfer, then choose **Settings → Backups and imports → Export backup**. Save the file outside the app's storage.
+2. Quit the earlier Windows app from its notification-area menu, or leave the earlier Android installation available. Launch the current Kritado build. Windows stores the workspace at `%LOCALAPPDATA%\Kritado\kritado.sqlite3`. Android uses application ID `app.kritado.planner` with its own private workspace.
+3. Choose **Settings → Backups and imports → Restore backup**. Check the task and list counts before choosing **Replace workspace**. Restore replaces data in the destination workspace. Export it first if you have already added tasks there.
+4. Check your tasks and attachments. Recreate widgets and launcher shortcuts, grant any reminder permissions you use, and copy new task links where needed. Keep the earlier installation and backup until you have verified the transfer.
+
+## Export and protect your workspace
+
+- For one task, open **Export saved task** in task details. Choose **Plain text (.txt)** or **Markdown (.md)**, then **Save export**. Both include the full saved notes, dates, tags, checklist, and attachment names. Save any edits before exporting.
+- For all tasks outside Trash, go to **Settings → Backups and imports → Export tasks with notes**. Plain text is the default. Markdown groups tasks under list headings for easier reading. The same menu offers CSV for spreadsheets and a restorable JSON backup with attachment contents.
+- **Settings → Backups and imports → Save protected backup** writes a portable encrypted .kritado file to the selected destination. Save its passphrase separately. **Restore backup** accepts both protected files and older JSON backups and shows a preview before replacement.
+- Other exported files are readable. Keep copies containing private notes in a protected folder and share them only with the intended recipient.
+
+Windows 1.7.0 encrypts the saved workspace content and drafts for the signed-in Windows account. Before opening 1.7.0 on an existing Windows workspace, export a JSON backup in the previous version and store it somewhere protected. The first 1.7.0 launch updates the database format. To move the workspace to another Windows account or device, restore the JSON backup in Kritado. Android stores Kritado data in the app sandbox under Android device protection and excludes it from automatic backup and device transfer.
+
+## Welcome guide
+
+On first launch, try **Pick up bread tomorrow**, move a pricing draft, and turn a journal note into a linked follow-up. The examples are practice. Open **Settings → Welcome guide** to replay them. [Guide specification](docs/first-run-spec.md)
+
+## Journal
+
+Open **Journal** above the day’s tasks, from the Windows rail, or from the Android Lists drawer. On Windows, **Ctrl+J** opens the journal for the selected calendar date. Start writing to create an entry. Kritado saves as you type and shows its save status. **Your day** lets you see completed and added tasks and focus minutes for that date.
+
+Use **Find entries** to browse recent writing or filter by text and date. From an entry, **Create task** makes a follow-up with a private reference to the original, and **Entry options** can link an existing task, move the entry date, or recover a previous version. From task details, open **Journal references** to find those notes or add a dated task note. **Review** opens daily and weekly views of completed and scheduled work.
+
+Use **Timeline** to browse entries by month and filter by tag, favorites, or **On this day**. **Calendar** marks days with entries. **Gallery** browses your saved photos, recordings, and files. An entry can include a title, formatted writing, place, mood, tags, and named trackers. **Use a template** lets you apply one of Kritado’s prompts or write your own.
+
+Journal previews on the agenda and in search are hidden by default. **Export journal** saves entries from a date range as TXT, Markdown, or HTML. HTML can embed attached photos when selected. Dated task notes can be included explicitly. Journal entries stay in the same protected local workspace as tasks. A workspace backup includes them, and the restore preview shows how many it contains. Task TXT, Markdown, and CSV exports exclude journal entries. Kritado versions before 1.8.0 reject backups containing journal entries. Version 1.8.0 drops fields introduced in later versions, so use the corresponding or a newer build for those backups.
 
 ## Build packages without launching
 
@@ -34,8 +76,8 @@ npm run build:windows
 npm run build:android
 ```
 
-- Windows x64 outputs `dist/Kritado-Windows-x64-1.5.1.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
-- Android 8 or later outputs `dist/Kritado-Android-1.5.1.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
+- Windows x64 outputs `dist/Kritado-Windows-x64-1.14.0.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
+- Android 8 or later outputs `dist/Kritado-Android-1.14.0.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
 
 Windows uses a pinned, hash-checked WebView2 package. Both packages include local assets and have no runtime package-manager dependencies.
 
@@ -43,7 +85,7 @@ Windows uses a pinned, hash-checked WebView2 package. Both packages include loca
 
 1. Add a task using the inline field on Today. It should appear in Planned without acquiring a due date.
 2. Add a task from Inbox. It should stay undated. Open it and try setting a plan, a deadline, and a reminder independently.
-3. Check a task off and undo it. Open Calendar to try Week and Month, then return to Today.
+3. Open a task in Inbox and choose **Add to Today**. Check that its due date and plan are unchanged, then complete it and try Undo. Open Calendar to try Week or Month. Use the arrow keys to move between dates.
 4. In **Settings**, preview a color theme and switch to Dark. Save the changes, then relaunch the app and verify that your tasks and appearance are still there. On Android, check Today, Calendar, Lists, and Add task from the bottom bar.
 
 Use **New task** on Windows or **Add task** in the Android bottom bar for the full composer. It supports one item per line, list selection, and local date recognition. **Select** applies common changes to multiple tasks. **Settings → Backups and imports** exports and restores a versioned JSON file with attachments. Restoring previews the backup and asks before replacing the workspace. Backups contain readable task data.
@@ -53,21 +95,21 @@ Use **New task** on Windows or **Add task** in the Android bottom bar for the fu
 - Edit a list to add a group, sections, and manual ordering. Open task details to set time blocks, additional reminders, recurrence, subtasks, and custom fields.
 - Use **Settings → Backups and imports → Import CSV or text** to add tasks from a file. CSV files need a `Title` or `Task` header. Optional columns include `List`, `Notes`, `Planned`, `Due date`, `Due time`, `Reminder`, `Tags`, `Important`, and `Completed`. Use ISO dates and one task per line for text imports.
 - Open **Settings → Tools → Focus and review** for focus sessions, weekly completion counts, and habit streaks. **List templates** is in the same section.
-- Open **Task widget** from the Windows tray menu, or add the Kritado widget from your Android launcher. Choose Today, a list, or a saved filter using the Windows source picker or Android gear. Android arrival reminders also require Android location permissions.
+- Open **Settings → Tools → Task widget** on either platform. Windows opens the desktop widget. Android offers a launcher confirmation where supported. Choose Today, a list, or a saved filter in the widget's source picker.
 
 Today recognizes dates and times as you type. Use the inline controls for a deadline or list, or choose **Keep text** to save the title literally. Use **Drafts** to reopen interrupted edits. **Cancel** discards the current edit.
 
 Quick Add recognizes dates, known list names such as `@Work`, and tags such as `#errands`. Select a suggestion to keep the original words in the title. Week and Month show projected repeats. Older unhandled alerts can be reviewed and dismissed in Today.
 
-Open a task and choose **Add to Calendar** to review an event or save an iCalendar file. Android can send the preview to the installed calendar editor. Android also accepts a shared screenshot or PDF into a task draft and offers **Quick Add** when you long-press the launcher icon. Use **Share → Print / PDF** on Android or **Share → Print** and **Save PDF** on Windows.
+Open a task and choose **Add to Calendar** to review an event, open it with the installed calendar app, or save an iCalendar file. Windows asks where to save the event before opening it. **Share** offers **Print / PDF**, **Copy text**, **Save image**, **Share text**, and **Share image** on both platforms. Android also accepts a shared screenshot or PDF into a task draft and offers **Quick Add** when you long-press the launcher icon.
 
 See the [1.3 verification](docs/v1.3-verification.md), [platform feature research](docs/research/task-app-research.md#10-additional-platform-features-to-consider), [1.2 specification](docs/v1.2-spec.md), [1.2 verification](docs/v1.2-verification.md), [1.1.1 verification](docs/v1.1.1-verification.md), [Phase 1 acceptance criteria](docs/phase-1-spec.md), [verification and security review](docs/phase-1-verification.md), and [release phases](docs/release-phases.md).
 
 ### Phase 1 planning and platform features
 
-- **Today.** Use **Group by list** to see open tasks together by list. Expand the step count to check items off in place. Today shows completion progress and includes task estimates from **Times and alerts** in the workload summary.
+- **Today.** Choose **Add to Today** in task details or in the **Select** menu to pick tasks for the day. Picks expire at the next local day boundary and appear in the Today widget and share preview. Use **Group by list** to scan open tasks by list. Expand a task’s step or subtask count to complete items in place. Today shows completion progress and uses estimates from **Times and alerts** for the workload summary.
 - **Calendar.** Open the plan button beside a task to set its date or move an untimed task up or down. On Windows, drag the same handle within the agenda or onto a Week date. When a recurring task needs a new deadline, use **More details → Repeat → Reschedule repeat** and check the scope before saving.
-- **Capture.** Choose **Paste link** in Quick Add to store an HTTPS link in a task's notes. On Android, add **Kritado Quick Add** in the system Quick Settings editor. Use **Choose photo** in a task to attach a supported image under 5 MB. Android automations can share text to Kritado with the system `ACTION_SEND` intent and MIME type `text/plain`, which opens a reviewable draft.
+- **Capture.** Choose **Paste link** in Quick Add to store an HTTPS link in a task's notes. On Android, add **Kritado Quick Add** in the system Quick Settings editor. Use **Choose photo** in a task on either platform to attach a supported image under 5 MB. Android automations can share text to Kritado with the system `ACTION_SEND` intent and MIME type `text/plain`, which opens a reviewable draft.
 - **Handoffs.** Use **Settings → Backups and imports → Import calendar file** to import an iCalendar file into Inbox. Review unsupported entries and fields before importing. Copy a task link from its details to open the task on the same device. On Windows, enable the link handler in Settings. Windows also offers native Share, clipboard and image save actions, and **Quick Add** and **Today** in the taskbar Jump List.
 - **Focus and backups.** Focus and break sessions use a local alert on Android and a tray alert while Kritado is running on Windows. To get a backup reminder in Today, select a cadence under **Settings → Backups and imports**.
 
@@ -78,3 +120,13 @@ See the [1.3 verification](docs/v1.3-verification.md), [platform feature researc
 - **Larger text** and **High contrast** are available in Settings. Kritado uses the bundled Atkinson Hyperlegible Next family for its interface, widgets, and checklist exports. Shared images use your color theme. Printed checklists use a light background.
 
 See the [appearance specification](docs/phase-1-spec.md#kritado-appearance-and-planning-polish) and [1.5.1 typography verification](docs/phase-1-verification.md#kritado-151-typography).
+
+See the [Phase 1 fit and finish verification](docs/phase-1-verification.md#kritado-160-phase-1-fit-and-finish) for the workflows checked in 1.6.0.
+
+See the [Windows and Android parity audit](docs/platform-parity.md) for shared workflows and native handoffs.
+
+See the [security and quality audit](docs/security-quality-audit.md) for the 1.11.2 fixes, verification results and coverage limits.
+
+## Personal OneDrive sync preview
+
+Kritado 1.14.0 can sync the saved workspace, including journals and attachments between Windows and Android using your personal OneDrive. Open **Settings → OneDrive sync** on both devices and sign in with the same personal Microsoft account. OneDrive also stores the workspace recovery key. See the [setup, verification and current limits](docs/onedrive-sync.md).

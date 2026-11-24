@@ -1,4 +1,4 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import android.app.PendingIntent;
 import android.appwidget.*;
@@ -71,16 +71,16 @@ public final class AgendaWidget extends AppWidgetProvider {
                     line.setTextViewText(row,(done?"✓  ":"○  ")+title);
                     line.setContentDescription(row,(done?"Open ":"Complete ")+title);
                     PendingIntent action=done?PendingIntent.getActivity(context,0,new Intent(context,MainActivity.class)
-                        .setAction("app.daybook.SHOW_TASK").putExtra("id",taskId).setData(Uri.parse("daybook://task/"+taskId)),
+                        .setAction("app.kritado.SHOW_TASK").putExtra("id",taskId).setData(Uri.parse("kritado://task/"+taskId)),
                         PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT):ReminderReceiver.action(context,ReminderReceiver.COMPLETE,taskId);
                     line.setOnClickPendingIntent(row,action);
                     view.addView(R.id.widget_rows,line);
                 }
                 view.setViewVisibility(R.id.widget_empty,tasks.isEmpty()?View.VISIBLE:View.GONE);
                 view.setTextViewText(R.id.widget_empty,"today".equals(source.key)?"No tasks planned or due.":"No matching tasks.");
-                Intent open=new Intent(context,MainActivity.class).setAction("app.daybook.OPEN_WIDGET")
-                    .putExtra("source",source.key).setData(Uri.parse("daybook://widget/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                Intent add=new Intent(context,MainActivity.class).setAction("app.daybook.QUICK_ADD");
+                Intent open=new Intent(context,MainActivity.class).setAction("app.kritado.OPEN_WIDGET")
+                    .putExtra("source",source.key).setData(Uri.parse("kritado://widget/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                Intent add=new Intent(context,MainActivity.class).setAction("app.kritado.QUICK_ADD");
                 PendingIntent openList=PendingIntent.getActivity(context,3,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
                 if(tasks.size()>rows)view.setTextViewText(R.id.widget_title,source.title+" ↗");
                 view.setContentDescription(R.id.widget_title,"Open "+source.title+" in Kritado");

@@ -1,9 +1,10 @@
-package app.daybook.planner;
+package app.kritado.planner;
 
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -26,8 +27,9 @@ import java.util.concurrent.Executors;
 import org.json.*;
 
 public final class MainActivity extends Activity {
-    private static final String HOST = "https://daybook.local/";
+    private static final String HOST = "https://kritado.local/";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
     private WebView web;
     private WebMessagePort channel;
     private PermissionRequest mediaRequest;
@@ -44,6 +46,40 @@ public final class MainActivity extends Activity {
     private boolean ready;
     private android.print.PrintJob checklistJob;
     private PendingFile pendingFile;
+    private int signInTicket;
+    private String signInState;
+    private final android.os.Handler signInHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable cancelSignIn=()->{
+        if(signInTicket!=0)fail(signInTicket,"Microsoft sign-in ended. Try again.");
+        signInTicket=0;signInState=null;
+    };
+    private void startSignIn(int ticket,JSONObject data){
+        if(signInTicket!=0){fail(ticket,"A Microsoft sign-in is already open.");return;}
+        try{
+            android.net.Uri url=android.net.Uri.parse(data.getString("url"));
+            String state=data.getString("state");
+            if(!"https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize".equals(url.buildUpon().clearQuery().build().toString())
+                ||!OneDriveAccount.REDIRECT.equals(url.getQueryParameter("redirect_uri"))
+                ||!"S256".equals(url.getQueryParameter("code_challenge_method"))
+                ||!state.matches("[A-Za-z0-9_-]{43}")||!state.equals(url.getQueryParameter("state")))
+                throw new IllegalArgumentException();
+            signInHandler.removeCallbacks(cancelSignIn);signInTicket=ticket;signInState=state;
+            startActivity(new Intent(Intent.ACTION_VIEW,url).addCategory(Intent.CATEGORY_BROWSABLE));
+            signInHandler.postDelayed(cancelSignIn,1200000);
+        }catch(Exception error){signInTicket=0;signInState=null;fail(ticket,"Could not open Microsoft sign-in in your browser.");}
+    }
+    private boolean returnFromSignIn(Intent intent){
+        android.net.Uri uri=intent.getData();
+        if(!OneDriveAccount.isCallback(uri))return false;
+        if(signInTicket!=0&&signInState.equals(uri.getQueryParameter("state"))){
+            int ticket=signInTicket;signInTicket=0;signInState=null;signInHandler.removeCallbacks(cancelSignIn);
+            String code=uri.getQueryParameter("code");
+            if(code==null||code.isEmpty()||code.length()>16384)fail(ticket,"Microsoft sign-in was cancelled or declined.");
+            else try{reply(ticket,new JSONObject().put("code",code).put("state",uri.getQueryParameter("state")));}
+            catch(JSONException e){fail(ticket,"Invalid Microsoft sign-in response.");}
+        }
+        return true;
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -78,17 +114,17 @@ public final class MainActivity extends Activity {
                         if(port==channel && (HOST+"index.html").equals(web.getUrl()))send(message.getData());
                     }
                 });
-                view.postWebMessage(new WebMessage("daybook-bridge",new WebMessagePort[]{ports[1]}),Uri.parse("https://daybook.local"));
+                view.postWebMessage(new WebMessage("kritado-bridge",new WebMessagePort[]{ports[1]}),Uri.parse("https://kritado.local"));
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri=request.getUrl();
                 String path=uri.getEncodedPath();
-                if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || !"https".equals(uri.getScheme()) || !"daybook.local".equals(uri.getHost()) ||
-                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|(?:app|model|native|phase1|drafts|handoff)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
+                if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
+                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
                     return blocked();
                 }
                 try {
-                    String type=path.endsWith(".js")?"text/javascript":path.endsWith(".css")?"text/css":path.endsWith(".ttf")?"font/ttf":"text/html";
+                    String type=path.endsWith(".js")?"text/javascript":path.endsWith(".css")?"text/css":path.endsWith(".ttf")?"font/ttf":path.endsWith(".svg")?"image/svg+xml":"text/html";
                     return new WebResourceResponse(type,"UTF-8",200,"OK",
                         java.util.Collections.singletonMap("X-Content-Type-Options","nosniff"),getAssets().open("app"+path));
                 } catch(IOException e) {
@@ -100,7 +136,7 @@ public final class MainActivity extends Activity {
             @Override public void onPermissionRequest(PermissionRequest request) {
                 String[] resources=request.getResources();
                 Uri origin=request.getOrigin();
-                if(mediaRequest!=null || !"https".equals(origin.getScheme()) || !"daybook.local".equals(origin.getHost()) ||
+                if(mediaRequest!=null || !"https".equals(origin.getScheme()) || !"kritado.local".equals(origin.getHost()) ||
                     origin.getPort()!=-1 || !(HOST+"index.html").equals(web.getUrl()) || resources.length!=1){request.deny();return;}
                 String permission=PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])?Manifest.permission.RECORD_AUDIO:
                     PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resources[0])?Manifest.permission.CAMERA:null;
@@ -126,49 +162,95 @@ public final class MainActivity extends Activity {
         } else root.setFitsSystemWindows(true);
         setContentView(root);
         web.loadUrl(HOST+"index.html");
-        registerQuickAddShortcut();
-        worker.execute(() -> {ReminderReceiver.refresh(this);Proximity.sync(this,false);AgendaWidget.requestRefresh(this);});
+        registerCaptureShortcuts();
+        worker.execute(() -> {ReminderReceiver.refresh(this);AgendaWidget.requestRefresh(this);});
     }
-    private void registerQuickAddShortcut(){
+    private void registerCaptureShortcuts(){
         android.content.pm.ShortcutManager shortcuts=getSystemService(android.content.pm.ShortcutManager.class);
         if(shortcuts==null)return;
         try{
-            for(android.content.pm.ShortcutInfo entry:shortcuts.getDynamicShortcuts())
-                if("quick-add".equals(entry.getId())&&"Add a Kritado task".equals(String.valueOf(entry.getLongLabel())))return;
-            Intent add=new Intent(this,MainActivity.class).setAction("app.daybook.QUICK_ADD");
-            android.content.pm.ShortcutInfo shortcut=new android.content.pm.ShortcutInfo.Builder(this,"quick-add")
-                .setShortLabel("Quick add").setLongLabel("Add a Kritado task")
-                .setIcon(android.graphics.drawable.Icon.createWithResource(this,R.drawable.app_icon)).setIntent(add).build();
-            shortcuts.addDynamicShortcuts(java.util.Collections.singletonList(shortcut));
-        }catch(RuntimeException unavailable){android.util.Log.w("Kritado","Launcher shortcut unavailable.");}
+            long appUpdate=getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime;
+            android.content.SharedPreferences branding=getSharedPreferences("launcher_shortcuts",MODE_PRIVATE);
+            if(branding.getLong("lastUpdate",0)==appUpdate){
+                java.util.Set<String> ids=new java.util.HashSet<>();
+                for(android.content.pm.ShortcutInfo shortcut:shortcuts.getDynamicShortcuts())ids.add(shortcut.getId());
+                if(ids.contains("quick-add")&&ids.contains("write-journal"))return;
+            }
+            android.content.pm.ShortcutInfo task=captureShortcut("quick-add","Quick add","Add a Kritado task","app.kritado.QUICK_ADD",0);
+            android.content.pm.ShortcutInfo journal=captureShortcut("write-journal","Write in journal","Write in today's journal","app.kritado.WRITE_JOURNAL",1);
+            if(shortcuts.addDynamicShortcuts(java.util.Arrays.asList(task,journal)))
+                branding.edit().putLong("lastUpdate",appUpdate).apply();
+        }catch(RuntimeException|PackageManager.NameNotFoundException unavailable){android.util.Log.w("Kritado","Launcher shortcut unavailable.");}
     }
+    private android.content.pm.ShortcutInfo captureShortcut(String id,String label,String description,String action,int rank){
+        return new android.content.pm.ShortcutInfo.Builder(this,id)
+            .setShortLabel(label).setLongLabel(description).setRank(rank)
+            .setIcon(android.graphics.drawable.Icon.createWithResource(this,R.drawable.app_icon))
+            .setIntent(new Intent(this,MainActivity.class).setAction(action)).build();
+    }
+
+    private boolean backEnabled;
+    private android.window.OnBackInvokedCallback appBackCallback;
+
+    private void updateBackNavigation(boolean enabled){
+        if(backEnabled==enabled)return;
+        backEnabled=enabled;
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            if(appBackCallback==null)appBackCallback=()->appEvent("systemBack");
+            if(enabled)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,appBackCallback);
+            else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(appBackCallback);
+        }
+    }
+
+    private void appEvent(String event){
+        if(ready)try{emit(new JSONObject().put("event",event));}catch(JSONException ignored){}
+    }
+
+    @Override public void onBackPressed(){
+        if(backEnabled){appEvent("systemBack");return;}
+        super.onBackPressed();
+    }
+
+    @Override protected void onPause(){
+        if(backEnabled)appEvent("flushJournal");
+        super.onPause();
+    }
+
     @Override protected void onResume(){
         super.onResume();
         if(ready){try{emit(new JSONObject().put("event","resumed"));}catch(JSONException ignored){}}
-        if(!worker.isShutdown())worker.execute(() -> {ReminderReceiver.refresh(this);Proximity.sync(this,false);});
+        if(!worker.isShutdown())worker.execute(() -> ReminderReceiver.refresh(this));
     }
     @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);setIntent(intent);acceptLaunch(intent);
-        if(ready && launchEvent!=null){emit(launchEvent);launchEvent=null;}
+        super.onNewIntent(intent);if(returnFromSignIn(intent))return;setIntent(intent);acceptLaunch(intent);
+        if(ready && launchEvent!=null)emit(takeLaunch());
+    }
+    private JSONObject takeLaunch(){
+        JSONObject event=launchEvent;
+        launchEvent=null;
+        if(event!=null&&"writeJournal".equals(event.optString("event")))web.requestFocus();
+        return event;
     }
     private void acceptLaunch(Intent intent) {
         if(intent==null)return;
         try {
-            if("app.daybook.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
+            if("app.kritado.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
+            else if("app.kritado.WRITE_JOURNAL".equals(intent.getAction()))launchEvent=new JSONObject().put("event","writeJournal");
             else if(Intent.ACTION_VIEW.equals(intent.getAction())){
-                String link=intent.getDataString(), prefix="daybook-task://open/";
+                String link=intent.getDataString(), prefix="kritado-task://open/";
                 if(link!=null&&link.startsWith(prefix)){
                     String taskId=link.substring(prefix.length());
                     if(taskId.matches("[A-Za-z0-9:_-]{1,100}"))
                         launchEvent=new JSONObject().put("event","showTask").put("id",taskId);
                 }
             }
-            else if("app.daybook.OPEN_FOCUS".equals(intent.getAction()))launchEvent=new JSONObject().put("event","openFocus");
-            else if("app.daybook.OPEN_WIDGET".equals(intent.getAction())) {
+            else if("app.kritado.OPEN_FOCUS".equals(intent.getAction()))launchEvent=new JSONObject().put("event","openFocus");
+            else if("app.kritado.OPEN_WIDGET".equals(intent.getAction())) {
                 String source=intent.getStringExtra("source");
                 if(source!=null&&source.matches("today|(?:list|filter)/[A-Za-z0-9:_-]{1,100}"))
                     launchEvent=new JSONObject().put("event","openWidget").put("source",source);
-            } else if("app.daybook.SHOW_TASK".equals(intent.getAction())) {
+            } else if("app.kritado.SHOW_TASK".equals(intent.getAction())) {
                 String id=intent.getStringExtra("id");
                 if(id!=null && id.matches("[A-Za-z0-9:_-]{1,100}")) launchEvent=new JSONObject().put("event","showTask").put("id",id);
 
@@ -202,6 +284,17 @@ public final class MainActivity extends Activity {
     private static WebResourceResponse blocked() {
         return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
     }
+    private String requestTaskWidget(){
+        android.appwidget.AppWidgetManager manager=android.appwidget.AppWidgetManager.getInstance(this);
+        if(manager!=null&&manager.isRequestPinAppWidgetSupported()){
+            try{
+                if(manager.requestPinAppWidget(new ComponentName(this,AgendaWidget.class),null,null))
+                    return "Confirm Add when your launcher asks to pin the widget.";
+            }catch(IllegalStateException|SecurityException unavailable){}
+        }
+        return "Long-press your home screen, choose Widgets, then add Kritado.";
+    }
+
     private void send(String raw) {
             if(raw==null || raw.length()>Store.MESSAGE_LIMIT || worker.isShutdown())return;
             worker.execute(() -> {
@@ -213,6 +306,23 @@ public final class MainActivity extends Activity {
                     JSONObject d=req.getJSONObject("data");
                     Store store=Store.get(MainActivity.this);
                     switch(req.getString("command")) {
+                        case "oneDriveRead":reply(id,OneDriveAccount.read(this));break;
+                        case "oneDriveSave":OneDriveAccount.save(this,d.getString("value"));reply(id,true);break;
+                        case "oneDriveCancel":{
+                            final int ticket=id;runOnUiThread(()->{signInHandler.removeCallbacks(cancelSignIn);cancelSignIn.run();reply(ticket,true);});break;
+                        }
+                        case "oneDriveSignIn":{
+                            final int ticket=id;runOnUiThread(()->startSignIn(ticket,d));break;
+                        }
+                        case "oneDriveHttp":{
+                            final int ticket=id;syncNetwork.execute(()->{
+                                try{reply(ticket,OneDriveHttp.send(d));}
+                                catch(Exception error){fail(ticket,OneDriveHttp.failure(error));}
+                            });break;
+                        }
+                        case "syncChunk":reply(id,SyncStore.chunk(store.getWritableDatabase(),d));break;
+                        case "syncRead":reply(id,SyncStore.read(store.getWritableDatabase(),d));break;
+                        case "syncDisconnect":SyncStore.disconnect(store.getWritableDatabase());reply(id,true);break;
                         case "load": reply(id,store.load(false));break;
                         case "all": reply(id,store.load(true));break;
                         case "asset": reply(id,store.asset(d.getString("id")));break;
@@ -233,33 +343,41 @@ public final class MainActivity extends Activity {
                             IncomingShare.discard(MainActivity.this,d.getString("id"));reply(id,true);break;
                         case "commit":
                             java.util.List<String> staged=IncomingShare.prepareCommit(MainActivity.this,d);
-                            store.commit(d);
+                            java.util.Set<String> changed=store.commit(d);
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
                             reply(id,true);
+                            boolean tasksChanged=changed.contains("task");
+                            boolean scheduleChanged=changed.contains("alarms")||changed.contains("settings");
+                            if(!tasksChanged&&!scheduleChanged&&!changed.contains("list"))break;
                             android.app.NotificationManager notificationManager=getSystemService(android.app.NotificationManager.class);
                             if(d.optBoolean("replace"))notificationManager.cancelAll();
-                            else {
-                                JSONArray updates=d.getJSONArray("upsert"), drops=d.getJSONArray("drop");
-                                for(int index=0;index<updates.length();index++){
-                                    JSONObject row=updates.getJSONObject(index);
-                                    if(!"task".equals(row.optString("kind")))continue;
-                                    JSONObject task=row.getJSONObject("value");
-                                    if(task.optLong("completed")!=0||task.optLong("deleted")!=0||task.optLong("skipped")!=0)
-                                        notificationManager.cancel(task.getString("id"),1);
-                                }
-                                for(int index=0;index<drops.length();index++){
-                                    JSONObject row=drops.getJSONObject(index);
-                                    if("task".equals(row.optString("kind")))notificationManager.cancel(row.getString("id"),1);
-                                }
-                            }
-                            ReminderReceiver.refresh(MainActivity.this);
+                            else if(tasksChanged)cancelFinishedReminders(notificationManager,d);
+                            if(scheduleChanged)ReminderReceiver.refresh(MainActivity.this);
                             AgendaWidget.requestRefresh(MainActivity.this);
-                            Proximity.sync(MainActivity.this,false);
                             break;
+                        case "showKeyboard":{
+                            final int ticket=id;
+                            runOnUiThread(()->{
+                                android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+                                reply(ticket,ime!=null&&ime.showSoftInput(web,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+                            });
+                            break;
+                        }
+                        case "handleBack": {
+                            final int ticket=id;
+                            final boolean enabled=d.optBoolean("enabled");
+                            runOnUiThread(()->{updateBackNavigation(enabled);reply(ticket,true);});
+                            break;
+                        }
+                        case "widget": {
+                            final int ticket=id;
+                            runOnUiThread(()->reply(ticket,requestTaskWidget()));
+                            break;
+                        }
                         case "ready": {
                             final int ticket=id;
                             runOnUiThread(() -> {
-                                ready=true;reply(ticket,launchEvent);launchEvent=null;
+                                ready=true;reply(ticket,takeLaunch());
                                 while(!pendingShares.isEmpty())emit(pendingShares.removeFirst());
                             });break;
                         }
@@ -280,7 +398,8 @@ public final class MainActivity extends Activity {
                         }
                         case "printChecklist": {
                             final int ticket=id;
-                            runOnUiThread(()->printChecklist(ticket));break;
+                            final boolean journal=d.optBoolean("journal");
+                            runOnUiThread(()->printChecklist(ticket,journal));break;
                         }
                         case "calendarEvent": {
                             final int ticket=id;
@@ -300,14 +419,6 @@ public final class MainActivity extends Activity {
                                 catch(SecurityException unavailable){reply(ticket,false);}
                             });
                             break;
-                        }
-                        case "locationStatus": {
-                            final int ticket=id;
-                            runOnUiThread(() -> locationStatus(ticket));break;
-                        }
-                        case "locate": {
-                            final int ticket=id;
-                            runOnUiThread(() -> locate(ticket));break;
                         }
                         case "dictation": {
                             final int ticket=id;
@@ -329,16 +440,16 @@ public final class MainActivity extends Activity {
                         }
                         case "copyText": {
                             final int ticket=id; final String text=d.getString("text");
-                            if(text.length()>40000)throw new IllegalArgumentException("This note is too long to copy.");
+                            if(text.length()>250000)throw new IllegalArgumentException("Choose fewer tasks to copy.");
                             runOnUiThread(()->{
-                                android.content.ClipData clip=android.content.ClipData.newPlainText("Kritado note",text);
+                                android.content.ClipData clip=android.content.ClipData.newPlainText("Kritado",text);
                                 if(Build.VERSION.SDK_INT>=33){
                                     android.os.PersistableBundle flags=new android.os.PersistableBundle();
                                     flags.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE,true);
                                     clip.getDescription().setExtras(flags);
                                 }
                                 getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
-                                reply(ticket,null);
+                                reply(ticket,"Copied to clipboard");
                             });
                             break;
                         }
@@ -373,47 +484,6 @@ public final class MainActivity extends Activity {
                 }
             });
     }
-    private boolean preciseLocation(){
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)return true;
-        requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION},10);
-        return false;
-    }
-    private void locationStatus(int id){
-        if(!preciseLocation()){reply(id,"Allow precise location, then check permissions again.");return;}
-        if(Proximity.allowed(this)){reply(id,"Location reminders are enabled. Android may delay arrival detection.");return;}
-        if(Build.VERSION.SDK_INT>=30){
-            try {
-                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
-                reply(id,"Under Permissions, choose Location and Allow all the time for arrival reminders.");
-            }catch(android.content.ActivityNotFoundException error){fail(id,"Open the Android app settings to allow background location.");}
-        }else{
-            requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION},11);
-            reply(id,"Allow background location in Android for arrival reminders.");
-        }
-    }
-    private void locate(int id){
-        if(!preciseLocation()){fail(id,"Allow precise location, then try again.");return;}
-        android.location.LocationManager manager=getSystemService(android.location.LocationManager.class);
-        if(manager==null){fail(id,"This device has no location service.");return;}
-        try{
-            if(Build.VERSION.SDK_INT>=30){
-                android.os.CancellationSignal timeout=new android.os.CancellationSignal();
-                android.os.Handler handler=new android.os.Handler(getMainLooper());
-                Runnable expired=()->{timeout.cancel();fail(id,"No GPS fix yet. Try again outdoors or enter coordinates.");};
-                handler.postDelayed(expired,12000);
-                manager.getCurrentLocation(android.location.LocationManager.GPS_PROVIDER,timeout,getMainExecutor(),fix->{
-                    handler.removeCallbacks(expired);locationReply(id,fix);
-                });
-            }else locationReply(id,manager.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER));
-        }catch(RuntimeException error){fail(id,"GPS is unavailable. Enter coordinates or enable Android location.");}
-    }
-    private void locationReply(int id,android.location.Location fix){
-        if(fix==null||!fix.hasAccuracy()||fix.getAccuracy()>300||System.currentTimeMillis()-fix.getTime()>120000){
-            fail(id,"A recent GPS fix is unavailable. Enter coordinates or try again outdoors.");return;
-        }
-        try{reply(id,new JSONObject().put("latitude",fix.getLatitude()).put("longitude",fix.getLongitude()));}
-        catch(JSONException error){fail(id,"Could not read the coordinates.");}
-    }
     private void dictation(int id) {
         if(Build.VERSION.SDK_INT<31||!android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){
             fail(id,"On-device dictation is unavailable on this device.");return;
@@ -445,14 +515,15 @@ public final class MainActivity extends Activity {
                 .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE,true).putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS,1));
         }catch(RuntimeException error){speech.destroy();speech=null;fail(id,"On-device dictation could not start.");}
     }
-    private void printChecklist(int id){
+    private void printChecklist(int id,boolean journal){
         if(checklistJob!=null&&!checklistJob.isCompleted()&&!checklistJob.isCancelled()&&!checklistJob.isFailed()){
             fail(id,"Close or finish the current print job first.");return;
         }
         try{
             android.print.PrintManager print=getSystemService(android.print.PrintManager.class);
             if(print==null){fail(id,"Printing is unavailable on this device.");return;}
-            checklistJob=print.print("Kritado checklist",web.createPrintDocumentAdapter("Kritado checklist"),
+            String title=journal?"Kritado journal":"Kritado checklist";
+            checklistJob=print.print(title,web.createPrintDocumentAdapter(title),
                 new android.print.PrintAttributes.Builder().setColorMode(android.print.PrintAttributes.COLOR_MODE_MONOCHROME).build());
             reply(id,true);
         }catch(RuntimeException error){fail(id,"Could not open the print preview.");}
@@ -490,7 +561,7 @@ public final class MainActivity extends Activity {
             Intent photos=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*");
             try{startActivityForResult(photos,21);return;}catch(android.content.ActivityNotFoundException ignored){}
         }
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(backup?"application/json":photo?"image/*":"*/*");
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(photo?"image/*":"*/*");
         if(backup)i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
         try{startActivityForResult(i,21);}catch(Exception e){pendingFile=null;fail(id,"The file picker is unavailable.");}
     }
@@ -498,7 +569,7 @@ public final class MainActivity extends Activity {
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
         pendingFile=new PendingFile(id,0,bytes);
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".csv")?"text/csv":name.endsWith(".ics")?"text/calendar":"application/octet-stream")
+            .setType(name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".csv")?"text/csv":name.endsWith(".ics")?"text/calendar":name.endsWith(".txt")?"text/plain":name.endsWith(".md")?"text/markdown":name.endsWith(".html")?"text/html":"application/octet-stream")
             .putExtra(Intent.EXTRA_TITLE,name);
         try{startActivityForResult(i,22);}catch(Exception e){pendingFile=null;fail(id,"The file picker is unavailable.");}
     }
@@ -544,10 +615,37 @@ public final class MainActivity extends Activity {
         String safe=name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_").trim();
         return safe.isEmpty()?"File":safe.substring(0,Math.min(180,safe.length()));
     }
+    private static void cancelFinishedReminders(android.app.NotificationManager manager, JSONObject changes) throws JSONException {
+        JSONArray updates=changes.getJSONArray("upsert"), drops=changes.getJSONArray("drop");
+        // Large imports can contain thousands of historical tasks but very few displayed reminders.
+        java.util.Set<String> active=null;
+        if(updates.length()+drops.length()>32){
+            active=new java.util.HashSet<>();
+            for(android.service.notification.StatusBarNotification notice:manager.getActiveNotifications()){
+                if(notice.getId()==1&&notice.getTag()!=null)active.add(notice.getTag());
+            }
+            if(active.isEmpty())return;
+        }
+        for(int i=0;i<updates.length();i++){
+            JSONObject row=updates.getJSONObject(i);
+            if(!"task".equals(row.optString("kind")))continue;
+            JSONObject task=row.getJSONObject("value");
+            if(task.optLong("completed")==0&&task.optLong("deleted")==0&&task.optLong("skipped")==0)continue;
+            String tag=task.getString("id");
+            if(active==null||active.remove(tag))manager.cancel(tag,1);
+        }
+        for(int i=0;i<drops.length();i++){
+            JSONObject row=drops.getJSONObject(i);
+            if(!"task".equals(row.optString("kind")))continue;
+            String tag=row.getString("id");
+            if(active==null||active.remove(tag))manager.cancel(tag,1);
+        }
+    }
     private void emit(JSONObject json){
+        final String payload=json.toString();
         runOnUiThread(() -> {
             if(isFinishing()||isDestroyed())return;
-            if(channel!=null&&(HOST+"index.html").equals(web.getUrl()))channel.postMessage(new WebMessage(json.toString()));
+            if(channel!=null&&(HOST+"index.html").equals(web.getUrl()))channel.postMessage(new WebMessage(payload));
         });
     }
     private void reply(int id,Object value){
@@ -557,6 +655,8 @@ public final class MainActivity extends Activity {
         try{emit(new JSONObject().put("id",id).put("ok",false).put("error",error==null?"The operation failed.":error));}catch(JSONException ignored){}
     }
     @Override protected void onDestroy(){
+        signInHandler.removeCallbacks(cancelSignIn);
+        syncNetwork.shutdownNow();
         if(channel!=null){channel.close();channel=null;}
         if(speech!=null){speech.destroy();speech=null;}
         if(mediaRequest!=null){mediaRequest.deny();mediaRequest=null;}
