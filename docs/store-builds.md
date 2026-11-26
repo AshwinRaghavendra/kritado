@@ -8,4 +8,4 @@ Run `node scripts/build.mjs windows --store` with `KRITADO_STORE_NAME`, `KRITADO
 
 Choose the submission audience in Play Console and Partner Center. Packaging alone does not upload or publish either application.
 
-For the official Android build, run `npx eas-cli@27.11.0 build --platform android --profile production` from `release/expo`. This project uses the shared native Java sources and the same WebView asset packager. EAS injects the project’s managed upload key into the Gradle release build on its Android worker. The signed AAB is available in the Kritado project on Expo. The production submission profile targets the public track.
+For the official Android build, run `npx eas-cli@27.11.0 build --platform android --profile production` from `release/expo`. This project uses the shared native Java sources and the same WebView asset packager. EAS injects the project’s managed upload key into the Gradle release build on its Android worker. The signed AAB is available in the Kritado project on Expo. The production submission profile sends that bundle to Google Play’s closed Alpha track. Configure the tester list and eligible countries in Play Console.
