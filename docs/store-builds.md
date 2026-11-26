@@ -1,6 +1,6 @@
 # Store builds
 
-Store builds must use the standard application ID, release-only code, the approved Kritado artwork, and the same offline assets as the tested apps. A store build must never select the Android development keystore. Private keys and passwords stay outside the repository.
+Android store builds target the reserved Play application ID `com.ashwinraghavendra.kritado`. Local user-test APKs keep `app.kritado.planner` to preserve installed data. The two installations have separate Android storage. Store builds use release-only code, the approved Kritado artwork and the same offline assets as the tested apps. Private keys and passwords stay outside the repository.
 
 Run `node scripts/build.mjs android --store` to generate and validate an unsigned Android App Bundle. Set `KRITADO_UPLOAD_KEYSTORE` to the release upload keystore path and `KRITADO_UPLOAD_ALIAS` to its alias to sign a separate upload copy. Run signing interactively so the JDK can prompt for the keystore password. Verify the resulting signer against the upload certificate in Play Console before uploading.
 
