@@ -199,7 +199,7 @@ export function nextOccurrence(task, today = dayKey()) {
   return makeTask(task.title, {
     ...task, id: series + ':' + (task.occurrence + 1), series, seed, anchor,
     occurrence: task.occurrence + 1, completed: 0, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
-    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', occurrenceSchedule:null, dailySelection:'',
+    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', occurrenceSchedule:null, dailySelection:'', dismissedDay:'',
     planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,
     due: schedule.due ? shiftDay(schedule.due, days) : '',
     reminder: schedule.reminder ? shiftDay(schedule.reminder.slice(0, 10), days) + schedule.reminder.slice(10) : '',

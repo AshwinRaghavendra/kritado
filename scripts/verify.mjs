@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const platform=process.argv[2];
-const port=platform==='windows'?9323:platform==='android'?9324:0;
+const port=platform==='windows'?Number(process.env.KRITADO_VERIFY_PORT||9323):platform==='android'?9324:0;
 if(!port)throw new Error('Specify windows or android. Connect only to an isolated debug build.');
 const persistOnly=process.argv.includes('--persistence');
 const marker='Smoke test grocery list';
@@ -60,7 +60,60 @@ const screenshot=async name=>{
 try{
   await send('Runtime.enable');
   await waitFor('.date-cell,#journal-heading');
-  if(process.argv.includes('--journal-shortcut')){
+  if(process.argv.includes('--planning')){
+    if(await evaluate(()=>!!document.querySelector('#welcome-flow')))await click('[data-action=welcome-finish]');
+    const fixture=await evaluate(async()=>{
+      const {makeTask,dayKey,shiftDay}=await import('/model.js'),{data}=await import('/workspace.js');
+      const id=crypto.randomUUID(),today=dayKey();
+      data.list.set(id,{id,name:'Planning verification'});
+      const rows=[makeTask('Book the car service',{listId:id,priority:true}),makeTask('File <report>',{listId:id,due:today}),
+        makeTask('Get signatures',{listId:id,due:today,planned:shiftDay(today,1)}),makeTask('Buy groceries',{listId:id,planned:shiftDay(today,-1)})];
+      const {native}=await import('/native.js');
+      await native('commit',{upsert:rows.map(value=>({kind:'task',value})),drop:[]});
+      rows.forEach(t=>data.task.set(t.id,t));
+      return {id,star:rows[0].id,today,ids:rows.map(t=>t.id)};
+    });
+    const scope=async()=>evaluate(id=>{const select=document.querySelector('#planning-scope');select.value=id;select.dispatchEvent(new Event('change'));},fixture.id);
+    const modelLoads=()=>evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.name.endsWith('/potion.js')).length);
+    const setting=async enabled=>{
+      await click('[data-action=settings]');await waitFor('#settings-form');
+      await evaluate(enabled=>{document.querySelector('[name=planningAI]').checked=enabled;},enabled);
+      await submit('settings-form');
+    };
+    const match=async()=>{
+      await fill('#planning-query','vehicle maintenance');
+      await evaluate(()=>document.querySelector('#planning-match').requestSubmit());
+      await waitFor('#planning-results .planning-title');
+      assert.equal(await text('#planning-results .planning-title'),'Book the car service');
+    };
+    const close=()=>click('#sheet [data-action=close]');
+    assert.equal(await modelLoads(),0);
+    await click('[data-action=overview]');await scope();
+    assert.equal(await evaluate(()=>!!document.querySelector('#planning-match')),false);
+    const facts=await text('#planning-facts');
+    assert.match(facts,/Get signatures/);
+    assert.equal(await text('[data-group=deadlines] summary span'),'2');
+    await click('[data-switch-plan]');
+    const star='[data-id="'+fixture.star+'"]';
+    await click('[data-action=planner-dismiss]'+star);await waitFor('[data-action=planner-undo]');
+    assert.equal(await evaluate(s=>!!document.querySelector('[data-action=planner-dismiss]'+s),star),false);
+    await click('[data-action=planner-undo]');await waitFor('[data-action=planner-pick]'+star);
+    await click('[data-action=planner-pick]'+star);await waitFor('[data-action=planner-undo]');
+    assert.equal(await evaluate(async id=>(await import('/workspace.js')).data.task.get(id).dailySelection,fixture.star),fixture.today);
+    await click('[data-action=planner-undo]');await waitFor('[data-action=planner-pick]'+star);
+    assert.equal(await modelLoads(),0);await close();
+    await setting(true);await click('[data-action=overview]');await scope();
+    assert.equal(await text('#planning-facts'),facts);await match();
+    await screenshot('overview-planning');await click('[data-switch-plan]');await match();
+    await screenshot('suggestions-planning');await close();
+    await send('Page.reload');await waitFor('[data-action=overview]');await click('[data-action=overview]');await waitFor('#planning-match');
+    await close();await setting(false);
+    await send('Page.reload');await waitFor('[data-action=overview]');await click('[data-action=overview]');
+    assert.equal(await evaluate(()=>!!document.querySelector('#planning-match')),false);
+    assert.equal(await modelLoads(),0);await close();
+    await call('commit',{upsert:[],drop:fixture.ids.map(id=>({kind:'task',id}))});
+    console.log(platform+': planning counts, conflict, dismiss, undo, Today, semantic match on both panels, restart and default-off loading passed.');
+  }else if(process.argv.includes('--journal-shortcut')){
     await waitFor('#journal-heading');assert.equal(await evaluate(()=>document.activeElement?.matches('.journal-text')),true);
     const initial=await call('load'), field=await evaluate(()=>document.activeElement.dataset.journalId);
     const before=initial.filter(row=>row.kind==='journal');
@@ -247,7 +300,7 @@ try{
     assert.equal(scenario.literal,'Call every week');assert.equal(scenario.unchanged,'Read every day stories');
     const action=(name,id)=>'[data-action="'+name+'"][data-id="'+id+'"]';
     await waitFor(action('scope',list));
-    await click('[data-action=suggest-today]');await waitFor('#filter-form');
+    await click('[data-action=suggest-today]');await click('[data-action=all-suggestions]');await waitFor('#filter-form');
     await fill('#search-field',key);await delay(220);
     const results=()=>evaluate(()=>Array.from(document.querySelectorAll('#search-results [data-action=task]'),el=>el.dataset.id));
     assert.deepEqual(await results(),[child]);

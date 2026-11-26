@@ -1,3 +1,4 @@
+import {createPlanningPanel,planningAiEnabled,setPlanningAi} from './planning-panel.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
 import {$,escape,fmt,longDate,now,weekDayFormat,timeFormat,formatClock,formError} from './ui.js';
@@ -50,6 +51,7 @@ const put = (kind,value) => ({kind,value});
 const remove = (kind,id) => ({kind,id});
 const preferences = () => ({ id:'preferences',theme:'system',density:'comfortable',defaultList:'',reminderPrivacy:false,...settingsDetails({}),...data.settings.get('preferences') });
 const tasks = () => [...data.task.values()];
+const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
 const listName = id => data.list.get(id)?.name || 'Inbox';
 const listColor = id => {
   const color=data.list.get(id)?.color;
@@ -609,7 +611,8 @@ function renderAgenda(visible,cells,forecast) {
     '<div id="inline-date-preview" class="inline-date-preview" hidden><span id="inline-date-label" aria-live="polite"></span>'+
     '<button type="button" class="quiet" id="inline-smart-toggle" data-action="inline-smart">Keep text</button></div><div class="capture-chips" id="inline-chips"></div></form>' : '';
   const header = '<div class="agenda-header">' + (dayLabel ? '<h2>' + escape(dayLabel) + '</h2>' : '') +
-    '<div class="agenda-tools">' + (state.scope==='all'&&date===now()?'<button class="quiet" data-action="suggest-today">Suggestions</button><button class="quiet" data-action="group-today" aria-pressed="'+groupToday()+'">Group by list</button>':'') + (isList ? '<button class="quiet" data-action="list-edit" data-id="' + escape(state.scope) + '">Edit list</button>' : '') +
+    '<div class="agenda-tools">' + (state.scope==='all'||state.scope==='inbox'||isList?'<button class="quiet" data-action="overview">Overview</button>':'') +
+    (state.scope==='all'&&date===now()?'<button class="quiet" data-action="suggest-today">Suggestions</button><button class="quiet" data-action="group-today" aria-pressed="'+groupToday()+'">Group by list</button>':'') + (isList ? '<button class="quiet" data-action="list-edit" data-id="' + escape(state.scope) + '">Edit list</button>' : '') +
     (activeView ? '<button class="quiet batch-select" data-action="bulk">Select</button>' : '') +
     (state.scope !== 'trash' ? '<button class="quiet share-action" data-action="share" aria-label="Share tasks"><span class="ui-icon icon-share" aria-hidden="true"></span><span>Share</span></button>' : '') +
     (activeView ? '<button class="icon" data-action="add-date" aria-label="Add a task with details" title="Add a task with details"><span class="ui-icon icon-more" aria-hidden="true"></span></button>' : '') + '</div></div>';
@@ -719,6 +722,7 @@ function render() {
   }
   if($('search-results')) renderSearch(searchQuery);
   if($('journal-search-form'))renderJournalSearch();
+  planner.refresh();
 }
 
 function journalAgendaRow(day) {
@@ -2166,6 +2170,8 @@ function openSettings() {
     '<label class="check-label"><input name="largeText" type="checkbox"'+checked(pref.largeText)+'> Larger text</label>'+
     '<label class="check-label"><input name="calendarListColors" type="checkbox"'+checked(pref.calendarListColors!==false)+'> List colors on calendar</label></div>'+
     '<details class="settings-section"><summary>Planning</summary><div class="settings-fields">'+
+    '<label class="check-label"><input name="planningAI" type="checkbox"'+checked(planningAiEnabled())+'> Use on-device AI for related tasks</label>'+
+    '<small>Find related English task titles in Overview and Suggestions. This setting applies to this device.</small>'+
     '<label>First day of the week<select name="firstDay">'+[['locale','System region'],['mon','Monday'],['sun','Sunday']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.firstDay,k)+'>'+v+'</option>').join('')+'</select></label>'+
     '<label class="check-label"><input name="smartCapture" type="checkbox"'+checked(pref.smartCapture)+'> Recognize fields in new task titles</label>'+
@@ -2642,7 +2648,9 @@ function onAction(e){
     case 'settings':state.rail=false;renderRail(tasks());openSettings();return;
     case 'privacy':openPrivacy();return;
     case 'search':openSearch();return;
-    case 'suggest-today':openFilter(null,'suggested');return;
+    case 'overview':planner.open('overview',state.scope);return;
+    case 'suggest-today':planner.open('suggestions',state.scope);return;
+    case 'all-suggestions':openFilter(null,'suggested');return;
     case 'more-results':searchLimit+=60;renderSearch(searchQuery);return;
     case 'apply-filter':openFilter(preferences().filters.find(f=>f.id===id));return;
     case 'list-templates':openListTemplate();return;
@@ -2662,6 +2670,20 @@ function onAction(e){
   }
   work(async ()=>{
     switch(action){
+      case 'planner-undo':await planner.undo();break;
+      case 'planner-pick':case 'planner-dismiss':{
+        const task=data.task.get(id), day=now(),pick=action==='planner-pick';
+        if(!task||!scopedActive(task))break;
+        const field=pick?'dailySelection':'dismissedDay';
+        if(task[field]===day)break;
+        await commit([put('task',{...task,[field]:day})]);
+        planner.feedback(pick?'Added to Today.':'Hidden from today’s suggestions.',async()=>{
+          const current=data.task.get(id);
+          if(current&&current[field]===day)await commit([put('task',{...current,[field]:task[field]||''})]);
+          planner.feedback('Selection updated.');
+        });
+        break;
+      }
       case 'dismiss-missed':missedRead++;missed=await native('dismissMissed',{id});renderMissed();notify('Missed reminders dismissed');break;
       case 'complete':await toggleComplete(id);break;
       case 'toggle-today':{
@@ -2833,7 +2855,7 @@ function onAction(e){
       case 'duplicate':{
         const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
         if(!t.title)throw new Error('Enter a title before duplicating.');
-        const copy=makeTask(t.title,{...t,id:crypto.randomUUID(),created:Date.now(),calendarSource:'',occurrenceSchedule:null,agendaRank:0,agendaOrderDay:'',dailySelection:'',completed:0,deleted:0,series:'',seed:'',occurrence:0,nextId:'',steps:t.steps.map(s=>({...s,done:false}))});
+        const copy=makeTask(t.title,{...t,id:crypto.randomUUID(),created:Date.now(),calendarSource:'',occurrenceSchedule:null,agendaRank:0,agendaOrderDay:'',dailySelection:'',dismissedDay:'',completed:0,deleted:0,series:'',seed:'',occurrence:0,nextId:'',steps:t.steps.map(s=>({...s,done:false}))});
         await commit([put('task',copy)]);openTask(copy.id);notify('Task duplicated');break;
       }
       case 'open-link':await native('openLink',{url:id});break;
@@ -3270,6 +3292,7 @@ document.addEventListener('submit',e=>{
         reminderPrivacy:f.has('private'),journalPreviews:f.has('journalPreviews'),quietStart,quietEnd,carry:f.get('carry'),vacationUntil:f.get('vacationUntil'),
         highContrast:f.has('highContrast'),largeText:f.has('largeText'),firstDay:f.get('firstDay')})]);
       if(pref.home!==preferences().home){applyHome();render();}
+      setPlanningAi(f.has('planningAI'));
       closeSheet();notify('Settings saved');
     }
   });

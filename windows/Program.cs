@@ -214,7 +214,7 @@ namespace Kritado {
                 core.WebResourceRequested+=(s,e)=>{
                     Uri uri;
                     if(e.Request.Method!="GET"||!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out uri)||uri.Scheme!="https"||uri.Host!="kritado.local"||!uri.IsDefaultPort||
-                        uri.Query.Length!=0||!System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,@"\A/(?:index\.html|app\.css|kritado-mark\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff)\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"))
+                        uri.Query.Length!=0||!System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,@"\A/(?:index\.html|app\.css|kritado-mark\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"))
                         e.Response=environment.CreateWebResourceResponse(null,403,"Forbidden","");
                 };
                 core.Settings.AreHostObjectsAllowed=false;

@@ -76,8 +76,8 @@ npm run build:windows
 npm run build:android
 ```
 
-- Windows x64 outputs `dist/Kritado-Windows-x64-1.14.0.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
-- Android 8 or later outputs `dist/Kritado-Android-1.14.0.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
+- Windows x64 outputs `dist/Kritado-Windows-x64-1.15.0.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
+- Android 8 or later outputs `dist/Kritado-Android-1.15.0.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
 
 Windows uses a pinned, hash-checked WebView2 package. Both packages include local assets and have no runtime package-manager dependencies.
 
@@ -129,4 +129,6 @@ See the [security and quality audit](docs/security-quality-audit.md) for the 1.1
 
 ## Personal OneDrive sync preview
 
-Kritado 1.14.0 can sync the saved workspace, including journals and attachments between Windows and Android using your personal OneDrive. Open **Settings → OneDrive sync** on both devices and sign in with the same personal Microsoft account. OneDrive also stores the workspace recovery key. See the [setup, verification and current limits](docs/onedrive-sync.md).
+Kritado can sync the saved workspace, including journals and attachments between Windows and Android using your personal OneDrive. Open **Settings → OneDrive sync** on both devices and sign in with the same personal Microsoft account. OneDrive also stores the workspace recovery key. See the [setup, verification and current limits](docs/onedrive-sync.md).
+
+Open **Overview** from the task calendar to review deadlines, Today’s picks and weekly completions by list. **Suggestions** explains each candidate and lets you add it to Today or dismiss it for the day. To find related English task titles by meaning, enable **Settings → Planning → Use on-device AI for related tasks** on that device. The bundled model works offline. The switch defaults to off.

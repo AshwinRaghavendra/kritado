@@ -120,7 +120,7 @@ public final class MainActivity extends Activity {
                 Uri uri=request.getUrl();
                 String path=uri.getEncodedPath();
                 if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
-                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
+                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
                     return blocked();
                 }
                 try {

@@ -3,7 +3,7 @@ export const taskDetails = value => ({
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
   duration: integer(value.duration, 1440), parentId: id(value.parentId),
   agendaRank: integer(value.agendaRank, 2000000000), agendaOrderDay: dateOnly(value.agendaOrderDay),
-  dailySelection: dateOnly(value.dailySelection),
+  dailySelection: dateOnly(value.dailySelection), dismissedDay: dateOnly(value.dismissedDay),
   calendarSource: typeof value.calendarSource === 'string' && /^[a-f0-9]{64}$/.test(value.calendarSource) ? value.calendarSource : '',
   occurrenceSchedule: value.occurrenceSchedule && typeof value.occurrenceSchedule === 'object' ? scheduleSnapshot(value.occurrenceSchedule) : null,
   section: text(value.section, 60), rank: integer(value.rank, 2000000000),
