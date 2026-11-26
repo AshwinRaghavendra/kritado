@@ -22,7 +22,7 @@ Windows provides a tray window, desktop keyboard shortcuts, taskbar Jump List, W
 
 The task and journal screens use Atkinson Hyperlegible Next on both hosts. System file, calendar, share, and print dialogs draw their own chrome. Reminder actions, widget rows, and export contents are the comparison points for those routes. The Windows tray widget and the Android launcher widget each keep their platform's placement and sizing behavior. Voice and camera capture use the same entry points, with host permissions and speech engines providing access.
 
-An eventual iOS build can use the approved mark and these same acceptance checks on the Mac.
+The iOS preview uses the shared interface and approved in-app mark. iOS handles Files, Photos, sharing, printing, Calendar, and local notifications through system UI. See the [iOS verification](ios-verification.md) for coverage and remaining gaps.
 
 ## Approved identity
 

@@ -1,9 +1,14 @@
-import {native,isAndroid} from './native.js';
+import {native,isAndroid,isIOS} from './native.js';
 import {syncTasks} from './sync.js';
 import {androidSignIn,graphDrive,openCloud} from './onedrive.js';
 import {oneDriveClientId} from './sync-config.js';
 
 export function oneDriveSettings({dialog,header,escape,canApply,reload}){
+  if(isIOS)return {action(name){
+    if(name==='sync-open')dialog(header('OneDrive sync','WORKSPACE')+
+      '<p>OneDrive sync is unavailable on iOS. Tasks, journal entries, and files are saved on this device.</p>'+
+      '<p>To move this workspace, use Settings → Backups and imports to export or restore a backup.</p>');
+  },schedule(){}};
   let config=null,session=null,timer=0,signingIn=false,unreadable=false,refreshNeeded=false,busy=false,retryAt=0,status='Sync is off.';
   const legacy='kritado.onedrive.v1';
   const visible=()=>Boolean(document.querySelector('#onedrive-panel'));

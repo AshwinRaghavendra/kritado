@@ -5,7 +5,7 @@ import {$,escape,fmt,longDate,now,weekDayFormat,timeFormat,formatClock,formError
 import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes} from './backup.js';
 import {data,loadWorkspace,commitWorkspace} from './workspace.js';
-import { native, isAndroid } from './native.js';
+import { native, isAndroid, isIOS, isWindows } from './native.js';
 import {Journal, journalHasContent, journalKey, journalKind, withJournalBody, MAX_ENTRIES_PER_DAY} from './journal.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
 import {
@@ -203,6 +203,10 @@ function applyTheme() {
   appearance.density=fields?.density.value||saved.density;
   appearance.contrast=(fields?.highContrast.checked??saved.highContrast)?'high':'normal';
   appearance.text=(fields?.largeText.checked??saved.largeText)?'large':'normal';
+  if(isIOS)void native('appearance',{
+    background:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+    dark:appearance.theme==='dark'
+  }).catch(()=>{});
 }
 systemDark.addEventListener('change',applyTheme);
 
@@ -477,7 +481,7 @@ function row(t, context='', children=[]) {
     (showDetails?'<button class="quiet step-toggle" data-action="expand-steps" data-id="'+escape(t.id)+'" aria-expanded="'+Boolean(expanded)+
       '" aria-label="'+escape((expanded?'Hide ':'Show ')+detailKind+' for '+t.title+', '+doneCount+' of '+detailCount+' done')+'">'+doneCount+'/'+detailCount+'</button>':'')+
     (planning?'<button class="icon plan-handle" data-action="plan-task" data-id="'+escape(t.id)+'"'+
-      (!isAndroid?' draggable="true"':'')+' aria-label="Plan '+escape(t.title)+'" title="Plan task">↕</button>':'')+
+      (isWindows?' draggable="true"':'')+' aria-label="Plan '+escape(t.title)+'" title="Plan task"><span class="ui-icon icon-plan" aria-hidden="true"></span></button>':'')+
     (!inlineChild&&!t.deleted?'<button class="icon star '+(t.priority?'starred':'')+'" data-action="star" data-id="'+escape(t.id)+'" aria-label="'+
     (t.priority?'Remove importance':'Mark important')+'" aria-pressed="'+t.priority+'">'+(t.priority?'★':'☆')+'</button>':'')+'</article>'+
     (expanded?'<div class="agenda-steps" role="group" aria-label="'+escape(detailKind+' for '+t.title)+'">'+t.steps.map((step,i)=>
@@ -1182,8 +1186,8 @@ function journalFileSheet(id) {
   dialog(sheetHeader('Entry attachments')+'<section id="journal-file-controls" data-entry="'+escape(id)+'">'+
     '<div class="journal-actions"><button type="button" class="outline" data-action="journal-pick-file" data-id="'+escape(id)+'">Choose file</button>'+
     '<button type="button" class="quiet" data-action="journal-pick-photo" data-id="'+escape(id)+'">Choose photo</button>'+
-    '<button type="button" class="quiet" data-action="journal-capture-photo" data-id="'+escape(id)+'">Take photo</button>'+
-    '<button type="button" class="quiet" data-action="journal-record-audio" data-id="'+escape(id)+'">Record audio</button></div>'+
+    (!isIOS?'<button type="button" class="quiet" data-action="journal-capture-photo" data-id="'+escape(id)+'">Take photo</button>'+
+    '<button type="button" class="quiet" data-action="journal-record-audio" data-id="'+escape(id)+'">Record audio</button>':'')+'</div>'+
     '<p class="hint">Up to 5 MB per file.</p>'+formError()+
     ((entry.attachments||[]).length?'<div class="journal-entry-media">'+entry.attachments.map(key=>data.attachment.get(key))
       .filter(Boolean).map(file=>journalFileTile(file,entry)).join('')+'</div>':'')+'</section>','sheet-title');
@@ -1583,12 +1587,12 @@ function openCapture(onDate=false,draft,key='capture') {
   const list=data.list.has(state.scope)?state.scope:state.scope==='inbox'?'':preferences().defaultList;
   const templates=[...data.template.values()].filter(t=>!t.list);
   dialog(sheetHeader('New task','QUICK CAPTURE')+'<form id="capture-form">'+
-    '<div class="settings-controls"><button type="button" class="quiet" data-action="dictate">Dictate offline</button>'+
-    '<button type="button" class="quiet" data-action="capture-link">Paste link</button></div>'+
     '<label class="label" for="capture-title">Task</label><textarea autofocus id="capture-title" name="title" rows="2" maxlength="15000" placeholder="What needs doing?" required>'+escape(draft?.title||'')+'</textarea>'+
     '<input type="hidden" id="capture-shared" name="sharedFile" value="'+escape(draft?.file?JSON.stringify(draft.file):'')+'">'+
     '<div id="capture-file" class="capture-file" hidden></div>'+
     '<p class="hint">One task per line. Try “Call tomorrow at 9am @Work #errands”.</p>'+
+    '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
+    '<button type="button" class="quiet" data-action="capture-link">Paste link</button></div>'+
     '<div class="form-grid"><label>List<select id="capture-list" name="list">'+options(list)+'</select></label>'+
     '<label>Plan for<input type="date" id="capture-plan" name="plan" value="'+(onDate?state.date:'')+'"></label></div>'+
     '<button type="button" id="suggest-list" class="quiet suggestion" data-action="suggest-list" hidden></button>'+
@@ -1749,7 +1753,7 @@ function openCalendarHandoff(id) {
   if(!saved||saved.deleted)return;
   const taskForm=$('task-form');
   calendarTask=taskForm?.dataset.id===id?fieldsFromForm(taskForm,saved):saved;
-  dialog(sheetHeader('Add to Calendar')+calendarForm(calendarTask),'event-title');
+  dialog(sheetHeader('Add to Calendar')+calendarForm(calendarTask));
   updateEventPreset(calendarTask);
 }
 
@@ -1861,8 +1865,8 @@ function openTask(id, showJournal=false) {
 
     '<div class="field-group"><div class="field-heading">Checklist <button type="button" class="quiet" data-action="step-add">+ Add step</button></div><div id="step-rows">'+steps+'</div></div>'+
     '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">+ Attach file</button></div>'+
-    '<div class="settings-controls"><button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
-    '<button type="button" class="quiet" data-action="capture-photo">Take photo</button>'+
+    '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
+    '<button type="button" class="quiet" data-action="capture-photo">Take photo</button>':'')+
     '<button type="button" class="quiet" data-action="pick-photo">Choose photo</button></div>'+fileRows+'</div>'+
     '<details><summary>Subtasks and custom fields</summary>'+
     (d.parentId&&data.task.has(d.parentId)?'<p>Subtask of <button type="button" class="quiet" data-action="task" data-id="'+escape(d.parentId)+'">'+escape(data.task.get(d.parentId).title)+'</button></p>':'')+
@@ -1875,7 +1879,7 @@ function openTask(id, showJournal=false) {
     '<label class="check-label"><input type="checkbox" name="habit"'+checked(d.habit)+'> Track as a habit</label>'+
     '<label class="check-label"><input type="checkbox" name="priority"'+checked(t.priority)+'> Mark important</label>'+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
-      '<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button><button type="button" class="quiet" data-action="plan-today">Plan for today</button><button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
+      (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="plan-today">Plan for today</button><button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
     '</div></details>'+formError()+formActions('Save changes')+'</form>','sheet-title');
   updateSections($('task-form'),d.section);
   mountEditor($('task-form'),'task:'+t.id,t.title);
@@ -2185,14 +2189,15 @@ function openSettings() {
     '<div class="form-grid"><label>Quiet hours start<input type="time" name="quietStart" value="'+escape(pref.quietStart)+'"></label>'+
     '<label>Quiet hours end<input type="time" name="quietEnd" value="'+escape(pref.quietEnd)+'"></label></div>'+
     '<label>Pause reminders through<input type="date" name="vacationUntil" value="'+escape(pref.vacationUntil)+'"></label>'+    '<p id="notification-status" class="hint" aria-live="polite"></p><button type="button" class="outline" data-action="notifications">Check reminders</button>'+
-    (!isAndroid?'<p class="hint">Allow Windows Task Scheduler to start this copy of Kritado at your next reminder while you are signed in. The scheduled task stores the time and app path.</p><button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
+    (isIOS?'<p class="hint">Kritado schedules upcoming reminders. Missed reminders and notification actions are unavailable on iOS.</p>':'')+
+    (isWindows?'<p class="hint">Allow Windows Task Scheduler to start this copy of Kritado at your next reminder while you are signed in. The scheduled task stores the time and app path.</p><button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details><details class="settings-section"><summary>Journal</summary><div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal excerpts on the agenda and in search</label>'+
     '</div></details><details class="settings-section"><summary>Tools</summary><div class="settings-fields">'+
     '<div class="settings-controls"><button type="button" class="outline" data-action="focus">Focus and review</button>'+
     '<button type="button" class="outline" data-action="list-templates">List templates</button>'+
-    '<button type="button" class="outline" data-action="widget">Task widget</button>'+
-    (!isAndroid?'<button type="button" class="outline" data-action="enable-task-links">Enable task links on Windows</button>':'')+
+    (!isIOS?'<button type="button" class="outline" data-action="widget">Task widget</button>':'')+
+    (isWindows?'<button type="button" class="outline" data-action="enable-task-links">Enable task links on Windows</button>':'')+
     '</div><p id="widget-status" class="hint" role="status" hidden></p>'+
     '</div></details><button type="button" class="outline" data-action="sync-open">OneDrive sync</button><details class="settings-section"><summary>Backups and imports</summary><div class="settings-fields">'+
     '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
@@ -2293,9 +2298,9 @@ async function share(asImage,local=false) {
     }
     const image={name:'kritado-'+state.date+'.png',base64:canvas.toDataURL('image/png').split(',')[1]};
     if(local){if(await native('export',image))notify('Image saved');}
-    else await native(isAndroid?'shareImage':'shareChecklist',image);
+    else await native(isWindows?'shareChecklist':'shareImage',image);
   } else {
-    const result=await native(local?'copyText':isAndroid?'shareText':'shareChecklist',{text});if(result)notify(result);
+    const result=await native(local?'copyText':isWindows?'shareChecklist':'shareText',{text});if(result)notify(result);
   }
 }
 function renderBackupDue(){
@@ -3142,12 +3147,13 @@ document.addEventListener('submit',e=>{
       // A slow write must preserve what was typed while it was in progress.
       await commit([put('task',task)]);
       if(snapshot.every((value,i)=>value===[state.inlineDraft,state.inlineDue,state.inlineList,state.inlineLiteral,state.inlineFields][i]))resetInline();
-      $('inline-title')?.focus({preventScroll:true});
+      if(!isIOS)$('inline-title')?.focus({preventScroll:true});
+      else $('inline-title')?.blur();
       notify(planned ? 'Task added for ' + (planned === now() ? 'today' : showDate(planned)) : 'Task added to ' + listName(listId), async () => {
         await commit([], [remove('task', task.id)]);
         notify('Capture undone');
       });
-      if(reminder)await native('notifications');
+      if(reminder&&!isIOS)await native('notifications');
       return;
     }
     if(form.id==='link-form'){
@@ -3257,7 +3263,7 @@ document.addEventListener('submit',e=>{
       notify(created.length===1?'Added to '+listName(created[0].listId):created.length+' tasks added',async()=>{
         await commit([], [...created.map(t=>remove('task',t.id)),...(incoming?[remove('attachment',incoming.id)]:[])]);notify('Capture undone');
       });
-      if(created.some(t=>t.reminder))await native('notifications');
+      if(!isIOS&&created.some(t=>t.reminder))await native('notifications');
     }else if(form.id==='task-form'){
       const previous=data.task.get(form.dataset.id), t=fieldsFromForm(form,previous);
       if(!t.title)throw new Error('Enter a task title.');
@@ -3267,7 +3273,7 @@ document.addEventListener('submit',e=>{
       await commit([put('task',updated)]);
       const stillEditing=editor?.form===form;
       finishEditor('task:'+t.id);if(stillEditing)closeSheet();notify('Task saved');
-      if((t.reminder&&t.reminder!==previous.reminder)||(t.extraReminders.length&&JSON.stringify(t.extraReminders)!==JSON.stringify(previous.extraReminders)))await native('notifications');
+      if(!isIOS&&((t.reminder&&t.reminder!==previous.reminder)||(t.extraReminders.length&&JSON.stringify(t.extraReminders)!==JSON.stringify(previous.extraReminders))))await native('notifications');
     }else if(form.id==='list-form'){
       const values=new FormData(form),name=values.get('name').trim();
       if(!name)throw new Error('Enter a list name.');

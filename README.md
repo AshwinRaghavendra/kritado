@@ -30,6 +30,24 @@ npm run android -- emulator-5554
 
 Use one emulator or connected phone and one active Kritado installation for testing. The command builds and opens the standard Kritado package on the selected device. An in-place update preserves app data when the installed application ID and signing key match. If you are moving from a build before 1.6.1, follow the [workspace transfer steps](#move-a-workspace-from-a-build-before-161). Android builds need JDK 17 or later, Android SDK Platform 36, and Build-Tools 36.0.0. The scripts find the standard Android Studio directories on Windows. Set `JAVA_HOME` or `ANDROID_HOME` for nondefault installations.
 
+## iOS preview (macOS)
+
+The first iOS milestone reuses the shared interface in a native WKWebView host with private SQLite storage. It supports offline tasks, journals, drafts, Files and Photos, system sharing and printing, Calendar handoff, and local reminders. Requires Xcode and an iOS 17 or later simulator.
+
+```bash
+npm run ios
+```
+
+The command builds, installs, and launches on the first booted iPhone simulator. To select a simulator explicitly:
+
+```bash
+npm run ios -- --device <simulator-UDID>
+```
+
+Build without launching with `npm run build:ios`. To work in Xcode, first run `node scripts/ios.mjs --prepare`, then open `ios/Kritado.xcodeproj`. Run preparation again after shared asset changes. Physical-device builds require your development team and signing configuration. See the [store build instructions](docs/store-builds.md#ios) for Release archives.
+
+OneDrive sync, widgets, device task links, and direct media capture remain unavailable on iOS. Enable local notifications under Settings → Reminders. Use the system keyboard for dictation. See the [iOS specification](docs/ios-spec.md) and [verification](docs/ios-verification.md).
+
 ## Try the Phase 1 task workflows
 
 - In Quick Add, type **Water plants every week tomorrow**. Review the repeat and date chips before saving. Settings → Planning controls recognition and whether recognized words stay in the title.

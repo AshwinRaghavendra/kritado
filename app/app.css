@@ -224,8 +224,18 @@ kbd { font-family:inherit; font-size:.72rem; font-weight:500; padding:2px 5px; b
 .icon-done::before { content:""; position:absolute; width:10px; height:5px; top:4px; left:4px; border:solid currentColor; border-width:0 0 1.6px 1.6px; transform:rotate(-45deg); }
 .icon-trash::before { content:""; position:absolute; inset:6px 4px 1px; border:1.4px solid currentColor; border-radius:0 0 2px 2px; }
 .icon-trash::after { content:""; position:absolute; width:14px; height:1.5px; background:currentColor; left:2px; top:3px; }
-.icon-share::before { content:""; position:absolute; border:1.5px solid currentColor; inset:6px 6px 2px 2px; border-radius:2px; }
-.icon-share::after { content:"↗"; position:absolute; right:0; top:-6px; color:inherit; font-size:16px; }
+.icon-share::before { content:""; position:absolute; inset:6px 2px 1px; border:1.5px solid currentColor; border-radius:3px; clip-path:polygon(0 0,31% 0,31% 20%,69% 20%,69% 0,100% 0,100% 100%,0 100%); }
+.icon-share::after { content:""; position:absolute; width:6px; height:6px; left:6px; top:2px; border:solid currentColor; border-width:1.5px 0 0 1.5px; transform:rotate(45deg); }
+.icon-share { background:linear-gradient(currentColor,currentColor) center 2px / 1.5px 10px no-repeat; }
+.icon-settings {
+  background:linear-gradient(currentColor,currentColor) center 4px / 16px 1.5px no-repeat,
+             linear-gradient(currentColor,currentColor) center 8px / 16px 1.5px no-repeat,
+             linear-gradient(currentColor,currentColor) center 12px / 16px 1.5px no-repeat;
+}
+.icon-settings::before { content:""; position:absolute; left:5px; top:2px; width:2px; height:6px; border-radius:1px; background:currentColor; box-shadow:6px 4px currentColor, -1px 8px currentColor; }
+.icon-plan { background:linear-gradient(currentColor,currentColor) center / 1.5px 13px no-repeat; }
+.icon-plan::before,.icon-plan::after { content:""; position:absolute; width:6px; height:6px; left:6px; top:3px; border:solid currentColor; border-width:1.5px 0 0 1.5px; transform:rotate(45deg); }
+.icon-plan::after { top:auto; bottom:3px; transform:rotate(225deg); }
 .icon-more::before { content:""; position:absolute; width:3px; height:3px; border-radius:50%; left:2px; top:8px; background:currentColor; box-shadow:6px 0 currentColor,12px 0 currentColor; }
 
 .shell { min-height:100dvh; display:grid; grid-template-columns:222px minmax(0,1fr); }
@@ -377,7 +387,7 @@ dialog.task-editor::backdrop { background:#161d2c3d; }
 .sheet-body { padding:19px clamp(16px,4vw,26px) 21px; }
 .sheet-header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:16px; }
 .sheet-header h2 { margin-top:4px; font-size:1.48rem; font-weight:660; letter-spacing:-.02em; }
-.sheet-header h2:focus { outline:0; }
+.sheet-header h2:focus,#journal-heading:focus { outline:0; }
 .eyebrow { color:var(--muted); font-size:.71rem; font-weight:620; letter-spacing:.05em; }
 .sheet-header .icon { font-size:1.4rem; }
 
@@ -419,10 +429,16 @@ input:not([type=checkbox]),select,textarea {
   display:block; padding:8px 9px; min-height:40px; border:1px solid var(--stroke); border-radius:7px;
   width:100%; min-width:0; color:var(--ink); background:var(--bg); font-weight:440; font-size:1rem;
 }
+input:is([type=date],[type=time],[type=datetime-local]) {
+  appearance:none; min-inline-size:0; max-inline-size:100%;
+}
+input::-webkit-date-and-time-value { min-width:0; text-align:start; }
 input::placeholder,textarea::placeholder { color:var(--muted); }
 textarea { resize:vertical; min-height:60px; }
 #capture-title { font-size:1.08rem; }
 .form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.form-grid > label { min-width:0; }
+.form-grid input:not([type=checkbox]):not([type=radio]),.form-grid select { min-width:0; max-width:100%; }
 .form-grid.three { grid-template-columns:repeat(auto-fit,minmax(124px,1fr)); }
 .check-label { flex-direction:row; align-items:center; min-height:34px; gap:9px; font-weight:520; }
 .hint { color:var(--muted); font-size:.81rem; }
@@ -478,7 +494,8 @@ details .hint { padding:7px 0 10px; }
   .search-open>span:nth-child(2),.search-open kbd { display:none; }
   .workspace-inner { padding:17px 16px 96px; }
   .calendar-heading { gap:11px; margin-bottom:12px; }
-  h1 { font-size:clamp(2rem,7vw,2.65rem); }
+  h1 { font-size:2rem; }
+  .rail kbd { display:none; }
   .heading-date { margin-top:3px; }
   .calendar-tools { width:100%; justify-content:space-between; }
   .segmented button { min-height:36px; }
@@ -765,14 +782,12 @@ details .hint { padding:7px 0 10px; }
 .journal-actions,.journal-rollover { display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px; }
 .journal-actions button,.journal-date-tools button,.journal-context-row .task-body,.journal-context-row .check { min-height:48px; }
 .journal-card-footer .journal-status { flex:1 1 12em; }
-.journal-date-tools .date-controls { flex-wrap:wrap; }
 .journal-date-label { min-width:0; }
 .journal-date-label input { max-width:100%; min-height:44px; }
-@media (max-width:420px) {
-  .journal-date-tools .date-controls { gap:4px; }
-  .journal-date-tools .date-controls .icon { width:36px; min-width:36px; padding-inline:0; }
-  .journal-date-label { flex:1 1 120px; }
-  .journal-date-label input { width:100%; }
+@media (max-width:690px) {
+  .journal-date-tools .date-controls { width:100%; gap:4px; }
+  .journal-date-tools .date-controls .icon { width:44px; padding-inline:0; }
+  .journal-date-label { flex:1 1 auto; }
 }
 .journal-status { margin:0; }
 .journal-rollover { padding:8px 10px; margin-bottom:12px; border:1px solid var(--line); border-radius:8px; }
@@ -796,6 +811,12 @@ details .hint { padding:7px 0 10px; }
 .journal-views button,.journal-library-tools button { min-height:42px; }
 .journal-toolbar .quiet { padding-inline:7px; }
 .journal-views,.journal-tools { max-width:100%; }
+@media (max-width:480px) {
+  .journal-toolbar { gap:6px; }
+  .journal-toolbar .journal-tools { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); width:100%; gap:2px; }
+  .journal-tools button { white-space:normal; font-size:.84rem; line-height:1.2; }
+  .journal-tools .icon-search { display:none; }
+}
 .journal-card,.journal-card + .journal-card {
   gap:0; padding:0; border:1px solid var(--line); border-radius:12px; background:var(--surface); overflow:hidden;
 }

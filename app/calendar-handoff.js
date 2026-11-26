@@ -1,5 +1,5 @@
 import {calendarChoices,eventDetails,calendarFile} from './handoff.js';
-import {deliverCalendar,isAndroid} from './native.js';
+import {deliverCalendar,isWindows} from './native.js';
 import {$,escape,formError} from './ui.js';
 
 export function calendarForm(calendarTask){
@@ -10,12 +10,12 @@ export function calendarForm(calendarTask){
     '<label class="check-label"><input name="allDay" type="checkbox"> All day</label></div>'+
     '<div class="form-grid" id="event-time"><label>Start time<input name="time" type="time"></label>'+
     '<label>Duration (minutes)<input name="eventDuration" type="number" min="1" max="1440"></label></div>'+
-    '<label>Alert in calendar file<select name="alert"><option value="">No alert</option><option value="0">At start</option>'+
+    '<label>Calendar alert<select name="alert"><option value="">No alert</option><option value="0">At start</option>'+
     '<option value="5">5 minutes before</option><option value="15">15 minutes before</option>'+
     '<option value="30">30 minutes before</option><option value="60">1 hour before</option>'+
     '<option value="1440">1 day before</option></select></label>'+
     (calendarTask.notes?'<label class="check-label"><input name="notes" type="checkbox"> Include task notes</label>':'')+
-    '<p class="hint">'+(isAndroid?'Review the event and its alert in your calendar app. This is a one-time copy.':'Windows opens the saved .ics file in your calendar app. This is a one-time copy.')+'</p>'+
+    '<p class="hint">'+(isWindows?'Windows opens the saved .ics file in your calendar app. This is a one-time copy.':'Review the event and its alert in your calendar app. This is a one-time copy.')+'</p>'+
     formError()+'<div class="form-actions"><button type="button" class="quiet" data-action="task" data-id="'+escape(calendarTask.id)+'">Back to task</button>'+
     '<button class="outline" type="submit" value="file">Save calendar file</button>'+
     '<button class="primary" type="submit" value="calendar">Open Calendar</button></div></form>';

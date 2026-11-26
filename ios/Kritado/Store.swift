@@ -1,0 +1,132 @@
+import Foundation
+import SQLite3
+
+struct HostError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+final class Store {
+    private var db: OpaquePointer?
+    private let kinds: Set<String> = ["task", "list", "template", "attachment", "settings", "journal"]
+    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    init() throws {
+        var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Kritado", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        guard sqlite3_open(folder.appendingPathComponent("kritado.sqlite3").path, &db) == SQLITE_OK else { throw HostError(message: "Could not open the workspace.") }
+        try execute("PRAGMA synchronous=FULL")
+        try execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(kind,id))")
+        try execute("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
+    }
+    deinit { sqlite3_close(db) }
+
+    private func statement(_ sql: String, _ args: [String]) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw HostError(message: "Could not prepare workspace operation.") }
+        for (index, value) in args.enumerated() { sqlite3_bind_text(stmt, Int32(index + 1), value, -1, transient) }
+        return stmt
+    }
+    private func execute(_ sql: String, _ args: [String] = []) throws {
+        let stmt = try statement(sql, args)
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw HostError(message: "Could not save workspace changes.") }
+    }
+    func records(content: Bool, kinds: [String] = []) throws -> [[String: Any]] {
+        let payload = content ? "payload" : "CASE WHEN kind='attachment' THEN json_remove(payload,'$.content') ELSE payload END"
+        let filter = kinds.isEmpty ? "" : " WHERE kind IN (" + Array(repeating: "?", count: kinds.count).joined(separator: ",") + ")"
+        let stmt = try statement("SELECT kind," + payload + " FROM records" + filter, kinds)
+        defer { sqlite3_finalize(stmt) }
+        var result: [[String: Any]] = []
+        var status = sqlite3_step(stmt)
+        while status == SQLITE_ROW {
+            let kind = String(cString: sqlite3_column_text(stmt, 0))
+            let value = try recordValue(stmt, column: 1)
+            result.append(["kind": kind, "value": value])
+            status = sqlite3_step(stmt)
+        }
+        guard status == SQLITE_DONE else { throw HostError(message: "Could not read workspace.") }
+        return result
+    }
+    private func recordValue(_ statement: OpaquePointer, column: Int32) throws -> [String: Any] {
+        guard let text = sqlite3_column_text(statement, column),
+              let result = try JSONSerialization.jsonObject(with: Data(String(cString: text).utf8)) as? [String: Any] else {
+            throw HostError(message: "Could not read a saved record.")
+        }
+        return result
+    }
+
+    func asset(id: String) throws -> [String: Any]? {
+        let stmt = try statement("SELECT payload FROM records WHERE kind='attachment' AND id=?", [id])
+        defer { sqlite3_finalize(stmt) }
+        switch sqlite3_step(stmt) {
+        case SQLITE_ROW: return try recordValue(stmt, column: 0)
+        case SQLITE_DONE: return nil
+        default: throw HostError(message: "Could not read the attachment.")
+        }
+    }
+
+    func attachmentSize() throws -> Int {
+        let stmt = try statement("SELECT coalesce(sum(length(json_extract(payload,'$.content'))),0) FROM records WHERE kind='attachment'", [])
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { throw HostError(message: "Could not check attachment storage.") }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    static func affectsReminders(_ data: [String: Any]) -> Bool {
+        if data["replace"] as? Bool == true { return true }
+        return ["upsert", "drop"].contains { key in
+            (data[key] as? [[String: Any]] ?? []).contains { $0["kind"] as? String == "task" || $0["kind"] as? String == "settings" }
+        }
+    }
+
+    func commit(_ data: [String: Any]) throws {
+        guard let upsert = data["upsert"] as? [[String: Any]], let drop = data["drop"] as? [[String: Any]], upsert.count <= 100000, drop.count <= 100000 else { throw HostError(message: "Invalid workspace commit.") }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if data["replace"] as? Bool == true { try execute("DELETE FROM records") }
+            for row in drop {
+                let (kind, id) = try identity(row, row)
+                try execute("DELETE FROM records WHERE kind=? AND id=?", [kind, id])
+            }
+            var hasAttachments = false
+            for row in upsert {
+                guard let value = row["value"] as? [String: Any] else { throw HostError(message: "Invalid record.") }
+                let (kind, id) = try identity(row, value)
+                if kind == "attachment" {
+                    guard let base64 = value["content"] as? String, base64.utf8.count <= 6_990_508,
+                          let decoded = Data(base64Encoded: base64), !decoded.isEmpty, decoded.count <= 5 * 1024 * 1024 else {
+                        throw HostError(message: "Choose a valid attachment under 5 MB.")
+                    }
+                    hasAttachments = true
+                }
+                let bytes = try JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
+                guard bytes.count <= (kind == "attachment" ? 7_100_000 : kind == "journal" ? 760_000 : 240_000) else { throw HostError(message: "Record exceeds the size limit.") }
+                try execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", [kind, id, String(decoding: bytes, as: UTF8.self)])
+            }
+            if hasAttachments, try attachmentSize() > 40 * 1024 * 1024 {
+                throw HostError(message: "Workspace attachments exceed the size limit.")
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+    private func identity(_ row: [String: Any], _ value: [String: Any]) throws -> (String, String) {
+        guard let kind = row["kind"] as? String, kinds.contains(kind), let id = value["id"] as? String, id.range(of: "^[A-Za-z0-9:_-]{1,100}$", options: .regularExpression) != nil else { throw HostError(message: "Invalid record identity.") }
+        return (kind, id)
+    }
+    func readDrafts() throws -> Any {
+        let stmt = try statement("SELECT payload FROM drafts WHERE id=1", [])
+        defer { sqlite3_finalize(stmt) }
+        let status = sqlite3_step(stmt)
+        if status == SQLITE_DONE { return NSNull() }
+        guard status == SQLITE_ROW else { throw HostError(message: "Could not read drafts.") }
+        return String(cString: sqlite3_column_text(stmt, 0))
+    }
+    func writeDrafts(_ value: String) throws { try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value]) }
+}

@@ -8,6 +8,9 @@
     "build:windows": "node scripts/build.mjs windows",
     "build:android": "node scripts/build.mjs android",
     "windows": "node scripts/run.mjs windows",
-    "android": "node scripts/run.mjs android"
+    "android": "node scripts/run.mjs android",
+    "build:ios": "node scripts/ios.mjs",
+    "archive:ios": "node scripts/ios.mjs --archive",
+    "ios": "node scripts/ios.mjs --run"
   }
 }

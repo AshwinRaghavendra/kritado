@@ -1,8 +1,9 @@
 // The native hosts own SQLite, shared files, and operating system actions.
 const pending = new Map();
 let sequence = 0;
+const ios = globalThis.webkit?.messageHandlers?.kritado;
 const windows = globalThis.chrome?.webview;
-const android = windows ? null : new Promise(resolve => {
+const android = windows || ios ? null : new Promise(resolve => {
   const timeout = setTimeout(() => { removeEventListener('message', connect); resolve(null); }, 12000);
   function connect(event) {
     if (event.data !== 'kritado-bridge' || event.ports.length !== 1) return;
@@ -32,6 +33,9 @@ function receive(raw) {
   else reply.reject(new Error(message.error || 'The operation could not be completed.'));
 }
 windows?.addEventListener('message', event => receive(event.data));
+if (ios) addEventListener('kritado-ios-reply', event => receive(event.detail));
+export const isIOS = Boolean(ios);
+export const isWindows = Boolean(windows);
 export const isAndroid = !windows && /Android/i.test(navigator.userAgent);
 
 let windowsQueue=Promise.resolve();
@@ -43,18 +47,19 @@ export function native(command,data={}) {
 }
 async function request(command,data) {
   const port = await android;
-  if (!port && !windows) throw new Error('Open Kritado from its Windows or Android app.');
+  if (!port && !windows && !ios) throw new Error('Open Kritado from its installed app.');
   return new Promise((resolve, reject) => {
     const id = ++sequence;
     const bulkWrite = command === 'commit' && (data.replace || (data.upsert?.length || 0) + (data.drop?.length || 0) >= 1000);
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error('The app did not respond in time. Reopen Kritado before trying again.'));
-    }, command==='oneDriveSignIn'?1230000 : ['export', 'pick', 'shareImage', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
+    }, command==='oneDriveSignIn'?1230000 : ['export', 'pick', 'shareImage', 'shareText', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
     pending.set(id, { resolve, reject, timeout });
     try {
       const message = { id, command, data };
       if (port) port.postMessage(JSON.stringify(message));
+      else if (ios) ios.postMessage(message);
       else windows.postMessage(message);
     } catch (error) {
       clearTimeout(timeout);
@@ -68,7 +73,7 @@ async function request(command,data) {
 export async function deliverCalendar(event,text,target) {
   const file={name:'kritado-event-'+event.date+'.ics',text};
   if(target!=='calendar')return await native('export',file)?'Calendar file saved':'';
-  const result=await native('calendarEvent',{...file,title:event.title,start:event.start,end:event.end,allDay:event.allDay,notes:event.notes});
+  const result=await native('calendarEvent',{...file,title:event.title,start:event.start,end:event.end,allDay:event.allDay,notes:event.notes,...(isIOS?{alert:event.alert}:{})});
   if(result===true)return 'Calendar app opened';
   if(result===false)return 'No calendar app found. Save a calendar file instead.';
   return typeof result==='string'?result:'';

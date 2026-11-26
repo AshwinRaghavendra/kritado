@@ -7,3 +7,6 @@ credentials.json
 /release/expo/*service-account*.json
 /release/expo/android/.gradle/
 /release/expo/android/**/build/
+
+/.serena/
+/ios/**/xcuserdata/
