@@ -1,0 +1,5 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": { "production": { "credentialsSource": "remote", "android": { "image": "ubuntu-24.04-jdk-17-ndk-r27b", "config": "android-production.yml", "buildType": "app-bundle" } } },
+  "submit": { "production": { "android": { "track": "production", "releaseStatus": "completed" } } }
+}

@@ -1,3 +1,9 @@
 /.build/
 /dist/
 *.keystore
+*.jks
+credentials.json
+.expo/
+/release/expo/*service-account*.json
+/release/expo/android/.gradle/
+/release/expo/android/**/build/

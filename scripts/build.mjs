@@ -166,6 +166,15 @@ function windows(stage) {
   console.log('Windows app: '+join(output,folder,'Kritado.exe'));
 }
 
+function androidInputs(destination) {
+  installAppAssets(join(destination,'assets','app'));
+  const res=join(destination,'res');
+  cpSync(join(root,'android','res'),res,{recursive:true});
+  installAndroidBrand(brand,res);
+  ensure(join(res,'font'));
+  copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(res,'font','atkinson.ttf'));
+}
+
 function android(stage) {
   const win=process.platform==='win32';
   const sdk=process.env.ANDROID_HOME||process.env.ANDROID_SDK_ROOT||(win?join(homedir(),'AppData','Local','Android','Sdk'):join(homedir(),'Android','Sdk'));
@@ -178,7 +187,7 @@ function android(stage) {
   const android=join(root,'android');
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');
   ensure(build,gen,classes,dex,assets,output);
-  installAppAssets(join(assets,'app'));
+  androidInputs(build);
   let manifest=join(android,'AndroidManifest.xml');
   if(testing){
     const appId='app.kritado.planner';
@@ -193,10 +202,6 @@ function android(stage) {
   const resources=join(build,'resources.zip');
   const resourceInput=join(build,'res');
   const linked=join(build,'linked.apk');
-  cpSync(join(android,'res'),resourceInput,{recursive:true});
-  installAndroidBrand(brand,resourceInput);
-  ensure(join(resourceInput,'font'));
-  copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(resourceInput,'font','atkinson.ttf'));
   run(join(tools,exe('aapt2')),['compile','--dir',resourceInput,'-o',resources]);
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
     ...(testing?['--debug-mode']:[]),...(store?['--proto-format']:[]),resources]);
@@ -254,6 +259,10 @@ function android(stage) {
 }
 function verifiedBundletool(path){
   return createHash('sha256').update(readFileSync(path)).digest('hex')==='a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29';
+}
+if(platform==='android-inputs'){
+  androidInputs(join(temp,'android-inputs'));
+  process.exit(0);
 }
 if (!['windows','android','all'].includes(platform)) throw new Error('Use windows, android, or all.');
 for (const file of sources(join(root,'app'),'.js')) run(process.execPath,['--check',file]);

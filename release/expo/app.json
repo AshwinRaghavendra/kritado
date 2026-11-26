@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Kritado",
+    "slug": "kritado",
+    "version": "1.15.0",
+    "android": {
+      "package": "app.kritado.planner",
+      "versionCode": 29
+    },
+    "extra": {
+      "eas": {
+        "projectId": "912cbdff-8344-4d7a-a00b-deebae47028a"
+      }
+    }
+  }
+}
