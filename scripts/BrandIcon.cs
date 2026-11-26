@@ -20,7 +20,9 @@ internal static class BrandIcon {
         var mark=Geometry.Parse((string)glyph.Attribute("d"));
         int[] sizes={16,20,24,32,40,48,64,128,256};
         var frames=new List<byte[]>();
-        foreach(int size in sizes){
+        var requested=new List<int>(sizes);
+        if(args.Length>2)requested.AddRange(new[]{44,50,150});
+        foreach(int size in requested){
             var drawing=new DrawingVisual();
             using(var canvas=drawing.RenderOpen()){
                 canvas.PushTransform(new ScaleTransform(size/108.0,size/108.0));
@@ -32,7 +34,11 @@ internal static class BrandIcon {
             bitmap.Render(drawing);
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(bitmap));
-            using(var buffer=new MemoryStream()){png.Save(buffer);frames.Add(buffer.ToArray());}
+            using(var buffer=new MemoryStream()){
+                png.Save(buffer);
+                if(frames.Count<sizes.Length)frames.Add(buffer.ToArray());
+                else File.WriteAllBytes(Path.Combine(args[2],size==50?"StoreLogo.png":"Square"+size+"x"+size+"Logo.png"),buffer.ToArray());
+            }
         }
         using(var icon=new BinaryWriter(File.Create(args[1]))){
             icon.Write((ushort)0);icon.Write((ushort)1);icon.Write((ushort)sizes.Length);

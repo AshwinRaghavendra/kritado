@@ -8,14 +8,16 @@ import { installAndroidBrand } from './brand.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = join(root, '.build');
-const output = process.argv.includes('--test') && process.env.KRITADO_TEST_OUTPUT || join(root, 'dist');
 const brand = join(root,'app','kritado-mark.svg');
 const { version } = JSON.parse(readFileSync(join(root,'package.json'), 'utf8'));
 const [, , platform = 'all', ...flags] = process.argv;
 const testing = flags.includes('--test');
+const store = flags.includes('--store');
+if(store && testing)throw Error('Store and test builds are separate build modes.');
+const output=(testing&&process.env.KRITADO_TEST_OUTPUT)||(store&&process.env.KRITADO_STORE_OUTPUT)||join(root,'dist');
 
-function run(file, args) {
-  const result = spawnSync(file, args, { cwd:root, stdio:'inherit', windowsHide:true });
+function run(file, args, cwd=root) {
+  const result = spawnSync(file, args, { cwd, stdio:'inherit', windowsHide:true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error('Build step failed: ' + file);
 }
@@ -116,7 +118,8 @@ function windows(stage) {
   const icon=join(branding,'kritado.ico'), renderer=join(branding,'BrandIcon.exe');
   run(join(framework,'csc.exe'),['/nologo','/out:'+renderer,'/reference:System.Xml.Linq.dll','/reference:System.Xaml.dll',
     '/reference:'+join(framework,'WPF','WindowsBase.dll'),'/reference:'+join(framework,'WPF','PresentationCore.dll'),join(root,'scripts','BrandIcon.cs')]);
-  run(renderer,[brand,icon]);
+  if(store)ensure(join(bin,'Assets'));
+  run(renderer,[brand,icon,...(store?[join(bin,'Assets')]:[])]);
   const sdk=process.env.WindowsSdkDir||join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Windows Kits','10');
   const newest=(folder,suffix)=>existsSync(folder)?readdirSync(folder).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))
     .map(entry=>join(folder,entry,suffix)).find(existsSync):null;
@@ -138,6 +141,24 @@ function windows(stage) {
     '/reference:'+join(bin,'Microsoft.Web.WebView2.Core.dll'),'/reference:'+join(bin,'Microsoft.Web.WebView2.WinForms.dll'),
     ...sources(join(root,'windows'),'.cs')
   ]);
+  if(store){
+    const fields=['KRITADO_STORE_NAME','KRITADO_STORE_PUBLISHER','KRITADO_STORE_PUBLISHER_DISPLAY_NAME'];
+    const [identity,publisher,display]=fields.map(key=>{
+      const value=process.env[key];
+      if(!value?.trim())throw Error('Set '+key+' from the reserved Product identity in Partner Center.');
+      return value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+    });
+    const xml=readFileSync(join(root,'windows','AppxManifest.xml.in'),'utf8')
+      .replace(/@(IDENTITY|PUBLISHER|DISPLAY|VERSION)@/g,(_,key)=>({IDENTITY:identity,PUBLISHER:publisher,DISPLAY:display,VERSION:version+'.0'}[key]));
+    writeFileSync(join(bin,'AppxManifest.xml'),xml);
+    const pack=newest(join(sdk,'bin'),join('x64','makeappx.exe'));
+    if(!pack)throw Error('Install the Windows SDK MakeAppx tool.');
+    const name='Kritado-Windows-x64-'+version+'.msix';
+    run(pack,['pack','/o','/d',bin,'/p',join(stage,name)]);
+    renameSync(join(stage,name),join(output,name));
+    console.log('Windows Store package: '+join(output,name));
+    return;
+  }
   const zip=folder+'.zip';
   if(!testing)run(tar,['-a','-cf',join(stage,zip),'-C',stage,folder]);
   cpSync(bin,join(output,folder),{recursive:true});
@@ -178,11 +199,43 @@ function android(stage) {
   copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(resourceInput,'font','atkinson.ttf'));
   run(join(tools,exe('aapt2')),['compile','--dir',resourceInput,'-o',resources]);
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
-    ...(testing?['--debug-mode']:[]),resources]);
+    ...(testing?['--debug-mode']:[]),...(store?['--proto-format']:[]),resources]);
   run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java')]);
   const classesJar=join(build,'classes.jar');
   run(j('jar'),['--create','--file',classesJar,'-C',classes,'.']);
   run(j('java'),['-cp',join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--lib',jar,'--min-api','26','--output',dex,classesJar]);
+  if(store){
+    const bundletool=join(temp,'deps','bundletool-all-1.18.3.jar');
+    if(!existsSync(bundletool)){
+      ensure(join(temp,'deps'));
+      const download=join(stage,'bundletool.jar');
+      run(win?'curl.exe':'curl',['-fLsS','--retry','2','https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar','-o',download]);
+      if(!verifiedBundletool(download))throw Error('Downloaded bundletool failed its checksum.');
+      copyFileSync(download,bundletool);
+    }
+    if(!verifiedBundletool(bundletool))throw Error('Cached bundletool failed its checksum.');
+    const base=join(build,'base'),module=join(build,'base.zip');
+    ensure(base,join(base,'manifest'),join(base,'dex'));
+    run(j('jar'),['xf',linked],base);
+    renameSync(join(base,'AndroidManifest.xml'),join(base,'manifest','AndroidManifest.xml'));
+    copyFileSync(join(dex,'classes.dex'),join(base,'dex','classes.dex'));
+    cpSync(assets,join(base,'assets'),{recursive:true});
+    run(j('jar'),['cMf',module,'-C',base,'.']);
+    const bundle='Kritado-Android-'+version, unsigned=join(stage,bundle+'-unsigned.aab');
+    run(j('java'),['-jar',bundletool,'build-bundle','--modules='+module,'--output='+unsigned]);
+    run(j('java'),['-jar',bundletool,'validate','--bundle='+unsigned]);
+    copyFileSync(unsigned,join(output,bundle+'-unsigned.aab'));
+    console.log('Validated unsigned Android bundle: '+join(output,bundle+'-unsigned.aab'));
+    const key=process.env.KRITADO_UPLOAD_KEYSTORE, alias=process.env.KRITADO_UPLOAD_ALIAS;
+    if(!key&&!alias)return;
+    if(!key||!alias||alias.toLowerCase()==='androiddebugkey')throw Error('Supply the release upload keystore and its upload alias.');
+    const signed=join(stage,bundle+'.aab');
+    run(j('jarsigner'),['-keystore',key,'-signedjar',signed,unsigned,alias]);
+    run(j('jarsigner'),['-verify',signed]);
+    run(j('java'),['-jar',bundletool,'validate','--bundle='+signed]);
+    renameSync(signed,join(output,bundle+'.aab'));
+    return;
+  }
   run(j('jar'),['-uf',linked,'-C',dex,'classes.dex','-C',build,'assets']);
   const aligned=join(build,'aligned.apk');
   run(join(tools,exe('zipalign')),['-f','4',linked,aligned]);
@@ -198,6 +251,9 @@ function android(stage) {
   renameSync(apk,join(output,name));
   if(existsSync(apk+'.idsig'))renameSync(apk+'.idsig',join(output,name+'.idsig'));
   console.log('Android APK: '+join(output,name));
+}
+function verifiedBundletool(path){
+  return createHash('sha256').update(readFileSync(path)).digest('hex')==='a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29';
 }
 if (!['windows','android','all'].includes(platform)) throw new Error('Use windows, android, or all.');
 for (const file of sources(join(root,'app'),'.js')) run(process.execPath,['--check',file]);

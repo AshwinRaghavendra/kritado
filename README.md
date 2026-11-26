@@ -79,6 +79,8 @@ npm run build:android
 - Windows x64 outputs `dist/Kritado-Windows-x64-1.15.0.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
 - Android 8 or later outputs `dist/Kritado-Android-1.15.0.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
 
+For Microsoft Store MSIX and Google Play App Bundle packaging, see the [store build instructions](docs/store-builds.md).
+
 Windows uses a pinned, hash-checked WebView2 package. Both packages include local assets and have no runtime package-manager dependencies.
 
 ## What to try
