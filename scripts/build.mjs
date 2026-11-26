@@ -173,6 +173,14 @@ function androidInputs(destination) {
   installAndroidBrand(brand,res);
   ensure(join(res,'font'));
   copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(res,'font','atkinson.ttf'));
+  // The installed test application keeps its original identity and data.
+  // Store builds retain the Java/R namespace while using the reserved Play ID.
+  const storeManifest=readFileSync(join(root,'android','AndroidManifest.xml'),'utf8')
+    .replace('package="app.kritado.planner"','package="com.ashwinraghavendra.kritado"')
+    .replace(/android:name="\.(\w+)"/g,'android:name="app.kritado.planner.$1"')
+    .replace('app.kritado.planner.share','com.ashwinraghavendra.kritado.share');
+  writeFileSync(join(destination,'StoreManifest.xml'),storeManifest);
+  writeFileSync(join(destination,'GradleManifest.xml'),storeManifest.replace(' package="com.ashwinraghavendra.kritado"',''));
 }
 
 function android(stage) {
@@ -188,7 +196,7 @@ function android(stage) {
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');
   ensure(build,gen,classes,dex,assets,output);
   androidInputs(build);
-  let manifest=join(android,'AndroidManifest.xml');
+  let manifest=store?join(build,'StoreManifest.xml'):join(android,'AndroidManifest.xml');
   if(testing){
     const appId='app.kritado.planner';
     const xml=readFileSync(manifest,'utf8')

@@ -9,14 +9,14 @@ android {
     namespace 'app.kritado.planner'
     compileSdk 36
     defaultConfig {
-        applicationId 'app.kritado.planner'
+        applicationId 'com.ashwinraghavendra.kritado'
         minSdk 26
         targetSdk 36
         versionCode 29
         versionName '1.15.0'
     }
     sourceSets.main {
-        manifest.srcFile sourceManifest
+        manifest.srcFile new File(repo, '.build/android-inputs/GradleManifest.xml')
         java.srcDirs = [new File(repo, 'android/src')]
         res.srcDirs = [new File(repo, '.build/android-inputs/res')]
         assets.srcDirs = [new File(repo, '.build/android-inputs/assets')]

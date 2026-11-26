@@ -4,7 +4,7 @@
     "slug": "kritado",
     "version": "1.15.0",
     "android": {
-      "package": "app.kritado.planner",
+      "package": "com.ashwinraghavendra.kritado",
       "versionCode": 29
     },
     "extra": {
