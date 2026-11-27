@@ -26,7 +26,7 @@ The iOS preview uses the shared interface and approved in-app mark. iOS handles 
 
 ## Approved identity
 
-The master is `app/kritado-mark.svg`. It uses the approved cream glyph on deep pine, paired with the Atkinson Hyperlegible Next wordmark in the app. The shared asset supplies the header and the checklist image. Windows builds derive a multi-size ICO for the executable, tray, and Jump List. Android builds derive the adaptive foreground and background, the monochrome silhouette, and the notification and Quick Settings glyph. Use the same SVG as the artwork source for the Mac build.
+The master is `app/kritado-mark.svg`. It uses a gold glyph on royal blue, paired with the Atkinson Hyperlegible Next wordmark in the app. The shared asset supplies the header and the checklist image. Windows builds derive a multi-size ICO for the executable, tray, and Jump List. Android builds derive the adaptive foreground and background, the monochrome silhouette, and the notification and Quick Settings glyph. The iOS app icon uses an opaque 1024 px render with a full-bleed blue background so iOS can apply its own icon mask.
 
 Kritado 1.8.0+parity.1 contains the approved identity and parity fixes. Android uses version code 16.
 
@@ -41,7 +41,7 @@ The icon preview follows the safe area used for the Android foreground and shows
 
 The native handoff uses [WebView2 print preview](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/print) and [Android's launcher pin request](https://developer.android.com/reference/android/appwidget/AppWidgetManager#requestPinAppWidget(android.content.ComponentName,%20android.os.Bundle,%20android.app.PendingIntent)).
 
-### Approved icon verification
+### Icon verification for the 1.8.0 parity release
 
 The same master SVG decoded in both packaged WebViews and supplied the desktop and mobile headers. The pixel check matched the approved pine and cream. The checklist image export passed with the mark loaded.
 

@@ -1,5 +1,11 @@
 # Store builds
 
+## Versioning
+
+Update `version` in the root `package.json` for each release. Use RAM Panchanga’s `YYMM.DD.release` format and increment the Kritado release counter. For example, `2611.27.30` uses iOS build number and Android version code `30`. Windows uses the same version for the ZIP and the executable’s product version. Its MSIX and executable file version add a fourth component of `0` and omit leading zeroes from individual components.
+
+## Android and Windows
+
 Android store builds target the reserved Play application ID `com.ashwinraghavendra.kritado`. Local user-test APKs keep `app.kritado.planner` to preserve installed data. The two installations have separate Android storage. Store builds use release-only code, the approved Kritado artwork and the same offline assets as the tested apps. Private keys and passwords stay outside the repository.
 
 Run `node scripts/build.mjs android --store` to generate and validate an unsigned Android App Bundle. Set `KRITADO_UPLOAD_KEYSTORE` to the release upload keystore path and `KRITADO_UPLOAD_ALIAS` to its alias to sign a separate upload copy. Run signing interactively so the JDK can prompt for the keystore password. Verify the resulting signer against the upload certificate in Play Console before uploading.
@@ -11,10 +17,10 @@ Choose the submission audience in Play Console and Partner Center. Packaging alo
 For the official Android build, run `npx eas-cli@27.11.0 build --platform android --profile production` from `release/expo`. This project uses the shared native Java sources and the same WebView asset packager. EAS injects the project’s managed upload key into the Gradle release build on its Android worker. The signed AAB is available in the Kritado project on Expo. The production submission profile sends that bundle to Google Play’s closed Alpha track. Configure the tester list and eligible countries in Play Console.
 ## iOS
 
-From macOS with Xcode installed, build a Release archive for the registered bundle ID `com.ashwinraghavendra.kritado`. The marketing version comes from `package.json`. Set a new build number if this build number has already been uploaded. Simulator builds use `app.kritado.planner` to preserve the existing simulator workspace.
+From macOS with Xcode installed, build a Release archive for the registered bundle ID `com.ashwinraghavendra.kritado`. The build script generates the Xcode version settings from the common release version. Run `node scripts/ios.mjs --prepare` before opening the project directly in Xcode. Simulator builds use `app.kritado.planner` to preserve the existing simulator workspace.
 
 ```bash
-KRITADO_IOS_TEAM=YOUR_TEAM_ID KRITADO_IOS_BUILD_NUMBER=1 npm run archive:ios
+KRITADO_IOS_TEAM=YOUR_TEAM_ID npm run archive:ios
 ```
 
 Use `npm run archive:ios -- --unsigned` for a local device archive without a profile. An unsigned archive cannot be uploaded. After confirming the publisher team, use automatic signing in Xcode or add `-- --provision` to the signed command to allow Xcode to manage provisioning for the app ID.

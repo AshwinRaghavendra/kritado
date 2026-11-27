@@ -2,10 +2,8 @@
   "expo": {
     "name": "Kritado",
     "slug": "kritado",
-    "version": "1.15.0",
     "android": {
-      "package": "com.ashwinraghavendra.kritado",
-      "versionCode": 29
+      "package": "com.ashwinraghavendra.kritado"
     },
     "extra": {
       "eas": {

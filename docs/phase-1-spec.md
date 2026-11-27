@@ -47,7 +47,7 @@ This release introduced the Kritado name in the interface, app launchers, window
 
 | Workflow | Expected behavior |
 |---|---|
-| Appearance | Choose Indigo, Pine, Clay, Plum, or Graphite independently of System, Light, or Dark. Preview appearance immediately in Settings. Save to persist across launches and through workspace backup and restore. Closing or cancelling Settings restores the previous appearance. Existing workspaces default to Indigo. |
+| Appearance | Choose Royal Blue & Gold, Indigo, Clay, Plum, or Graphite independently of System, Light, or Dark. Royal Blue & Gold is the default and replaces saved Pine selections. Saved Pine list colors resolve to royal blue. Preview appearance immediately in Settings. Save to persist across launches and through workspace backup and restore. Closing or cancelling Settings restores the previous appearance. |
 | List color | Select a named color using a visible swatch and retain it in existing list records. Show the color with the list name in navigation and grouped agendas. Calendar list colors can be turned off independently. |
 | Today and Calendar | Keep task entry and complete controls in place. Show daily progress for the selected agenda when it contains tasks. Distinguish planned tasks, deadlines, completed tasks, and repeat previews by shape as well as color. Keep names and counts accessible without relying on color. |
 | Share and print | Use the active palette for a shared checklist image. Preserve the printer-friendly checklist. |

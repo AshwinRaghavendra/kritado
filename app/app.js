@@ -9,10 +9,10 @@ import { native, isAndroid, isIOS, isWindows } from './native.js';
 import {Journal, journalHasContent, journalKey, journalKind, withJournalBody, MAX_ENTRIES_PER_DAY} from './journal.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
 import {
-  DAYS, COLORS, MAX_FILE, MAX_BACKUP, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
+  DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, MAX_BACKUP, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, daysBetween
 } from './model.js';
-import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, journalMetadata, journalTemplates, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
+import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, journalMetadata, journalTemplates, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,writeDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,clearLocalDrafts,readEditor,writeEditor} from './drafts.js';
 
 import {readCalendarFile,httpsLink,taskNotesText,taskNotesMarkdown,journalText} from './handoff.js';
@@ -49,14 +49,15 @@ let previewUrl = '';
 let searchQuery = '', searchLimit=60;
 const put = (kind,value) => ({kind,value});
 const remove = (kind,id) => ({kind,id});
-const preferences = () => ({ id:'preferences',theme:'system',density:'comfortable',defaultList:'',reminderPrivacy:false,...settingsDetails({}),...data.settings.get('preferences') });
+const preferences = () => {
+  const saved=data.settings.get('preferences');
+  return {id:'preferences',theme:'system',density:'comfortable',defaultList:'',reminderPrivacy:false,
+    ...settingsDetails({}),...saved,palette:normalizePalette(saved?.palette)};
+};
 const tasks = () => [...data.task.values()];
 const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
 const listName = id => data.list.get(id)?.name || 'Inbox';
-const listColor = id => {
-  const color=data.list.get(id)?.color;
-  return COLORS.includes(color)?color:'';
-};
+const listColor = id => data.list.has(id)?normalizeListColor(data.list.get(id).color):'';
 const listDot = color => color?'<i class="list-dot '+color+'" aria-hidden="true"></i>':'';
 const counts = rows => rows.length;
 const selected = (a,b) => a === b ? ' selected' : '';
@@ -198,7 +199,7 @@ function applyTheme() {
   const mode=fields?.theme.value||saved.theme;
   const appearance=document.documentElement.dataset;
   const palette=fields?.palette.value||saved.palette;
-  appearance.palette=Object.hasOwn(APP_PALETTES,palette)?palette:'indigo';
+  appearance.palette=normalizePalette(palette);
   appearance.theme=mode==='dark'||(mode==='system'&&systemDark.matches)?'dark':'light';
   appearance.density=fields?.density.value||saved.density;
   appearance.contrast=(fields?.highContrast.checked??saved.highContrast)?'high':'normal';
@@ -1668,7 +1669,7 @@ function openListTemplate() {
 }
 async function createFromTemplate(name, saved, weekly=false) {
   const template=listTemplate(saved);
-  const id=crypto.randomUUID(), list={id,name,color:'pine',favorite:false,...template.list};
+  const id=crypto.randomUUID(), list={id,name,color:DEFAULT_LIST_COLOR,favorite:false,...template.list};
   const ids=new Map(template.items.filter(t=>t.key).map(t=>[t.key,crypto.randomUUID()]));
   const created=template.items.map(t=>{
     const {key,parentKey,...values}=t, repeat=weekly?'weekly':t.repeat||'none';
@@ -1700,7 +1701,7 @@ async function previewTaskFile() {
       dueTime:r.dueTime||'',reminder:r.reminder||'',completed:completed||0,priority:/^(yes|true|1)$/i.test(r.priority||''),
       tags:(r.tags||'').split(/[,;]/).map(x=>x.trim().slice(0,50)).filter(Boolean).slice(0,30)});
     if(key&&!list) {
-      list={id:crypto.randomUUID(),name:r.list.slice(0,70),color:'pine',...listDetails({})};
+      list={id:crypto.randomUUID(),name:r.list.slice(0,70),color:DEFAULT_LIST_COLOR,...listDetails({})};
       t.listId=list.id;
     }
     const signature=taskFingerprint(t);
@@ -1918,9 +1919,9 @@ function repeatPreview(){
 function openList(id) {
   const l=data.list.get(id);
   dialog(sheetHeader(l?'Edit list':'New list','WORKSPACE')+'<form id="list-form" data-id="'+escape(id||'')+'"><label>Name<input name="name" id="list-name" maxlength="70" required value="'+escape(l?.name||'')+'" placeholder="e.g. Groceries"></label>'+
-    '<fieldset class="color-field"><legend>List color</legend><div class="list-colors">'+COLORS.map(color=>
-      '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===(l?.color||'pine'))+'>'+
-      listDot(color)+'<span>'+color[0].toUpperCase()+color.slice(1)+'</span></label>').join('')+'</div></fieldset>'+
+    '<fieldset class="color-field"><legend>List color</legend><div class="list-colors">'+Object.entries(COLORS).map(([color,label])=>
+      '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===normalizeListColor(l?.color))+'>'+
+      listDot(color)+'<span>'+label+'</span></label>').join('')+'</div></fieldset>'+
     '<label>Group<input name="group" maxlength="50" value="'+escape(l?.group)+'" placeholder="Work or Personal"></label>'+
     '<label>Sections<textarea name="sections" rows="2" maxlength="1220" placeholder="One section per line">'+escape(l?.sections?.join('\n'))+'</textarea></label>'+
     '<label>Sort tasks<select name="sort">'+[['priority','Importance, then deadline'],['manual','Manual'],['title','Task title'],['due','Deadline'],['created','Newest first'],['today',"Today’s picks first"]].map(([k,v])=>'<option value="'+k+'"'+selected(l?.sort||'priority',k)+'>'+v+'</option>').join('')+'</select></label>'+
@@ -3280,7 +3281,7 @@ document.addEventListener('submit',e=>{
       const id=form.dataset.id||crypto.randomUUID();
       const details=listDetails({group:values.get('group'),sections:values.get('sections').split(/\r?\n/),sort:values.get('sort'),grocery:values.has('grocery')});
       const detached=tasks().filter(t=>t.listId===id&&t.section&&!details.sections.includes(t.section)).map(t=>put('task',{...t,section:'',rank:0}));
-      const color=COLORS.includes(values.get('color'))?values.get('color'):'pine';
+      const color=normalizeListColor(values.get('color'));
       await commit([put('list',{id,name,color,favorite:values.has('favorite'),...details}),...detached]);
       state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List saved');
     }else if(form.id==='settings-form'){

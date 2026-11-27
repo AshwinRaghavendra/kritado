@@ -1,7 +1,9 @@
 import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, JOURNAL_TYPES, MAX_JOURNAL_BODY } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-export const COLORS = ['pine', 'ochre', 'ocean', 'plum', 'brick', 'slate'];
+export const COLORS = Object.freeze({royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
+export const DEFAULT_LIST_COLOR = 'royal';
+export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color : DEFAULT_LIST_COLOR;
 export const MAX_BACKUP = 48 * 1024 * 1024;
 export const MAX_FILE = 5 * 1024 * 1024;
 const MAX_BACKUP_BASE64 = 40 * 1024 * 1024;
@@ -359,7 +361,7 @@ export function readBackup(raw, individualSyncRecord=false) {
       clean.name=string(value.name,70).trim();
       if (['all','inbox','unscheduled','completed','trash','journal'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
       if (!clean.name) throw new Error('The backup contains a list without a name.');
-      clean.color=COLORS.includes(value.color)?value.color:'pine';
+      clean.color=normalizeListColor(value.color);
       clean.favorite=value.favorite===true;
       Object.assign(clean,listDetails(value));
     } else if (kind === 'template') {

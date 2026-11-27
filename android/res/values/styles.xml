@@ -6,7 +6,7 @@
         <item name="android:windowBackground">#FFFFFF</item>
         <item name="android:statusBarColor">#FFFFFF</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:colorAccent">#2854CA</item>
+        <item name="android:colorAccent">@color/kritado_icon_background</item>
         <item name="android:fontFamily">@font/atkinson</item>
     </style>
 </resources>

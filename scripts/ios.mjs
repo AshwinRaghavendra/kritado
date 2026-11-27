@@ -1,18 +1,17 @@
-import {mkdirSync, readFileSync} from 'node:fs';
+import {mkdirSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {installAppAssets} from './app-assets.mjs';
+import {version, buildNumber} from './version.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const {version} = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const bundleID = 'app.kritado.planner';
 const args = process.argv.slice(2);
 const archive = args.includes('--archive');
 const unsigned = args.includes('--unsigned');
 const release = archive || args.includes('--release');
 const configuration = release ? 'Release' : 'Debug';
-const number = process.env.KRITADO_IOS_BUILD_NUMBER || '1';
 const team = process.env.KRITADO_IOS_TEAM;
 
 function run(file, params) {
@@ -22,30 +21,30 @@ function run(file, params) {
 }
 
 if (process.platform !== 'darwin') throw new Error('Build iOS on macOS with Xcode installed.');
-if (!/^[1-9][0-9]{0,17}$/.test(number)) throw new Error('Set KRITADO_IOS_BUILD_NUMBER to a positive integer.');
 if (archive && !unsigned && !/^[A-Z0-9]{10}$/.test(team || '')) {
   throw new Error('Set KRITADO_IOS_TEAM to the distribution team ID, or pass --unsigned for a local archive.');
 }
 installAppAssets(root, join(root, '.build/ios-assets/app'));
+writeFileSync(join(root, '.build/ios-assets/KritadoVersion.xcconfig'),
+  `MARKETING_VERSION = ${version}\nCURRENT_PROJECT_VERSION = ${buildNumber}\n`);
 if (args.includes('--prepare')) process.exit(0);
 
 const project = ['-project', 'ios/Kritado.xcodeproj', '-scheme', 'Kritado', '-configuration', configuration];
-const versionSettings = ['MARKETING_VERSION=' + version, 'CURRENT_PROJECT_VERSION=' + number];
 if (archive) {
   const folder = process.env.KRITADO_IOS_ARCHIVE_DIR || join(root, 'dist');
   mkdirSync(folder, {recursive: true});
-  const output = join(folder, 'Kritado-iOS-' + version + '-' + number + (unsigned ? '-unsigned' : '') + '.xcarchive');
+  const output = join(folder, 'Kritado-iOS-' + version + '-' + buildNumber + (unsigned ? '-unsigned' : '') + '.xcarchive');
   const signing = unsigned ? ['CODE_SIGNING_ALLOWED=NO'] : ['DEVELOPMENT_TEAM=' + team];
   const provisioning = !unsigned && args.includes('--provision') ? ['-allowProvisioningUpdates'] : [];
   run('xcodebuild', [...project, '-destination', 'generic/platform=iOS', '-archivePath', output,
-    ...provisioning, ...versionSettings, ...signing, 'archive']);
+    ...provisioning, ...signing, 'archive']);
   console.log('iOS archive: ' + output);
   process.exit(0);
 }
 
 const derived = '.build/ios';
 run('xcodebuild', [...project, '-sdk', 'iphonesimulator', '-derivedDataPath', derived,
-  ...versionSettings, 'CODE_SIGNING_ALLOWED=NO', 'build']);
+  'CODE_SIGNING_ALLOWED=NO', 'build']);
 if (args.includes('--run')) {
   const flag = args.indexOf('--device');
   const listing = spawnSync('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'], {encoding: 'utf8'});

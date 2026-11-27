@@ -13,7 +13,7 @@ export async function exerciseWorkspace(windows,android,sync,runId,live){
       {kind:'attachment',value:{id:file,name:'sample.pdf',mime:'application/pdf',content:base64Bytes(bytes)}},
       {kind:'journal',value:entry},{kind:'task',value:task},
       {kind:'template',value:{id:key,name:'QA template',title:'Collect samples',notes:'Bring a notebook'}},
-      {kind:'settings',value:{id:'preferences',palette:'pine',journalTemplates:[{id:key,name:'Lab',body:'Observations'}],
+      {kind:'settings',value:{id:'preferences',palette:'royal',journalTemplates:[{id:key,name:'Lab',body:'Observations'}],
         reminderPrivacy:true,backupSince:'2026-01-22'}}
     ]});
     return base64Bytes(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));

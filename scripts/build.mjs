@@ -6,11 +6,11 @@ import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { installAndroidBrand } from './brand.mjs';
 import { installAppAssets } from './app-assets.mjs';
+import { version, buildNumber } from './version.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = join(root, '.build');
 const brand = join(root,'app','kritado-mark.svg');
-const { version } = JSON.parse(readFileSync(join(root,'package.json'), 'utf8'));
 const [, , platform = 'all', ...flags] = process.argv;
 const testing = flags.includes('--test');
 const store = flags.includes('--store');
@@ -36,6 +36,7 @@ function versioned(path, requested, label) {
 
 function windows(stage) {
   if (process.platform !== 'win32') throw new Error('Build the Windows app on Windows.');
+  const windowsVersion=version.split('.').map(Number).concat(0).join('.');
   const folder=testing?'Kritado-Windows-test':('Kritado-Windows-x64-'+version);
   const bin=join(stage,folder);
   const windowsDir=process.env.WINDIR||'C:/Windows';
@@ -101,6 +102,9 @@ function windows(stage) {
   });
   const winmd=newest(join(sdk,'UnionMetadata'),'Windows.winmd');
   if(!winmd||contracts.some(ref=>!ref))throw new Error('Install the Windows 10 or 11 SDK with Windows Runtime metadata to build Kritado.');
+  const versionInfo=join(stage,'AssemblyInfo.cs');
+  writeFileSync(versionInfo,'[assembly: System.Reflection.AssemblyFileVersion("'+windowsVersion+'")]\n'+
+    '[assembly: System.Reflection.AssemblyInformationalVersion("'+version+'")]\n');
   run(join(framework,'csc.exe'),[
     '/nologo','/target:winexe','/platform:x64','/optimize+', '/out:'+join(bin,'Kritado.exe'),
     '/win32icon:'+icon,
@@ -110,7 +114,7 @@ function windows(stage) {
     '/reference:'+join(framework,'WPF','System.Speech.dll'),'/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Security.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
     '/reference:System.Net.Http.dll','/reference:'+join(bin,'Microsoft.Identity.Client.dll'),'/reference:'+join(bin,'Microsoft.Identity.Client.Broker.dll'),
     '/reference:'+join(bin,'Microsoft.Web.WebView2.Core.dll'),'/reference:'+join(bin,'Microsoft.Web.WebView2.WinForms.dll'),
-    ...sources(join(root,'windows'),'.cs')
+    versionInfo,...sources(join(root,'windows'),'.cs')
   ]);
   if(store){
     const fields=['KRITADO_STORE_NAME','KRITADO_STORE_PUBLISHER','KRITADO_STORE_PUBLISHER_DISPLAY_NAME'];
@@ -120,7 +124,7 @@ function windows(stage) {
       return value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
     });
     const xml=readFileSync(join(root,'windows','AppxManifest.xml.in'),'utf8')
-      .replace(/@(IDENTITY|PUBLISHER|DISPLAY|VERSION)@/g,(_,key)=>({IDENTITY:identity,PUBLISHER:publisher,DISPLAY:display,VERSION:version+'.0'}[key]));
+      .replace(/@(IDENTITY|PUBLISHER|DISPLAY|VERSION)@/g,(_,key)=>({IDENTITY:identity,PUBLISHER:publisher,DISPLAY:display,VERSION:windowsVersion}[key]));
     writeFileSync(join(bin,'AppxManifest.xml'),xml);
     const pack=newest(join(sdk,'bin'),join('x64','makeappx.exe'));
     if(!pack)throw Error('Install the Windows SDK MakeAppx tool.');
@@ -183,6 +187,7 @@ function android(stage) {
   const linked=join(build,'linked.apk');
   run(join(tools,exe('aapt2')),['compile','--dir',resourceInput,'-o',resources]);
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
+    '--version-name',version,'--version-code',buildNumber,
     ...(testing?['--debug-mode']:[]),...(store?['--proto-format']:[]),resources]);
   run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java')]);
   const classesJar=join(build,'classes.jar');

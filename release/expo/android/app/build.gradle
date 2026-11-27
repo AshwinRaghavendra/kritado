@@ -3,8 +3,7 @@ plugins {
 }
 
 def repo = rootProject.file('../../..')
-def sourceManifest = new File(repo, 'android/AndroidManifest.xml')
-def versionInfo = new XmlSlurper(false, false).parse(sourceManifest)
+def releaseVersion = new groovy.json.JsonSlurper().parse(new File(repo, 'package.json')).version
 android {
     namespace 'app.kritado.planner'
     compileSdk 36
@@ -12,8 +11,8 @@ android {
         applicationId 'com.ashwinraghavendra.kritado'
         minSdk 26
         targetSdk 36
-        versionCode 29
-        versionName '1.15.0'
+        versionCode releaseVersion.tokenize('.').last().toInteger()
+        versionName releaseVersion
     }
     sourceSets.main {
         manifest.srcFile new File(repo, '.build/android-inputs/GradleManifest.xml')
@@ -21,8 +20,4 @@ android {
         res.srcDirs = [new File(repo, '.build/android-inputs/res')]
         assets.srcDirs = [new File(repo, '.build/android-inputs/assets')]
     }
-}
-if (android.defaultConfig.versionCode.toString() != versionInfo.@'android:versionCode'.text() ||
-    android.defaultConfig.versionName != versionInfo.@'android:versionName'.text()) {
-    throw new GradleException('Keep the EAS version aligned with the native Android manifest.')
 }

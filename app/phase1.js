@@ -108,11 +108,12 @@ const text = (s, limit) => typeof s === 'string' ? s.slice(0, limit).trim() : ''
 const id = s => typeof s === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(s) ? s : '';
 const integer = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
 
-export const APP_PALETTES = Object.freeze({indigo:'Indigo', pine:'Pine', clay:'Clay', plum:'Plum', graphite:'Graphite'});
+export const APP_PALETTES = Object.freeze({royal:'Royal Blue & Gold', indigo:'Indigo', clay:'Clay', plum:'Plum', graphite:'Graphite'});
+export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'royal';
 
 export const settingsDetails = value => ({
   smartCapture: value.smartCapture !== false, keepCaptureText: value.keepCaptureText === true,
-  palette: Object.hasOwn(APP_PALETTES,value.palette) ? value.palette : 'indigo',
+  palette: normalizePalette(value.palette),
   calendarListColors: value.calendarListColors !== false,
   firstDay: ['mon','sun'].includes(value.firstDay)?value.firstDay:'locale',
   carry: ['show', 'hide', 'move'].includes(value.carry) ? value.carry : 'show',

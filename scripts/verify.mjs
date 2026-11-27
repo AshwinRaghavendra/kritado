@@ -160,7 +160,7 @@ try{
     const nativeCommit=(upsert,drop=[])=>call('commit',{upsert,drop});
     const task=(title,id,listId,extra={})=>({kind:'task',value:{...template,id,title,listId,...extra}});
     const {template,today}=await evaluate(async()=>{const m=await import('/model.js');return {template:m.makeTask('Template'),today:m.dayKey()};});
-    const list=(id,name)=>({kind:'list',value:{id,name,color:'pine',sort:'priority',sections:[]}});
+    const list=(id,name)=>({kind:'list',value:{id,name,color:'royal',sort:'priority',sections:[]}});
     const fixtures=[list(key,'Work '+key),list(other,'Personal '+key),task('Inbox '+key,key+'-in',''),
       task('Work open '+key,key+'-open',key,{planned:today}),
       task('Work done '+key,key+'-done',key,{completed:Date.now()}),
@@ -282,7 +282,7 @@ try{
       const m=await import('/model.js'), {native}=await import('/native.js');
       const today=m.dayKey(), later=m.shiftDay(today,3);
       const rows=[
-        {kind:'list',value:{id:list,name:key,color:'pine',sort:'created',sections:['Work']}},
+        {kind:'list',value:{id:list,name:key,color:'royal',sort:'created',sections:['Work']}},
         ...[m.makeTask('Plan '+key,{id:key,listId:list,section:'Work',notes:'<b>literal</b>',priority:true,
           planned:later,repeat:'weekly',dailySelection:today,created:1}),
         m.makeTask('Check '+key,{id:child,listId:list,parentId:key,section:'Work',created:2}),
@@ -459,8 +459,8 @@ try{
     });
     assert.equal(brand.header.length,2);
     assert(brand.header.every(value=>value.includes('/kritado-mark.svg')));
-    assert.deepEqual(brand.background,[23,61,52,255]);
-    assert.deepEqual(brand.glyph,[246,241,231,255]);
+    assert.deepEqual(brand.background,[35,72,181,255]);
+    assert.deepEqual(brand.glyph,[242,202,112,255]);
     const token='parity-task-'+Date.now();
     const launch=async event=>evaluate(event=>dispatchEvent(new CustomEvent('kritado-native',{detail:event})),event);
     await evaluate(async id=>{
@@ -549,7 +549,7 @@ try{
         const root=document.documentElement, field=document.querySelector('.journal-text'), button=document.querySelector('[data-action=journal-insert]');
         root.dataset.text='large';root.dataset.contrast='high';
         const cases=[];
-        for(const palette of ['indigo','pine','clay','plum','graphite'])for(const theme of ['light','dark']){
+        for(const palette of ['royal','indigo','clay','plum','graphite'])for(const theme of ['light','dark']){
           root.dataset.palette=palette;root.dataset.theme=theme;
           const bounds=field.getBoundingClientRect();
           cases.push({palette,theme,label:!!field.labels[0]?.textContent,fit:root.scrollWidth<=innerWidth&&bounds.left>=0&&bounds.right<=innerWidth,
@@ -1266,27 +1266,27 @@ try{
     await close();
     assert.deepEqual(await dataset(),initial);
 
-    await settings();await choose('pine');await change('#settings-form [name=theme]','light');
+    await settings();await choose('royal');await change('#settings-form [name=theme]','light');
     if(await evaluate(()=>!document.querySelector('[name=calendarListColors]').checked))await click('[name=calendarListColors]');
     await submit('settings-form');
-    assert.equal((await prefs()).palette,'pine');
+    assert.equal((await prefs()).palette,'royal');
     await send('Page.reload');
     await waitFor('#inline-title');
-    assert.equal((await dataset()).palette,'pine');
+    assert.equal((await dataset()).palette,'royal');
     assert.equal((await dataset()).theme,'light');
     await settings();
     await evaluate(()=>document.querySelector('#settings-form input[name=palette]:checked').focus());
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
     await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
-    assert.equal((await dataset()).palette,'clay');
+    assert.equal((await dataset()).palette,'indigo');
     await close();
-    assert.equal((await dataset()).palette,'pine');
+    assert.equal((await dataset()).palette,'royal');
     const restored=await evaluate(async(pref)=>{
       const {readBackup}=await import('/model.js');
       const restore=value=>readBackup(JSON.stringify({format:'kritado',version:1,records:[{kind:'settings',value:{id:'preferences',...value}}]}))[0].value;
-      return [restore(pref).palette,restore({palette:'unknown'}).palette,restore({}).calendarListColors,restore({calendarListColors:false}).calendarListColors];
+      return [restore(pref).palette,restore({palette:'pine'}).palette,restore({palette:'indigo'}).palette,restore({}).calendarListColors,restore({calendarListColors:false}).calendarListColors];
     },await prefs());
-    assert.deepEqual(restored,['pine','indigo',true,false]);
+    assert.deepEqual(restored,['royal','royal','indigo',true,false]);
 
     const contrast=await evaluate(async()=>{
       const theme=document.documentElement;
@@ -1305,7 +1305,7 @@ try{
           const css=getComputedStyle(theme);
           for(const [ink,background] of [
             ['ink','bg'],['muted','bg'],['muted','surface'],['ink','rail'],['accent','bg'],
-            ['accent','selected'],['on-accent','accent'],['danger','danger-bg']
+            ['accent','selected'],['on-accent','accent'],['gold','bg'],['gold','hover'],['danger','danger-bg']
           ]){
             const colors=[ink,background].map(key=>luminance(css.getPropertyValue('--'+key).trim())).sort((a,b)=>b-a);
             const ratio=(colors[0]+.05)/(colors[1]+.05);
@@ -1363,7 +1363,7 @@ try{
       }));
     }finally{await send('Emulation.clearDeviceMetricsOverride');}
     await close();
-    assert.deepEqual(await dataset(),{palette:'pine',theme:'light',text:initial.text});
+    assert.deepEqual(await dataset(),{palette:'royal',theme:'light',text:initial.text});
     await click('[data-action=open-calendar]');
     await waitFor('.month-grid');
     const typography=await evaluate(async()=>{
@@ -1392,7 +1392,7 @@ try{
     }finally{await send('Emulation.clearDeviceMetricsOverride');}
     await screenshot('month-typography');
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
-    console.log(platform+': appearance preview and cancel, persistence, backup, five palette contrast pairs, list swatches, and 320px settings passed.');
+    console.log(platform+': appearance preview and cancel, persistence, backup, palette contrast, list swatches, and 320px settings passed.');
   }else if(process.argv.includes('--followup140')){
     const model=await evaluate(async()=>{
       const m=await import('/model.js'), h=await import('/handoff.js');
@@ -1448,7 +1448,7 @@ try{
       const m=await import('/model.js'), p=await import('/phase1.js'), {native}=await import('/native.js');
       const today=m.dayKey(), next=m.shiftDay(today,1), due=m.shiftDay(today,8);
       await native('commit',{drop:[],upsert:[
-        {kind:'list',value:{id:list,name:'Field work '+prefix,color:'pine',...p.listDetails({})}},
+        {kind:'list',value:{id:list,name:'Field work '+prefix,color:'royal',...p.listDetails({})}},
         {kind:'task',value:m.makeTask('Alpha '+prefix,{id:alpha,listId:list,planned:today,due:today,duration:20,steps:[{text:'One step',done:false}]})},
         {kind:'task',value:m.makeTask('Beta '+prefix,{id:beta,listId:list,planned:today,due,duration:45,created:Date.now()+2})}
       ]});
@@ -1526,7 +1526,7 @@ try{
     await delay(200);
     await evaluate(async (token,listId,model)=>{
       const m=await import('/model.js'),n=await import('/native.js');
-      await n.native('commit',{upsert:[{kind:'list',value:{id:listId,name:'Print '+token,color:'pine'}},
+      await n.native('commit',{upsert:[{kind:'list',value:{id:listId,name:'Print '+token,color:'royal'}},
         {kind:'task',value:m.makeTask('Calendar sample '+token,{id:token,listId,planned:model.date,plannedTime:'15:30',duration:45,
           due:model.later,reminder:model.date+'T09:15',notes:'Hidden notes '+token})},
         {kind:'task',value:m.makeTask('Checklist <literal> '+token,{id:token+'-second',listId,planned:model.date,due:model.date})}],drop:[]});
@@ -1608,7 +1608,7 @@ try{
         m.makeTask('Café repair done '+id,{id:id+'-done',listId,priority:true,completed:Date.now()}),
         m.makeTask('Café repair ignored '+id,{id:id+'-ignored',listId})
       ].map(value=>({kind:'task',value}));
-      entries.push({kind:'list',value:{id:listId,name:group,color:'pine'}},{kind:'settings',value:{...prior,id:'preferences',carry:'show',filters:[filter]}});
+      entries.push({kind:'list',value:{id:listId,name:group,color:'royal'}},{kind:'settings',value:{...prior,id:'preferences',carry:'show',filters:[filter]}});
       await n.native('commit',{upsert:entries,drop:[]});
       dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
     },id,group,listId,filterId,dates);
@@ -1661,7 +1661,7 @@ try{
       const task=m.makeTask(prefix+' original',{id:key,notes:oldNote,planned:initial.day,plannedTime:'14:15',duration:30,
         due:initial.later,dueTime:'16:45',history:[{at:Date.now()-10000,title:prefix+' older',notes:'x'.repeat(4000),planned:"",due:""}]});
       const {native}=await import('/native.js');
-      await native('commit',{upsert:[{kind:'task',value:task},{kind:'list',value:{id:listId,name:prefix+' list',color:'pine'}}],drop:[]});
+      await native('commit',{upsert:[{kind:'task',value:task},{kind:'list',value:{id:listId,name:prefix+' list',color:'royal'}}],drop:[]});
       return task;
     },key,listId,prefix,initial,oldNote);
     const record=async id=>(await call('load')).find(r=>r.value.id===id)?.value;
@@ -2013,7 +2013,7 @@ try{
     // Add realistic fictional data for layout review, then capture the real native webviews.
     const demo=await evaluate(async day=>{
       const {makeTask,shiftDay}=await import('/model.js');
-      const lists=[['home','Home','ochre'],['work','Work','pine'],['errands','Errands','brick'],['studio','Studio','ocean']];
+      const lists=[['home','Home','ochre'],['work','Work','royal'],['errands','Errands','brick'],['studio','Studio','ocean']];
       const records=lists.map(([id,name,color])=>({kind:'list',value:{id,name,color,favorite:true}}));
       const examples=[
         ['Review the project brief','work',day,day,false,0],

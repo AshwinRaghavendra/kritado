@@ -94,8 +94,8 @@ npm run build:windows
 npm run build:android
 ```
 
-- Windows x64 outputs `dist/Kritado-Windows-x64-1.15.0.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
-- Android 8 or later outputs `dist/Kritado-Android-1.15.0.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
+- Windows x64 outputs `dist/Kritado-Windows-x64-<version>.zip`. Extract the full folder and run `Kritado.exe`. The executable is unsigned.
+- Android 8 or later outputs `dist/Kritado-Android-<version>.apk`. The APK uses a local development signature. Public distribution needs a production signing key.
 
 For Microsoft Store MSIX and Google Play App Bundle packaging, see the [store build instructions](docs/store-builds.md).
 
@@ -135,7 +135,7 @@ See the [1.3 verification](docs/v1.3-verification.md), [platform feature researc
 
 ### Appearance
 
-- Choose **Indigo**, **Pine**, **Clay**, **Plum**, or **Graphite** in **Settings → Color theme**. **Appearance** separately controls System, Light, or Dark. Changes preview immediately. Choose **Save settings** to keep them or **Cancel** to restore your saved appearance.
+- **Royal Blue & Gold** is the default color theme. **Settings → Color theme** also offers **Indigo**, **Clay**, **Plum**, and **Graphite**. **Appearance** separately controls System, Light, or Dark. Changes preview immediately. Choose **Save settings** to keep them or **Cancel** to restore your saved appearance.
 - Use **List color** in the list editor to assign a named swatch. Toggle **List colors on calendar** in Settings. Calendar markers use distinct shapes for planned work, deadlines, completed tasks, and repeat previews.
 - **Larger text** and **High contrast** are available in Settings. Kritado uses the bundled Atkinson Hyperlegible Next family for its interface, widgets, and checklist exports. Shared images use your color theme. Printed checklists use a light background.
 
