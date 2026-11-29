@@ -4,11 +4,11 @@ Start with the browser sample if you want to change the interface. Build a nativ
 
 ## Clone and check the source
 
-Sign in with an account that has access to the private [Kritado repository](https://github.com/AshwinRaghavendra/kritado). If the link shows a 404, check the account and your repository invitation. In the repository's **Code** menu, select **Local → HTTPS** and use the copy button beside the URL. For an independent private fork, open this menu in your fork instead.
+You can clone Kritado over HTTPS without a GitHub account. Open **Code → Local → HTTPS** and copy the URL. To contribute from a fork, sign in to GitHub, choose **Fork**, and copy the URL from your fork. [Kritado repository](https://github.com/AshwinRaghavendra/kritado)
 
 ![GitHub's clone picker on Kritado, showing the HTTPS tab and the copy button beside its URL](images/guide/github-clone.png)
 
-Install Git and Node.js 24 with npm. This matches the Node major version used by Source checks. Open Git Bash on Windows or Terminal on macOS in the directory where you keep projects. Run the commands below, substituting your fork's URL if applicable. Complete any Git credential prompt through your configured credential manager. The root project uses Node's built-in modules and has no npm packages to install.
+Install Git and Node.js 24 with npm. This matches the Node major version used by Source checks. Open Git Bash on Windows or Terminal on macOS in the directory where you keep projects. Run the commands below, substituting your fork's URL if applicable. The root project uses Node's built-in modules and has no npm packages to install.
 
 ```bash
 git clone https://github.com/AshwinRaghavendra/kritado.git
@@ -18,11 +18,11 @@ node --version
 npm test
 ```
 
-On a fresh checkout the branch is `main...origin/main`. The test summary should report zero failures. The image shows a real verification run from an authorized GitHub checkout. It uses a shallow clone to download just the current revision and condenses the test output.
+On a fresh checkout the branch is `main...origin/main`. The test summary should report zero failures. The example below uses a shallow clone to download the current revision and condenses the test output.
 
-![Rendered terminal transcript showing a successful private HTTPS clone, a clean main branch, Node 24 and seven passing offline checks](images/clone-and-test.png)
+![Terminal transcript showing an HTTPS clone, a clean main branch, Node 24 and seven passing offline checks](images/clone-and-test.png)
 
-If you prefer SSH, use the URL under **Code → SSH** with a key already registered to your GitHub account. An authorized collaborator making a change for Kritado can work on a topic branch or an eligible private fork. See [Contributing](../CONTRIBUTING.md) for the issue and pull request workflow. [GitHub cloning guide](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository)
+If you prefer SSH, use the URL under **Code → SSH** with a key registered to your GitHub account. See [Contributing](../CONTRIBUTING.md) for the issue and pull request workflow. [GitHub cloning guide](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository)
 
 ## Try the interface without a device
 
@@ -87,13 +87,13 @@ Repeat preparation after shared UI or version changes. For a physical iPhone, co
 
 ## Make an independent app
 
-Kritado’s project-owned code uses MPL-2.0. You can build for yourself, share a modified copy, or publish an independently branded app for free or for sale. Only the upstream owner publishes official Kritado builds. The private repository setting controls access to this GitHub checkout. Recipients can exercise their MPL rights over copies they receive. [License](../LICENSE) · [Brand policy](../BRAND.md)
+Kritado’s project-owned code uses MPL-2.0. You can build for yourself, share a modified copy, or publish an independently branded app for free or for sale. Only the upstream owner publishes official Kritado builds. [License](../LICENSE) · [Brand policy](../BRAND.md)
 
-If you distribute source, keep the covered files under MPL-2.0 and preserve their notices. If you distribute a binary, make the matching covered source available to its recipients and tell them how to get it. For example, include a source archive with the release or provide a download link accessible to everyone who receives that build. A link to an invitation-only upstream repository works only for people with access. Honor the separate licenses of bundled fonts, model weights and other third-party material. [MPL sections 3.1–3.4](../LICENSE) · [Font notices](../app/fonts/NOTICE.txt) · [Model provenance](../models/potion/README.md)
+If you distribute source, keep the covered files under MPL-2.0 and preserve their notices. If you distribute a binary, make its matching covered source available to recipients and tell them how to get it. For a modified fork, include a source archive or link to the exact source revision in your fork. Honor the separate licenses of bundled fonts, model weights and other third-party material. [MPL sections 3.1–3.4](../LICENSE) · [Font notices](../app/fonts/NOTICE.txt) · [Model provenance](../models/potion/README.md)
 
-### Start a private line of development
+### Create a fork
 
-If your account can create a private fork, open the repository on GitHub, choose **Fork**, choose its owner and create the fork. Open **Code** on the new fork and clone that URL. Set the original repository as `upstream` so you can review subsequent Kritado changes. Use the following commands **in the clone of your fork**.
+Sign in to GitHub, open Kritado and choose **Fork**. Choose the owner and create the fork. Open **Code** on the new fork and clone its URL. Use the following commands **in the clone of your fork** to track the original repository and start a branch.
 
 ```bash
 git remote add upstream https://github.com/AshwinRaghavendra/kritado.git
@@ -101,7 +101,7 @@ git remote -v
 git switch -c independent-app
 ```
 
-`origin` should point to your fork and `upstream` to Kritado. If access settings prevent forking, you can still use a local branch in an authorized clone. Keeping the branch local lets you build and test without uploading the source elsewhere. [GitHub fork guide](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo)
+`origin` should point to your fork and `upstream` to Kritado. For a private experiment, you can also keep a branch on your computer. [GitHub fork guide](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo)
 
 ### Give the new app its own identity
 

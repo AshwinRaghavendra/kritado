@@ -1,6 +1,6 @@
 # Contributing to Kritado
 
-You can suggest a feature, report a bug, improve a guide or submit a code change. The repository is private. Sign in with the GitHub account that has access to use its issue forms and pull requests. If your account cannot open the repository, use the contact through which you received your invitation to ask the maintainer for access.
+Kritado is public. Anyone can browse or clone the code. Sign in to GitHub to suggest a feature, report a bug or send a pull request from your fork. Documentation and code changes use the same review process.
 
 | What would you like to do? | Where to start |
 | --- | --- |
@@ -39,7 +39,7 @@ Use synthetic tasks and journal entries for screenshots. Crop account names, not
 ## Prepare and submit a pull request
 
 1. For a new feature or a change to stored data, describe the expected behavior in an issue before investing in implementation. Include one acceptance example. For a small fix, the pull request itself can record the expected behavior.
-2. Work on a branch in a clone you can push to. If you use a private fork, set its repository as your push destination. Check the destination before publishing your branch. The local setup guide covers the clone and platform build commands. [Build your own app](docs/build-your-own-app.md)
+2. Fork Kritado on GitHub, clone your fork, and create a topic branch. Check that `origin` points to your fork before pushing. [Clone and build instructions](docs/build-your-own-app.md)
 
    ```bash
    git remote -v
@@ -54,7 +54,7 @@ Use synthetic tasks and journal entries for screenshots. Crop account names, not
 
 4. Review the files you changed, commit them, then push the branch to your fork or authorized remote. On GitHub choose **Compare & pull request**. Select `AshwinRaghavendra/kritado` and `main` as the base, and your feature branch as the head.
 5. In the description, link the issue and list the behavior before and after, the commands and platforms you verified, and any device or scenario you could not check. For a visual change, include a screenshot with sample data. For a change to data formats, explain how existing workspaces open and sync.
-6. Check the **Source checks** result on the pull request. It scans history for secrets, checks the Android wrapper, runs the offline suite and audits release dependencies. If a run is waiting for maintainer approval, leave the pull request open for review. [Workflow definition](.github/workflows/security.yml)
+6. GitHub requires the `check` job from **Source checks** to pass with the branch up to date against `main`. It scans history for secrets, checks the Android wrapper, runs the offline suite and audits release dependencies. If GitHub asks for maintainer approval to start a fork’s workflow, leave the pull request open. Only **AshwinRaghavendra** can merge the passing pull request. The same check applies to the owner’s pull requests. [Workflow definition](.github/workflows/security.yml)
 
 ## Contribution terms and releases
 

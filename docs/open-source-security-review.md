@@ -43,7 +43,7 @@ The Windows ZIP, Android APK and unsigned store AAB passed archive integrity and
 
 ## Coverage limits
 
-GitHub reported the repository as private and `main` as unprotected during the review. The private-reporting API returned 404, so its enabled status was unverified. Before opening the repository, the maintainer can require the `check` job from the **Source checks** workflow on `main` and enable private vulnerability reports once available. A sole maintainer can enforce passing checks and retain merge authority.
+At the time of this review, the repository was private, `main` was unprotected and the private-reporting API returned 404. The repository is now public. GitHub requires an up-to-date pull request with the GitHub Actions `check` job from **Source checks** before any merge to `main`, including the owner’s. A separate rule limits merges to **AshwinRaghavendra**. Direct pushes, force pushes and deletion of `main` are blocked. [Active branch rules](https://github.com/AshwinRaghavendra/kritado/rules?ref=refs%2Fheads%2Fmain) · [Security reporting instructions](../SECURITY.md)
 
 The account tests used synthetic credentials and a simulated service. Live Microsoft account behavior, physical-device file providers, Apple SDK type checking, store signing and hosted GitHub policy enforcement need their respective environments. OS WebViews, system SQLite, OS document readers and vendor services have their own update cycles. A compromised build machine or a modified fork can replace the app and its checks. The official publisher signature remains the distribution trust boundary.
 
