@@ -3,6 +3,7 @@
 ## Expected behavior
 - Build with Xcode for iPhone and iPad, minimum iOS 17, without third-party dependencies.
 - Bundle the existing task and journal interface and offline privacy policy; launch without a server or network.
+- Create the app window through the UIKit scene lifecycle. Resolve the WebView’s bundle root and asset paths consistently on devices and simulators. If the main page fails to load or its web process exits, show a native retry control without changing workspace data.
 - Route JavaScript requests through a main-frame-only WKWebView bridge. Reject navigation away from bundled assets.
 - Save task, list, template, attachment, settings, and journal records in a private SQLite database. Apply each commit atomically. Persist drafts separately in SQLite. Exclude the workspace from device backups and apply iOS file protection.
 - Reopening the app retains saved records and drafts. Existing Windows/Android bridge routes remain compatible.

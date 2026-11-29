@@ -1,25 +1,30 @@
+import OSLog
 import UIKit
 import WebKit
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
+final class AppDelegate: UIResponder, UIApplicationDelegate {}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    func applicationDidBecomeActive(_ application: UIApplication) {
+    func sceneDidBecomeActive(_ scene: UIScene) {
         (window?.rootViewController as? HostController)?.refreshReminders()
     }
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
         window.rootViewController = HostController()
-        window.makeKeyAndVisible()
         self.window = window
-        return true
+        window.makeKeyAndVisible()
     }
 }
 
 final class Assets: NSObject, WKURLSchemeHandler {
+    private let root = Bundle.main.resourceURL?.appendingPathComponent("app", isDirectory: true).standardizedFileURL
+
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         do {
-            guard let url = task.request.url, url.host == "app", let root = Bundle.main.resourceURL?.appendingPathComponent("app") else { throw HostError(message: "Invalid asset URL.") }
+            guard let url = task.request.url, url.host == "app", let root else { throw HostError(message: "Invalid asset URL.") }
             let file = root.appendingPathComponent(url.path).standardizedFileURL
             guard file.path.hasPrefix(root.path + "/") else { throw HostError(message: "Invalid asset path.") }
             let data = try Data(contentsOf: file)
@@ -33,7 +38,10 @@ final class Assets: NSObject, WKURLSchemeHandler {
 }
 
 final class HostController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+    private static let logger = Logger(subsystem: "app.kritado.planner", category: "WebView")
+    private static let workspaceURL = URL(string: "kritado://app/index.html")!
     private var web: WKWebView!
+    private var loadFailure: UIStackView?
     private var store: Store?
     private var startupError: Error?
     private lazy var integrations = Integrations(owner: self)
@@ -63,8 +71,62 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
             web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
-        web.load(URLRequest(url: URL(string: "kritado://app/index.html")!))
+        loadWorkspacePage()
     }
+
+    private func loadWorkspacePage() {
+        web.load(URLRequest(url: Self.workspaceURL))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadFailure?.removeFromSuperview()
+        loadFailure = nil
+        web.isHidden = false
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        showLoadFailure(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showLoadFailure(error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        showLoadFailure(HostError(message: "Web content process terminated."))
+    }
+
+    private func showLoadFailure(_ error: Error) {
+        let failure = error as NSError
+        guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
+        Self.logger.error("Workspace page failed to load: \(failure.domain, privacy: .public) (\(failure.code))")
+        guard loadFailure == nil else { return }
+        let message = UILabel()
+        message.text = "Kritado couldn’t load the workspace."
+        message.font = .preferredFont(forTextStyle: .headline)
+        message.adjustsFontForContentSizeCategory = true
+        message.numberOfLines = 0
+        message.textAlignment = .center
+        let retry = UIButton(configuration: .borderedProminent(), primaryAction: UIAction(title: "Try again") { [weak self] _ in
+            self?.loadWorkspacePage()
+        })
+        let stack = UIStackView(arrangedSubviews: [message, retry])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        web.isHidden = true
+        view.addSubview(stack)
+        let safeArea = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: safeArea.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -24)
+        ])
+        loadFailure = stack
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url
         decisionHandler(url?.scheme == "kritado" && url?.host == "app" ? .allow : .cancel)
