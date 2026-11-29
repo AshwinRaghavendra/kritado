@@ -6,4 +6,8 @@
 .trial-intro li + li { margin-top: .45rem; }
 .trial-intro ul { padding-inline-start: 1.25rem; }
 .trial-exit { margin-inline-end: auto; font-size: .9rem; font-weight: 600; color: var(--accent); white-space: nowrap; }
-.trial-exit + .mobile-brand { display: none; }
+@media (max-width: 690px) {
+  .shell .topbar { height: auto; min-height: 53px; flex-wrap: wrap; }
+  .trial-exit + .mobile-brand { order: -1; margin-inline-end: .4rem; }
+  .trial-exit { display: inline-flex; align-items: center; min-height: 44px; }
+}

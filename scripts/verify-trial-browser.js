@@ -6,8 +6,10 @@ async page=>{
   const link=page.getByRole('link',{name:'Open sample workspace'});
   await page.goto(new URL('./',page.url()).href);
   const before=await page.evaluate(()=>localStorage.getItem('kritado.planning.ai'));
+  const originalViewport=page.viewportSize();
   await page.evaluate(()=>localStorage.setItem('kritado.planning.ai','isolation-check'));
   try{
+    await page.setViewportSize({width:1200,height:820});
     await link.click();await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
     const checks=await page.evaluate(async()=>{
       const {native}=await import('./native.js'),rows=await native('load'),tasks=rows.filter(r=>r.kind==='task').map(r=>r.value);
@@ -36,8 +38,29 @@ async page=>{
     await page.getByRole('button',{name:'Complete Read a chapter',exact:true}).waitFor();
     const reset=await page.evaluate(async()=>(await (await import('./native.js')).native('load')).every(r=>r.value.id!=='read:1826'));
     if(!reset)throw Error('Previous session persisted.');
-    return 'Passed 5,475 historical occurrences, next repeat, historical-note search, collapse, isolation, exit and reset.';
+    const exit=page.getByRole('link',{name:'Exit sample workspace and discard changes'});
+    for(const width of [390,320]){
+      await page.setViewportSize({width,height:844});
+      if(width===320){
+        await page.getByRole('button',{name:'Settings',exact:true}).click();
+        await page.locator('[data-panel=appearance]>summary').click();
+        await page.getByLabel('Larger text',{exact:true}).check();
+        await page.getByRole('button',{name:'Save settings'}).click();
+        await page.waitForFunction(()=>document.documentElement.dataset.text==='large');
+      }
+      const mark=page.locator('.mobile-brand .brand-mark');
+      if(!await mark.isVisible()||!await mark.evaluate(node=>getComputedStyle(node).backgroundImage.includes(new URL('kritado-mark.svg',document.baseURI).href))){
+        throw Error('Missing Curled Pages mark at '+width+'px.');
+      }
+      await exit.click({trial:true});
+    }
+    await page.getByRole('button',{name:'Lists',exact:true}).click();
+    await page.getByRole('button',{name:'Close lists',exact:true}).click();
+    await exit.click();
+    await link.waitFor();
+    return 'Passed history, recurrence, search, collapse, isolation, reset and mobile branding with larger text and drawer navigation.';
   }finally{
+    if(originalViewport)await page.setViewportSize(originalViewport);
     await page.goto(new URL('./',page.url()).href);
     await page.evaluate(old=>{if(old===null)localStorage.removeItem('kritado.planning.ai');else localStorage.setItem('kritado.planning.ai',old);},before);
   }

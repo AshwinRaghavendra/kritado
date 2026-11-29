@@ -2,6 +2,16 @@
 
 Only **AshwinRaghavendra** publishes packages under the official Kritado store identities. To release your own app, first configure your own brand, package identifiers, signing and publisher accounts. [Independent app guide](build-your-own-app.md#make-an-independent-app) · [License](../LICENSE) · [Brand policy](../BRAND.md)
 
+## Next update checklist for the Curled Pages icon
+
+- [x] **README, tour and phone demo.** The five guide screenshots now show Curled Pages. The mobile demo workspace displays the mark alongside its exit link. [Illustrated tour](app-tour.md) · [Icon audit and coverage](platform-parity.md#curled-pages-audit)
+
+- [ ] **Inside the app and browser demo.** Walk through first run, Today, lists, the task editor, Calendar, Journal and its editor, Settings, and share or print previews. Inspect desktop and mobile headers, menus, the demo favicon and a newly exported checklist image. Check visible branding in light, dark and high-contrast appearances. Keep focused screens free of extra logos.
+- [ ] **Installed apps.** Check a clean install and an in-place update with existing data. On Windows inspect Start, taskbar, tray, window icons, reminders and widgets. On Android inspect the launcher, themed icon, splash, shortcuts, notifications, share target and widget picker. On iPhone or iPad inspect the Home Screen, launch, share extension and widget gallery using the signed build on the Mac and device. Where the OS applies a mask or tint, verify the curled-page silhouette.
+- [ ] **Store and release images.** Verify the Play Console icon and feature graphic, any Microsoft Store listing tile override, and the App Store Connect icon from the selected build. Inspect the actual listing screenshots and previews because stores can retain artwork independently of a binary update. [Approved artwork](../app/kritado-mark.svg)
+- [ ] **Published documentation and GitHub Pages.** After publication, open the public README, tour and privacy site. Check the in-app settings guide and privacy view. Open the demo landing page and sample on desktop and phone, and verify the rendered images, tab icons and mobile header in a fresh browser profile. Record the Pages deployment revision alongside the native build numbers.
+- [ ] **Sign-off.** Record the tested build and platform beside screenshots from the release candidate and listing previews. Keep this item open until every visible instance of the retired logo has been replaced and verified.
+
 ## Provide the source for a release
 
 Build from a clean commit. Once the package is in `dist/`, run the following in Git Bash or a macOS terminal from the same checkout. The ZIP contains the tracked files at that commit, including the build scripts and license notices.
