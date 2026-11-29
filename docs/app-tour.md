@@ -2,7 +2,7 @@
 
 Try planning a weekend balcony project. You'll capture what you need to buy, pick a day to do it, and use the journal to remember what worked. You can follow the task steps in Tasks mode or the writing steps in Journal mode. Choose **Tasks + Journal** to link them.
 
-The browser screenshots below use fictional records. You can try the same interface in a temporary workspace and refresh to reset it. The Windows and Android screenshots are labeled where they appear. [Launch the browser sample](build-your-own-app.md#try-the-interface-without-a-device)
+The screenshots below use fictional records. Try the browser sample in a temporary workspace and refresh to reset it. The week view and phone-width Appearance screen were captured in the Windows app's WebView. [Launch the browser sample](https://ashwinraghavendra.github.io/kritado/)
 
 ## Capture work in the right place
 
@@ -28,9 +28,9 @@ Open **Calendar → Tasks** and choose **Month** to see what's coming up. The le
 
 ![Browser sample of Calendar in Month view with the Tasks and Journal switch, day markers and their legend](images/guide/calendar.png)
 
-**Week on Windows.** Week gives each date a row. In this native Windows test capture, Saturday has a printed-checklist review. Select the row to open that day.
+**Week on Windows.** Week gives each date a row. Sunday has a printed-checklist review. Select its row to open that day.
 
-![Windows app showing Calendar in Week view with a task on the selected Saturday](images/guide/windows-week.png)
+![Windows app showing Calendar in Week view with “Review printed checklist” on the selected Sunday](images/guide/windows-week.png)
 
 To put a task in your device calendar, open its **Schedule → Add to Calendar**, review the event and finish in the calendar app or save the calendar file. To bring events the other way, use **Calendar → Tasks → Import events** and review the tasks before confirming. Later edits to an exported event and its source task are independent. [Calendar and sharing guide](sharing-integrations.md)
 
@@ -52,9 +52,9 @@ For a memory you want to keep in view, open a saved entry and choose **Entry too
 
 Open **Settings → Appearance**. Try a color theme and a font, then preview **Larger text** or **High contrast** with a list open behind the sheet. **Save settings** keeps the result. **Cancel** restores the appearance you started with.
 
-<img src="images/guide/android-appearance.png" width="320" alt="Android app with Appearance open, showing the Plum theme, dark mode, Noto Serif and Larger text">
+<img src="images/guide/android-appearance.png" width="320" alt="Phone-width Appearance screen showing the Plum theme, dark mode, Noto Serif and Larger text">
 
-The native Android capture shows how to change appearance on a compact screen. In **Settings → Help & privacy → Settings guide**, each preference has an explanation you can read offline.
+In **Settings → Help & privacy → Settings guide**, each preference has an explanation you can read offline.
 
 ## Share, move or recover your work
 
