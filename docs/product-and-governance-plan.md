@@ -1,6 +1,6 @@
 # Kritado product and governance plan
 
-Proposal for maintainer review, November 20, 2026. This document defines product decisions and acceptance criteria. License adoption, repository publication and provider integrations each require a separate decision or release.
+This plan began on November 20, 2026. It records product decisions and acceptance criteria. Kritado’s source is now public under MPL-2.0. Provider integrations follow the release phases below.
 
 ## Product promise
 
@@ -32,10 +32,10 @@ Prioritize simple user-initiated handoffs in Phase 1, personal cross-device data
 
 The project licenses its own code under MPL-2.0. Recipients may develop and distribute independently branded forks, including paid builds. The brand policy reserves the official Kritado identity and allows truthful attribution. Third-party material keeps its separate terms and notices. [License](../LICENSE) · [Brand policy](../BRAND.md)
 
-1. The upstream GitHub repository is private. People with access may open issues and propose changes in pull requests. Contributors retain copyright in their contributions and license submitted code under MPL-2.0. [Contribution guide](../CONTRIBUTING.md)
-2. Only the repository owner, **AshwinRaghavendra**, merges into upstream `main` and publishes official Kritado builds. Store identities and production signing credentials stay under the owner's control. Independent publishers use their own branding, identifiers, signing and store accounts. [Build a fork](build-your-own-app.md#make-an-independent-app)
-3. For each distributed build, make its matching MPL-covered source available and tell recipients how to obtain it. A source archive lets a distributor serve recipients while keeping its development repository private. [Mozilla MPL FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)
-4. Keep recovery instructions and backups of official release credentials in the maintainer's custody. Preserve third-party notices and check redistribution terms before adding a dependency. Review tracked history for signing material and credentials before any future change to public visibility.
+1. Anyone can clone the public repository. Contributors can open issues and submit pull requests from forks. They retain copyright in their contributions and license submitted code under MPL-2.0. [Contribution guide](../CONTRIBUTING.md)
+2. Only the repository owner, **AshwinRaghavendra**, can merge into upstream `main`. Every change requires an up-to-date pull request with a successful **Source checks** result. The owner publishes official builds and controls the store identities and signing credentials. Independent publishers use their own branding, identifiers, signing and store accounts. [Build a fork](build-your-own-app.md#make-an-independent-app)
+3. For each distributed build, make its matching MPL-covered source available and tell recipients how to obtain it, for example through a source archive or a link to its public commit. [Mozilla MPL FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)
+4. Keep recovery instructions and backups of official release credentials in the maintainer's custody. Preserve third-party notices and check redistribution terms before adding a dependency.
 
 ## Three ways to use one app
 
@@ -85,7 +85,7 @@ Authorize each caller and scope access by operation and list. Treat task and not
 
 ## Delivery order
 
-1. Before making the upstream repository public, recheck provenance, signing, access permissions and the official release process. The project already has an MPL-2.0 license, brand policy and contribution guide.
+1. The public repository has an MPL-2.0 license, a brand policy and a contribution guide. Keep the protected pull-request workflow and maintainer-controlled signing in place for official releases.
 2. **Phase 1:** finish and test the three home preferences, task-only and journal-only export boundaries, complete local recovery, and publish a measured personal To Do parity matrix. Specify the shared assistant operations and exercise them through existing local shortcuts.
 3. **Phase 2:** ship one encrypted personal sync provider on one phone/desktop pair after correctness and performance verification. Evaluate optional on-device models independently of sync.
 4. **Phase 3:** ship one end-to-end assistant write workflow, then additional verified clients, Microsoft integrations and provider-backed shared lists. Update the privacy policy and store disclosures alongside each user-authorized external data flow.

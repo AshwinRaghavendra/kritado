@@ -10,7 +10,7 @@ Build from a clean commit. Once the package is in `dist/`, run the following in 
 git archive --format=zip --prefix=kritado/ --output="dist/Kritado-source-$(git rev-parse --short HEAD).zip" HEAD
 ```
 
-Give recipients the matching source archive with the build, or provide a download location they can access and identify it in the app or its release information. For a public store release from the private upstream, verify the download as a store user without GitHub repository access. The packaged app assets also contain the MPL text, licensing notice and brand policy.
+Give recipients the matching source archive with the build, or link to the exact public commit or release tag in the app or its release information. Verify the link while signed out so a store user can obtain the same source. The packaged app assets also contain the MPL text, licensing notice and brand policy.
 
 ## Versioning
 

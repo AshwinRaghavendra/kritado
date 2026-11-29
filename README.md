@@ -10,13 +10,13 @@ Kritado is a local-first task planner and journal for Windows, Android and iOS. 
 | --- | --- |
 | See how Today, the task editor, Calendar and Journal work | [Illustrated app tour](docs/app-tour.md) |
 | Try the interface using disposable sample data | [Run the browser sample](docs/build-your-own-app.md#try-the-interface-without-a-device) |
-| Clone the private repo and run a native build | [Clone, test and build on Windows, Android or macOS](docs/build-your-own-app.md) |
-| Build an independently branded app from this code | [Private forks, app identity, storage isolation and signing](docs/build-your-own-app.md#make-an-independent-app) |
+| Clone the repo and run a native build | [Clone, test and build on Windows, Android or macOS](docs/build-your-own-app.md) |
+| Build an independently branded app from this code | [Forks, app identity, storage isolation and signing](docs/build-your-own-app.md#make-an-independent-app) |
 | Ask for a feature, report a bug or contribute a change | [Contributor walkthrough with examples](CONTRIBUTING.md) · [Open the issue chooser](https://github.com/AshwinRaghavendra/kritado/issues/new/choose) |
 | Move my lists or keep a recovery copy | [Microsoft To Do import](docs/microsoft-todo-import.md) · [Export and restore](docs/journal-and-data-guide.md#choosing-an-export) · [Personal OneDrive sync](docs/onedrive-sync.md) |
 | Find the code or the spec behind a feature | [Developer map](docs/developer-map.md) · [Feature and settings reference](docs/feature-review.md) |
 
-The upstream repository is private. An account with access can clone it, request features and propose changes. Only the repository owner, **AshwinRaghavendra**, merges into `main` and publishes official Kritado builds. [Contributing](CONTRIBUTING.md)
+Anyone can browse or clone Kritado over HTTPS without signing in. With a GitHub account, you can open an issue or send a pull request from your fork. Only **AshwinRaghavendra** can merge into `main`, after **Source checks** passes, and publish official Kritado builds. [Contributing](CONTRIBUTING.md)
 
 Kritado’s project-owned code is licensed under the Mozilla Public License 2.0. You may modify it and publish your own independently branded app, free or paid. If you distribute a build, make its MPL-covered source available to recipients and tell them how to obtain it. This includes your changes to covered files. Third-party components retain their own licenses. [License](LICENSE) · [Scope and third-party notices](NOTICE) · [Brand policy](BRAND.md) · [Build a fork](docs/build-your-own-app.md#make-an-independent-app)
 
