@@ -71,7 +71,7 @@ To add tasks to the current workspace, choose **Import CSV or text**. Review the
 
 ## OneDrive and offline changes
 
-On Windows or Android, select **Settings → OneDrive sync → Connect OneDrive**, use a personal Microsoft account, and wait for **Synced**. Repeat on the other device with the same account. Windows uses the Microsoft account picker. Android uses browser sign-in and a verified authorization response tied to the initiating request. An older task-only connection asks for **Enable full workspace sync**. On iOS, use a protected workspace backup for transfer.
+On Windows or Android, select **Settings → OneDrive sync → Connect OneDrive**, use a personal Microsoft account, and wait for **Synced**. Repeat on the other device with the same account. Windows uses the Microsoft account picker. Android uses browser sign-in and a verified authorization response tied to the initiating request. An older task-only connection asks for **Enable full workspace sync**. On iOS, Debug builds include Microsoft sign-in for testing. Use a protected workspace backup to transfer data in the current iOS Release build. [iOS verification](ios-verification.md)
 
 Tasks, lists, journals, links, history, attachments, templates and portable settings participate. Sign-in credentials, native permission grants, unfinished drafts, active timers, reminder-title privacy and last-backup bookkeeping stay on each installation. Connected devices can edit offline. Kritado sends queued changes when the app is active and connectivity returns. The panel's **Sync now** takes effect when local editing permits a safe apply. Check the status on each device.
 

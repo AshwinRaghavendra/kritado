@@ -14,7 +14,7 @@ The [browser acceptance script](../scripts/verify-trial-browser.js) exercises hi
 - A Today checklist widget can include or hide tasks overdue before today. Other widgets and the app's Today screen keep their own settings.
 - A journal widget can display dates and titles for a chosen tag, including matching future entries. Choosing a tag requires an explicit preview and approval on that device. Removing the tag permission clears the widget.
 - Microsoft To Do import reads selected lists using separate read-only consent or a local export. Preview omissions before writing. Repeating an import preserves local edits.
-- Personal OneDrive sync uses the same encrypted workspace and merge rules on iPhone, Android and Windows. Cross-device acceptance requires edits from two actual installations.
+- Personal OneDrive sync uses the same encrypted workspace and merge rules on Windows, Android and iOS Debug. The current iOS Release build uses backup transfer. Cross-device acceptance requires edits from two actual installations. [Mac verification checklist](ios-verification.md)
 - Household collaboration and assignments are deferred by the maintainer. Sharing a list snapshot and syncing one's personal workspace remain available.
 
 ## Comparison site checked November 28, 2026

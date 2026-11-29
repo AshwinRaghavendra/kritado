@@ -1,14 +1,22 @@
 # Kritado
 
-Kritado is an offline task planner and private journal for Windows and Android. Choose **Tasks**, **Journal**, or **Tasks + Journal** in the welcome guide or Settings. Existing workspaces open in the combined Today view. Week and Month show the task calendar. Choose **Write in journal** from the Windows taskbar Jump List, notification-area menu, or Android launcher shortcut to start writing for today. Reopening the shortcut while writing keeps your place. The app works offline and stores the workspace in a private SQLite database on each device.
+Kritado is a local-first task planner and journal for Windows, Android and iOS. Plan a day, check off a list, or turn a line from a journal entry into a follow-up task. Choose **Tasks**, **Journal**, or **Tasks + Journal** in the welcome guide. Everyday use works offline without a Kritado account. The native apps save to a private SQLite workspace on each device.
 
-Read the [privacy policy](docs/privacy/index.html) in the repo or open **Settings → Help & privacy → Privacy policy** in Kritado.
+![Kritado’s Today screen in the browser sample, with an overdue task and four tasks due today](docs/images/guide/today.png)
 
-Try the browser workspace with five years of synthetic task history or copy your own Microsoft To Do lists from **Settings → Backups and imports → Microsoft To Do**. [Run the temporary sample](docs/switcher-workflows.md) · [Microsoft To Do import guide](docs/microsoft-todo-import.md)
+## Start here
 
-The [feature review](docs/feature-review.md) indexes the [task workflows](docs/task-feature-guide.md), [journal and data workflows](docs/journal-and-data-guide.md) and [settings guide](docs/settings-guide.html). Open **Settings → Help & privacy → Settings guide** for the same control reference offline.
+| I want to… | Open |
+| --- | --- |
+| See how Today, the task editor, Calendar and Journal work | [Illustrated app tour](docs/app-tour.md) |
+| Try the interface using disposable sample data | [Run the browser sample](docs/build-your-own-app.md#try-the-interface-without-a-device) |
+| Clone the private repo and run a native build | [Clone, test and build on Windows, Android or macOS](docs/build-your-own-app.md) |
+| Build an independently branded app from this code | [Private forks, app identity, storage isolation and signing](docs/build-your-own-app.md#make-an-independent-app) |
+| Ask for a feature, report a bug or contribute a change | [Contributor walkthrough with examples](CONTRIBUTING.md) · [Open the issue chooser](https://github.com/AshwinRaghavendra/kritado/issues/new/choose) |
+| Move my lists or keep a recovery copy | [Microsoft To Do import](docs/microsoft-todo-import.md) · [Export and restore](docs/journal-and-data-guide.md#choosing-an-export) · [Personal OneDrive sync](docs/onedrive-sync.md) |
+| Find the code or the spec behind a feature | [Developer map](docs/developer-map.md) · [Feature and settings reference](docs/feature-review.md) |
 
-See the [device-first refactor and verification](docs/device-first-refactor.md) for home modes, protected backups and native reminder delivery.
+Repository access is private. Sign in to GitHub with an invited account to clone the source or use the issue forms. The sole maintainer publishes official Kritado builds. The [build guide](docs/build-your-own-app.md#make-an-independent-app) explains the current permissions for independent distribution. For privacy questions about the app, read the [policy](docs/privacy/index.html) or open **Settings → Help & privacy → Privacy policy**. For a suspected vulnerability, use the [security reporting instructions](SECURITY.md).
 
 ## Run a local build
 
@@ -58,7 +66,7 @@ The iOS source includes task capture, journal capture, Sticky note and Journal t
 
 - In Quick Add, type **Water plants every week tomorrow**. Review the repeat and date chips before saving. Settings → Planning controls recognition and whether recognized words stay in the title.
 - Choose **Suggestions** on Today to review unfinished work. **Search tasks** browses across lists, including open, completed, important, or planned work. Save a filter to reopen it from the sidebar.
-- In **Edit list**, sort by newest first or Today’s picks, or choose **Duplicate saved list** to copy its open tasks and subtasks. The copy omits reminders, location alerts and task history.
+- In **Edit list**, sort by newest first or Today’s picks, or choose **Duplicate saved list** to copy its open tasks and subtasks. The copy omits reminders and task history.
 - Open a task and expand **Format and preview notes** to apply emphasis, headings, lists or quotes. Save the task to keep the edits.
 
 See the [Phase 1 inventory and verification](docs/phase-1-closeout.md).
