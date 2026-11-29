@@ -1,0 +1,35 @@
+name: Feature request
+description: Describe a task you want to accomplish and what success would look like.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Give one everyday example. Describe where you get stuck or what you do manually.
+      placeholder: I print a packing list, then handwrite the steps under each item.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good outcome look like?
+      description: Give a concrete example someone could try with invented tasks or journal entries.
+      placeholder: When I print a list with task steps, I can choose to include those steps beneath each task.
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Where would you use this?
+      multiple: true
+      options:
+        - Windows
+        - Android
+        - iOS
+        - Browser trial
+        - Development or documentation
+  - type: textarea
+    id: context
+    attributes:
+      label: Other context
+      description: Optional. Mention how often this comes up or link a related issue. Use sample data for screenshots.

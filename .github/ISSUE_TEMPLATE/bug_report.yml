@@ -1,0 +1,38 @@
+name: Bug report
+description: Describe what happened and help us reproduce it with sample data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a suspected security or privacy issue, follow [Reporting a security issue](https://github.com/AshwinRaghavendra/kritado/blob/main/SECURITY.md). Use invented task and journal content in ordinary bug reports.
+  - type: input
+    id: environment
+    attributes:
+      label: Platform and version
+      description: Include the device OS, Kritado version or commit if known, and whether you used a native app or browser trial.
+      placeholder: Windows 11, local build from commit abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with the screen you opened. For sync issues, include device order and when each device was offline.
+      placeholder: |
+        1. Open a list with two sample tasks.
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Note whether it happens every time. Omit credentials, account identifiers, personal content and backups.
+    validations:
+      required: true
