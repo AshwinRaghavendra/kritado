@@ -1,14 +1,65 @@
 import OSLog
 import UIKit
 import WebKit
+import WidgetKit
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {}
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        for scene in application.connectedScenes {
+            (scene.delegate as? SceneDelegate)?.openPendingSticky()
+        }
+        if (try? StickyPreview.file()) != nil {
+            WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind)
+        }
+    }
+}
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var stickyIDAfterUnlock: String?
+
+    func openPendingSticky() {
+        if let id = stickyIDAfterUnlock, let host = window?.rootViewController as? HostController {
+            stickyIDAfterUnlock = nil
+            openSticky(id, host: host)
+        }
+    }
+    @discardableResult
+    private func openSticky(_ id: String, host: HostController) -> Bool {
+        guard !StickyPreview.read(id: id).isEmpty else { return false }
+        host.deliverLaunch(["event": "showJournalEntry", "id": id])
+        return true
+    }
     func sceneDidBecomeActive(_ scene: UIScene) {
         (window?.rootViewController as? HostController)?.refreshReminders()
+        if let host = window?.rootViewController as? HostController, host.webReady {
+            host.drainShares()
+            host.deliverLaunch(["event": "resumed"])
+        }
+    }
+    private func openCapture(_ url: URL) -> Bool {
+        guard let host = window?.rootViewController as? HostController else { return false }
+        switch url.absoluteString {
+        case "kritado-capture://task": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "quickAdd"])
+        case "kritado-capture://journal": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "writeJournal"])
+        case "kritado-capture://tag": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "showJournalTag"])
+        default:
+            let prefix = "kritado-capture://entry/"
+            guard url.absoluteString.hasPrefix(prefix) else { return false }
+            let id = String(url.absoluteString.dropFirst(prefix.count))
+            guard StickyPreview.validID(id) else { return false }
+            guard UIApplication.shared.isProtectedDataAvailable else { stickyIDAfterUnlock = id; return true }
+            stickyIDAfterUnlock = nil
+            return openSticky(id, host: host)
+        }
+        return true
+    }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for context in contexts {
+            if openCapture(context.url) { return }
+        }
     }
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -16,6 +67,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = HostController()
         self.window = window
         window.makeKeyAndVisible()
+        self.scene(scene, openURLContexts: connectionOptions.urlContexts)
     }
 }
 
@@ -40,12 +92,22 @@ final class Assets: NSObject, WKURLSchemeHandler {
 final class HostController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private static let logger = Logger(subsystem: "app.kritado.planner", category: "WebView")
     private static let workspaceURL = URL(string: "kritado://app/index.html")!
+    private static let recoveryQueue = DispatchQueue(label: "Kritado.recovery", qos: .utility)
     private var web: WKWebView!
     private var loadFailure: UIStackView?
     private var store: Store?
     private var startupError: Error?
     private lazy var integrations = Integrations(owner: self)
+    private lazy var microsoft = MicrosoftConnection(owner: self)
     private var reminders: Reminders?
+    private(set) var webReady = false
+    private var pendingLaunch: [String: Any]?
+
+    func deliverLaunch(_ event: [String: Any]) {
+        guard webReady else { pendingLaunch = event; return }
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('kritado-native', {detail: event}))",
+                                arguments: ["event": event], in: nil, in: .page, completionHandler: nil)
+    }
 
     func refreshReminders() { reminders?.schedule() }
     override func viewDidLoad() {
@@ -57,6 +119,17 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
         } catch { startupError = error }
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(Assets(), forURLScheme: "kritado")
+        // WebKit's bundled custom origin may expose getRandomValues without
+        // randomUUID. Both task creation and sync require secure v4 IDs.
+        config.userContentController.addUserScript(WKUserScript(source: """
+            if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', {value() {
+                const bytes = crypto.getRandomValues(new Uint8Array(16));
+                bytes[6] = (bytes[6] & 15) | 64;
+                bytes[8] = (bytes[8] & 63) | 128;
+                const h = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+                return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');
+            }});
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.add(self, name: "kritado")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -99,6 +172,7 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
     private func showLoadFailure(_ error: Error) {
         let failure = error as NSError
         guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
+        webReady = false
         Self.logger.error("Workspace page failed to load: \(failure.domain, privacy: .public) (\(failure.code))")
         guard loadFailure == nil else { return }
         let message = UILabel()
@@ -138,18 +212,81 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
         do {
             if let startupError { throw startupError }
             guard let store else { throw HostError(message: "Workspace unavailable.") }
+            if command == "oneDriveCapability" || command == "microsoftTodoCapability" {
+                reply(id, value: MicrosoftConnection.available)
+                return
+            }
+            // Offline snapshot imports use SHA-256 even in builds without cloud access.
+            if command == "syncDigest" {
+                reply(id, value: try MicrosoftConnection.crypto(command, data))
+                return
+            }
+            if !MicrosoftConnection.available && (command.hasPrefix("oneDrive") || command.hasPrefix("sync") ||
+                command.hasPrefix("microsoftTodo") || data["syncTxn"] != nil) {
+                throw HostError(message: "Microsoft integration is unavailable in this iOS build.")
+            }
             let value: Any
             switch command {
             case "load", "all": value = try store.records(content: command == "all")
+            case "stickyNoteStatus":
+                guard let noteID = data["id"] as? String, StickyPreview.validID(noteID) else {
+                    throw HostError(message: "Invalid journal entry.")
+                }
+                value = !StickyPreview.read(id: noteID).isEmpty
+            case "journalWidgetTag": value = StickyPreview.readTag()?.label ?? ""
+            case "setJournalWidgetTag":
+                guard let tag = data["tag"] as? String else { throw HostError(message: "Invalid journal tag.") }
+                try store.setJournalWidgetTag(tag)
+                value = true
+            case "setStickyNote":
+                guard let noteID = data["id"] as? String, let enabled = data["enabled"] as? Bool else {
+                    throw HostError(message: "Invalid widget selection.")
+                }
+                value = try store.setStickyNote(id: noteID, enabled: enabled)
             case "commit":
                 try store.commit(data)
                 if Store.affectsReminders(data) { refreshReminders() }
                 value = true
+            case "recovery":
+                Self.recoveryQueue.async {
+                    do {
+                        let result = try RecoveryPoints.run(data)
+                        DispatchQueue.main.async { self.reply(id, value: result) }
+                    } catch {
+                        DispatchQueue.main.async { self.reply(id, error: error.localizedDescription) }
+                    }
+                }
+                return
             case "readDrafts": value = try store.readDrafts()
             case "writeDrafts":
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
                 try store.writeDrafts(drafts); value = true
-            case "ready", "oneDriveRead": value = NSNull()
+            case "ready":
+                webReady = true
+                value = pendingLaunch as Any? ?? NSNull()
+                pendingLaunch = nil
+                DispatchQueue.main.async { self.drainShares() }
+            case "oneDriveRead":
+                // Keychain may survive uninstall. Only a previously linked database
+                // can resume a connection without a new interactive sign-in.
+                if try store.syncRows("SELECT 1 FROM sync_control").isEmpty { try MicrosoftConnection.save(""); value = NSNull() }
+                else { value = try MicrosoftConnection.read() }
+            case "oneDriveSave":
+                guard let connection = data["value"] as? String else { throw HostError(message: "Invalid OneDrive connection.") }
+                try MicrosoftConnection.save(connection); value = true
+            case "oneDriveSignIn", "microsoftTodoSignIn":
+                try microsoft.signIn(data, todo: command == "microsoftTodoSignIn", reply: response(id)); return
+            case "oneDriveCancel", "microsoftTodoCancel": microsoft.cancel(); value = true
+            case "oneDriveHttp", "microsoftTodoRead":
+                Task {
+                    do { reply(id, value: try await MicrosoftHTTP.send(data, todo: command == "microsoftTodoRead")) }
+                    catch { reply(id, error: error.localizedDescription) }
+                }
+                return
+            case "syncSeal", "syncOpen": value = try MicrosoftConnection.crypto(command, data)
+            case "syncRead": value = try store.readSync(data)
+            case "syncChunk": value = try store.syncChunk(data)
+            case "syncDisconnect": try store.disconnectSync(); value = true
             case "missedReminders", "dismissMissed": value = [Any]()
             case "handleBack": value = true
             case "asset": value = try store.asset(id: data["id"] as? String ?? "") as Any? ?? NSNull()
@@ -179,6 +316,9 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
             case "export": try integrations.export(data, reply: response(id)); return
             case "calendarEvent": try integrations.calendar(data, reply: response(id)); return
             case "shareText", "shareImage": try integrations.share(data, reply: response(id)); return
+            case "sharePdf": try integrations.shareChecklistPdf(web, reply: response(id)); return
+            case "readSharedFile": value = try ShareInbox.content(data["id"] as? String ?? "")
+            case "discardShared": try ShareInbox.discard(data["id"] as? String ?? ""); value = true
             case "printChecklist":
                 try integrations.printPage(web, journal: data["journal"] as? Bool == true)
                 value = true

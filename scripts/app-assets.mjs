@@ -4,9 +4,10 @@ import {createHash} from 'node:crypto';
 
 export function installAppAssets(root, destination) {
   mkdirSync(join(destination,'fonts'),{recursive:true});
-  const assets=['index.html','app.css','kritado-mark.svg','fonts/Atkinson.ttf','fonts/Atkinson-OFL.txt',
-    'app.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js',
-    'sync.js','sync-files.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','backup.js','ui.js','welcome.js','calendar-handoff.js'];
+  const assets=['index.html','app.css','kritado-mark.svg','fonts/UbuntuSans.ttf','fonts/UbuntuSans-LICENCE.txt','fonts/NOTICE.txt',
+    'fonts/Atkinson.ttf','fonts/Atkinson-OFL.txt','fonts/NotoSerif.ttf','fonts/NotoSerif-OFL.txt',
+    'app.js','ms-todo.js','ms-todo-panel.js','agenda.js','record-time.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js','sync-crypto.js',
+    'sync.js','sync-files.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js'];
   for(const asset of assets)copyFileSync(join(root,'app',asset),join(destination,asset));
   // Generate a data module so both locked-down WebViews can load weights on demand
   // without permitting fetch, opening network access or depending on an OS runtime.
@@ -22,12 +23,15 @@ export function installAppAssets(root, destination) {
     "for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);\n"+
     "export const encode=createEncoder("+JSON.stringify(tokens)+",new Float32Array(bytes.buffer));\n");
   copyFileSync(join(modelDir,'LICENSE.txt'),join(destination,'Potion-LICENSE.txt'));
-  const page=readFileSync(join(root,'docs','privacy','index.html'),'utf8');
-  const policy=/<main>\s*([\s\S]+?)\s*<\/main>/i.exec(page)?.[1];
-  if(!policy||/<(?:script|iframe|form|object|template)\b/i.test(policy))throw new Error('The offline privacy policy needs a static main section.');
   const index=join(destination,'index.html');
-  const markup=readFileSync(index,'utf8');
-  const placeholder='<template id="privacy-policy"></template>';
-  if(!markup.includes(placeholder))throw new Error('The app needs its offline privacy policy template.');
-  writeFileSync(index,markup.replace(placeholder,()=>'<template id="privacy-policy">\n'+policy+'\n</template>'));
+  let markup=readFileSync(index,'utf8');
+  for(const [id,file] of [['privacy-policy','privacy/index.html'],['settings-guide','settings-guide.html']]){
+    const page=readFileSync(join(root,'docs',file),'utf8');
+    const content=/<main>\s*([\s\S]+?)\s*<\/main>/i.exec(page)?.[1];
+    if(!content||/<(?:script|iframe|form|object|template)\b/i.test(content))throw new Error('Expected static offline content in '+file);
+    const placeholder='<template id="'+id+'"></template>';
+    if(!markup.includes(placeholder))throw new Error('Missing offline template '+id);
+    markup=markup.replace(placeholder,()=>'<template id="'+id+'">\n'+content+'\n</template>');
+  }
+  writeFileSync(index,markup);
 }

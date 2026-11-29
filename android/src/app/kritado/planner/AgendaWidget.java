@@ -18,10 +18,13 @@ public final class AgendaWidget extends AppWidgetProvider {
     private static final int HEADER_AND_PADDING=76;
     private static SharedPreferences settings(Context context){return context.getSharedPreferences("widgets",Context.MODE_PRIVATE);}
     static String savedSource(Context context,int id){return settings(context).getString(Integer.toString(id),"today");}
-    static void saveSource(Context context,int id,String key){settings(context).edit().putString(Integer.toString(id),key).apply();}
+    static boolean showsOverdue(Context context,int id){return settings(context).getBoolean("overdue/"+id,true);}
+    static void configure(Context context,int id,String key,boolean showOverdue){
+        settings(context).edit().putString(Integer.toString(id),key).putBoolean("overdue/"+id,showOverdue).apply();
+    }
     @Override public void onDeleted(Context context,int[] ids){
         SharedPreferences.Editor editor=settings(context).edit();
-        for(int id:ids)editor.remove(Integer.toString(id));
+        for(int id:ids)editor.remove(Integer.toString(id)).remove("overdue/"+id);
         editor.apply();
     }
     @Override public void onUpdate(Context context,AppWidgetManager manager,int[] ids){
@@ -51,20 +54,27 @@ public final class AgendaWidget extends AppWidgetProvider {
         try{
             Store store=Store.get(context);
             Store.WidgetCatalog catalog=store.widgetCatalog();
+            int layout=R.layout.agenda_widget,rowLayout=R.layout.agenda_widget_row;
+            switch(catalog.fontFamily){
+                case "noto":layout=R.layout.agenda_widget_noto;rowLayout=R.layout.agenda_widget_row_noto;break;
+                case "atkinson":layout=R.layout.agenda_widget_atkinson;rowLayout=R.layout.agenda_widget_row_atkinson;break;
+            }
             String today=LocalDate.now().toString();
             Map<String,List<JSONObject>> selections=new HashMap<>();
             for(int id:ids){
                 WidgetSource source=catalog.source(savedSource(context,id));
-                List<JSONObject> tasks=selections.get(source.key);
-                if(tasks==null){tasks=store.widgetTasks(today,source,catalog,MAX_ROWS+1);selections.put(source.key,tasks);}
-                RemoteViews view=new RemoteViews(context.getPackageName(),R.layout.agenda_widget);
+                boolean showOverdue=!"today".equals(source.key)||showsOverdue(context,id);
+                String selection=showOverdue?source.key:"today/hide-overdue";
+                List<JSONObject> tasks=selections.get(selection);
+                if(tasks==null){tasks=store.widgetTasks(today,source,catalog,MAX_ROWS+1,showOverdue);selections.put(selection,tasks);}
+                RemoteViews view=new RemoteViews(context.getPackageName(),layout);
                 view.setTextViewText(R.id.widget_title,source.title);
                 int height=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,196);
                 int rows=Math.max(1,Math.min(MAX_ROWS,(height-HEADER_AND_PADDING)/ROW_HEIGHT));
                 view.removeAllViews(R.id.widget_rows);
                 for(int i=0;i<Math.min(rows,tasks.size());i++){
                     JSONObject task=tasks.get(i);String taskId=task.getString("id");
-                    RemoteViews line=new RemoteViews(context.getPackageName(),R.layout.agenda_widget_row);
+                    RemoteViews line=new RemoteViews(context.getPackageName(),rowLayout);
                     int row=R.id.widget_row;
                     String title=task.optString("title").replaceAll("\\s+"," ");
                     boolean done=task.optLong("completed")!=0;
@@ -77,7 +87,7 @@ public final class AgendaWidget extends AppWidgetProvider {
                     view.addView(R.id.widget_rows,line);
                 }
                 view.setViewVisibility(R.id.widget_empty,tasks.isEmpty()?View.VISIBLE:View.GONE);
-                view.setTextViewText(R.id.widget_empty,"today".equals(source.key)?"No tasks planned or due.":"No matching tasks.");
+                view.setTextViewText(R.id.widget_empty,"today".equals(source.key)?"No open tasks for today.":"No matching tasks.");
                 Intent open=new Intent(context,MainActivity.class).setAction("app.kritado.OPEN_WIDGET")
                     .putExtra("source",source.key).setData(Uri.parse("kritado://widget/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 Intent add=new Intent(context,MainActivity.class).setAction("app.kritado.QUICK_ADD");

@@ -147,7 +147,15 @@ function androidInputs(destination) {
   cpSync(join(root,'android','res'),res,{recursive:true});
   installAndroidBrand(brand,res);
   ensure(join(res,'font'));
-  copyFileSync(join(root,'app','fonts','Atkinson.ttf'),join(res,'font','atkinson.ttf'));
+  copyFileSync(join(root,'app','fonts','UbuntuSans.ttf'),join(res,'font','ubuntu_sans.ttf'));
+  // RemoteViews fontFamily is resolved at inflation; derive layout variants from one source.
+  for(const [key,filename] of [['atkinson','Atkinson.ttf'],['noto','NotoSerif.ttf']]){
+    copyFileSync(join(root,'app','fonts',filename),join(res,'font',key+'.ttf'));
+    for(const layout of ['agenda_widget','agenda_widget_row','sticky_journal']){
+      const source=readFileSync(join(res,'layout',layout+'.xml'),'utf8');
+      writeFileSync(join(res,'layout',layout+'_'+key+'.xml'),source.replaceAll('@font/ubuntu_sans','@font/'+key));
+    }
+  }
   // The installed test application keeps its original identity and data.
   // Store builds retain the Java/R namespace while using the reserved Play ID.
   const storeManifest=readFileSync(join(root,'android','AndroidManifest.xml'),'utf8')

@@ -1,0 +1,155 @@
+import Foundation
+import SQLite3
+
+private let recordKey = #"^(task|list|template|attachment|journal|settings)/[A-Za-z0-9:_-]{1,100}\z"#
+private let chunkFile = #"^file3-[a-f0-9]{64}\.bin\z"#
+private func valid(_ text: String, _ expression: String) -> Bool {
+    text.range(of: expression, options: .regularExpression) != nil
+}
+
+extension Store {
+    func prepareSync() throws {
+        try execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1),workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER NOT NULL DEFAULT 0,clock INTEGER NOT NULL DEFAULT 0,pending TEXT NOT NULL DEFAULT '')")
+        try execute("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)")
+        try execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS sync_seen(name TEXT PRIMARY KEY)")
+        try execute("CREATE TABLE IF NOT EXISTS sync_excluded(id TEXT PRIMARY KEY)")
+        try execute("CREATE TABLE IF NOT EXISTS sync_chunks(name TEXT PRIMARY KEY,body TEXT NOT NULL)")
+        // Records are committed using INSERT OR REPLACE and DELETE. Widget and
+        // foreground writes therefore participate in the same revision guard.
+        for (operation, row) in [("INSERT", "NEW"), ("DELETE", "OLD")] {
+            try execute("""
+                CREATE TRIGGER IF NOT EXISTS sync_\(operation) AFTER \(operation) ON records
+                WHEN EXISTS(SELECT 1 FROM sync_control) BEGIN
+                    INSERT OR REPLACE INTO sync_dirty VALUES(\(row).kind||'/'||\(row).id);
+                    UPDATE sync_control SET rev=rev+1;
+                END
+                """)
+            try execute("""
+                CREATE TRIGGER IF NOT EXISTS sync_recheck_\(operation) AFTER \(operation) ON records
+                WHEN \(row).kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=\(row).id) BEGIN
+                    INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal');
+                    DELETE FROM sync_excluded WHERE id=\(row).id;
+                END
+                """)
+        }
+    }
+
+    func syncRows(_ sql: String, _ args: [String] = []) throws -> [[String]] {
+        let stmt = try statement(sql, args)
+        defer { sqlite3_finalize(stmt) }
+        var rows: [[String]] = []
+        var status = sqlite3_step(stmt)
+        while status == SQLITE_ROW {
+            rows.append((0..<sqlite3_column_count(stmt)).map { column in
+                sqlite3_column_text(stmt, column).map { String(cString: $0) } ?? ""
+            })
+            status = sqlite3_step(stmt)
+        }
+        guard status == SQLITE_DONE else { throw HostError(message: "Could not read sync state.") }
+        return rows
+    }
+
+    private func syncTransaction<T>(_ work: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try work()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func readSync(_ request: [String: Any]) throws -> [String: Any] {
+        guard let space = request["workspace"] as? String, !space.isEmpty, space.utf8.count <= 512,
+              let keys = request["keys"] as? [String], keys.count <= 20,
+              let names = request["names"] as? [String], names.count <= 200,
+              names.allSatisfy({ $0.utf8.count <= 128 }) else { throw HostError(message: "Invalid sync page.") }
+        return try syncTransaction {
+            if try syncRows("SELECT 1 FROM sync_control").isEmpty {
+                try execute("INSERT INTO sync_control(singleton,workspace,actor) VALUES(1,?,?)", [space, UUID().uuidString.lowercased()])
+                try execute("INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records")
+            }
+            let control = try syncRows("SELECT workspace,actor,rev,clock,pending FROM sync_control")[0]
+            guard control[0] == space, let revision = Int64(control[2]), let clock = Int64(control[3]) else {
+                throw HostError(message: "This device is linked to another OneDrive workspace.")
+            }
+            let dirty = try syncRows("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20").map { $0[0] }
+            var records: [[String: Any]] = []
+            for key in Set(keys + dirty).sorted() {
+                guard valid(key, recordKey) else { throw HostError(message: "Invalid sync record.") }
+                let parts = key.components(separatedBy: "/")
+                // The engine loads at most one attachment body at a time via asset(id:).
+                let value = try syncRows("SELECT CASE WHEN kind='attachment' THEN json_remove(payload,'$.content') ELSE payload END FROM records WHERE kind=? AND id=?", parts).first
+                var record: Any = NSNull()
+                if let value { record = try JSONSerialization.jsonObject(with: Data(value[0].utf8)) }
+                let shadow = try syncRows("SELECT value FROM sync_shadow WHERE k=?", [key]).first?.first
+                let blocked = try syncRows("SELECT j.value FROM records r,json_each(r.payload,'$.attachments') j JOIN sync_excluded x ON x.id=j.value WHERE r.kind=? AND r.id=?", parts).map { $0[0] }
+                records.append(["key": key, "value": record, "shadow": shadow as Any? ?? NSNull(), "blockedLinks": blocked])
+            }
+            let seen = try names.filter { try !syncRows("SELECT 1 FROM sync_seen WHERE name=?", [$0]).isEmpty }
+            let excluded = try syncRows("SELECT coalesce(nullif(json_extract(payload,'$.name'),''),'Unnamed attachment') FROM records WHERE kind='attachment' AND id=(SELECT id FROM sync_excluded LIMIT 1)").first?.first ?? ""
+            return ["actor": control[1], "rev": revision, "clock": clock, "pending": control[4],
+                    "dirty": dirty, "rows": records, "seen": seen, "excludedFile": excluded]
+        }
+    }
+
+    func requireSyncRevision(_ txn: [String: Any]) throws {
+        guard let rev = txn["rev"] as? Int64, let space = txn["workspace"] as? String,
+              try !syncRows("SELECT 1 FROM sync_control WHERE rev=? AND workspace=?", [String(rev), space]).isEmpty else {
+            throw HostError(message: "Workspace changed during sync. Try again.")
+        }
+    }
+
+    func updateSync(_ txn: [String: Any]) throws {
+        guard let clock = txn["clock"] as? Int64, (0...9_007_199_254_740_991).contains(clock),
+              let shadows = txn["shadows"] as? [[String: String]], shadows.count <= 20,
+              let pending = txn["pending"] as? String, pending.utf8.count <= 1_700_256,
+              let seen = txn["seen"] as? String, seen.utf8.count <= 128 else { throw HostError(message: "Invalid sync transaction.") }
+        if let blocked = txn["blocked"] as? String {
+            guard blocked.hasPrefix("attachment/"), valid(blocked, recordKey) else { throw HostError(message: "Invalid excluded attachment.") }
+            try execute("INSERT OR IGNORE INTO sync_excluded VALUES(?)", [String(blocked.dropFirst(11))])
+        }
+        for row in shadows {
+            guard let key = row["key"], valid(key, recordKey), let shadow = row["shadow"], shadow.utf8.count <= 6_000_000 else {
+                throw HostError(message: "Invalid sync metadata.")
+            }
+            try execute("INSERT OR REPLACE INTO sync_shadow VALUES(?,?)", [key, shadow])
+            try execute("DELETE FROM sync_dirty WHERE k=?", [key])
+        }
+        if !seen.isEmpty {
+            try execute("INSERT OR IGNORE INTO sync_seen VALUES(?)", [seen])
+            try execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'")
+        }
+        for name in txn["received"] as? [String] ?? [] {
+            guard valid(name, chunkFile) else { throw HostError(message: "Invalid received chunk.") }
+            try execute("DELETE FROM sync_chunks WHERE name=?", ["received" + name])
+        }
+        try execute("UPDATE sync_control SET clock=?,pending=?,rev=rev+1", [String(clock), pending])
+    }
+
+    func syncChunk(_ data: [String: Any]) throws -> Any {
+        guard let name = data["name"] as? String, valid(name, chunkFile), let direction = data["direction"] as? String,
+              ["sent", "received"].contains(direction) else { throw HostError(message: "Invalid sync chunk.") }
+        let key = direction + name
+        if data["body"] == nil { return try syncRows("SELECT body FROM sync_chunks WHERE name=?", [key]).first?.first as Any? ?? NSNull() }
+        guard let body = data["body"] as? String, body.utf8.count <= 750_000, direction != "sent" || body == "sent" else {
+            throw HostError(message: "Invalid sync checkpoint.")
+        }
+        try syncTransaction {
+            try execute("INSERT OR REPLACE INTO sync_chunks VALUES(?,?)", [key, body])
+            try execute("DELETE FROM sync_chunks WHERE rowid IN (SELECT rowid FROM sync_chunks WHERE name LIKE 'received%' ORDER BY rowid DESC LIMIT -1 OFFSET 16)")
+        }
+        return NSNull()
+    }
+
+    func disconnectSync() throws {
+        try syncTransaction {
+            for table in ["sync_control", "sync_dirty", "sync_shadow", "sync_seen", "sync_excluded", "sync_chunks"] {
+                try execute("DELETE FROM " + table)
+            }
+        }
+    }
+}

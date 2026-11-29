@@ -1,0 +1,29 @@
+Kritado bundled fonts
+
+Kritado distributes the following unmodified, upright variable fonts under
+their original licences. The internal font names and copyright records are
+retained. The adjacent licence files are included in app builds.
+
+Ubuntu Sans 1.006
+Copyright 2011, 2022, 2023 Canonical Ltd.
+Ubuntu Font Licence 1.0 (UbuntuSans-LICENCE.txt)
+Distributed file: UbuntuSans.ttf
+SHA-256: 37e90bba45a2a1172d9f6078e45daebaa1b4e537943205cc1309f142a254fe40
+Source: https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ufl/ubuntusans
+Original filename: UbuntuSans[wdth,wght].ttf
+
+Atkinson Hyperlegible Next 2.001
+Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
+SIL Open Font License 1.1 (Atkinson-OFL.txt)
+Distributed file: Atkinson.ttf
+SHA-256: 5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745
+Source: https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/atkinsonhyperlegiblenext
+Original filename: AtkinsonHyperlegibleNext[wght].ttf
+
+Noto Serif 2.015
+Copyright 2022 The Noto Project Authors
+SIL Open Font License 1.1 (NotoSerif-OFL.txt)
+Distributed file: NotoSerif.ttf
+SHA-256: 4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713
+Source: https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/notoserif
+Original filename: NotoSerif[wdth,wght].ttf

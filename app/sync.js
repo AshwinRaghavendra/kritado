@@ -1,17 +1,25 @@
 import {journalHistory} from './phase1.js';
-import {uploadFile,downloadFile} from './sync-files.js';
+import {uploadFile,downloadFile,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
 import {readBackup} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
+import {appleBatchCipher} from './sync-crypto.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const batchName=new RegExp('^k[23]-('+uuid+')-([1-9][0-9]{0,14})[.]bin$');
 const recordKey=/^(task|list|journal|attachment|template|settings)\/[a-zA-Z0-9:_-]{1,100}$/;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-export function bytes64(text){return Uint8Array.from(atob(text),c=>c.charCodeAt(0));}
+export function bytes64(text){
+  if(typeof text!=='string'||!text.length||text.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(text)||
+    btoa(atob(text.slice(-4)))!==text.slice(-4))throw Error('Invalid sync encoding.');
+  const source=atob(text),bytes=new Uint8Array(source.length);
+  for(let i=0;i<source.length;i++)bytes[i]=source.charCodeAt(i);
+  return bytes;
+}
 
 export async function batchCipher(rawKey,workspace){
+  if(!crypto.subtle)return appleBatchCipher(rawKey,workspace);
   const key=await crypto.subtle.importKey('raw',bytes64(rawKey),'AES-GCM',false,['encrypt','decrypt']);
   const aad=name=>encoder.encode('Kritado 2/'+workspace+'/'+name);
   return {
@@ -38,6 +46,36 @@ function project(key,value){
   if(kind==='settings')for(const field of localSettings)delete clean[field];
   delete clean.id;
   return clean;
+}
+// Use the same schema as backup restore, including optional fields which may be
+// delivered before the record's initial change. Strip keys from nested objects.
+const skeletons={
+  task:{title:'task'}, list:{name:'list'}, template:{name:'template',list:{},items:[]},
+  settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
+};
+const optionalFields={
+  task:['createdZone','calendarStart'],
+  journal:['createdZone','taskIds','history','title','tags','place','mood','favorite','formatted','trackers'],
+  template:['list','items']
+};
+function validateFields(key,fields){
+  const [kind,id]=key.split('/');
+  if(Object.hasOwn(Object.prototype,id)||kind==='settings'&&id!=='preferences'||
+    kind==='journal'&&!/^j:[A-Za-z0-9_-]{1,98}$/.test(id))throw Error('Invalid sync record.');
+  if(fields===null)return;
+  if(kind==='attachment'){
+    if(Object.keys(fields).some(k=>!['file','mime','name'].includes(k))||
+      Object.hasOwn(fields,'mime')&&(typeof fields.mime!=='string'||fields.mime.length>96)||
+      Object.hasOwn(fields,'name')&&(typeof fields.name!=='string'||fields.name.length>180))throw Error('Invalid attachment metadata.');
+    if(Object.hasOwn(fields,'file'))checkManifest(fields.file);
+    return;
+  }
+  const clean=project(key,{...skeletons[kind],...fields});
+  for(const field of Object.keys(fields)){
+    if(['attachments','id'].includes(field)||Object.hasOwn(Object.prototype,field)||
+      !(Object.hasOwn(clean,field)||fields[field]===null&&optionalFields[kind]?.includes(field)))throw Error('Unsupported sync field. Check for a Kritado update.');
+    if(fields[field]!==null)fields[field]=clean[field];
+  }
 }
 function shown(key,base){
   const value={...base.values};
@@ -84,7 +122,7 @@ function applyFields(base,change,clock,actor){
     }
   }
   if(change.key.startsWith('journal/')&&typeof fields.body==='string'){
-    if(fields.body.length>40000||!Number.isSafeInteger(bodyAt)||bodyAt<=0)throw Error('Invalid journal revision.');
+    if(fields.body.length>40000||!Number.isSafeInteger(bodyAt)||bodyAt<=0||bodyAt>=253402300799000)throw Error('Invalid journal revision.');
     const versions=[...(base.versions||[]),{clock,actor,at:bodyAt,body:fields.body}];
     versions.sort((a,b)=>b.clock-a.clock||(b.actor>a.actor?1:b.actor<a.actor?-1:0));
     let remaining=120000;
@@ -110,7 +148,13 @@ async function prepareLocal(s,transport){
     if(!s.dirty.includes(row.key))continue;
     const base=shadow(row),kind=row.key.split('/')[0],isFile=kind==='attachment';
     if(isFile&&changes.length)break;
-    const value=isFile&&row.value?await uploadFile(row.value.id,transport):project(row.key,row.value);
+    let value;
+    try{value=isFile&&row.value?await uploadFile(row.value.id,transport):project(row.key,row.value);}
+    catch(error){
+      if(!(error instanceof UnsupportedLocalFile))throw error;
+      return {clock,changes,shadows,blocked:row.key};
+    }
+    if(value?.attachments&&row.blockedLinks?.length)value.attachments=value.attachments.filter(id=>!row.blockedLinks.includes(id));
     const previous=kind==='settings'&&!Object.keys(base.values).length?project(row.key,{}):shown(row.key,base);
     let fields=null,links;
     if(value){
@@ -137,23 +181,83 @@ async function prepareLocal(s,transport){
   }
   return {clock,changes,shadows};
 }
-function decodeBatch(name,changes){
+export function decodeBatch(name,changes){
   const match=batchName.exec(name);
   if(!match||!Array.isArray(changes)||!changes.length||changes.length>20)throw Error('Invalid sync batch.');
   if(changes.length>1&&changes.some(item=>item?.key?.startsWith('attachment/')))throw Error('Invalid attachment batch.');
   const keys=new Set();
   for(const item of changes){
-    if(!item||!recordKey.test(item.key)||keys.has(item.key)||!(item.fields===null||item.fields&&typeof item.fields==='object'&&!Array.isArray(item.fields)))
+    if(!item||typeof item.key!=='string'||!recordKey.test(item.key)||keys.has(item.key)||!(item.fields===null||item.fields&&typeof item.fields==='object'&&!Array.isArray(item.fields))||
+      Object.keys(item).some(k=>!['key','fields','revive','links','bodyAt'].includes(k))||
+      Object.hasOwn(item,'revive')&&item.revive!==true)
       throw Error('Invalid sync change.');
-    if(item.links&&(!Array.isArray(item.links)||item.links.length>50||! /^(journal|task)\//.test(item.key)))throw Error('Invalid attachment references.');
+    if(item.fields===null&&Object.keys(item).length!==2)throw Error('Invalid sync deletion.');
+    if(Object.hasOwn(item,'links')&&(!Array.isArray(item.links)||item.links.length>50||!/^(journal|task)\//.test(item.key)))throw Error('Invalid attachment references.');
+    if(item.links?.some(link=>typeof link?.id!=='string'||!/^[a-zA-Z0-9:_-]{1,100}$/.test(link.id)||
+      Object.hasOwn(Object.prototype,link.id)||typeof link.present!=='boolean'||Object.keys(link).length!==2))throw Error('Invalid attachment reference.');
+    if(item.key.startsWith('journal/')&&typeof item.fields?.body==='string'){
+      if(!Number.isSafeInteger(item.bodyAt)||item.bodyAt<=0||item.bodyAt>=253402300799000)throw Error('Invalid journal revision.');
+    }else if(Object.hasOwn(item,'bodyAt'))throw Error('Invalid journal revision.');
+    validateFields(item.key,item.fields);
     keys.add(item.key);
   }
   return {actor:match[1],clock:Number(match[2]),keys:[...keys]};
 }
+// Each actor owns immutable, strictly increasing clocks. A newer retained write by
+// that actor outranks an older write on every peer, even after an offline merge.
+export async function compactSync({workspace,drive,cipher,call=native,canApply=()=>true},before=Infinity,manual=false){
+  const {actor}=await call('syncRead',{workspace,keys:[],names:[]});
+  const limit=48;
+  let window=[],total=0;
+  for await(const page of drive.pages(false,true)){
+    if(!canApply())return {removed:0,checked:0,next:before};
+    for(const item of page){
+      const match=batchName.exec(item.name);
+      if(match&&item.name.startsWith('k3-')&&match[1]===actor&&Number(match[2])<before&&
+        typeof item.etag==='string'&&/^"[!#-~]{1,200}"$/.test(item.etag)){
+        window.push({...item,clock:Number(match[2])});total++;
+      }
+    }
+    window.sort((a,b)=>b.clock-a.clock);
+    window.length=Math.min(limit,window.length);
+  }
+  if(!manual&&before===Infinity&&total<limit)return {removed:0,checked:0,next:null};
+  const known=new Set((await call('syncRead',{workspace,keys:[],names:window.map(item=>item.name)})).seen);
+  const coverage=new Map();
+  let removed=0,checked=0;
+  for(const item of window){
+    if(!canApply())return {removed,checked,next:item.clock+1};
+    if(!known.has(item.name))continue;
+    const body=await drive.get(item.name);
+    if(body===null)continue;
+    const changes=await cipher.open(item.name,body);
+    decodeBatch(item.name,changes);
+    checked++;
+    const simple=changes.every(c=>c.fields!==null&&!c.revive&&!c.links&&!c.key.startsWith('attachment/'));
+    const redundant=simple&&changes.every(c=>{
+      const newer=coverage.get(c.key);
+      return newer&&Object.keys(c.fields).every(f=>newer.fields.has(f))&&
+        (!c.key.startsWith('journal/')||typeof c.fields.body!=='string'||newer.bodies.size>=7||newer.bodies.has(c.fields.body));
+    });
+    if(redundant){
+      if(await drive.removeBatch(item.name,item.etag))removed++;
+      continue;
+    }
+    if(!simple)continue;
+    for(const c of changes){
+      const newer=coverage.get(c.key)||{fields:new Set(),bodies:new Set()};
+      Object.keys(c.fields).forEach(f=>newer.fields.add(f));
+      if(c.key.startsWith('journal/')&&typeof c.fields.body==='string'&&newer.bodies.size<7)newer.bodies.add(c.fields.body);
+      coverage.set(c.key,newer);
+    }
+  }
+  return {removed,checked,next:total>limit?window.at(-1).clock:null};
+}
+
 // Local mutations and their dirty IDs commit together in each host. A sync decision
 // can commit only against the revision it read, including native widget changes.
-export async function syncTasks({workspace,drive,cipher,call=native,onApplied=()=>{},onProgress=()=>{},canApply=()=>true}){
-  const transport={drive,cipher,call,onProgress};
+export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,onApplied=()=>{},onProgress=()=>{},canApply=()=>true}){
+  const transport={drive,cipher,textOnly,call,onProgress};
   const read=(keys=[],names=[])=>call('syncRead',{workspace,keys,names});
   async function save(s,meta,upsert=[],drop=[]){
     if(!canApply())throw Error('Sync paused while editing. Changes are saved on this device.');
@@ -167,27 +271,37 @@ export async function syncTasks({workspace,drive,cipher,call=native,onApplied=()
         await drive.create(pending.name,pending.body);
         await save(s,{seen:pending.name});
       }else{
-        const {changes,clock,shadows}=await prepareLocal(s,transport);
+        const {changes,clock,shadows,blocked}=await prepareLocal(s,transport);
         let pending='';
         if(changes.length){
           const name='k3-'+s.actor+'-'+clock+'.bin';
           pending=JSON.stringify({name,body:await cipher.seal(name,changes)});
         }
-        await save(s,{clock,shadows,pending});
+        await save(s,{clock,shadows,pending,...(blocked?{blocked}:{})});
       }
       s=await read();
     }
   }
   await flush(await read());
+  let rejected=null,missing=false;
   for await(const names of drive.pages(true)){
     const candidates=names.filter(n=>batchName.test(n));
     const known=new Set((await read([],candidates)).seen);
-    for(const name of candidates){
+    batches: for(const name of candidates){
       if(known.has(name))continue;
       const body=await drive.get(name);
-      if(body===null)throw Error('A sync file disappeared from OneDrive. Restore the file or retry.');
-      const changes=await cipher.open(name,body);
-      const {keys,clock,actor}=decodeBatch(name,changes);
+      // A writer can compact a redundant batch after this page was listed.
+      // A fresh listing will see the retained witnesses. Never mark a missing item seen.
+      if(body===null){missing=true;continue;}
+      let changes,metadata;
+      try{
+        changes=await cipher.open(name,body);
+        metadata=decodeBatch(name,changes);
+      }catch{
+        rejected??=new Error('Could not verify '+name+'. Restore it from OneDrive history or update Kritado.');
+        continue;
+      }
+      const {keys,clock,actor}=metadata;
       let s=await read(keys,[name]);
       while(s.dirty.length||s.pending){await flush(s);s=await read(keys,[name]);}
       if(s.seen.length)continue;
@@ -206,21 +320,34 @@ export async function syncTasks({workspace,drive,cipher,call=native,onApplied=()
         else if(!base.gone&&complete(kind,value)){
           if(kind==='attachment'){
             if(!row.value||!equal(oldManifest,value.file)||row.value.name!==value.name||row.value.mime!==value.mime){
-              upsert.push({kind,value:await downloadFile(id,value,transport)});
+              try{upsert.push({kind,value:await downloadFile(id,value,transport)});}
+              catch(error){
+                if(!(error instanceof RejectedAttachment))throw error;
+                // Attachment batches contain one record. Keep it unseen for recovery.
+                rejected??=new Error(error.message+' Check '+name+' in OneDrive.');
+                continue batches;
+              }
               received.push(...value.file.parts);
             }
           }else{
             const normalized=project(key,value);
+            if(row.blockedLinks?.length)normalized.attachments=[...new Set([...(normalized.attachments||[]),...row.blockedLinks])];
             if(!equal(project(key,row.value),normalized)){
               const local=kind==='settings'&&row.value?Object.fromEntries(localSettings.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
               upsert.push({kind,value:{...normalized,...local,id}});
             }
           }
         }
-        shadows.push({key,shadow:JSON.stringify(base)});
+        const serialized=JSON.stringify(base);
+        if(serialized.length>1500000)throw Error('Sync record metadata exceeds its size limit.');
+        shadows.push({key,shadow:serialized});
       }
       await save(s,{clock:Math.max(clock,s.clock),seen:name,shadows,received},upsert,drop);
     }
   }
-  await flush(await read());
+  if(missing||rejected)drive.retryListing?.();
+  const final=await read();
+  await flush(final);
+  if(rejected)throw rejected;
+  return (final.dirty.length||final.pending?await read():final).excludedFile||'';
 }

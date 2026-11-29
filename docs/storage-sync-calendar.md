@@ -1,6 +1,6 @@
 # Storage, sync, and calendar design
 
-Draft for product planning. The design targets a personal task workspace across a phone and a desktop. The [release phases](release-phases.md) put the app’s task calendar and local storage in Phase 1, cross-device sync in Phase 2, and external calendar integration in Phase 3. Launch platforms and the first sync provider are open. See the [task app research](research/task-app-research.md) for the product baseline and feature inventory.
+The sections on provider selection and future performance gates record the original design. Windows and Android now use personal OneDrive for workspace sync. All three hosts implement calendar file handoffs. Current behavior and verification are in [OneDrive sync](onedrive-sync.md) and [sharing and calendar handoffs](sharing-integrations.md).
 
 ## Local storage and optional cloud sync
 
@@ -63,3 +63,10 @@ These are proposed acceptance targets. Benchmark the first phone and desktop pai
 Measure requests, bytes transferred, and storage growth alongside elapsed time. Benchmark initial setup, ordinary incremental sync, and recovery from a long offline backlog. Exercise both reconnection orders, duplicate and out-of-order delivery, quota exhaustion, expired cursors, and interruption during upload and local application. Include snapshot recovery with unpublished edits and confirm that foreground input and search stay responsive during catch-up.
 
 Before implementing Phase 2, settle the first sync device pair, provider, conflict tie-breaks, snapshot and retention rules, provider switch and recovery flows, and the treatment of recurring tasks completed concurrently. Verify the implementation against those agreed behaviors.
+## Capture time and calendar dates
+
+New tasks and journal entries record a creation instant in UTC milliseconds, the capture device’s time zone identifier when available, and its signed UTC offset in minutes at that instant. Journal day is the date chosen by the writer. Backdating an entry or editing it on a second device preserves its original capture time. Calendar day, Timeline, search, the entry editor and journal exports use the recorded time. Older records with only an instant display in device-local time and export in UTC. Never assign the restoring device’s zone to an older record.
+
+Task plans, deadlines and recurring reminders use local civil dates and times. A date-only task remains date-only. When an imported calendar event supplies a UTC or named-zone start, retain that original instant for an unchanged calendar handoff, including during travel and repeated daylight-saving hours. Explicit rescheduling uses the edited date and time. Calendar file semantics follow [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.5).
+
+Run `node scripts/verify-record-time.mjs` to check original capture time, legacy backup recovery and time-zone transitions. The native `--calendar-intake-time` suite imports one selected event from 52 and reopens it on a device whose time zone has changed, including after an unrelated task edit.

@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 import UIKit
 import WebKit
 
+extension HostController {
+    func drainShares() {
+        do { for item in try ShareInbox.pending() { deliverLaunch(item) } }
+        catch { deliverLaunch(["event":"shareError","message":error.localizedDescription]) }
+    }
+}
+
 @MainActor
 final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, @preconcurrency EKEventEditViewDelegate {
     typealias Reply = (Result<Any, Error>) -> Void
@@ -50,6 +57,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let types: [UTType]
         switch purpose {
         case "backup": types = [.json, UTType(filenameExtension: "kritado") ?? .data]
+        case "microsoftTodo": types = [.json]
         case "tasks": types = [.commaSeparatedText, .plainText]
         case "calendar": types = [UTType(filenameExtension: "ics") ?? .data]
         default: types = [.data]
@@ -57,7 +65,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = self
         try present(picker, reply: reply)
-        importLimit = purpose == "backup" ? Self.backupLimit : Self.fileLimit
+        importLimit = purpose == "microsoftTodo" ? 32 * 1024 * 1024 : purpose == "backup" ? Self.backupLimit : Self.fileLimit
     }
 
     func export(_ data: [String: Any], reply: @escaping Reply) throws {
@@ -184,6 +192,34 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         } else {
             throw HostError(message: "Could not prepare this share.")
         }
+        try presentShare(item, reply: reply)
+    }
+
+    func shareChecklistPdf(_ web: WKWebView, reply: @escaping Reply) throws {
+        let renderer = ChecklistPages()
+        renderer.addPrintFormatter(web.viewPrintFormatter(), startingAtPageAt: 0)
+        let count = renderer.numberOfPages
+        guard count > 0, count <= 1001 else { throw HostError(message: "Could not paginate this checklist.") }
+        renderer.prepare(forDrawingPages: NSRange(location: 0, length: count))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent("Kritado checklist.pdf")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
+            try UIGraphicsPDFRenderer(bounds: renderer.paperRect).writePDF(to: file) { context in
+                for index in 0..<count {
+                    context.beginPage()
+                    renderer.drawPage(at: index, in: renderer.paperRect)
+                }
+            }
+            try presentShare(file, reply: reply)
+            exportFolder = folder
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    private func presentShare(_ item: Any, reply: @escaping Reply) throws {
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
         sheet.excludedActivityTypes = [.assignToContact]
         sheet.popoverPresentationController?.sourceView = owner?.view
@@ -215,6 +251,11 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
             printer.present(animated: true, completionHandler: complete)
         }
     }
+}
+
+private final class ChecklistPages: UIPrintPageRenderer {
+    override var paperRect: CGRect { CGRect(x: 0, y: 0, width: 595, height: 842) }
+    override var printableRect: CGRect { paperRect.insetBy(dx: 40, dy: 40) }
 }
 
 extension Integrations: UIAdaptivePresentationControllerDelegate {

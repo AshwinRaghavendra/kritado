@@ -9,10 +9,12 @@ namespace Kritado {
         private readonly Action add;
         private readonly Action<string> complete,open;
         private readonly ComboBox sources=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Widget source",Width=285};
+        private readonly CheckBox overdue=new CheckBox{Text="Show overdue tasks",AutoSize=true,Visible=false};
         private readonly FlowLayoutPanel rows=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=290,AutoSize=true};
         private string signature;
 
-        internal ChecklistWindow(Action add,Action<string> complete,Action<string> open,Action<string> changeSource,Action openSource) {
+        internal ChecklistWindow(Action add,Action<string> complete,Action<string> open,Action<string> changeSource,Action openSource,
+            bool showOverdue,Action<bool> changeOverdue) {
             this.add=add;this.complete=complete;this.open=open;
             sources.SelectionChangeCommitted+=(s,e)=>{var selected=sources.SelectedItem as WidgetSource;if(selected!=null)changeSource(selected.Key);};
             Text="Kritado · Widget";TopMost=true;ShowInTaskbar=false;
@@ -24,6 +26,7 @@ namespace Kritado {
             body.WrapContents=false;body.Padding=new Padding(12);
             body.BackColor=SystemColors.Window;
             body.Controls.Add(sources);
+            overdue.Checked=showOverdue;overdue.CheckedChanged+=(s,e)=>changeOverdue(overdue.Checked);body.Controls.Add(overdue);
             var actions=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=Padding.Empty};
             var addTask=Button("＋  Add task",()=>this.add());addTask.Width=139;
             var openList=Button("Open in Kritado",openSource);openList.Width=139;
@@ -41,11 +44,12 @@ namespace Kritado {
                 signature=next;
             }
             sources.SelectedIndex=data.Sources.FindIndex(source=>source.Key==data.Selected);
+            overdue.Visible=data.Selected=="today";
             var tasks=data.Tasks;
             body.SuspendLayout();
             try {
                 while(rows.Controls.Count>0)rows.Controls[0].Dispose();
-                if(tasks.Count==0)rows.Controls.Add(new Label{Text="No tasks planned or due.",AutoSize=true,Margin=new Padding(4,12,0,0)});
+                if(tasks.Count==0)rows.Controls.Add(new Label{Text=data.Selected=="today"?"No open tasks for today.":"No matching tasks.",AutoSize=true,Margin=new Padding(4,12,0,0)});
                 foreach(var task in tasks) {
                     var button=Button((task.Completed?"✓  ":"○  ")+task.Title,()=>{if(task.Completed)open(task.Id);else complete(task.Id);});
                     button.AccessibleName=(task.Completed?"Open ":"Complete ")+task.Title;
@@ -55,7 +59,8 @@ namespace Kritado {
         }
         private static Button Button(string title,Action run) {
             var button=new Button{Text=title,AutoEllipsis=true,UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft,
-                Width=285,Height=37,FlatStyle=FlatStyle.System};
+                Width=285,Height=37,FlatStyle=FlatStyle.Flat,BackColor=SystemColors.Window,ForeColor=SystemColors.WindowText};
+            button.FlatAppearance.BorderSize=SystemInformation.HighContrast?1:0;
             button.Click+=(s,e)=>run();
             return button;
         }

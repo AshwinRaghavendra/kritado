@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.Storage.Streams;
 
 namespace Kritado {
@@ -11,6 +12,7 @@ namespace Kritado {
         private readonly DataTransferManager manager;
         private string text;
         private byte[] image;
+        private StorageFile file;
         private InMemoryRandomAccessStream stream;
 
         internal ChecklistShare(IntPtr window) {
@@ -20,22 +22,25 @@ namespace Kritado {
             manager=interop.GetForWindow(window,ref iid);
             manager.DataRequested+=OnDataRequested;
         }
-        internal void Show(string text, byte[] image) {
+        internal void Show(string text, byte[] image, StorageFile file=null) {
             this.text=text;
             this.image=image;
+            this.file=file;
             interop.ShowForWindow(window);
         }
         private async void OnDataRequested(DataTransferManager sender,DataRequestedEventArgs args) {
             string currentText=text;
             byte[] currentImage=image;
-            text=null;image=null;
-            if(currentText==null&&currentImage==null){args.Request.FailWithDisplayText("Open Share in Kritado again.");return;}
+            StorageFile currentFile=file;
+            text=null;image=null;file=null;
+            if(currentText==null&&currentImage==null&&currentFile==null){args.Request.FailWithDisplayText("Open Share in Kritado again.");return;}
             var deferral=args.Request.GetDeferral();
             InMemoryRandomAccessStream next=null;
             try{
                 var package=args.Request.Data;
                 package.Properties.Title="Kritado checklist";
-                if(currentImage!=null){
+                if(currentFile!=null)package.SetStorageItems(new IStorageItem[]{currentFile},true);
+                else if(currentImage!=null){
                     next=new InMemoryRandomAccessStream();
                     using(var writer=new DataWriter(next)){
                         writer.WriteBytes(currentImage);

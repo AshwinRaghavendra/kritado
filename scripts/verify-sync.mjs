@@ -1,14 +1,25 @@
 // Run with two dedicated, isolated test builds (Windows 9323, Android 9324).
 // The in-memory Graph transport accepts only the same app-folder requests as the live path.
 import assert from 'node:assert/strict';
-import {exerciseWorkspace} from './verify-workspace-sync.mjs';
+import {exerciseWorkspace,exerciseExcludedFile} from './verify-workspace-sync.mjs';
+import {exerciseRepeatCleanup} from './verify-repeat-cleanup-sync.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 
+const repeatCleanup=process.argv.includes('--repeat-cleanup');
+if(repeatCleanup&&['--live','--paired','--file-policy'].some(flag=>process.argv.includes(flag)))
+  throw Error('Repeat cleanup uses two isolated test profiles and the offline Graph fixture.');
+
 async function client(port){
-  const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(5000)})).json();
+  let loopback='127.0.0.1';
+  const list=()=>fetch('http://'+loopback+':'+port+'/json/list',{signal:AbortSignal.timeout(5000)});
+  let response;
+  try{response=await list();}catch{loopback='[::1]';response=await list();}
+  const targets=await response.json();
   const target=targets.find(t=>t.url==='https://kritado.local/index.html');
   if(!target)throw Error('Start the isolated test build on '+port);
-  const ws=new WebSocket(target.webSocketDebuggerUrl.replace('localhost','127.0.0.1'));
+  const socketURL=new URL(target.webSocketDebuggerUrl);
+  socketURL.hostname=loopback;socketURL.port=String(port);
+  const ws=new WebSocket(socketURL);
   await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no;});
   let sequence=0;
   const pending=new Map();
@@ -142,8 +153,8 @@ async function init(device){
       window.qaFiles=new Map(incoming);
       try{
         window.qaCloud??=await openCloud(drive);
-        await syncTasks({...qaCloud,onApplied:()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}))});
-        return {files:[...qaFiles]};
+        const excluded=await syncTasks({...qaCloud,onApplied:()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}))});
+        return {files:[...qaFiles],excluded};
       }catch(e){return {files:[...qaFiles],error:e.message};}
     };
     window.qaCloud=null;
@@ -153,6 +164,7 @@ async function sync(device,expected){
   const result=await device.run(incoming=>qaSync(incoming),files);
   files=result.files;
   if(expected)assert.match(result.error||'',expected);else assert.equal(result.error,undefined);
+  return result.excluded;
 }
 async function seed(id){
   await windows.run(async id=>{
@@ -268,6 +280,12 @@ async function pairedTest(){
 try{
   if(process.argv.includes('--paired')){
     await pairedTest();
+  }else if(repeatCleanup){
+    for(const device of devices)await init(device);
+    await exerciseRepeatCleanup(windows,android,sync,runId);
+  }else if(process.argv.includes('--file-policy')&&!live){
+    for(const device of devices)await init(device);
+    await exerciseExcludedFile(windows,android,sync,runId);
   }else{
   for(const device of devices)await init(device);
   for(const first of devices){
@@ -311,6 +329,7 @@ try{
     }finally{fresh.close();}
   }
   await workspaceCheck.checkDeletion();
+  if(!live)await exerciseExcludedFile(windows,android,sync,runId);
   }
 }finally{
   for(const device of devices){

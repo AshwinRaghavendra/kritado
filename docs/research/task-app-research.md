@@ -2,6 +2,8 @@
 
 Research snapshot: November 19, 2026.
 
+For a later comparison with the implemented app, see the [November 28 Microsoft To Do switcher gap analysis](microsoft-todo-switchers.md).
+
 ## Purpose and status
 
 Research Microsoft To Do's current capabilities, user pain points, and the feature space for a replacement before implementation.

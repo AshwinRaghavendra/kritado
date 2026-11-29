@@ -10,14 +10,37 @@
 </head>
 <body>
 <div class="shell">
-  <aside class="rail" id="rail" aria-label="Task lists">
+  <aside class="rail" id="rail" aria-label="Workspace navigation">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</div>
-    <button class="primary rail-add" data-action="add"><span class="ui-icon icon-plus" aria-hidden="true"></span> New task <kbd>N</kbd></button>
-    <button class="primary journal-write" data-action="start-writing">Write entry <kbd>N</kbd></button>
-    <div id="rail-contents"></div>
-    <div class="rail-footer"><button data-action="settings" class="quiet settings-entry">Settings</button></div>
+    <div class="drawer-header"><h2>Lists</h2><button type="button" class="icon drawer-close" data-action="toggle-rail" aria-label="Close lists">×</button></div>
+    <nav id="rail-contents" aria-label="Workspace destinations">
+      <div id="rail-primary">
+        <button class="scope" data-action="workspace-today"><span class="ui-icon icon-today" aria-hidden="true"></span><span>Today</span></button>
+        <button class="scope" data-action="scope" data-id="inbox"><span class="ui-icon icon-inbox" aria-hidden="true"></span><span>Inbox</span><small id="inbox-count"></small></button>
+        <button class="scope" data-action="open-calendar"><span class="ui-icon icon-calendar" aria-hidden="true"></span><span>Calendar</span></button>
+        <button class="scope" data-action="scope" data-id="journal"><span class="ui-icon icon-journal" aria-hidden="true"></span><span>Journal</span></button>
+      </div>
+      <div id="rail-collections">
+        <div class="rail-list-header"><h2 class="rail-label">My lists</h2><button class="mini-icon" data-action="list-new" aria-label="New list" title="New list"><span class="ui-icon icon-plus" aria-hidden="true"></span></button></div>
+        <div id="rail-list-rows"></div>
+        <div class="rail-secondary">
+          <details class="rail-library" id="rail-filters" hidden><summary>Saved filters</summary><div id="rail-filter-rows"></div></details>
+          <details class="rail-library" id="rail-library"><summary>More views</summary>
+            <button class="scope" data-action="scope" data-id="deadlines"><span class="ui-icon icon-list" aria-hidden="true"></span><span>All tasks</span></button>
+            <button class="scope" data-action="scope" data-id="unscheduled"><span class="ui-icon icon-circle" aria-hidden="true"></span><span>Unscheduled</span><small id="unscheduled-count"></small></button>
+            <button class="scope" data-action="scope" data-id="completed"><span class="ui-icon icon-done" aria-hidden="true"></span><span>Completed</span></button>
+            <button class="scope" data-action="scope" data-id="trash"><span class="ui-icon icon-trash" aria-hidden="true"></span><span>Trash</span></button>
+          </details>
+        </div>
+      </div>
+    </nav>
+    <div class="rail-footer">
+      <button class="primary rail-add" data-action="add"><span class="ui-icon icon-plus" aria-hidden="true"></span><span>New task</span><kbd>N</kbd></button>
+      <button class="primary journal-write" data-action="start-writing"><span class="ui-icon icon-plus" aria-hidden="true"></span><span>Write entry</span><kbd>N</kbd></button>
+      <button data-action="settings" class="quiet settings-entry"><span class="ui-icon icon-settings" aria-hidden="true"></span><span>Settings</span></button>
+    </div>
   </aside>
-  <button id="rail-scrim" class="scrim" hidden aria-label="Close lists" data-action="toggle-rail"></button>
+  <button id="rail-scrim" class="scrim" hidden tabindex="-1" aria-hidden="true" data-action="toggle-rail"></button>
   <main id="workspace">
     <header class="topbar">
       <span class="mobile-brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</span>
@@ -25,44 +48,55 @@
     </header>
     <div class="workspace-inner">
       <section id="calendar-heading" class="calendar-heading" aria-label="Current workspace view"></section>
+      <div class="calendar-switch" id="calendar-switch" hidden>
+        <div class="calendar-layers" role="group" aria-label="Calendar content"><button data-action="calendar-layer" data-id="tasks">Tasks</button><button data-action="calendar-layer" data-id="journal">Journal</button></div>
+        <button type="button" id="calendar-import" class="quiet" data-action="import-calendar">Import events</button>
+        <div id="calendar-range" role="group" aria-label="Calendar range"><button data-action="mode" data-id="week">Week</button><button data-action="mode" data-id="month">Month</button></div>
+      </div>
       <div class="stage">
         <section id="calendar" aria-label="Calendar"></section>
+        <section id="calendar-journal" aria-label="Journal entries on selected day" hidden></section>
         <section id="agenda" aria-label="Tasks"></section>
         <section id="journal-pane" aria-labelledby="journal-heading" hidden>
           <div id="journal-rollover" class="journal-rollover" hidden>
             <span>A new day has started. Your entry is still open.</span>
             <button type="button" class="quiet" data-action="today">Go to today</button>
           </div>
+          <button type="button" id="journal-back" class="quiet calendar-back" data-action="journal-back" hidden>Back</button>
           <div class="journal-toolbar">
-            <div class="segmented journal-views" aria-label="Journal view">
-              <button type="button" data-action="journal-view" data-id="day" aria-pressed="true">Day</button>
-              <button type="button" data-action="journal-view" data-id="timeline" aria-pressed="false">Timeline</button>
-              <button type="button" data-action="journal-view" data-id="gallery" aria-pressed="false">Gallery</button>
+            <div class="journal-views" role="group" aria-label="Journal view">
+              <button type="button" data-action="journal-view" data-id="timeline" aria-pressed="true">Timeline</button>
+              <button type="button" data-action="journal-month">Calendar</button>
             </div>
-            <div class="journal-actions journal-tools">
-              <button type="button" class="quiet" data-action="journal-month">Calendar</button>
+            <button type="button" class="quiet journal-write-action journal-write-now" data-action="start-writing">Write entry</button>
+            <details class="action-disclosure journal-tools"><summary aria-label="More journal options" title="More journal options"><span aria-hidden="true">···</span></summary><div class="action-items">
+              <div id="journal-filters" hidden></div>
+              <button type="button" class="quiet" data-action="journal-view" data-id="day">Day</button>
+              <button type="button" class="quiet" data-action="journal-view" data-id="gallery">Gallery</button>
               <button type="button" class="quiet" data-action="journal-search"><span class="ui-icon icon-search" aria-hidden="true"></span> Find entries</button>
               <button type="button" class="quiet" data-action="journal-export">Export journal</button>
+              <button type="button" class="quiet" data-action="journal-tag-widget" hidden>Tag widget</button>
+              <button type="button" class="quiet" data-action="journal-trash">Trash</button>
               <button type="button" class="quiet" data-action="journal-review" aria-controls="journal-review" aria-expanded="false">Review</button>
-            </div>
+            </div></details>
           </div>
           <section id="journal-library" aria-label="Journal library" hidden>
-            <div id="journal-filters"></div>
+            <div id="journal-active-filters" hidden></div>
             <div id="journal-library-rows"></div>
           </section>
           <div id="journal-day">
           <section id="journal-review" class="journal-review" aria-labelledby="journal-review-title" hidden></section>
           <div class="journal-layout">
             <div class="journal-writing">
+              <section id="journal-day-timeline" aria-label="Entries on selected day"></section>
               <div id="journal-entries"></div>
               <p class="hint" id="journal-day-limit" hidden>You can write up to 20 entries on a date.</p>
-              <div class="journal-actions">
-                <button type="button" class="quiet" id="journal-add" data-action="journal-add" hidden>Add another entry</button>
+              <div class="journal-actions" id="journal-writing-actions" hidden>
                 <button type="button" class="quiet" data-action="journal-insert">Insert completed tasks</button>
                 <button type="button" class="quiet" data-action="journal-template">Use a template</button>
               </div>
             </div>
-            <aside id="journal-context" aria-labelledby="journal-context-heading"></aside>
+            <details class="journal-day-tasks"><summary>Tasks for this day</summary><aside id="journal-context" aria-labelledby="journal-context-heading"></aside></details>
           </div>
           </div>
         </section>
@@ -73,6 +107,7 @@
     <button class="nav-item" data-action="workspace-today" aria-pressed="true"><span class="ui-icon icon-today" aria-hidden="true"></span><span>Today</span></button>
     <button class="nav-item" data-action="open-calendar" aria-pressed="false"><span class="ui-icon icon-calendar" aria-hidden="true"></span><span>Calendar</span></button>
     <button class="nav-item" data-action="toggle-rail" aria-controls="rail" aria-expanded="false"><span class="ui-icon icon-list" aria-hidden="true"></span><span>Lists</span></button>
+    <button class="nav-item nav-journal" data-action="journal-open" aria-pressed="false"><span class="ui-icon icon-journal" aria-hidden="true"></span><span>Journal</span></button>
     <button class="nav-item nav-add" data-action="add"><span class="ui-icon icon-plus" aria-hidden="true"></span><span>Add task</span></button>
   </nav>
 </div>
@@ -82,6 +117,7 @@
 <div id="toast" class="toast" role="status" hidden><span id="toast-text"></span><button id="toast-undo" data-action="undo" hidden>Undo</button></div>
 <section id="print-document" aria-hidden="true"></section>
 <template id="privacy-policy"></template>
+<template id="settings-guide"></template>
 <template id="loading-template"><p class="loading">Opening your workspace…</p></template>
 <script type="module" src="app.js"></script>
 </body>

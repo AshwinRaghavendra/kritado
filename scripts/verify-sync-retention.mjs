@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+
+globalThis.chrome={webview:{addEventListener(){}}};
+const {batchCipher,compactSync,syncTasks}=await import('../app/sync.js');
+const {graphDrive}=await import('../app/onedrive.js');
+const actor=crypto.randomUUID(),peer=crypto.randomUUID(),workspace=crypto.randomUUID();
+const cipher=await batchCipher(btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),workspace);
+const files=new Map(),known=new Set(),removedNames=[];
+const name=(a,clock)=>'k3-'+a+'-'+clock+'.bin';
+async function put(a,clock,...changes){
+  const n=name(a,clock);
+  files.set(n,await cipher.seal(n,changes));known.add(n);
+}
+const task=fields=>({key:'task/meeting',fields});
+const journal=(body,clock)=>({key:'journal/j:meeting',fields:{body,updated:clock},bodyAt:clock});
+await put(actor,1,task({title:'Notes',notes:'Original'}));
+await put(actor,2,{...journal('First',2),fields:{day:'2025-01-01',type:'entry',created:2,createdZone:{name:'Asia/Kathmandu',offsetMinutes:345},deleted:0,body:'First',updated:2}});
+for(let i=3;i<=22;i++)await put(actor,i,task({notes:'Edit '+i}),journal('Revision '+i,i));
+await put(peer,15,task({completed:1000}),journal('Offline fork',15));
+await put(peer,26,task({priority:true}),journal('Later offline fork',26));
+await put(actor,23,{...task({}),links:[{id:'missing',present:false}]});
+await put(actor,24,{key:'task/deleted',fields:null});
+await put(actor,25,{key:'task/returned',fields:{title:'Recreated'},revive:true});
+files.set('kritado-workspace-v2.bin','recovery');files.set('foreign.txt','data');
+const call=async(cmd,{names})=>{assert.equal(cmd,'syncRead');return {actor,seen:names.filter(n=>known.has(n))};};
+const drive={
+  async *pages(changes,versions){
+    const names=[...files.keys()];
+    for(let i=0;i<names.length;i+=8)yield versions?names.slice(i,i+8).map(n=>({name:n,etag:'"version"'})):names.slice(i,i+8);
+  },
+  async get(n){return files.get(n)??null;},
+  async removeBatch(n,etag){assert.equal(etag,'"version"');assert(n.startsWith('k3-'+actor));removedNames.push(n);return files.delete(n);}
+};
+async function restore(){
+  const values=new Map(),shadows=new Map(),seen=new Set();let clock=0;
+  const native=async(cmd,d)=>{
+    if(cmd==='syncRead')return {actor:peer,clock,rev:0,dirty:[],pending:'',seen:d.names.filter(n=>seen.has(n)),
+      rows:d.keys.map(key=>({key,shadow:shadows.get(key),value:values.get(key)}))};
+    assert.equal(cmd,'commit');clock=d.syncTxn.clock;seen.add(d.syncTxn.seen);
+    for(const row of d.syncTxn.shadows)shadows.set(row.key,row.shadow);
+    for(const row of d.upsert)values.set(row.kind+'/'+row.value.id,row.value);
+    for(const row of d.drop)values.delete(row.kind+'/'+row.id);
+  };
+  await syncTasks({workspace,drive,cipher,call:native});
+  return {records:Object.fromEntries(values),existence:Object.fromEntries([...shadows].map(([k,v])=>[k,JSON.parse(v).existence??null]))};
+}
+const before=await restore();
+assert.equal(before.records['task/meeting'].notes,'Edit 22');
+assert.equal(before.records['task/meeting'].completed,1000);
+assert.equal(before.records['journal/j:meeting'].history.length,6);
+const options={workspace,drive,cipher,call};
+assert.equal((await compactSync(options)).checked,0);
+known.delete(name(actor,4)); // An unacknowledged object is never pruned.
+const compacted=await compactSync(options,Infinity,true);
+assert(compacted.removed>=10);
+assert.equal(files.has(name(actor,4)),true);
+assert.deepEqual(await restore(),before);
+for(const n of [name(actor,1),name(actor,2),name(actor,23),name(actor,24),name(actor,25),name(peer,15),'foreign.txt','kritado-workspace-v2.bin'])assert(files.has(n));
+assert.equal((await compactSync(options,Infinity,true)).removed,0);
+
+for(let i=26;i<=135;i++)await put(actor,i,task({notes:'New '+i}));
+const pass=await compactSync(options);
+assert.equal(pass.checked,48);assert(pass.next>0);assert(pass.removed<=47);
+const next=await compactSync(options,pass.next,true);
+assert(next.checked<=48);assert(next.next<pass.next);
+// Production transport only recycles recognized versioned batch paths.
+let status=412,requests=0;
+const graph=graphDrive('',{access_token:'fixture',expires_in:3600},()=>{},async(cmd,d)=>{
+  requests++;assert.equal(d.method,'DELETE');assert.equal(d.ifMatch,'"rev"');
+  assert.equal(new URL(d.url).pathname,'/v1.0/me/drive/special/approot:/'+name(actor,1));
+  return {status,body:''};
+});
+for(status of [404,412,204])assert.equal(await graph.removeBatch(name(actor,1),'"rev"'),status===204);
+for(const n of ['foreign.txt','kritado-workspace-v2.bin','file3-'+'0'.repeat(64)+'.bin',name(actor,1).replace('k3-','k2-')])await assert.rejects(graph.removeBatch(n,'"rev"'));
+await assert.rejects(graph.removeBatch(name(actor,1),'*'));
+assert.equal(requests,3);
+console.log('Verified bounded compaction, unchanged fresh restore, journal history, offline edits, tombstones and conditional Graph removal.');

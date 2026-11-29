@@ -29,10 +29,23 @@
                 <category android:name="android.intent.category.DEFAULT"/>
 
                 <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/html"/>
+                <data android:mimeType="text/markdown"/>
+                <data android:mimeType="text/uri-list"/>
+                <data android:mimeType="text/calendar"/>
+                <data android:mimeType="application/ics"/>
+                <data android:mimeType="message/rfc822"/>
                 <data android:mimeType="application/pdf"/>
                 <data android:mimeType="image/png"/>
                 <data android:mimeType="image/jpeg"/>
                 <data android:mimeType="image/webp"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="text/calendar"/>
+                <data android:mimeType="application/ics"/>
+                <data android:mimeType="message/rfc822"/>
             </intent-filter>
         </activity>
         <activity android:name=".SignInReturnActivity" android:exported="true" android:noHistory="true" android:excludeFromRecents="true">
@@ -62,6 +75,26 @@
         <receiver android:name=".AgendaWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/agenda_widget"/>
+        </receiver>
+        <receiver android:name="app.kritado.planner.CaptureWidget$Task" android:label="@string/widget_add_task" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_add_task"/>
+        </receiver>
+        <receiver android:name="app.kritado.planner.CaptureWidget$Journal" android:label="@string/widget_write_journal" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_write_journal"/>
+        </receiver>
+        <activity android:name=".StickyNoteConfigActivity" android:label="@string/sticky_title"
+            android:taskAffinity="" android:excludeFromRecents="true" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
+        </activity>
+        <receiver android:name=".TagJournalWidget" android:label="@string/tag_widget_title" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/tag_journal"/>
+        </receiver>
+        <receiver android:name=".StickyNoteWidget" android:label="@string/sticky_title" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/sticky_journal"/>
         </receiver>
         <provider android:name=".ShareProvider" android:authorities="app.kritado.planner.share" android:exported="false" android:grantUriPermissions="true"/>
     </application>

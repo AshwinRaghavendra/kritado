@@ -21,14 +21,19 @@ Build for the simulator, install and launch on the booted iPhone. Verify welcome
 - Task and journal attachments can use Files or Photos. Preserve original file bytes where supported and bound imports using the shared workspace limits. Cancel returns to the same editor without changing the workspace.
 - Open the native Calendar editor with the selected title, dates, notes, and alert. Calendar writes require a user save. Export opens the Files destination picker and reports success only after a destination is chosen. Text, image sharing, and printing open iOS system sheets.
 - Support local notifications for saved reminder dates, additional reminders, and focus timers. Honor privacy, quiet hours, and vacation settings. Reschedule after edits and on foreground entry. Request authorization only from the explicit Reminders setting. Explain that previously missed reminders and notification actions are not available in this build.
-- OneDrive, widgets, device task links, and direct media capture remain unavailable. OneDrive settings state its availability without presenting a broken sign-in action. Use the iOS keyboard for dictation.
+- The widget extension provides Add task, Write journal and configurable Sticky note widgets. Sticky note reads explicitly enabled previews through its dedicated App Group. See the [Mac verification checklist](ios-verification.md).
+- Debug builds include personal OneDrive sync; release builds retain the local workspace and backup transfer until the Mac checks pass. Device task links and direct media capture remain unavailable. Use the iOS keyboard for dictation.
 
-## Planned OneDrive sync
+## OneDrive sync
 
 - Settings connects a personal Microsoft account using the system browser, the existing public-client redirect, and S256 PKCE. The app validates the callback and stores the connection in the device-only Keychain. Canceling sign-in leaves the existing workspace and connection unchanged.
 - iOS uses the existing encrypted OneDrive workspace format and sync engine. SQLite atomically tracks workspace mutations, pending batches, shadows, seen files, and attachment checkpoints. Restore from a backup requires the user to disconnect first.
 - A connected app resumes sync on launch and when it comes to the foreground. Sync preserves device-only preferences and drafts. Disconnect keeps local records and OneDrive files.
 - Verify the Microsoft sign-in surface on iPhone and use isolated test data for cross-platform checks. Cover interrupted transfers, concurrent journal edits, portable settings, deletions, and byte-identical attachment recovery. Report fixture and live verification separately.
+
+The Debug configuration defines `KRITADO_MICROSOFT_PREVIEW`. It enables the native Keychain, account picker and bounded HTTPS transport for the shared sync engine. The same build gate enables a separate, interactive read-only Microsoft To Do import. The importer requests `Tasks.Read` and keeps its access token in memory. The sync connection requests `Files.ReadWrite.AppFolder` and `offline_access`. Both return through the existing public-client callback `msal42fdad43-6ebc-411d-8b78-e119f6703c53://auth`. A fresh installation requires interactive sign-in even if iOS retained a previous Keychain item.
+
+Kritado uses the system sign-in session with PKCE and validates the expected callback and state. The Keychain item is available only while the device is unlocked and does not migrate to another device. Graph can redirect file downloads to preauthenticated URLs. Each allowed content redirect starts a new HTTPS GET without the account's bearer token. [Apple authentication sessions](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession) · [Apple Keychain protection](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly) · [Microsoft authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) · [Graph file download](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content?view=graph-rest-1.0)
 
 ## Release archive
 

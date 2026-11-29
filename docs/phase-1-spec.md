@@ -12,6 +12,16 @@ The Windows and Android release builds must support a complete local workflow in
 | Household and focus | Make repeatable grocery and chore lists, grocery quantity and aisle fields, a persisted focus timer, time tracking, weekly summaries, habits, streaks, and vacation controls available through secondary entry points. |
 | Device | Provide keyboard and touch paths, meaningful focus and accessible control labels, platform-local date formatting, appearance preferences, and native widget actions. Test OS-specific behavior on the supported build. |
 
+## Task and journal presentation
+
+On a clean install, use a white check on a Microsoft-style blue tile and Ubuntu Sans throughout. Today opens directly to task capture and the checklist. Keep planning and list management within reach through secondary actions. In Journal, lead with the newest entries across days. Open one writing surface when the user selects or creates an entry. Expose formatting and date controls on demand. A named list contains only its tasks and sections. Task editing fills the viewport. Calendar shows a single Tasks or Journal layer in both the date grid and the selected day. Opening a date shows its tasks or a chronological journal timeline. Switching layers keeps the date. Returning from an entry or task restores the originating view. Both surfaces must work at phone widths, with keyboard navigation, and in dark appearance.
+
+### Focus and selection
+
+A day, a named list, and a task each have one selection. Share, print, and bulk selection start from the same open tasks that the view displays. Calendar day includes work selected, planned, due, or scheduled for a reminder that day. A task appears once even when several of its dates match. Completed tasks belong to their completion date. Calendar previews of future repeats can open their source task but cannot be bulk edited as saved occurrences.
+
+Today opens with all work needing attention visible, including overdue deadlines, missed plans and outstanding reminder notices. The explicit preference to hide missed plans is respected. Journal opens on a newest-first timeline with direct access to Calendar. Today provides direct capture. Calendar owns date navigation. List navigation and task editing preserve the list being worked on and restore keyboard focus when returning. Render the calendar grid only while browsing dates. Opening a named list or a journal day must not construct a hidden grid.
+
 ## Security and durability
 
 Allow only bundled WebView resources and a trusted main-frame bridge. Validate external intent arguments, file sizes and types, and imported record shape. Escape user text before rendering and keep active file types out of attachment previews. Bind all SQLite parameters and write related task and recurrence changes in one transaction. Treat exported backups as readable user files. A sync or integration feature requires its own release phase.
@@ -47,7 +57,7 @@ This release introduced the Kritado name in the interface, app launchers, window
 
 | Workflow | Expected behavior |
 |---|---|
-| Appearance | Choose Royal Blue & Gold, Indigo, Clay, Plum, or Graphite independently of System, Light, or Dark. Royal Blue & Gold is the default and replaces saved Pine selections. Saved Pine list colors resolve to royal blue. Preview appearance immediately in Settings. Save to persist across launches and through workspace backup and restore. Closing or cancelling Settings restores the previous appearance. |
+| Appearance | Choose Blue, Royal Blue & Gold, Clay, Plum, or Graphite independently of System, Light, or Dark. Blue is the default and replaces saved Pine selections for themes and list colors. Preview appearance immediately in Settings. Save to persist across launches and through workspace backup and restore. Closing or cancelling Settings restores the previous appearance. |
 | List color | Select a named color using a visible swatch and retain it in existing list records. Show the color with the list name in navigation and grouped agendas. Calendar list colors can be turned off independently. |
 | Today and Calendar | Keep task entry and complete controls in place. Show daily progress for the selected agenda when it contains tasks. Distinguish planned tasks, deadlines, completed tasks, and repeat previews by shape as well as color. Keep names and counts accessible without relying on color. |
 | Share and print | Use the active palette for a shared checklist image. Preserve the printer-friendly checklist. |
@@ -55,7 +65,7 @@ This release introduced the Kritado name in the interface, app launchers, window
 
 ## Single-family typography
 
-Kritado uses Atkinson Hyperlegible Next for app-owned text across headings, task rows, controls, the timer, widgets, reminders, and generated checklists. Size and weight distinguish titles, labels, and body text. At larger text sizes, the month title and controls may wrap without horizontal scrolling or overlapping. Checklist completion marks use geometric shapes in images and PDF output. System-owned dialogs and system glyph fallback use the platform's typography.
+Kritado uses the selected offline font (Ubuntu Sans by default, Atkinson Hyperlegible Next, or Noto Serif) for app-owned text across headings, task rows, controls, the timer, widgets, reminders, and generated checklists. Size and weight distinguish titles, labels, and body text. At larger text sizes, the month title and controls may wrap without horizontal scrolling or overlapping. Checklist completion marks use geometric shapes in images and PDF output. System-owned dialogs and system glyph fallback use the platform's typography.
 
 ## Phase 1 fit and finish pass
 

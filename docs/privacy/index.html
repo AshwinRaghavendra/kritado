@@ -13,8 +13,8 @@
       --ink: #24252b;
       --quiet: #535561;
       --divider: #dedbd2;
-      --accent: #2348b5;
-      --note: #fff4d9;
+      --accent: #005fb8;
+      --note: #dfedfc;
       font-family: system-ui, sans-serif;
     }
 
@@ -24,8 +24,8 @@
         --ink: #f4f0eb;
         --quiet: #c5bfc9;
         --divider: #484c5c;
-        --accent: #abbcff;
-        --note: #332b1f;
+        --accent: #78baff;
+        --note: #203e5b;
       }
     }
 
@@ -56,7 +56,7 @@
   <main>
     <header>
       <h1>Kritado Privacy Policy</h1>
-      <p class="date">Effective date <time datetime="2026-11-26">November 26, 2026</time></p>
+      <p class="date">Effective date <time datetime="2026-11-28">November 28, 2026</time></p>
       <p>This Privacy Policy explains how Kritado handles information when you use the app on Windows, Android, or iOS.</p>
     </header>
 
@@ -74,6 +74,7 @@
       <h2 id="local-storage">Information stored on your device</h2>
       <p>Kritado stores your tasks, lists, notes, journal entries, checklists, attachments, completion history, preferences, and reminder settings locally. Unfinished drafts also stay on your device. On Windows, Kritado encrypts task content, journal entries, attachments, and drafts for your signed-in Windows account. Record identifiers and reminder times are stored separately for scheduling. On Android, Kritado uses the app’s private storage under Android device protection and excludes it from automatic cloud backup and device transfer. On iOS, Kritado stores your workspace under iOS file protection in its private app container and excludes it from device backups.</p>
       <p>If you choose to take a photo, record a voice note, or import a file, Kritado uses the camera, microphone, or file picker for that action. Content you attach is stored with your workspace. Dictation uses on-device speech recognition when available.</p>
+      <p>When you choose a journal entry for a sticky note, its title and an excerpt can be read by someone viewing your desktop or Home Screen. If you approve a Journal tag widget, someone viewing it can read the dates and titles of up to three recent matching entries. New entries with that tag appear automatically. You can remove access in Journal → More → Tag widget. Widget choices stay on that device. On iOS, the app makes a limited preview available to its widget extension for each entry you select. You can revoke that access in the entry’s Sticky note menu.</p>
     </section>
 
     <section aria-labelledby="notifications">
@@ -84,13 +85,15 @@
 
     <section aria-labelledby="network">
       <h2 id="network">Network use</h2>
-      <p>Kritado works offline. If you enable OneDrive sync on Windows or Android, the app contacts Microsoft to sign in and transfers encrypted tasks, lists, journal entries, attachments, templates and portable preferences to a dedicated folder in your personal OneDrive. Microsoft handles sign-in and storage under its privacy policy. The same Microsoft account can restore synced data on another device. The app folder contains both the encrypted changes and their recovery key. Anyone with read access to the folder can recover the data. Local drafts, sign-in credentials, permission grants, and active focus timers are excluded from sync. Disconnecting stops sync on that device. Deleting an item removes it from the synced workspace. Earlier sync files in OneDrive can still contain its data. To erase the cloud workspace, first disconnect all devices, then remove its app folder from OneDrive and its recycle bin. If you open a link, your browser handles the visit. The operating system and app store have their own privacy practices.</p>
+      <p>When you choose to import from Microsoft To Do, Kritado asks Microsoft for read-only access to your task lists. Kritado reads the lists directly from Microsoft and shows a preview on your device. Confirming the import saves the selected tasks in your workspace. You can also open a saved import snapshot offline.</p>
+      <p>Kritado works offline. If you enable OneDrive sync in a supported build, the app contacts Microsoft to sign in and transfers encrypted tasks, lists, journal entries, attachments, templates and portable preferences to a dedicated folder in your personal OneDrive. Microsoft handles sign-in and storage under its privacy policy. The same Microsoft account can restore synced data on another device. The app folder contains both the encrypted changes and their recovery key. Anyone with read access to the folder can recover the data. Local drafts, sign-in credentials, permission grants, and active focus timers are excluded from sync. Disconnecting stops sync on that device. Deleting an item removes it from the synced workspace. Earlier sync files in OneDrive can still contain its data. To erase the cloud workspace, first disconnect all devices, then remove its app folder from OneDrive and its recycle bin. If you open a link, your browser handles the visit. The operating system and app store have their own privacy practices.</p>
     </section>
 
     <section aria-labelledby="sharing">
       <h2 id="sharing">Data sharing</h2>
       <p>Kritado does not sell your personal information or share it with advertisers. When you choose to share a checklist, export a file, print, or add an event to a calendar, the content goes to the app, service, or location you select. The recipient or storage provider handles that copy under its own privacy practices.</p>
       <p>Readable exports can be opened by anyone with access to them. A protected workspace backup is encrypted on your device. Restoring it requires your passphrase. Kritado does not receive or recover the passphrase. Task text exports can include detailed notes. A journal export includes private entries and their details in the date range you select. It can include dated task notes and, for HTML, embedded photos if you choose. Workspace backups can include private journal entries, notes, and attachment contents.</p>
+      <p>If you enable recovery points or choose Capture now, Kritado keeps the three most recent distinct workspace copies on this device. Earlier copies can retain tasks, journal entries and files you subsequently delete. Windows protects recovery files using your Windows account, Android encrypts them using a device Keystore key, and iOS applies Complete File Protection. Turning off automatic capture keeps existing copies. To erase them, open <strong>Settings → Backups and imports → Recovery points → Remove recovery points…</strong> and confirm <strong>Turn off and remove</strong>.</p>
     </section>
 
     <section aria-labelledby="retention">

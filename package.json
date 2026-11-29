@@ -1,9 +1,10 @@
 {
   "name": "kritado",
-  "version": "2611.28.31",
+  "version": "2611.28.40",
   "private": true,
   "type": "module",
   "scripts": {
+    "build:trial": "node scripts/build-trial.mjs",
     "build": "node scripts/build.mjs",
     "build:windows": "node scripts/build.mjs windows",
     "build:android": "node scripts/build.mjs android",

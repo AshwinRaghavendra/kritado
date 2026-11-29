@@ -35,9 +35,10 @@ namespace Kritado {
             Application.SetCompatibleTextRenderingDefault(false);
             string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Kritado");
 #if TESTING
-            profile=wake&&args.Length==2?Path.GetFullPath(args[1]):Environment.GetEnvironmentVariable("KRITADO_TEST_PROFILE")??profile;
+            profile=wake&&args.Length==2?Path.GetFullPath(args[1]):Environment.GetEnvironmentVariable("KRITADO_TEST_PROFILE")??(profile+".Test");
 #endif
             Directory.CreateDirectory(profile);
+            if(!wake&&IncomingShare.StageActivation(profile))launch="sharedInbox";
             string lockFile=Path.Combine(profile,"session.lock");
             FileStream session;
             try{session=new FileStream(lockFile,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
@@ -49,8 +50,8 @@ namespace Kritado {
             }
             using(session){
                 try{
-                    using(var typography=new AppTypography())
-                    using(var form=new Planner(profile,launch,taskId,typography.Font,wake)){
+                    using(var typography=new AppFonts())
+                    using(var form=new Planner(profile,launch,taskId,typography,wake)){
                         if(!wake||form.CanWake)Application.Run(form);
                     }
                 }catch(IOException error){MessageBox.Show(error.Message,"Kritado");}
@@ -68,12 +69,13 @@ namespace Kritado {
         private string initialLaunch, initialTaskId;
         private ChecklistShare checklistShare;
 #if TESTING
+        private readonly bool presentTestReminders;
         private static readonly uint ShellLaunch=RegisterWindowMessage("Kritado.Planner.Test.Launch");
 #else
         private static readonly uint ShellLaunch=RegisterWindowMessage("Kritado.Planner.Launch");
 #endif
         internal static bool SendLaunch(string launch){
-            return ShellLaunch!=0&&PostMessage(new IntPtr(0xffff),ShellLaunch,new IntPtr(launch=="quickAdd"?1:launch=="today"?2:launch=="writeJournal"?4:3),IntPtr.Zero);
+            return ShellLaunch!=0&&PostMessage(new IntPtr(0xffff),ShellLaunch,new IntPtr(launch=="quickAdd"?1:launch=="today"?2:launch=="writeJournal"?4:launch=="sharedInbox"?5:3),IntPtr.Zero);
         }
         [DllImport("user32.dll",CharSet=CharSet.Unicode)]
         private static extern uint RegisterWindowMessage(string message);
@@ -84,9 +86,11 @@ namespace Kritado {
         private bool latestFocus;
         private ReminderWindow reminderWindow;
         private ChecklistWindow checklist;
+        private readonly StickyJournalWindows stickyNotes;
         private DateTime widgetDay;
         private readonly string widgetPreference;
         private string widgetSource="today";
+        private bool widgetShowOverdue=true;
         private int widgetRevision;
         private const int Hotkey=29;
 
@@ -98,19 +102,31 @@ namespace Kritado {
         private object pendingActivation;
         private readonly OneDriveAccount oneDrive;
         private bool signingIn;
-        internal Planner(string profile,string launch,string taskId,Font font,bool wake){
+        private readonly AppFonts appFonts;
+        internal Planner(string profile,string launch,string taskId,AppFonts fonts,bool wake){
+#if TESTING
+            presentTestReminders=wake||Environment.GetEnvironmentVariable("KRITADO_TEST_REMINDERS")=="1";
+#endif
             oneDrive=new OneDriveAccount(profile);
             workspaceProfile=profile;wakeOnly=wake;
             scheduledWake=new ReminderWake(profile);
             if(wake){WindowState=FormWindowState.Minimized;ShowInTaskbar=false;}
             initialLaunch=launch;initialTaskId=taskId;
-            if(font!=null)Font=font;
+            appFonts=fonts;
             Text=TaskLinks.WindowCaption;Width=1210;Height=865;MinimumSize=new Size(340,500);StartPosition=FormStartPosition.CenterScreen;
             BackColor=Color.White;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;
             store=new Store(Path.Combine(profile,"kritado.sqlite3"));
+            stickyNotes=new StickyJournalWindows(store,this,id=>{Reveal();Emit(new{@event=id==""?"showJournalTag":"showJournalEntry",id=id});});
+            Font=appFonts.For(store.FontPreference());
             widgetPreference=Path.Combine(profile,"widget-source.txt");
-            try{if(File.Exists(widgetPreference)&&new FileInfo(widgetPreference).Length<=150)widgetSource=File.ReadAllText(widgetPreference);}
+            try{
+                if(File.Exists(widgetPreference)&&new FileInfo(widgetPreference).Length<=180){
+                    var lines=File.ReadAllLines(widgetPreference);
+                    if(lines.Length>0)widgetSource=lines[0];
+                    widgetShowOverdue=lines.Length<2||lines[1]!="hide-overdue";
+                }
+            }
             catch(IOException){}
             web.Dock=DockStyle.Fill; web.DefaultBackgroundColor=BackColor;Controls.Add(web);
             tray.Text="Kritado";tray.Icon=Icon;tray.Visible=true;
@@ -145,6 +161,7 @@ namespace Kritado {
             };
             FormClosed+=(s,e)=>{
                 timer.Stop();if(checklist!=null)checklist.Dispose();if(reminderWindow!=null)reminderWindow.Dispose();
+                stickyNotes.Dispose();
                 if(checklistShare!=null)checklistShare.Dispose();
                 tray.Dispose();store.Dispose();
             };
@@ -176,6 +193,7 @@ namespace Kritado {
             if(ShellLaunch!=0&&m.Msg==(int)ShellLaunch){
                 long action=m.WParam.ToInt64();
                 if(action==3){Reveal();return;}
+                if(action==5){Reveal();if(ready)Emit(new{@event="sharedInbox"});return;}
                 if(action==1||action==2||action==4){
                     Reveal();
                     string launch=action==1?"quickAdd":action==4?"writeJournal":"today";
@@ -214,7 +232,7 @@ namespace Kritado {
                 core.WebResourceRequested+=(s,e)=>{
                     Uri uri;
                     if(e.Request.Method!="GET"||!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out uri)||uri.Scheme!="https"||uri.Host!="kritado.local"||!uri.IsDefaultPort||
-                        uri.Query.Length!=0||!System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,@"\A/(?:index\.html|app\.css|kritado-mark\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"))
+                        uri.Query.Length!=0||!System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,@"\A/(?:index\.html|app\.css|kritado-mark\.svg|(?:app|ms-todo|ms-todo-panel|agenda|record-time|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|sync-crypto|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"))
                         e.Response=environment.CreateWebResourceResponse(null,403,"Forbidden","");
                 };
                 core.Settings.AreHostObjectsAllowed=false;
@@ -226,6 +244,15 @@ namespace Kritado {
                 core.Navigate(Origin);
             }catch(Exception e){MessageBox.Show("Kritado could not start its Windows webview.\n"+e.Message,"Kritado");exiting=true;Close();}
         }
+        private void ApplyTypography(){
+            var next=appFonts.For(store.FontPreference());
+            if(Object.ReferenceEquals(Font,next))return;
+            Font=next;
+            tray.ContextMenuStrip.Font=next;
+            if(checklist!=null&&!checklist.IsDisposed)checklist.Font=next;
+            stickyNotes.SetFont(next);
+            if(reminderWindow!=null&&!reminderWindow.IsDisposed)reminderWindow.Font=next;
+        }
         private void ToggleWidget(){
             EnsureWorkspace();
             if(checklist!=null&&!checklist.IsDisposed){
@@ -235,12 +262,13 @@ namespace Kritado {
             }
             checklist=new ChecklistWindow(()=>{Reveal();Emit(new{@event="quickAdd"});},id=>Emit(new{@event="completeTask",id=id}),
                 id=>{Reveal();Emit(new{@event="showTask",id=id});},ChangeWidgetSource,
-                ()=>{Reveal();Emit(new{@event="openWidget",source=widgetSource});}){Font=Font,Icon=Icon};
+                ()=>{Reveal();Emit(new{@event="openWidget",source=widgetSource});},widgetShowOverdue,
+                show=>{widgetShowOverdue=show;ChangeWidgetSource(widgetSource);}){Font=Font,Icon=Icon};
             checklist.Show();RefreshWidget();
         }
         private void ChangeWidgetSource(string source){
             widgetSource=source;
-            try{File.WriteAllText(widgetPreference,source);}
+            try{File.WriteAllText(widgetPreference,source+(widgetShowOverdue?"":Environment.NewLine+"hide-overdue"));}
             catch(IOException){System.Diagnostics.Trace.WriteLine("Could not write widget preference.");}
             RefreshWidget();
         }
@@ -250,7 +278,8 @@ namespace Kritado {
                     widgetDay=DateTime.Today;
                     int revision=++widgetRevision;
                     string selected=widgetSource;
-                    var rows=await Task.Run(()=>store.WidgetTasks(selected));
+                    bool showOverdue=widgetShowOverdue;
+                    var rows=await Task.Run(()=>store.WidgetTasks(selected,showOverdue));
                     if(revision==widgetRevision&&!IsDisposed&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible)checklist.ShowTasks(rows);
                 }
                 catch(IOException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
@@ -260,6 +289,9 @@ namespace Kritado {
             if(checking)return;checking=true;
             try{
                 if(widgetDay!=DateTime.Today)RefreshWidget();
+#if TESTING
+                if(!presentTestReminders){timer.Interval=60000;return;}
+#endif
                 string focus=await Task.Run(()=>store.TakeFocusAlert());
                 if(IsDisposed)return;
                 if(focus!=null){keepAlertUntil=DateTime.Now.AddSeconds(30);latestFocus=true;tray.ShowBalloonTip(7000,focus,"Kritado",ToolTipIcon.Info);return;}
@@ -291,19 +323,21 @@ namespace Kritado {
                 id=Convert.ToInt32(request["id"]);
                 if(id<=0)return;
                 var data=Store.Object(request["data"]);
-                if(Store.Read(request,"command")=="oneDriveHttp"){
-                    var response=await Task.Run(()=>OneDriveHttp.Send(data));Reply(new{id=id,ok=true,value=response});return;
+                string command=Store.Read(request,"command");
+                if(command=="oneDriveHttp"||command=="microsoftTodoRead"){
+                    var response=await Task.Run(()=>OneDriveHttp.Send(data,command=="microsoftTodoRead"));Reply(new{id=id,ok=true,value=response});return;
                 }
 #if TESTING
                 if(Store.Read(request,"command")=="oneDriveResumeTestAccount"){
                     var previous=await oneDrive.ResumeTestAccount(Handle);Reply(new{id=id,ok=true,value=previous});return;
                 }
 #endif
-                if(Store.Read(request,"command")=="oneDriveSignIn"){
+                if(command=="oneDriveSignIn"||command=="microsoftTodoSignIn"){
                     if(signingIn)throw new ArgumentException("Microsoft sign-in is already open.");
                     signingIn=true;
                     try{
-                        var result=await oneDrive.Acquire(Handle,Store.Flag(data,"interactive"),Store.Read(data,"account"),Store.Flag(data,"forceRefresh"));
+                        bool importing=command=="microsoftTodoSignIn";
+                        var result=await oneDrive.Acquire(Handle,importing||Store.Flag(data,"interactive"),Store.Read(data,"account"),Store.Flag(data,"forceRefresh"),importing);
                         Reply(new{id=id,ok=true,value=result});
                     }finally{signingIn=false;}
                     return;
@@ -312,21 +346,40 @@ namespace Kritado {
                 working=true;ownsQueue=true;
                 object value;
                 switch(Store.Read(request,"command")){
-                    case "ready":ready=true;timer.Start();value=pendingActivation??(initialLaunch==""?null:new{@event=initialLaunch,id=initialTaskId});pendingActivation=null;break;
+                    case "ready":
+                        if(!ready&&!wakeOnly){
+                            var pinned=await Task.Run(()=>store.PinnedJournals());
+                            foreach(var note in pinned)stickyNotes.Show(note,false);
+                            var pinnedTag=await Task.Run(()=>store.JournalWidgetTag());
+                            if(pinnedTag!="")stickyNotes.ShowTag(pinnedTag,await Task.Run(()=>store.TagRows(pinnedTag,false)));
+                        }
+                        ready=true;timer.Start();value=pendingActivation??(initialLaunch==""?null:new{@event=initialLaunch,id=initialTaskId});pendingActivation=null;break;
                     case "oneDriveRead":value=oneDrive.Read();break;
                     case "oneDriveSave":oneDrive.Save(Store.Read(data,"value"));value=true;break;
                     case "syncChunk":value=await Task.Run(()=>store.SyncChunk(data));break;
                     case "syncRead":value=await Task.Run(()=>store.SyncRead(data));break;
                     case "syncDisconnect":await Task.Run(()=>store.SyncDisconnect());value=true;break;
+                    case "recovery":value=await Task.Run(()=>RecoveryPoints.Run(workspaceProfile,data));break;
                     case "readDrafts":value=await Task.Run(()=>store.ReadDrafts());break;
                     case "writeDrafts":await Task.Run(()=>store.WriteDrafts(Store.Read(data,"drafts")));value=true;break;
                     case "load":value=await Task.Run(()=>store.Load(false));break;
+                    case "workspaceRows":
+                        var frame=await Task.Run(()=>{
+                            var rows=store.WorkspaceRows();
+                            try{return Store.Json().Serialize(new{id=id,ok=true,value=rows});}
+                            catch(InvalidOperationException){
+                                // A heavily escaped string can exceed the bridge limit even when the parsed object fits.
+                                return Store.Json().Serialize(new{id=id,ok=true,value=store.Load(false)});
+                            }
+                        });
+                        if(!IsDisposed&&web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(frame);
+                        return;
                     case "missedReminders":value=await Task.Run(()=>store.MissedReminders());break;
 #if TESTING
                     case "quitTestHost":
                         BeginInvoke(new Action(()=>{exiting=true;Close();}));value=true;break;
                     case "widgetPreview":
-                        var preview=await Task.Run(()=>store.WidgetTasks(Store.Read(data,"source")));
+                        var preview=await Task.Run(()=>store.WidgetTasks(Store.Read(data,"source"),!data.ContainsKey("showOverdue")||Store.Flag(data,"showOverdue")));
                         value=new {source=preview.Selected,rows=preview.Tasks.ConvertAll(task=>new{id=task.Id,completed=task.Completed})};break;
 #endif
                     case "dismissMissed":
@@ -337,17 +390,30 @@ namespace Kritado {
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
                     case "commit":
                         var changed=await Task.Run(()=>store.Commit(data));
+                        if(changed.Contains("journal"))stickyNotes.Update(data);
                         bool reminderChange=changed.Contains("task")||changed.Contains("settings");
+                        if(changed.Contains("settings"))ApplyTypography();
                         if(reminderChange||changed.Contains("list"))RefreshWidget();
                         if(reminderChange)timer.Interval=1000;
                         value=true;break;
-                    case "widget":ToggleWidget();value=null;break;
+                    case "journalWidgetTag":value=await Task.Run(()=>store.JournalWidgetTag());break;
+                    case "setJournalWidgetTag":{
+                        var tag=Store.Read(data,"tag");
+                        stickyNotes.ShowTag(tag,await Task.Run(()=>store.TagRows(tag,true)));value=true;break;
+                    }
+                    case "widget":
+                        if(Store.Read(data,"kind")=="sticky"){
+                            var note=await Task.Run(()=>store.PinJournal(Store.Read(data,"id")));
+                            stickyNotes.Show(note,true);value="Pinned to your desktop.";
+                        }else{ToggleWidget();value=null;}
+                        break;
                     case "pick":value=await Pick(Store.Read(data,"purpose"));break;
                     case "export":value=await Export(data);break;
                     case "calendarEvent":value=await OpenCalendar(data);break;
                     case "printChecklist":
                         web.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);value=true;break;
                     case "saveChecklistPdf":value=await SaveChecklistPdf();break;
+                    case "sharePdf":await ShareChecklistPdf();value=null;break;
                     case "openLink":
                         string link=Store.Read(data,"url");
                         Uri url;
@@ -361,6 +427,9 @@ namespace Kritado {
                         if(text.Length>250000)throw new ArgumentException("Choose fewer tasks to share.");
                         Clipboard.SetText(text);value="Copied to clipboard";break;
                     case "shareImage":value=(await Export(data))?"Image saved":null;break;
+                    case "sharedInbox":value=new List<object>(IncomingShare.Pending(workspaceProfile));break;
+                    case "readSharedFile":value=IncomingShare.Content(workspaceProfile,Store.Read(data,"id"));break;
+                    case "discardShared":IncomingShare.Discard(workspaceProfile,Store.Read(data,"id"));value=true;break;
                     case "enableTaskLinks":
 #if TESTING
                         throw new ArgumentException("Task links can be registered in the regular build.");
@@ -426,13 +495,13 @@ namespace Kritado {
             catch(Exception){throw new ArgumentException("Windows could not start offline dictation. Check the microphone and installed speech languages.");}
         }
         private async Task<object> Pick(string purpose){
-            bool backup=purpose=="backup", tasks=purpose=="tasks", calendar=purpose=="calendar", photo=purpose=="photo";
-            using(var dialog=new OpenFileDialog{CheckFileExists=true,Multiselect=false,Filter=backup?"Kritado backups (*.kritado;*.json)|*.kritado;*.json|All files (*.*)|*.*":tasks?"Task files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*":calendar?"Calendar files (*.ics)|*.ics|All files (*.*)|*.*":photo?"Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp":"All files (*.*)|*.*"}){
+            bool backup=purpose=="backup", todo=purpose=="microsoftTodo", tasks=purpose=="tasks", calendar=purpose=="calendar", photo=purpose=="photo";
+            using(var dialog=new OpenFileDialog{CheckFileExists=true,Multiselect=false,Filter=todo?"Microsoft To Do snapshots (*.json)|*.json":backup?"Kritado backups (*.kritado;*.json)|*.kritado;*.json|All files (*.*)|*.*":tasks?"Task files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*":calendar?"Calendar files (*.ics)|*.ics|All files (*.*)|*.*":photo?"Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp":"All files (*.*)|*.*"}){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
                 string file=dialog.FileName;
                 return await Task.Run<object>(()=>{
                     using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                        int max=backup?Store.BackupLimit:(tasks||calendar)?2*1024*1024:Store.FileLimit;
+                        int max=todo?32*1024*1024:backup?Store.BackupLimit:(tasks||calendar)?2*1024*1024:Store.FileLimit;
                         if(input.Length>max)throw new IOException("The file is larger than the supported limit.");
                         byte[] bytes=new byte[(int)input.Length];int total=0,n;
                         while(total<bytes.Length&&(n=input.Read(bytes,total,bytes.Length-total))>0)total+=n;
@@ -461,6 +530,27 @@ namespace Kritado {
                 return await WriteChecklistPdf(dialog.FileName);
             }
 #endif
+        }
+        private async Task ShareChecklistPdf(){
+            byte[] content;
+            using(var stream=await web.CoreWebView2.PrintToPdfStreamAsync(null))
+            using(var bytes=new MemoryStream()){
+                await stream.CopyToAsync(bytes);
+                content=bytes.ToArray();
+            }
+            try{
+                var pdf=await Windows.Storage.StorageFile.CreateStreamedFileAsync("Kritado checklist.pdf",async request=>{
+                    try{
+                        using(var output=request.AsStreamForWrite()){
+                            await output.WriteAsync(content,0,content.Length);await output.FlushAsync();
+                        }
+                    }catch(Exception){request.FailAndClose(Windows.Storage.StreamedFileFailureMode.Failed);}
+                },null);
+                if(checklistShare==null)checklistShare=new ChecklistShare(Handle);
+                checklistShare.Show(null,null,pdf);
+            }catch(Exception){
+                throw new IOException("Windows Share is unavailable. Use Print / PDF to save your checklist.");
+            }
         }
         private async Task<bool> WriteChecklistPdf(string file){
             string temporary=TemporaryExport(file);

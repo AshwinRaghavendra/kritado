@@ -11,18 +11,19 @@ import java.util.Map;
 final class WidgetSource {
     final String key,label,title;
     private final String listId,status;
-    private final boolean important;
+    private final boolean important,carryPlans;
     private final String[] terms;
-    private WidgetSource(String key,String label,String title,String listId,String status,boolean important,String query){
+    private WidgetSource(String key,String label,String title,String listId,String status,boolean important,String query,boolean carryPlans){
         this.key=key;this.label=label;this.title=title;this.listId=listId;this.status=status;this.important=important;
+        this.carryPlans=carryPlans;
         String normalized=normalize(query).trim();
         terms=normalized.isEmpty()?new String[0]:normalized.split("\\s+");
     }
     static List<WidgetSource> sources(Map<String,String> lists,JSONObject settings){
         List<WidgetSource> choices=new ArrayList<>();
-        choices.add(new WidgetSource("today","Today","Today","","open",false,""));
+        choices.add(new WidgetSource("today","Today","Today","","open",false,"",!"hide".equals(settings.optString("carry"))));
         for(Map.Entry<String,String> list:lists.entrySet()){
-            choices.add(new WidgetSource("list/"+list.getKey(),"List · "+list.getValue(),list.getValue(),list.getKey(),"open",false,""));
+            choices.add(new WidgetSource("list/"+list.getKey(),"List · "+list.getValue(),list.getValue(),list.getKey(),"open",false,"",false));
         }
         JSONArray filters=settings.optJSONArray("filters");
         if(filters!=null)for(int i=0;i<Math.min(filters.length(),20);i++){
@@ -31,19 +32,28 @@ final class WidgetSource {
             String id=filter.optString("id"), name=filter.optString("name"), list=filter.optString("listId");
             if(id.isEmpty()||name.isEmpty())continue;
             if(!"inbox".equals(list)&&!lists.containsKey(list))list="";
-            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query")));
+            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query"),false));
         }
         return choices;
     }
-    boolean matches(JSONObject task,Map<String,String> lists,String today){
+    boolean matches(JSONObject task,Map<String,String> lists,String today,String nextWeek,boolean showOverdue){
         boolean done=task.optLong("completed")!=0;
         if(task.optLong("deleted")!=0||task.optLong("skipped")!=0||("open".equals(status)&&done)||("done".equals(status)&&!done)||
             (important&&!task.optBoolean("priority")))return false;
         String taskList=task.optString("listId");
         if(!listId.isEmpty()&&("inbox".equals(listId)?!taskList.isEmpty():!listId.equals(taskList)))return false;
+        String due=task.optString("due"),planned=task.optString("planned");
+        if("planned".equals(status)&&(done||planned.isEmpty()&&due.isEmpty()))return false;
+        if("suggested".equals(status)&&(done||today.equals(task.optString("dailySelection"))||
+            planned.compareTo(today)>=0||
+            planned.isEmpty()&&due.compareTo(nextWeek)>0&&!task.optBoolean("priority")))return false;
         if("today".equals(key)){
-            String due=task.optString("due");
-            return today.equals(task.optString("dailySelection"))||today.equals(task.optString("planned"))||(!due.isEmpty()&&due.compareTo(today)<=0);
+            if(!showOverdue&&!due.isEmpty()&&due.compareTo(today)<0)return false;
+            if(today.equals(task.optString("dailySelection"))||today.equals(planned)||!due.isEmpty()&&due.compareTo(today)<=0||
+                carryPlans&&!planned.isEmpty()&&planned.compareTo(today)<0||task.optString("reminder").startsWith(today))return true;
+            JSONArray reminders=task.optJSONArray("extraReminders");
+            if(reminders!=null)for(int i=0;i<reminders.length();i++)if(reminders.optString(i).startsWith(today))return true;
+            return false;
         }
         if(terms.length==0)return true;
         String list=lists.get(taskList);

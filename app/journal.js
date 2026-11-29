@@ -186,7 +186,7 @@ export class Journal {
         if(saved?.deleted)throw new Error('Entry is in Trash.');
         if(saved?(saved.body!==body||(saved.title||'')!==title):Boolean(body.trim()||title)){
           const stamp=Math.max(Date.now(),saved?.updated||0);
-          const next=saved?withJournalBody(saved,body,stamp):{...current.entry,body,created:stamp};
+          const next=saved?withJournalBody(saved,body,stamp):{...current.entry,body};
           await this.save({...next,...(title||saved?.title?{title}:{}),updated:stamp});
         }else if(!saved){
           this.blank.set(id,{...current.entry,body});

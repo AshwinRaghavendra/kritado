@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -47,6 +48,7 @@ namespace Kritado {
                 Execute("CREATE TABLE IF NOT EXISTS alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,PRIMARY KEY(taskId,at))");
                 Execute("CREATE INDEX IF NOT EXISTS alarm_time ON alarms(at)");
                 Execute("CREATE TABLE IF NOT EXISTS local_state(name TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL)");
+                Execute("CREATE TABLE IF NOT EXISTS journal_pins(id TEXT PRIMARY KEY NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY,workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER DEFAULT 0,clock INTEGER DEFAULT 0,pending TEXT)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)");
@@ -55,6 +57,9 @@ namespace Kritado {
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_delete AFTER DELETE ON records WHEN OLD.kind IN ('task','list') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
                 Execute("CREATE TABLE IF NOT EXISTS sync_scope(workspace TEXT PRIMARY KEY)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_chunks(name TEXT PRIMARY KEY,body TEXT NOT NULL)");
+                Execute("CREATE TABLE IF NOT EXISTS sync_excluded(id TEXT PRIMARY KEY)");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_recheck_insert AFTER INSERT ON records WHEN NEW.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=NEW.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=NEW.id; END");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_recheck_delete AFTER DELETE ON records WHEN OLD.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=OLD.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=OLD.id; END");
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_insert AFTER INSERT ON records WHEN NEW.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_delete AFTER DELETE ON records WHEN OLD.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
                 version=Int32.Parse(Query("PRAGMA user_version")[0][0]);
@@ -149,6 +154,8 @@ namespace Kritado {
                     if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect OneDrive before replacing this workspace.");
                     if(Flag(d,"replace")){
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
+                        Execute("DELETE FROM journal_pins");
+                        Execute("DELETE FROM local_state WHERE name='journalWidgetTag'");
                     }
                     using(var delete = new Statement(this,"DELETE FROM records WHERE kind=? AND id=?")) {
                         foreach(object item in drops) {
@@ -156,6 +163,7 @@ namespace Kritado {
                             string type=Kind(Read(row,"kind")), key=Id(Read(row,"id"));
                             changed.Add(type);
                             delete.Run(type,key);
+                            if(type=="journal")UnpinJournal(key);
                             if(type=="task")Execute("DELETE FROM alarms WHERE taskId=?",key);
                         }
                     }
@@ -166,6 +174,7 @@ namespace Kritado {
                             var kind=Kind(Read(row,"kind"));var id=Id(Read(val,"id"));
                             changed.Add(kind);
                             if(kind=="task")val.Remove("location");
+                            if(kind=="journal"&&JournalTrashed(val))UnpinJournal(id);
                             string content=null,reminder=null;
                             if(kind=="attachment"){
                                 checkedAttachment=true;
@@ -200,6 +209,24 @@ namespace Kritado {
                 }
                 return items;
             }
+        }
+        // WebView's JSON parser can decode the stored record directly. Keep each
+        // payload a separate string on the bridge so its contents cannot frame another record.
+        internal List<string[]> WorkspaceRows() {
+            List<string[]> rows;
+            lock(mutex)rows=Query("SELECT kind,payload FROM records");
+            if(rows.Count<512){
+                foreach(var row in rows)row[1]=LocalProtection.Decrypt(row[1]);
+            }else{
+                var options=new System.Threading.Tasks.ParallelOptions{MaxDegreeOfParallelism=4};
+                try{System.Threading.Tasks.Parallel.ForEach(rows,options,row=>{row[1]=LocalProtection.Decrypt(row[1]);});}
+                catch(AggregateException error){
+                    var problem=error.Flatten().InnerExceptions.OfType<IOException>().FirstOrDefault();
+                    if(problem!=null)throw new IOException(problem.Message,error);
+                    throw;
+                }
+            }
+            return rows;
         }
         internal object Asset(string id) {
             lock(mutex){
@@ -249,12 +276,19 @@ namespace Kritado {
                 if(tasks.Count>0&&Open(DecodeRecord(tasks[0][0])))AddAlarm(id,Minute(DateTime.Now.AddMinutes(10)),true);
             }
         }
+        internal string FontPreference(){
+            lock(mutex){
+                var rows=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
+                return rows.Count>0?Read(DecodeRecord(rows[0][0]),"fontFamily"):"";
+            }
+        }
         private List<WidgetSource> WidgetSources(Dictionary<string,string> lists){
-            var sources=new List<WidgetSource>{new WidgetSource("today","Today")};
-            foreach(var entry in lists)sources.Add(new WidgetSource("list/"+entry.Key,"List · "+entry.Value,entry.Key));
             var settings=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
+            var preferences=settings.Count>0?DecodeRecord(settings[0][0]):new Dictionary<string,object>();
+            var sources=new List<WidgetSource>{new WidgetSource("today","Today",carryPlans:Read(preferences,"carry")!="hide")};
+            foreach(var entry in lists)sources.Add(new WidgetSource("list/"+entry.Key,"List · "+entry.Value,entry.Key));
             object raw;
-            if(settings.Count>0&&DecodeRecord(settings[0][0]).TryGetValue("filters",out raw)&&raw is IList){
+            if(preferences.TryGetValue("filters",out raw)&&raw is IList){
                 foreach(object item in (IList)raw){
                     var filter=item as Dictionary<string,object>;
                     if(filter==null)continue;
@@ -266,7 +300,7 @@ namespace Kritado {
             }
             return sources;
         }
-        internal WidgetData WidgetTasks(string sourceKey) {
+        internal WidgetData WidgetTasks(string sourceKey,bool showOverdue=true) {
             lock(mutex) {
                 var lists=new Dictionary<string,string>();
                 foreach(var row in Query("SELECT id,payload FROM records WHERE kind='list' ORDER BY id")){
@@ -276,13 +310,15 @@ namespace Kritado {
                 var source=sources.Find(option=>option.Key==sourceKey)??sources[0];
                 const int rowLimit=12;
                 var tasks=new List<Reminder>();
-                string today=DateTime.Now.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+                var date=DateTime.Today;
+                string today=date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+                string nextWeek=date.AddDays(7).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
                 using(var statement=new Statement(this,"SELECT payload FROM records WHERE kind='task' ORDER BY id")){
                     foreach(var row in statement.ReadRows(new string[0])) {
                         var task=DecodeRecord(row[0]);
                         if(Number(task,"deleted")!=0||Number(task,"skipped")!=0)continue;
                         bool done=Number(task,"completed")!=0;
-                        if(!source.Matches(task,lists,today,done))continue;
+                        if(!source.Matches(task,lists,today,nextWeek,done,showOverdue))continue;
                         var item=new Reminder{Id=Read(task,"id"),Title=Read(task,"title"),Completed=done,Priority=Flag(task,"priority"),
                             Due=Read(task,"due"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
                         var index=tasks.FindIndex(existing=>CompareWidgetTasks(item,existing)<0);

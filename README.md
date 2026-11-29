@@ -2,7 +2,11 @@
 
 Kritado is an offline task planner and private journal for Windows and Android. Choose **Tasks**, **Journal**, or **Tasks + Journal** in the welcome guide or Settings. Existing workspaces open in the combined Today view. Week and Month show the task calendar. Choose **Write in journal** from the Windows taskbar Jump List, notification-area menu, or Android launcher shortcut to start writing for today. Reopening the shortcut while writing keeps your place. The app works offline and stores the workspace in a private SQLite database on each device.
 
-Read the [privacy policy](docs/privacy/index.html) in the repo or open **Settings → Privacy policy** in Kritado.
+Read the [privacy policy](docs/privacy/index.html) in the repo or open **Settings → Help & privacy → Privacy policy** in Kritado.
+
+Try the browser workspace with five years of synthetic task history or copy your own Microsoft To Do lists from **Settings → Backups and imports → Microsoft To Do**. [Run the temporary sample](docs/switcher-workflows.md) · [Microsoft To Do import guide](docs/microsoft-todo-import.md)
+
+The [feature review](docs/feature-review.md) indexes the [task workflows](docs/task-feature-guide.md), [journal and data workflows](docs/journal-and-data-guide.md) and [settings guide](docs/settings-guide.html). Open **Settings → Help & privacy → Settings guide** for the same control reference offline.
 
 See the [device-first refactor and verification](docs/device-first-refactor.md) for home modes, protected backups and native reminder delivery.
 
@@ -46,7 +50,7 @@ npm run ios -- --device <simulator-UDID>
 
 Build without launching with `npm run build:ios`. To work in Xcode, first run `node scripts/ios.mjs --prepare`, then open `ios/Kritado.xcodeproj`. Run preparation again after shared asset changes. Physical-device builds require your development team and signing configuration. See the [store build instructions](docs/store-builds.md#ios) for Release archives.
 
-OneDrive sync, widgets, device task links, and direct media capture remain unavailable on iOS. Enable local notifications under Settings → Reminders. Use the system keyboard for dictation. See the [iOS specification](docs/ios-spec.md) and [verification](docs/ios-verification.md).
+The iOS source includes task capture, journal capture, Sticky note and Journal tag widgets. Debug builds also include personal OneDrive sync and read-only Microsoft To Do import. Build and sign on the Mac to test Microsoft sign-in, offline reconciliation and WidgetKit before enabling cloud access in Release. Enable local notifications under Settings → Reminders. Use the system keyboard for dictation. See the [iOS specification](docs/ios-spec.md) and [Mac verification checklist](docs/ios-verification.md).
 
 ## Try the Phase 1 task workflows
 
@@ -75,17 +79,25 @@ Windows 1.7.0 encrypts the saved workspace content and drafts for the signed-in 
 
 ## Welcome guide
 
-On first launch, try **Pick up bread tomorrow**, move a pricing draft, and turn a journal note into a linked follow-up. The examples are practice. Open **Settings → Welcome guide** to replay them. [Guide specification](docs/first-run-spec.md)
+On first launch, try **Pick up bread tomorrow**, move a pricing draft, and turn a journal note into a linked follow-up. The examples are practice. Open **Settings → Help & privacy → Welcome guide** to replay them. [Guide specification](docs/first-run-spec.md)
+
+## Today, lists, and Calendar
+
+Today opens with picks, plans, deadlines, reminders, overdue tasks and missed plans expanded. Opening a calendar day shows only work tied to that date. Open a list to see just its tasks and sections. Select a task to edit it full screen. In **Calendar**, switch between **Tasks** and **Journal**, then select a day. Tasks shows work planned, due, selected, or completed that day, plus reminders and recurring previews. Journal shows entries in time order. Switching keeps the selected date. **Back to month** or **Back to week** returns to the grid.
+
+A draft in a list or on a calendar date keeps that destination when you return. The full-screen task editor puts the title, notes, and existing checklist first. Open **Schedule** for dates and repeats, **Organize** for list, section and tags, or **Files and task actions** for attachments and exports. [Workspace design](docs/workspace-design.md)
 
 ## Journal
 
-Open **Journal** above the day’s tasks, from the Windows rail, or from the Android Lists drawer. On Windows, **Ctrl+J** opens the journal for the selected calendar date. Start writing to create an entry. Kritado saves as you type and shows its save status. **Your day** lets you see completed and added tasks and focus minutes for that date.
+Open **Journal** from the Windows sidebar or the mobile navigation bar. On Windows, **Ctrl+J** opens the journal for the selected calendar date. Journal opens to the newest entries across dates. Choose **Write entry** to start or select an entry to edit it. Kritado saves as you type and shows its save status. **Tasks for this day** lets you see completed and added tasks and focus minutes for that date.
 
 Use **Find entries** to browse recent writing or filter by text and date. From an entry, **Create task** makes a follow-up with a private reference to the original, and **Entry options** can link an existing task, move the entry date, or recover a previous version. From task details, open **Journal references** to find those notes or add a dated task note. **Review** opens daily and weekly views of completed and scheduled work.
 
 Use **Timeline** to browse entries by month and filter by tag, favorites, or **On this day**. **Calendar** marks days with entries. **Gallery** browses your saved photos, recordings, and files. An entry can include a title, formatted writing, place, mood, tags, and named trackers. **Use a template** lets you apply one of Kritado’s prompts or write your own.
 
-Journal previews on the agenda and in search are hidden by default. **Export journal** saves entries from a date range as TXT, Markdown, or HTML. HTML can embed attached photos when selected. Dated task notes can be included explicitly. Journal entries stay in the same protected local workspace as tasks. A workspace backup includes them, and the restore preview shows how many it contains. Task TXT, Markdown, and CSV exports exclude journal entries. Kritado versions before 1.8.0 reject backups containing journal entries. Version 1.8.0 drops fields introduced in later versions, so use the corresponding or a newer build for those backups.
+Choose **Entry tools → Sticky note** on a saved entry to keep it visible on this device. Choose **Journal → More → Find entries → Contains** to search for an entry with a photo, voice recording or web link. [Google Keep research and design decisions](docs/research/google-keep-journal.md)
+
+Journal excerpts in Calendar and search are hidden by default. **Export journal** saves entries from a date range as TXT, Markdown, or HTML. HTML can embed attached photos when selected. Dated task notes can be included explicitly. Journal entries stay in the same protected local workspace as tasks. A workspace backup includes them, and the restore preview shows how many it contains. Task TXT, Markdown, and CSV exports exclude journal entries. Kritado versions before 1.8.0 reject backups containing journal entries. Version 1.8.0 drops fields introduced in later versions, so use the corresponding or a newer build for those backups.
 
 ## Build packages without launching
 
@@ -106,7 +118,7 @@ Windows uses a pinned, hash-checked WebView2 package. Both packages include loca
 1. Add a task using the inline field on Today. It should appear in Planned without acquiring a due date.
 2. Add a task from Inbox. It should stay undated. Open it and try setting a plan, a deadline, and a reminder independently.
 3. Open a task in Inbox and choose **Add to Today**. Check that its due date and plan are unchanged, then complete it and try Undo. Open Calendar to try Week or Month. Use the arrow keys to move between dates.
-4. In **Settings**, preview a color theme and switch to Dark. Save the changes, then relaunch the app and verify that your tasks and appearance are still there. On Android, check Today, Calendar, Lists, and Add task from the bottom bar.
+4. In **Settings**, preview a color theme and switch to Dark. Save the changes, then relaunch the app and verify that your tasks and appearance are still there. On Android, check Today, Calendar, Lists, and Journal from the bottom bar in the combined workspace.
 
 Use **New task** on Windows or **Add task** in the Android bottom bar for the full composer. It supports one item per line, list selection, and local date recognition. **Select** applies common changes to multiple tasks. **Settings → Backups and imports** exports and restores a versioned JSON file with attachments. Restoring previews the backup and asks before replacing the workspace. Backups contain readable task data.
 
@@ -114,7 +126,7 @@ Use **New task** on Windows or **Add task** in the Android bottom bar for the fu
 
 - Edit a list to add a group, sections, and manual ordering. Open task details to set time blocks, additional reminders, recurrence, subtasks, and custom fields.
 - Use **Settings → Backups and imports → Import CSV or text** to add tasks from a file. CSV files need a `Title` or `Task` header. Optional columns include `List`, `Notes`, `Planned`, `Due date`, `Due time`, `Reminder`, `Tags`, `Important`, and `Completed`. Use ISO dates and one task per line for text imports.
-- Open **Settings → Tools → Focus and review** for focus sessions, weekly completion counts, and habit streaks. **List templates** is in the same section.
+- Open **Settings → Tools → Focus and review** for focus sessions, weekly completion counts, and habit streaks. **Settings → Templates** holds the task, journal and list libraries.
 - Open **Settings → Tools → Task widget** on either platform. Windows opens the desktop widget. Android offers a launcher confirmation where supported. Choose Today, a list, or a saved filter in the widget's source picker.
 
 Today recognizes dates and times as you type. Use the inline controls for a deadline or list, or choose **Keep text** to save the title literally. Use **Drafts** to reopen interrupted edits. **Cancel** discards the current edit.
@@ -128,16 +140,16 @@ See the [1.3 verification](docs/v1.3-verification.md), [platform feature researc
 ### Phase 1 planning and platform features
 
 - **Today.** Choose **Add to Today** in task details or in the **Select** menu to pick tasks for the day. Picks expire at the next local day boundary and appear in the Today widget and share preview. Use **Group by list** to scan open tasks by list. Expand a task’s step or subtask count to complete items in place. Today shows completion progress and uses estimates from **Times and alerts** for the workload summary.
-- **Calendar.** Open the plan button beside a task to set its date or move an untimed task up or down. On Windows, drag the same handle within the agenda or onto a Week date. When a recurring task needs a new deadline, use **More details → Repeat → Reschedule repeat** and check the scope before saving.
+- **Calendar.** Open the plan button beside a task to set its date or move an untimed task up or down. On Windows, drag the handle to reorder the agenda, or drag a planned task preview between dates in Week. When a recurring task needs a new deadline, use **Schedule → Repeat → Reschedule repeat** and check the scope before saving.
 - **Capture.** Choose **Paste link** in Quick Add to store an HTTPS link in a task's notes. On Android, add **Kritado Quick Add** in the system Quick Settings editor. Use **Choose photo** in a task on either platform to attach a supported image under 5 MB. Android automations can share text to Kritado with the system `ACTION_SEND` intent and MIME type `text/plain`, which opens a reviewable draft.
 - **Handoffs.** Use **Settings → Backups and imports → Import calendar file** to import an iCalendar file into Inbox. Review unsupported entries and fields before importing. Copy a task link from its details to open the task on the same device. On Windows, enable the link handler in Settings. Windows also offers native Share, clipboard and image save actions, and **Quick Add** and **Today** in the taskbar Jump List.
 - **Focus and backups.** Focus and break sessions use a local alert on Android and a tray alert while Kritado is running on Windows. To get a backup reminder in Today, select a cadence under **Settings → Backups and imports**.
 
 ### Appearance
 
-- **Royal Blue & Gold** is the default color theme. **Settings → Color theme** also offers **Indigo**, **Clay**, **Plum**, and **Graphite**. **Appearance** separately controls System, Light, or Dark. Changes preview immediately. Choose **Save settings** to keep them or **Cancel** to restore your saved appearance.
+- **Blue** is the default color theme. **Settings → Appearance → Color theme** also offers **Royal Blue & Gold**, **Clay**, **Plum**, and **Graphite**. Each theme coordinates the surfaces, actions and selection colors. **Display mode** controls System, Light or Dark. Changes preview immediately. Choose **Save settings** to keep them or **Cancel** to restore your saved appearance.
 - Use **List color** in the list editor to assign a named swatch. Toggle **List colors on calendar** in Settings. Calendar markers use distinct shapes for planned work, deadlines, completed tasks, and repeat previews.
-- **Larger text** and **High contrast** are available in Settings. Kritado uses the bundled Atkinson Hyperlegible Next family for its interface, widgets, and checklist exports. Shared images use your color theme. Printed checklists use a light background.
+- **Larger text** and **High contrast** are available in Settings. In **Settings → Appearance → Font**, choose Ubuntu Sans (default), Atkinson Hyperlegible Next, or Noto Serif. The selected font works offline in the interface, widgets, and checklist exports. Shared images use your color theme. Printed checklists use a light background.
 
 See the [appearance specification](docs/phase-1-spec.md#kritado-appearance-and-planning-polish) and [1.5.1 typography verification](docs/phase-1-verification.md#kritado-151-typography).
 
@@ -151,4 +163,13 @@ See the [security and quality audit](docs/security-quality-audit.md) for the 1.1
 
 Kritado can sync the saved workspace, including journals and attachments between Windows and Android using your personal OneDrive. Open **Settings → OneDrive sync** on both devices and sign in with the same personal Microsoft account. OneDrive also stores the workspace recovery key. See the [setup, verification and current limits](docs/onedrive-sync.md).
 
-Open **Overview** from the task calendar to review deadlines, Today’s picks and weekly completions by list. **Suggestions** explains each candidate and lets you add it to Today or dismiss it for the day. To find related English task titles by meaning, enable **Settings → Planning → Use on-device AI for related tasks** on that device. The bundled model works offline. The switch defaults to off.
+## Moving from Microsoft To Do
+
+- In **Settings → Backups and imports**, choose Microsoft To Do to preview a read-only account import or a saved task export. Review omitted fields and select the lists you want.
+- **More views → All tasks** puts open work from Inbox and every list in deadline order. Expand the count beside a parent in a named list to see its subtasks.
+- **More views → Completed → List actions → Clean up completed repeats** lets you export old occurrences or move the selection to Trash. Restore an item from Trash to return it to Completed.
+- **Journal → More → Tag widget** previews the latest entries for a tag before showing their dates and titles on this device.
+
+See the [switching workflows and verification](docs/switcher-workflows.md).
+
+Open **Overview** from Today to review deadlines, Today’s picks and weekly completions by list. **Suggestions** explains each candidate and lets you add it to Today or dismiss it for the day. To find related English task titles by meaning, enable **Settings → Planning → Use on-device AI for related tasks** on that device. The bundled model works offline. The switch defaults to off.

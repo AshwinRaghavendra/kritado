@@ -19,6 +19,13 @@
           BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/>
       <Extensions>
         <uap:Extension Category="windows.protocol"><uap:Protocol Name="kritado-task"/></uap:Extension>
+        <uap:Extension Category="windows.shareTarget"><uap:ShareTarget>
+          <uap:SupportedFileTypes>
+            <uap:FileType>.txt</uap:FileType><uap:FileType>.md</uap:FileType><uap:FileType>.eml</uap:FileType><uap:FileType>.ics</uap:FileType>
+            <uap:FileType>.png</uap:FileType><uap:FileType>.jpg</uap:FileType><uap:FileType>.jpeg</uap:FileType><uap:FileType>.webp</uap:FileType><uap:FileType>.pdf</uap:FileType>
+          </uap:SupportedFileTypes>
+          <uap:DataFormat>Text</uap:DataFormat><uap:DataFormat>WebLink</uap:DataFormat><uap:DataFormat>Html</uap:DataFormat>
+        </uap:ShareTarget></uap:Extension>
       </Extensions>
     </Application>
   </Applications>

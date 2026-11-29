@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/sticky_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:padding="14dp" android:background="@drawable/sticky_background">
+    <TextView android:id="@+id/sticky_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:fontFamily="@font/ubuntu_sans" android:text="@string/sticky_title" android:ellipsize="end"
+        android:maxLines="1" android:textSize="18sp" android:textStyle="bold" android:textColor="@color/sticky_heading"/>
+    <TextView android:id="@+id/sticky_excerpt" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:fontFamily="@font/ubuntu_sans" android:layout_marginTop="4dp" android:text="@string/sticky_description"
+        android:ellipsize="end" android:textSize="15sp" android:textColor="@color/sticky_ink"/>
+</LinearLayout>

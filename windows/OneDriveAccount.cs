@@ -33,14 +33,15 @@ namespace Kritado {
             SaveProtected(settingsPath,value);
             if(value.Length==0){client=null;File.Delete(cachePath);}
         }
-        private IPublicClientApplication Broker(){
-            if(client!=null)return client;
+        private IPublicClientApplication Broker(bool persist=true){
+            if(persist&&client!=null)return client;
             var builder=PublicClientApplicationBuilder.Create(ClientId)
                 .WithAuthority(AadAuthorityAudience.PersonalMicrosoftAccount)
                 .WithRedirectUri("ms-appx-web://microsoft.aad.brokerplugin/"+ClientId)
                 .WithBroker(new BrokerOptions(BrokerOptions.OperatingSystems.Windows));
             if(!builder.IsBrokerAvailable())throw new IOException("The Windows account picker is unavailable. Check Windows account settings and try again.");
             var app=builder.Build();
+            if(!persist)return app;
             app.UserTokenCache.SetBeforeAccess(args=>{
                 var stored=ReadProtected(cachePath);
                 if(stored!=null)args.TokenCache.DeserializeMsalV3(Convert.FromBase64String(stored));
@@ -57,13 +58,14 @@ namespace Kritado {
             return accounts.Length==1?await Acquire(window,false,accounts[0].HomeAccountId.Identifier,false):null;
         }
 #endif
-        internal async Task<object> Acquire(IntPtr window,bool interactive,string accountId,bool forceRefresh){
+        internal async Task<object> Acquire(IntPtr window,bool interactive,string accountId,bool forceRefresh,bool todoImport=false){
             try{
-                var app=Broker();
+                var app=Broker(!todoImport);
                 AuthenticationResult result;
                 if(interactive){
                     using(var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(20))){
-                        result=await app.AcquireTokenInteractive(Scopes).WithParentActivityOrWindow(window)
+                        var scopes=todoImport?new[]{"https://graph.microsoft.com/Tasks.Read"}:Scopes;
+                        result=await app.AcquireTokenInteractive(scopes).WithParentActivityOrWindow(window)
                             .WithPrompt(Prompt.SelectAccount).ExecuteAsync(timeout.Token);
                     }
                 }else{

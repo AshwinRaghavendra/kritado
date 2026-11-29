@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -53,13 +54,15 @@ public final class MainActivity extends Activity {
         if(signInTicket!=0)fail(signInTicket,"Microsoft sign-in ended. Try again.");
         signInTicket=0;signInState=null;
     };
-    private void startSignIn(int ticket,JSONObject data){
+    private void startSignIn(int ticket,JSONObject data,boolean todo){
         if(signInTicket!=0){fail(ticket,"A Microsoft sign-in is already open.");return;}
         try{
             android.net.Uri url=android.net.Uri.parse(data.getString("url"));
             String state=data.getString("state");
             if(!"https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize".equals(url.buildUpon().clearQuery().build().toString())
                 ||!OneDriveAccount.REDIRECT.equals(url.getQueryParameter("redirect_uri"))
+                ||!(todo?"https://graph.microsoft.com/Tasks.Read":"https://graph.microsoft.com/Files.ReadWrite.AppFolder offline_access").equals(url.getQueryParameter("scope"))
+                ||!"42fdad43-6ebc-411d-8b78-e119f6703c53".equals(url.getQueryParameter("client_id"))
                 ||!"S256".equals(url.getQueryParameter("code_challenge_method"))
                 ||!state.matches("[A-Za-z0-9_-]{43}")||!state.equals(url.getQueryParameter("state")))
                 throw new IllegalArgumentException();
@@ -120,7 +123,7 @@ public final class MainActivity extends Activity {
                 Uri uri=request.getUrl();
                 String path=uri.getEncodedPath();
                 if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
-                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|(?:app|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
+                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|(?:app|ms-todo|ms-todo-panel|agenda|record-time|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|sync-crypto|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
                     return blocked();
                 }
                 try {
@@ -220,7 +223,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         if(ready){try{emit(new JSONObject().put("event","resumed"));}catch(JSONException ignored){}}
-        if(!worker.isShutdown())worker.execute(() -> ReminderReceiver.refresh(this));
+        if(!worker.isShutdown())worker.execute(() -> {ReminderReceiver.refresh(this);StickyNoteWidget.refreshAll(this);});
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);if(returnFromSignIn(intent))return;setIntent(intent);acceptLaunch(intent);
@@ -237,7 +240,14 @@ public final class MainActivity extends Activity {
         try {
             if("app.kritado.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
             else if("app.kritado.WRITE_JOURNAL".equals(intent.getAction()))launchEvent=new JSONObject().put("event","writeJournal");
-            else if(Intent.ACTION_VIEW.equals(intent.getAction())){
+            else if(TagJournalWidget.OPEN.equals(intent.getAction()))launchEvent=new JSONObject().put("event","showJournalTag");
+            else if(StickyNoteWidget.OPEN.equals(intent.getAction())){
+                String id=intent.getStringExtra("id");
+                if(StickyNoteWidget.validId(id))launchEvent=new JSONObject().put("event","showJournalEntry").put("id",id);
+            }
+            else if(Intent.ACTION_VIEW.equals(intent.getAction())&&intent.getData()!=null&&"content".equals(intent.getData().getScheme())){
+                receiveShare(intent,intent.getData());
+            }else if(Intent.ACTION_VIEW.equals(intent.getAction())){
                 String link=intent.getDataString(), prefix="kritado-task://open/";
                 if(link!=null&&link.startsWith(prefix)){
                     String taskId=link.substring(prefix.length());
@@ -254,22 +264,36 @@ public final class MainActivity extends Activity {
                 String id=intent.getStringExtra("id");
                 if(id!=null && id.matches("[A-Za-z0-9:_-]{1,100}")) launchEvent=new JSONObject().put("event","showTask").put("id",id);
 
-            } else if(Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())) {
-                CharSequence text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-                if(text!=null)launchEvent=new JSONObject().put("event","quickAdd").put("text",text.subSequence(0,Math.min(15000,text.length())).toString());
-            } else if(Intent.ACTION_SEND.equals(intent.getAction())&&IncomingShare.accepts(intent.getType())) {
+            } else if(Intent.ACTION_SEND.equals(intent.getAction())) {
                 Uri shared=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class):intent.getParcelableExtra(Intent.EXTRA_STREAM);
                 if(shared==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()==1)shared=intent.getClipData().getItemAt(0).getUri();
-                stageShared(shared,intent.getType());
+                receiveShare(intent,shared);
             }
         } catch(RuntimeException|JSONException ignored){}
     }
 
-    private void stageShared(Uri uri,String type){
+    private void receiveShare(Intent intent,Uri uri){
+        final String type=intent.getType()==null?"text/plain":intent.getType().toLowerCase(java.util.Locale.ROOT);
+        final String subject=intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        CharSequence supplied=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if(supplied==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()==1)supplied=intent.getClipData().getItemAt(0).getText();
+        final String html=intent.getStringExtra(Intent.EXTRA_HTML_TEXT);
+        final String caption=supplied==null?null:supplied.toString();
         worker.execute(()->{
             try{
-                JSONObject file=IncomingShare.stage(this,uri,type);
-                shareEvent(new JSONObject().put("event","sharedFile").put("file",file));
+                JSONObject event=new JSONObject().put("event","sharedContent");
+                if(subject!=null)event.put("subject",subject);
+                if(uri!=null&&IncomingShare.accepts(type)){
+                    JSONObject file=IncomingShare.stage(this,uri,type);
+                    event.put("file",file).put("id",file.getString("id")).put("text",caption==null?"":caption);
+                }else if(uri!=null&&(type.startsWith("text/")||type.equals("message/rfc822")||type.equals("application/ics"))){
+                    event.put("mime",type).put("text",IncomingShare.readText(this,uri));
+                }else if(caption!=null||html!=null){
+                    String body=caption!=null?caption:html;
+                    if(body.length()>2*1024*1024)throw new IOException("Choose a shorter text excerpt.");
+                    event.put("mime",caption==null?"text/html":type.equals("text/html")&&html!=null?"text/plain":type).put("text",body);
+                }else throw new IOException("Share text, a link, a calendar event, an email, a photo, or a PDF.");
+                shareEvent(event);
             }catch(Exception error){
                 try{shareEvent(new JSONObject().put("event","shareError").put("message",
                     error instanceof IOException&&!(error instanceof FileNotFoundException)&&error.getMessage()!=null?
@@ -284,15 +308,26 @@ public final class MainActivity extends Activity {
     private static WebResourceResponse blocked() {
         return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
     }
-    private String requestTaskWidget(){
+    private String requestWidget(String kind,String entryId){
+        Class<?> provider;
+        switch(kind){
+            case "task": provider=CaptureWidget.Task.class;break;
+            case "journal": provider=CaptureWidget.Journal.class;break;
+            case "agenda": provider=AgendaWidget.class;break;
+            case "sticky": provider=StickyNoteWidget.class;break;
+            case "tag": provider=TagJournalWidget.class;break;
+            default: return "Choose a Kritado widget.";
+        }
         android.appwidget.AppWidgetManager manager=android.appwidget.AppWidgetManager.getInstance(this);
         if(manager!=null&&manager.isRequestPinAppWidgetSupported()){
             try{
-                if(manager.requestPinAppWidget(new ComponentName(this,AgendaWidget.class),null,null))
+                PendingIntent callback=provider==StickyNoteWidget.class?StickyNoteWidget.pinCallback(this,entryId):null;
+                if(manager.requestPinAppWidget(new ComponentName(this,provider),null,callback))
                     return "Confirm Add when your launcher asks to pin the widget.";
             }catch(IllegalStateException|SecurityException unavailable){}
         }
-        return "Long-press your home screen, choose Widgets, then add Kritado.";
+        return provider==StickyNoteWidget.class?"Long-press your home screen, choose Widgets, then Kritado → Sticky note and choose your entry.":
+            "Long-press your home screen, choose Widgets, then add Kritado.";
     }
 
     private void send(String raw) {
@@ -311,12 +346,13 @@ public final class MainActivity extends Activity {
                         case "oneDriveCancel":{
                             final int ticket=id;runOnUiThread(()->{signInHandler.removeCallbacks(cancelSignIn);cancelSignIn.run();reply(ticket,true);});break;
                         }
-                        case "oneDriveSignIn":{
-                            final int ticket=id;runOnUiThread(()->startSignIn(ticket,d));break;
+                        case "oneDriveSignIn":case "microsoftTodoSignIn":{
+                            final int ticket=id;boolean todo=req.getString("command").equals("microsoftTodoSignIn");
+                            runOnUiThread(()->startSignIn(ticket,d,todo));break;
                         }
-                        case "oneDriveHttp":{
-                            final int ticket=id;syncNetwork.execute(()->{
-                                try{reply(ticket,OneDriveHttp.send(d));}
+                        case "oneDriveHttp":case "microsoftTodoRead":{
+                            final int ticket=id;boolean todo=req.getString("command").equals("microsoftTodoRead");syncNetwork.execute(()->{
+                                try{reply(ticket,OneDriveHttp.send(d,(getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0,todo));}
                                 catch(Exception error){fail(ticket,OneDriveHttp.failure(error));}
                             });break;
                         }
@@ -324,6 +360,7 @@ public final class MainActivity extends Activity {
                         case "syncRead":reply(id,SyncStore.read(store.getWritableDatabase(),d));break;
                         case "syncDisconnect":SyncStore.disconnect(store.getWritableDatabase());reply(id,true);break;
                         case "load": reply(id,store.load(false));break;
+                        case "recovery":reply(id,RecoveryPoints.run(this,d));break;
                         case "all": reply(id,store.load(true));break;
                         case "asset": reply(id,store.asset(d.getString("id")));break;
                         case "missedReminders": reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
@@ -332,7 +369,7 @@ public final class MainActivity extends Activity {
                             Store.WidgetCatalog catalog=store.widgetCatalog();
                             WidgetSource source=catalog.source(d.optString("source"));
                             JSONArray widgetRows=new JSONArray();
-                            for(JSONObject task:store.widgetTasks(java.time.LocalDate.now().toString(),source,catalog))
+                            for(JSONObject task:store.widgetTasks(java.time.LocalDate.now().toString(),source,catalog,3,d.optBoolean("showOverdue",true)))
                                 widgetRows.put(new JSONObject().put("id",task.optString("id")).put("completed",task.optLong("completed")!=0));
                             reply(id,new JSONObject().put("source",source.key).put("rows",widgetRows));break;
                         case "dismissMissed":
@@ -345,6 +382,9 @@ public final class MainActivity extends Activity {
                             java.util.List<String> staged=IncomingShare.prepareCommit(MainActivity.this,d);
                             java.util.Set<String> changed=store.commit(d);
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
+                            if(changed.contains("journal")||changed.contains("settings")){
+                                StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
+                            }
                             reply(id,true);
                             boolean tasksChanged=changed.contains("task");
                             boolean scheduleChanged=changed.contains("alarms")||changed.contains("settings");
@@ -369,9 +409,16 @@ public final class MainActivity extends Activity {
                             runOnUiThread(()->{updateBackNavigation(enabled);reply(ticket,true);});
                             break;
                         }
+                        case "journalWidgetTag":reply(id,Store.tag(store.getReadableDatabase()));break;
+                        case "setJournalWidgetTag":
+                            store.setWidgetTag(d.getString("tag"));TagJournalWidget.refreshAll(this);reply(id,true);break;
                         case "widget": {
                             final int ticket=id;
-                            runOnUiThread(()->reply(ticket,requestTaskWidget()));
+                            String kind=d.optString("kind","agenda");
+                            String entryId=d.optString("id","");
+                            if("sticky".equals(kind)&&!entryId.isEmpty()&&store.stickyNote(entryId)==null)
+                                throw new IllegalArgumentException("Choose a saved journal entry first.");
+                            runOnUiThread(()->reply(ticket,requestWidget(kind,entryId)));
                             break;
                         }
                         case "ready": {
@@ -463,13 +510,16 @@ public final class MainActivity extends Activity {
                                 } catch(Exception e){fail(ticket,"No sharing app is available.");}
                             });break;
                         }
+                        case "sharePdf":
                         case "shareImage": {
-                            final int ticket=id; byte[] bytes=Base64.decode(d.getString("base64"),Base64.DEFAULT);
-                            if(bytes.length>Store.FILE_LIMIT)throw new IOException("The share image is too large.");
-                            final Uri uri=ShareProvider.put(MainActivity.this,bytes);
+                            final int ticket=id;
+                            boolean pdf="sharePdf".equals(req.getString("command"));
+                            byte[] bytes=pdf?ChecklistPdf.render(MainActivity.this,d):Base64.decode(d.getString("base64"),Base64.DEFAULT);
+                            if(!pdf&&bytes.length>Store.FILE_LIMIT)throw new IOException("The share image is too large.");
+                            final Uri uri=ShareProvider.put(MainActivity.this,bytes,pdf);
                             runOnUiThread(() -> {
                                 try {
-                                    Intent share=new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,uri)
+                                    Intent share=new Intent(Intent.ACTION_SEND).setType(pdf?"application/pdf":"image/png").putExtra(Intent.EXTRA_STREAM,uri)
                                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                                     share.setClipData(android.content.ClipData.newRawUri("Kritado",uri));
                                     startActivity(Intent.createChooser(share,"Share tasks"));reply(ticket,null);
@@ -554,15 +604,15 @@ public final class MainActivity extends Activity {
         }
     }
     private void pick(int id, String purpose){
-        boolean backup="backup".equals(purpose), tasks="tasks".equals(purpose)||"calendar".equals(purpose), photo="photo".equals(purpose);
+        boolean backup="backup".equals(purpose), todo="microsoftTodo".equals(purpose), tasks="tasks".equals(purpose)||"calendar".equals(purpose), photo="photo".equals(purpose);
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
-        pendingFile=new PendingFile(id,backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null);
+        pendingFile=new PendingFile(id,todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null);
         if(photo&&Build.VERSION.SDK_INT>=33){
             Intent photos=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*");
             try{startActivityForResult(photos,21);return;}catch(android.content.ActivityNotFoundException ignored){}
         }
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(photo?"image/*":"*/*");
-        if(backup)i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
+        if(backup||todo)i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
         try{startActivityForResult(i,21);}catch(Exception e){pendingFile=null;fail(id,"The file picker is unavailable.");}
     }
     private void save(int id,String name,byte[] bytes){

@@ -30,9 +30,15 @@ final class Store extends SQLiteOpenHelper {
     }
     @Override public void onConfigure(SQLiteDatabase db) {
         db.execSQL("PRAGMA synchronous=FULL");
+        db.execSQL("PRAGMA temp_store=MEMORY");
+        try(Cursor pragma=db.rawQuery("PRAGMA secure_delete=ON",null)){pragma.moveToFirst();}
     }
     @Override public void onOpen(SQLiteDatabase db){
         super.onOpen(db);
+        db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget(tag TEXT PRIMARY KEY)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY,workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER DEFAULT 0,clock INTEGER DEFAULT 0,pending TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)");
@@ -41,6 +47,9 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_delete AFTER DELETE ON records WHEN OLD.kind IN ('task','list') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_scope(workspace TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_chunks(name TEXT PRIMARY KEY,body TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_excluded(id TEXT PRIMARY KEY)");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_recheck_insert AFTER INSERT ON records WHEN NEW.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=NEW.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=NEW.id; END");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_recheck_delete AFTER DELETE ON records WHEN OLD.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=OLD.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=OLD.id; END");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_workspace_insert AFTER INSERT ON records WHEN NEW.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_workspace_delete AFTER DELETE ON records WHEN OLD.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
     }
@@ -90,7 +99,7 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX alarm_time ON alarms(at)");
     }
 
-    private static String id(String id) {
+    static String id(String id) {
         if (!id.matches("[A-Za-z0-9:_-]{1,100}")) throw new IllegalArgumentException("Invalid record ID.");
         return id;
     }
@@ -112,14 +121,19 @@ final class Store extends SQLiteOpenHelper {
                 throw new IllegalArgumentException("Sync state changed. Retry.");
             if(replacing&&SyncStore.scalar(db,"SELECT workspace FROM sync_control")!=null)throw new IllegalArgumentException("Disconnect OneDrive before replacing this workspace.");
             if (replacing) {
+                db.delete("tag_widget",null,null);db.delete("tag_widget_entries",null,null);
+                db.delete("sticky_widgets",null,null);
                 db.delete("records", null, null);db.delete("alarms",null,null);db.delete("delivered",null,null);
             }
+            String widgetTag=null;
             JSONArray checks=input.optJSONArray("checks");
             if(checks!=null)checkTaskStates(db,checks);
             for (int i = 0; i < deletes.length(); i++) {
                 JSONObject d = deletes.getJSONObject(i);
                 String recordKind=kind(d.getString("kind")), recordId=id(d.getString("id"));
                 changed.add(recordKind);
+                if(recordKind.equals("journal"))db.delete("sticky_widgets","entryId=?",new String[]{recordId});
+                if(recordKind.equals("journal"))db.delete("tag_widget_entries","id=?",new String[]{recordId});
                 db.delete("records", "kind=? AND id=?", new String[]{recordKind,recordId});
                 if(recordKind.equals("task")){
                     if(db.delete("alarms","taskId=?",new String[]{recordId})>0)changed.add("alarms");
@@ -130,6 +144,11 @@ final class Store extends SQLiteOpenHelper {
                 JSONObject insert = inserts.getJSONObject(i), value = insert.getJSONObject("value");
                 String kind = kind(insert.getString("kind")), id = id(value.getString("id"));
                 changed.add(kind);
+                if(kind.equals("journal")&&value.optLong("deleted")!=0)db.delete("sticky_widgets","entryId=?",new String[]{id});
+                if(kind.equals("journal")&&!replacing){
+                    if(widgetTag==null)widgetTag=tag(db);
+                    if(!widgetTag.isEmpty())indexTagEntry(db,widgetTag,value);
+                }
                 String content=null;
                 if (kind.equals("attachment")) {
                     checkedAttachment = true;
@@ -159,6 +178,44 @@ final class Store extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         return changed;
+    }
+    static String tag(SQLiteDatabase db){
+        String value=SyncStore.scalar(db,"SELECT tag FROM tag_widget");
+        return value==null?"":value;
+    }
+    private static String tagKey(String label){
+        return java.text.Normalizer.normalize(label,java.text.Normalizer.Form.NFKC).toLowerCase(java.util.Locale.ROOT);
+    }
+    private static boolean indexTagEntry(SQLiteDatabase db,String tag,JSONObject value) throws JSONException {
+        String id=value.getString("id");
+        JSONArray labels=value.optJSONArray("tags");
+        for(int i=0;value.optLong("deleted")==0&&labels!=null&&i<labels.length();i++){
+            if(tagKey(tag).equals(tagKey(labels.optString(i)))){
+                db.execSQL("INSERT OR REPLACE INTO tag_widget_entries(id,day,created) VALUES(?,?,?)",
+                    new Object[]{id,value.optString("day"),value.optLong("created")});
+                return true;
+            }
+        }
+        db.delete("tag_widget_entries","id=?",new String[]{id});
+        return false;
+    }
+    void setWidgetTag(String label) throws JSONException {
+        if(label.length()>32||!label.equals(label.trim())||label.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("Invalid journal tag.");
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try{
+            db.delete("tag_widget",null,null);db.delete("tag_widget_entries",null,null);
+            if(!label.isEmpty()){
+                boolean found=false;
+                try(Cursor rows=db.rawQuery("SELECT payload FROM records WHERE kind='journal'",null)){
+                    while(rows.moveToNext())if(indexTagEntry(db,label,new JSONObject(rows.getString(0))))found=true;
+                }
+                if(!found)throw new IllegalArgumentException("Choose a tag on a saved journal entry.");
+                db.execSQL("INSERT INTO tag_widget(tag) VALUES(?)",new Object[]{label});
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
     private static boolean validAttachment(String content){
         int n=content.length();
@@ -263,6 +320,45 @@ final class Store extends SQLiteOpenHelper {
             return c.moveToFirst()? new JSONObject(c.getString(0)).put("content",attachmentContent(id)):null;
         }
     }
+    StickyNoteWidget.Note stickyNote(String id) throws JSONException {
+        if(!StickyNoteWidget.validId(id))return null;
+        try(Cursor row=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='journal' AND id=?",new String[]{id})){
+            return row.moveToFirst()?StickyNoteWidget.Note.from(id,new JSONObject(row.getString(0))):null;
+        }
+    }
+    boolean selectStickyNote(int widgetId,String entryId,boolean onlyIfUnset) throws JSONException {
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try{
+            if(stickyNote(entryId)==null)return false;
+            ContentValues value=new ContentValues();
+            value.put("widgetId",widgetId);value.put("entryId",entryId);
+            db.insertWithOnConflict("sticky_widgets",null,value,onlyIfUnset?SQLiteDatabase.CONFLICT_IGNORE:SQLiteDatabase.CONFLICT_REPLACE);
+            db.setTransactionSuccessful();
+            return true;
+        }finally{db.endTransaction();}
+    }
+    StickyNoteWidget.Note selectedStickyNote(int widgetId) throws JSONException {
+        try(Cursor row=getReadableDatabase().rawQuery("SELECT r.id,r.payload FROM sticky_widgets w JOIN records r ON r.kind='journal' AND r.id=w.entryId WHERE w.widgetId=?",
+            new String[]{Integer.toString(widgetId)})){
+            return row.moveToFirst()?StickyNoteWidget.Note.from(row.getString(0),new JSONObject(row.getString(1))):null;
+        }
+    }
+    void removeStickyWidget(int widgetId){
+        getWritableDatabase().delete("sticky_widgets","widgetId=?",new String[]{Integer.toString(widgetId)});
+    }
+    java.util.List<StickyNoteWidget.Note> stickyNoteChoices() throws JSONException {
+        java.util.List<StickyNoteWidget.Note> notes=new java.util.ArrayList<>();
+        try(Cursor rows=getReadableDatabase().rawQuery("SELECT id,payload FROM records WHERE kind='journal'",null)){
+            while(rows.moveToNext()){
+                StickyNoteWidget.Note note=StickyNoteWidget.Note.from(rows.getString(0),new JSONObject(rows.getString(1)));
+                if(note!=null)notes.add(note);
+            }
+        }
+        notes.sort(java.util.Comparator.comparing((StickyNoteWidget.Note note)->note.day)
+            .thenComparingLong(note->note.created).thenComparing(note->note.id).reversed());
+        return notes;
+    }
     private String attachmentContent(String id) {
         SQLiteDatabase db=getReadableDatabase();
         StringBuilder buffer=new StringBuilder();
@@ -279,8 +375,10 @@ final class Store extends SQLiteOpenHelper {
     static final class WidgetCatalog {
         final java.util.Map<String,String> lists;
         final java.util.List<WidgetSource> sources;
+        final String fontFamily;
         WidgetCatalog(java.util.Map<String,String> lists,JSONObject settings){
             this.lists=lists;this.sources=WidgetSource.sources(lists,settings);
+            this.fontFamily=settings.optString("fontFamily");
         }
         WidgetSource source(String key){
             for(WidgetSource source:sources)if(source.key.equals(key))return source;
@@ -294,15 +392,13 @@ final class Store extends SQLiteOpenHelper {
         }
         return new WidgetCatalog(lists,settings());
     }
-    java.util.List<JSONObject> widgetTasks(String today,WidgetSource source,WidgetCatalog catalog) throws JSONException{
-        return widgetTasks(today,source,catalog,3);
-    }
-    java.util.List<JSONObject> widgetTasks(String today,WidgetSource source,WidgetCatalog catalog,int limit) throws JSONException{
+    java.util.List<JSONObject> widgetTasks(String today,WidgetSource source,WidgetCatalog catalog,int limit,boolean showOverdue) throws JSONException{
         java.util.List<JSONObject> out=new java.util.ArrayList<>();
+        String nextWeek=java.time.LocalDate.parse(today).plusDays(7).toString();
         try(Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='task' ORDER BY id",null)){
             while(c.moveToNext()){
                 JSONObject task=new JSONObject(c.getString(0));
-                if(!source.matches(task,catalog.lists,today))continue;
+                if(!source.matches(task,catalog.lists,today,nextWeek,showOverdue))continue;
                 int pos=0;
                 while(pos<out.size()&&source.compare(task,out.get(pos),today)>=0)pos++;
                 if(pos<limit)out.add(pos,task);

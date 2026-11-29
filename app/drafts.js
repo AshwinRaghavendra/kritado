@@ -52,6 +52,11 @@ export function readEditor(form) {
   const fields=[...form.querySelectorAll('.custom-field')].map(row=>({
     name:row.querySelector('[name=fieldName]').value,value:row.querySelector('[name=fieldValue]').value
   }));
+  // An untouched fixed-instant plan is projected again where the draft reopens.
+  if(form.dataset.importedStart&&form.elements.planned.value===form.elements.planned.defaultValue&&
+    form.elements.plannedTime.value===form.elements.plannedTime.defaultValue){
+    delete values.planned;delete values.plannedTime;
+  }
   return {values,steps,fields};
 }
 

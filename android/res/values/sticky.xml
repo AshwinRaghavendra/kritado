@@ -1,0 +1,12 @@
+<resources>
+    <string name="sticky_title">Sticky note</string>
+    <string name="tag_widget_title">Journal tag</string>
+    <string name="tag_widget_description">Show recent journal dates and titles under one chosen tag.</string>
+    <string name="sticky_description">Keep one journal entry or saved note on your home screen.</string>
+    <string name="sticky_choose">Choose an entry</string>
+    <string name="sticky_unavailable">Entry unavailable</string>
+    <string name="sticky_choose_hint">Tap to choose an entry.</string>
+    <color name="sticky_surface">#E4EFFC</color>
+    <color name="sticky_heading">#142C48</color>
+    <color name="sticky_ink">#304B69</color>
+</resources>

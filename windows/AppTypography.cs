@@ -1,19 +1,34 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Kritado {
+    internal sealed class AppFonts : IDisposable {
+        private readonly Dictionary<string,AppTypography> loaded=new Dictionary<string,AppTypography>();
+        internal Font For(string key) {
+            string file=key=="noto"?"NotoSerif.ttf":key=="atkinson"?"Atkinson.ttf":"UbuntuSans.ttf";
+            AppTypography typeface;
+            if(!loaded.TryGetValue(file,out typeface)){
+                typeface=new AppTypography(file);
+                loaded.Add(file,typeface);
+            }
+            return typeface.Font??SystemFonts.MessageBoxFont;
+        }
+        public void Dispose(){foreach(var typeface in loaded.Values)typeface.Dispose();}
+    }
     internal sealed class AppTypography : IDisposable {
         private const uint PrivateResource=0x10;
         private readonly PrivateFontCollection fonts=new PrivateFontCollection();
         private readonly FontFamily[] families=new FontFamily[0];
-        private readonly string file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app","fonts","Atkinson.ttf");
+        private readonly string file;
         private readonly bool registered;
         internal Font Font { get; private set; }
 
-        internal AppTypography(){
+        internal AppTypography(string asset){
+            file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app","fonts",asset);
             if(!File.Exists(file))return;
             try{
                 fonts.AddFontFile(file);

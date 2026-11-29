@@ -1,5 +1,6 @@
 import {limitTaskHistory} from './phase1.js';
 import {native, isAndroid} from './native.js';
+import {checkedAttachment} from './sync-files.js';
 
 export const data = { task:new Map(),list:new Map(),template:new Map(),attachment:new Map(),settings:new Map(),journal:new Map() };
 
@@ -10,7 +11,11 @@ export async function loadWorkspace() {
 }
 
 export async function commitWorkspace(updates,drop,journalChanged) {
-  const upsert=updates.map(row=>row.kind==='task'?{kind:'task',value:limitTaskHistory(row.value)}:row);
+  const upsert=updates.map(row=>{
+    if(row.kind==='task')return {...row,value:limitTaskHistory(row.value)};
+    if(row.kind==='attachment'&&!row.value.incoming)return {...row,value:checkedAttachment(row.value)};
+    return row;
+  });
   const affected = new Set([...upsert.filter(r=>r.kind==='task').map(r=>r.value.id),...drop.filter(r=>r.kind==='task').map(r=>r.id)]);
   const checks = isAndroid ? [...affected].map(id=>{
     const task=data.task.get(id);

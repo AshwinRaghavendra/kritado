@@ -1,8 +1,9 @@
+import {captureZone,readZone} from './record-time.js';
 import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, JOURNAL_TYPES, MAX_JOURNAL_BODY } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-export const COLORS = Object.freeze({royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
-export const DEFAULT_LIST_COLOR = 'royal';
+export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
+export const DEFAULT_LIST_COLOR = 'indigo';
 export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color : DEFAULT_LIST_COLOR;
 export const MAX_BACKUP = 48 * 1024 * 1024;
 export const MAX_FILE = 5 * 1024 * 1024;
@@ -56,7 +57,7 @@ const dateText = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'nume
 export const showDate = key => dateText.format(dateOf(key));
 const uid = () => crypto.randomUUID();
 
-export function makeTask(title, fields = {}) {
+function taskRecord(title, fields) {
   return {
     id: uid(), title, listId: '', notes: '', steps: [], tags: [], attachments: [],
     planned: '', due: '', reminder: '', priority: false, repeat: 'none', interval: 1,
@@ -65,10 +66,24 @@ export function makeTask(title, fields = {}) {
   };
 }
 
+export function makeTask(title, fields = {}) {
+  const created=fields.created??Date.now();
+  return taskRecord(title,{...fields,created,createdZone:captureZone(created)});
+}
+
+// Planning uses civil time unless the task still follows its imported calendar event.
+export function localPlan(task){
+  const source=task.calendarStart;
+  if(!source||source.local!==task.planned+'T'+task.plannedTime)return task;
+  const date=new Date(source.instant),planned=dayKey(date),plannedTime=date.toTimeString().slice(0,5);
+  return planned===task.planned&&plannedTime===task.plannedTime?task:{...task,planned,plannedTime};
+}
+
 export function makeJournal(day, fields = {}) {
   if(!validDay(day))throw new Error('Choose a valid journal date.');
   const clock=Date.now();
-  return {id:fields.id||'j:'+uid(),...journalDetails({created:clock,updated:clock,...fields,day})};
+  return {id:fields.id||'j:'+uid(),...journalDetails({created:clock,updated:clock,
+    createdZone:captureZone(fields.created??clock),...fields,day})};
 }
 
 const captureDate = /(?:^|\s)(tomorrow|today|next week|\d{4}-\d{2}-\d{2})(\s+at\s+(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?)?\s*$/i;
@@ -201,7 +216,7 @@ export function nextOccurrence(task, today = dayKey()) {
   return makeTask(task.title, {
     ...task, id: series + ':' + (task.occurrence + 1), series, seed, anchor,
     occurrence: task.occurrence + 1, completed: 0, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
-    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', occurrenceSchedule:null, dailySelection:'', dismissedDay:'',
+    created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', calendarStart:null, occurrenceSchedule:null, dailySelection:'', dismissedDay:'',
     planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,
     due: schedule.due ? shiftDay(schedule.due, days) : '',
     reminder: schedule.reminder ? shiftDay(schedule.reminder.slice(0, 10), days) + schedule.reminder.slice(10) : '',
@@ -213,7 +228,9 @@ export function nextOccurrence(task, today = dayKey()) {
 // One-off moves keep the schedule and alert offsets used by subsequent occurrences.
 export function moveOccurrence(task, day, scope='plan', shiftAlerts=false, today=dayKey()) {
   if (!validDay(day)) throw new Error('Choose a valid date.');
-  if(scope==='plan'&&task.planned===day)return task;
+  const display=localPlan(task);
+  if(scope==='plan'&&display.planned===day)return task;
+  task=display;
   const isRepeat=task.repeat!=='none';
   const original=task.occurrenceSchedule||scheduleSnapshot(task);
   const base=scope==='plan'?(task.planned||day):(task.due||task.planned||task.reminder?.slice(0,10)||task.seed||today);
@@ -226,6 +243,7 @@ export function moveOccurrence(task, day, scope='plan', shiftAlerts=false, today
     moved.due=shifted(task.due);
     if(shiftAlerts){moved.reminder=shifted(task.reminder);moved.extraReminders=(task.extraReminders||[]).map(shifted);}
   }
+  if(moved.planned!==task.planned&&task.calendarStart)delete moved.calendarStart;
   if ([moved.planned,moved.due,moved.reminder,...(moved.extraReminders||[])].some(value=>value&&!validDay(value.slice(0,10))))
     throw new Error('The new dates are outside the calendar range.');
   if(isRepeat && scope==='series'){
@@ -316,9 +334,20 @@ function isEarlierBackup(data) {
     Number.isFinite(Date.parse(data.exported));
 }
 
+export function writeBackup(records,includeExportTime=true) {
+  const data={format:'kritado',version:1,...(includeExportTime?{exported:new Date().toISOString()}:{}),records};
+  validateBackup(data,false);
+  const raw=JSON.stringify(data);
+  if(new TextEncoder().encode(raw).byteLength>MAX_BACKUP)throw new Error('This workspace exceeds the backup size limit.');
+  return raw;
+}
+
 export function readBackup(raw, individualSyncRecord=false) {
   if (typeof raw !== 'string' || raw.length > MAX_BACKUP) throw new Error('The backup exceeds the supported size.');
-  const data = JSON.parse(raw);
+  return validateBackup(JSON.parse(raw),individualSyncRecord);
+}
+
+function validateBackup(data,individualSyncRecord) {
   if (data?.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000 ||
       (data.format !== 'kritado' && !isEarlierBackup(data))) {
     throw new Error('Choose a Kritado workspace backup.');
@@ -336,7 +365,7 @@ export function readBackup(raw, individualSyncRecord=false) {
     if (kind === 'task') {
       const title = string(value.title,500).trim();
       if (!title) throw new Error('The backup contains a task without a title.');
-      clean = limitTaskHistory(makeTask(title, {
+      clean = limitTaskHistory(taskRecord(title, {
         id:value.id, listId:key(value.listId), notes:string(value.notes,40000),
         steps:steps(value.steps), tags:tags(value.tags),
         attachments:Array.isArray(value.attachments) ? value.attachments.slice(0,25).map(key).filter(Boolean) : [],
@@ -346,6 +375,7 @@ export function readBackup(raw, individualSyncRecord=false) {
         anchor:Math.min(31,Math.max(0,Math.trunc(value.anchor)||0)), series:key(value.series), seed:day(value.seed),
         occurrence:Math.max(0,Math.min(10000000,Math.trunc(value.occurrence)||0)),
         created:timestamp(value.created),completed:timestamp(value.completed),deleted:timestamp(value.deleted), nextId:key(value.nextId),
+        ...(value.createdZone!=null?{createdZone:readZone(value.createdZone)}:{}),
         ...taskDetails(value), repeatUntil:day(value.repeatUntil),
         history:taskDetails(value).history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
       }));
@@ -415,7 +445,7 @@ export function readBackup(raw, individualSyncRecord=false) {
   return records;
 }
 
-export function calendarIndex(tasks) {
+export function calendarIndex(tasks, personalDates=false) {
   const index = new Map();
   function entry(key) {
     if (!index.has(key)) index.set(key, { plan:[], due:[], done:[] });
@@ -427,6 +457,13 @@ export function calendarIndex(tasks) {
     else {
       if(task.planned) entry(task.planned).plan.push(task);
       if(task.due) entry(task.due).due.push(task);
+      if(personalDates){
+        if(task.dailySelection&&task.dailySelection!==task.planned)entry(task.dailySelection).plan.push(task);
+        for(const day of new Set([task.reminder,...(task.extraReminders||[])].filter(Boolean).map(value=>value.slice(0,10)))){
+          const cell=entry(day);
+          (cell.reminders??=[]).push(task);
+        }
+      }
     }
   }
   return index;

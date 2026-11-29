@@ -7,6 +7,8 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ContextThemeWrapper;
+import android.graphics.Typeface;
 import android.widget.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,15 +29,27 @@ public final class WidgetConfigActivity extends Activity {
         title.setText("Choose what to show");title.setTextSize(24);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         content.addView(title);
-        Spinner list=new Spinner(this);list.setContentDescription("Widget source");content.addView(list);
+        Spinner list=new Spinner(this,Spinner.MODE_DIALOG);list.setPrompt("Widget source");list.setContentDescription("Widget source");content.addView(list);
+        CheckBox overdue=new CheckBox(this);overdue.setText("Show overdue tasks");overdue.setChecked(AgendaWidget.showsOverdue(this,id));
+        overdue.setVisibility(View.GONE);content.addView(overdue);
         TextView status=new TextView(this);status.setText("Loading lists…");content.addView(status);
         Button save=new Button(this);save.setText("Save widget");save.setEnabled(false);content.addView(save);
         setContentView(content);
         new Thread(()->{
             try {
-                List<WidgetSource> sources=Store.get(this).widgetCatalog().sources;
+                Store.WidgetCatalog catalog=Store.get(this).widgetCatalog();
+                List<WidgetSource> sources=catalog.sources;
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed())return;
+                    int theme=R.style.AppTheme,font=R.font.ubuntu_sans;
+                    switch(catalog.fontFamily){
+                        case "atkinson":theme=R.style.AtkinsonFont;font=R.font.atkinson;break;
+                        case "noto":theme=R.style.NotoFont;font=R.font.noto;break;
+                    }
+                    Typeface typeface=getResources().getFont(font);
+                    title.setTypeface(typeface);save.setTypeface(typeface);status.setTypeface(typeface);
+                    overdue.setTypeface(typeface);
+                    ContextThemeWrapper themed=new ContextThemeWrapper(this,theme);
                     List<String> labels=new ArrayList<>();
                     int selected=0;
                     String previous=AgendaWidget.savedSource(this,id);
@@ -43,11 +57,18 @@ public final class WidgetConfigActivity extends Activity {
                         if(source.key.equals(previous))selected=labels.size();
                         labels.add(source.label);
                     }
-                    ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+                    ArrayAdapter<String> adapter=new ArrayAdapter<>(themed,android.R.layout.simple_spinner_item,labels);
                     adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                    adapter.setDropDownViewTheme(themed.getTheme());
                     list.setAdapter(adapter);list.setSelection(selected);status.setVisibility(View.GONE);save.setEnabled(true);
+                    list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+                        public void onItemSelected(AdapterView<?> parent,View view,int position,long key){
+                            overdue.setVisibility("today".equals(sources.get(position).key)?View.VISIBLE:View.GONE);
+                        }
+                        public void onNothingSelected(AdapterView<?> parent){overdue.setVisibility(View.GONE);}
+                    });
                     save.setOnClickListener(view->{
-                        AgendaWidget.saveSource(this,id,sources.get(list.getSelectedItemPosition()).key);
+                        AgendaWidget.configure(this,id,sources.get(list.getSelectedItemPosition()).key,overdue.isChecked());
                         new Thread(()->AgendaWidget.refresh(this,id),"Kritado widget").start();
                         setResult(RESULT_OK,new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id));
                         finish();

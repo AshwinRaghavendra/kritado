@@ -21,6 +21,21 @@ final class IncomingShare {
     static boolean accepts(String type){
         return type!=null&&(type.startsWith("image/")||"application/pdf".equals(type));
     }
+    static String readText(Context app,Uri uri) throws IOException{
+        if(uri==null||!"content".equals(uri.getScheme())||uri.getAuthority()==null||
+            uri.getAuthority().equals(app.getPackageName()+".share")||
+            app.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new IOException("The sharing app must grant read access to the file.");
+        try(InputStream in=app.getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            if(in==null)throw new IOException("Could not read the shared file.");
+            byte[] buffer=new byte[8192];int count;
+            while((count=in.read(buffer))!=-1){
+                if(out.size()+count>2*1024*1024)throw new IOException("Share a text file smaller than 2 MB.");
+                out.write(buffer,0,count);
+            }
+            return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
+        }
+    }
     static synchronized JSONObject stage(Context app, Uri uri, String requestedType) throws IOException,JSONException {
         if(uri==null||!"content".equals(uri.getScheme())||uri.getAuthority()==null||
             (app.getPackageName()+".share").equals(uri.getAuthority()))throw new IOException("Share an image or PDF from a file or photo app.");
@@ -62,7 +77,11 @@ final class IncomingShare {
             if(!temp.renameTo(file(app,id)))throw new IOException("Could not keep the shared file for this draft.");
             String fallback=mime.equals("application/pdf")?"Shared document.pdf":
                 mime.equals("image/jpeg")?"Shared image.jpg":mime.equals("image/webp")?"Shared image.webp":"Shared image.png";
-            return new JSONObject().put("id",id).put("name",name==null?fallback:MainActivity.cleanName(name)).put("mime",mime);
+            String clean=name==null?fallback:MainActivity.cleanName(name);
+            String suffix=fallback.substring(fallback.lastIndexOf('.'));
+            boolean jpg=mime.equals("image/jpeg")&&clean.toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg");
+            if(!jpg&&!clean.toLowerCase(java.util.Locale.ROOT).endsWith(suffix))clean=fallback;
+            return new JSONObject().put("id",id).put("name",clean).put("mime",mime);
         }finally{if(temp.isFile())temp.delete();}
     }
     static List<String> prepareCommit(Context app,JSONObject request) throws IOException,JSONException {

@@ -27,6 +27,7 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
   const expanded=new Set();
   const active=()=>$('sheet').open&&!!$('planning-facts');
   function group(key,label,rows,renderRow){
+    if(!rows.length)return '';
     const limit=limits.get(key)||10;
     return '<details class="planning-group" data-group="'+key+'"'+(expanded.has(key)?' open':'')+'><summary>'+
       escape(label)+' <span>'+rows.length+'</span></summary>'+rows.slice(0,limit).map(renderRow).join('')+

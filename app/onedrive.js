@@ -2,6 +2,7 @@ import {chunkName} from './sync-files.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
 import {batchCipher,batchName,bytes64} from './sync.js';
+import {syncDigest} from './sync-crypto.js';
 
 const login='https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const root='https://graph.microsoft.com/v1.0/me/drive/special/approot';
@@ -27,26 +28,27 @@ function base64url(bytes){
 }
 
 // Android returns to the app through its registered URI. The verifier stays in memory.
-export async function androidSignIn(client,request=native){
+export async function androidSignIn(client,request=native,todoImport=false){
   const verifier=randomSecret(),state=randomSecret();
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));
+  const digest=await syncDigest(new TextEncoder().encode(verifier));
+  const consent=todoImport?'https://graph.microsoft.com/Tasks.Read':scope;
   const redirect='msal'+client+'://auth';
   const params=new URLSearchParams({client_id:client,response_type:'code',response_mode:'query',
-    redirect_uri:redirect,scope,state,code_challenge:base64url(new Uint8Array(digest)),
+    redirect_uri:redirect,scope:consent,state,code_challenge:base64url(new Uint8Array(digest)),
     code_challenge_method:'S256',prompt:'select_account'});
-  const result=await request('oneDriveSignIn',{url:login+'authorize?'+params,state,redirect});
+  const result=await request(todoImport?'microsoftTodoSignIn':'oneDriveSignIn',{url:login+'authorize?'+params,state,redirect});
   if(result.state!==state||!result.code)throw Error('Microsoft sign-in did not complete. Try again.');
-  const tokens=await oauth('token',{client_id:client,grant_type:'authorization_code',code:result.code,redirect_uri:redirect,code_verifier:verifier,scope},request);
-  if(!tokens.access_token||!tokens.refresh_token)throw Error('Microsoft sign-in expired. Sign in again.');
-  return tokens;
+  const tokens=await oauth('token',{client_id:client,grant_type:'authorization_code',code:result.code,redirect_uri:redirect,code_verifier:verifier,scope:consent},request);
+  if(!tokens.access_token||(!todoImport&&!tokens.refresh_token))throw Error('Microsoft sign-in expired. Sign in again.');
+  return todoImport?{access_token:tokens.access_token}:tokens;
 }
 async function oauth(path,form,request){
   const response=await transfer(request,{method:'POST',url:login+path,body:new URLSearchParams(form).toString()});
   return JSON.parse(response.body);
 }
 export function graphDrive(client,initial,onRefresh,request=native){
-  let token=initial.access_token||'',refresh=initial.refresh_token,expires=Date.now()+(initial.expires_in||0)*1000;
-  async function send(method,url,body=''){
+  let token=initial.access_token||'',refresh=initial.refresh_token,expires=Date.now()+(initial.expires_in||0)*1000,folderPath='',drivePath='';
+  async function send(method,url,body='',ifMatch){
     for(let attempt=0;attempt<2;attempt++){
       if(!token||Date.now()+60000>=expires){
         const r=initial.brokerAccount
@@ -56,11 +58,12 @@ export function graphDrive(client,initial,onRefresh,request=native){
         if(r.refresh_token&&refresh!==r.refresh_token){refresh=r.refresh_token;await onRefresh(refresh);}
         token=r.access_token;expires=Date.now()+r.expires_in*1000;
       }
-      const r=await transfer(request,{method,url,body,token});
+      const r=await transfer(request,{method,url,body,token,...(ifMatch?{ifMatch}:{})});
       if(r.status===401&&attempt===0){token='';continue;}
       if(r.status===429||r.status===503){
         const error=Error('OneDrive is temporarily busy. Sync will retry.');
-        error.retryAfter=Math.max(60,Number(r.retryAfter)||60);throw error;
+        const seconds=Number(r.retryAfter)||Math.ceil((Date.parse(r.retryAfter)-Date.now())/1000);
+        error.retryAfter=Math.min(86400,Math.max(1,seconds||60));throw error;
       }
       if(r.status===507)throw Error('Your OneDrive is full. Free some space and sync again.');
       return r;
@@ -73,9 +76,13 @@ export function graphDrive(client,initial,onRefresh,request=native){
   const ok=r=>{if(r.status<200||r.status>=300)throw Error('OneDrive request failed (HTTP '+r.status+').');return r.body;};
   let scannedTag=null;
   const drive={
+    retryListing(){scannedTag=null;},
     async identity(){
       const folder=JSON.parse(ok(await send('GET',root+'?$select=id,parentReference')));
-      if(!folder.id||!folder.parentReference?.driveId)throw Error('Could not identify the OneDrive app folder.');
+      const validId=value=>typeof value==='string'&&value.length<=512&&/^[A-Za-z0-9!_.:-]+$/.test(value);
+      if(!validId(folder.id)||!validId(folder.parentReference?.driveId))throw Error('Could not identify the OneDrive app folder.');
+      folderPath='/v1.0/me/drive/items/'+folder.id+'/children';
+      drivePath='/v1.0/drives/'+folder.parentReference.driveId+'/items/'+folder.id+'/children';
       return folder.parentReference.driveId+'/'+folder.id;
     },
     async get(name){
@@ -91,18 +98,26 @@ export function graphDrive(client,initial,onRefresh,request=native){
       }
       ok(r);
     },
-    async *pages(changesOnly=false){
+    async removeBatch(name,etag){
+      if(!batchName.test(name)||!name.startsWith('k3-')||typeof etag!=='string'||!/^"[^"\x00-\x20\x7f]{1,200}"$/.test(etag))throw Error('Invalid OneDrive batch version.');
+      const r=await send('DELETE',root+':/'+name,'',etag);
+      if(r.status===404||r.status===412)return false;
+      ok(r);return true;
+    },
+    async *pages(changesOnly=false,versions=false){
       // Keep the tag from before enumeration. Concurrent writes cause the next scan to run again.
       const tag=changesOnly?JSON.parse(ok(await send('GET',root+'?$select=cTag'))).cTag:null;
       if(tag&&tag===scannedTag)return;
-      let url=root+'/children?$select=name&$top=200';
+      let url=root+'/children?$select='+(versions?'name,eTag':'name')+'&$top=200';
       const visited=new Set();
       while(url){
         const u=new URL(url);
-        if(u.origin!=='https://graph.microsoft.com'||!u.pathname.startsWith('/v1.0/')||visited.has(url))throw Error('Invalid OneDrive page.');
+        if(u.origin!=='https://graph.microsoft.com'||u.username||u.password||u.hash||visited.has(url)||visited.size>=4096||
+          ![new URL(root).pathname+'/children',folderPath,drivePath].includes(decodeURIComponent(u.pathname)))throw Error('Invalid OneDrive page.');
         visited.add(url);
         const page=JSON.parse(ok(await send('GET',url)));
-        yield page.value.map(item=>item.name);url=page['@odata.nextLink'];
+        if(!Array.isArray(page.value)||page.value.length>200||page.value.some(item=>typeof item?.name!=='string'))throw Error('Invalid OneDrive listing.');
+        yield page.value.map(item=>versions?{name:item.name,etag:item.eTag}:item.name);url=page['@odata.nextLink'];
       }
       if(changesOnly)scannedTag=tag||null;
     }
@@ -110,23 +125,28 @@ export function graphDrive(client,initial,onRefresh,request=native){
   return drive;
 }
 
-export async function openCloud(drive,bound){
+export async function openCloud(drive,bound,requestTextOnly=false){
   const folder=await drive.identity();
   if(bound&&bound.folder!==folder)throw Error('Sign in with the OneDrive account originally connected to this device.');
   let body=await drive.get(marker);
   if(body===null){
     if(bound)throw Error('The OneDrive workspace marker is missing. Restore it from the OneDrive recycle bin.');
     // Never initialize over orphaned encrypted data.
-    for await(const names of drive.pages())if(names.some(n=>batchName.test(n)))throw Error('Restore the missing workspace marker from the OneDrive recycle bin.');
-    const newMarker={format:'kritado-sync-2',id:crypto.randomUUID(),key:base64Bytes(crypto.getRandomValues(new Uint8Array(32)))};
+    for await(const names of drive.pages())if(names.some(n=>batchName.test(n)||chunkName.test(n)))throw Error('Restore the missing workspace marker from the OneDrive recycle bin.');
+    // A distinct format also prevents older clients from publishing media here.
+    const newMarker={format:requestTextOnly?'kritado-sync-text-1':'kritado-sync-2',id:crypto.randomUUID(),key:base64Bytes(crypto.getRandomValues(new Uint8Array(32)))};
     await drive.create(marker,JSON.stringify(newMarker));
     body=await drive.get(marker);
   }
   let data;
   try{data=JSON.parse(body);}
   catch{throw Error('The OneDrive workspace file is damaged. Restore it from OneDrive history.');}
-  if(data?.format!=='kritado-sync-2'||!/^[0-9a-f-]{36}$/.test(data.id)||typeof data.key!=='string'||bytes64(data.key).length!==32)
+  const textOnly=data?.format==='kritado-sync-text-1';
+  if((!textOnly&&data?.format!=='kritado-sync-2')||Object.keys(data).length!==3||typeof data.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(data.id)||
+    typeof data.key!=='string'||data.key.length!==44||bytes64(data.key).length!==32)
     throw Error('Invalid OneDrive workspace file.');
   if(bound&&bound.id!==data.id)throw Error('The OneDrive workspace changed. Reconnect explicitly to use another workspace.');
-  return {bound:{id:data.id,folder},workspace:data.id,cipher:await batchCipher(data.key,data.id),drive};
+  if(bound&&Boolean(bound.textOnly)!==textOnly)throw Error('The workspace file policy changed. Restore its original marker before syncing.');
+  if(!textOnly&&requestTextOnly)throw Error('This OneDrive workspace allows media. A text-only connection requires a text-only workspace.');
+  return {bound:{id:data.id,folder,...(textOnly?{textOnly:true}:{})},workspace:data.id,textOnly,cipher:await batchCipher(data.key,data.id),drive};
 }

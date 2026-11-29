@@ -44,7 +44,7 @@ if (archive) {
 
 const derived = '.build/ios';
 run('xcodebuild', [...project, '-sdk', 'iphonesimulator', '-derivedDataPath', derived,
-  'CODE_SIGNING_ALLOWED=NO', 'build']);
+  ...(unsigned ? ['CODE_SIGNING_ALLOWED=NO'] : []), 'build']);
 if (args.includes('--run')) {
   const flag = args.indexOf('--device');
   const listing = spawnSync('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'], {encoding: 'utf8'});

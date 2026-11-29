@@ -19,6 +19,14 @@
       </array>
     </dict>
   </dict>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>com.ashwinraghavendra.kritado.capture</string>
+    <key>CFBundleURLSchemes</key><array><string>kritado-capture</string></array>
+  </dict><dict>
+    <key>CFBundleURLName</key><string>com.ashwinraghavendra.kritado.microsoft</string>
+    <key>CFBundleURLSchemes</key><array><string>msal42fdad43-6ebc-411d-8b78-e119f6703c53</string></array>
+  </dict></array>
   <key>UISupportedInterfaceOrientations</key>
   <array>
     <string>UIInterfaceOrientationPortrait</string>

@@ -40,8 +40,12 @@ export const isAndroid = !windows && /Android/i.test(navigator.userAgent);
 
 let windowsQueue=Promise.resolve();
 export function native(command,data={}) {
-  if(!windows||command==='oneDriveHttp'||command==='oneDriveSignIn')return request(command,data);
-  const next=windowsQueue.then(()=>request(command,data));
+  if(!windows||['oneDriveHttp','oneDriveSignIn','microsoftTodoRead','microsoftTodoSignIn'].includes(command))return request(command,data);
+  const next=windowsQueue.then(async()=>{
+    if(command!=='load')return request(command,data);
+    const rows=await request('workspaceRows',{});
+    return rows.map(row=>Array.isArray(row)?{kind:row[0],value:JSON.parse(row[1])}:row);
+  });
   windowsQueue=next.catch(()=>{});
   return next;
 }
@@ -54,7 +58,7 @@ async function request(command,data) {
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error('The app did not respond in time. Reopen Kritado before trying again.'));
-    }, command==='oneDriveSignIn'?1230000 : ['export', 'pick', 'shareImage', 'shareText', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
+    }, ['oneDriveSignIn','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'shareImage', 'shareText', 'sharePdf', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
     pending.set(id, { resolve, reject, timeout });
     try {
       const message = { id, command, data };
@@ -73,7 +77,10 @@ async function request(command,data) {
 export async function deliverCalendar(event,text,target) {
   const file={name:'kritado-event-'+event.date+'.ics',text};
   if(target!=='calendar')return await native('export',file)?'Calendar file saved':'';
-  const result=await native('calendarEvent',{...file,title:event.title,start:event.start,end:event.end,allDay:event.allDay,notes:event.notes,...(isIOS?{alert:event.alert}:{})});
+  // CalendarContract defines all-day boundaries as UTC midnight. EventKit expects local dates.
+  const start=isAndroid&&event.allDay?Date.parse(event.date+'T00:00Z'):event.start;
+  const end=isAndroid&&event.allDay?Date.parse(event.endDate+'T00:00Z'):event.end;
+  const result=await native('calendarEvent',{...file,title:event.title,start,end,allDay:event.allDay,notes:event.notes,...(isIOS?{alert:event.alert}:{})});
   if(result===true)return 'Calendar app opened';
   if(result===false)return 'No calendar app found. Save a calendar file instead.';
   return typeof result==='string'?result:'';

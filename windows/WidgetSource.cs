@@ -10,21 +10,33 @@ namespace Kritado {
     internal sealed class WidgetSource {
         internal readonly string Key, Label;
         private readonly string listId, status;
-        private readonly bool important, today;
+        private readonly bool important, today, carryPlans;
         private readonly string[] terms;
-        internal WidgetSource(string key,string label,string listId="",string status="open",bool important=false,string query=""){
+        internal WidgetSource(string key,string label,string listId="",string status="open",bool important=false,string query="",bool carryPlans=false){
             Key=key;Label=label;this.listId=listId;this.status=status;this.important=important;
+            this.carryPlans=carryPlans;
             today=key=="today";
             terms=Normalize(query).Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
         }
         public override string ToString(){return Label;}
-        internal bool Matches(Dictionary<string,object> task,Dictionary<string,string> lists,string day,bool completed) {
+        internal bool Matches(Dictionary<string,object> task,Dictionary<string,string> lists,string day,string nextWeek,bool completed,bool showOverdue) {
             if((status=="open"&&completed)||(status=="done"&&!completed)||important&&!Store.Flag(task,"priority"))return false;
             string id=Store.Read(task,"listId");
             if(listId!=""&&(listId=="inbox"?id!="":listId!=id))return false;
+            string due=Store.Read(task,"due"), planned=Store.Read(task,"planned");
+            if(status=="planned"&&(completed||planned==""&&due==""))return false;
+            if(status=="suggested"&&(completed||Store.Read(task,"dailySelection")==day||
+                String.CompareOrdinal(planned,day)>=0||
+                planned==""&&String.CompareOrdinal(due,nextWeek)>0&&!Store.Flag(task,"priority")))return false;
             if(today){
-                string due=Store.Read(task,"due");
-                return Store.Read(task,"dailySelection")==day||Store.Read(task,"planned")==day||due!=""&&String.CompareOrdinal(due,day)<=0;
+                if(!showOverdue&&due!=""&&String.CompareOrdinal(due,day)<0)return false;
+                if(Store.Read(task,"dailySelection")==day||planned==day||due!=""&&String.CompareOrdinal(due,day)<=0||
+                    carryPlans&&planned!=""&&String.CompareOrdinal(planned,day)<0||
+                    Store.Read(task,"reminder").StartsWith(day,StringComparison.Ordinal))return true;
+                object raw;
+                if(task.TryGetValue("extraReminders",out raw)&&raw is IList)
+                    foreach(object value in (IList)raw)if(value is string&&((string)value).StartsWith(day,StringComparison.Ordinal))return true;
+                return false;
             }
             if(terms.Length==0)return true;
             string name;

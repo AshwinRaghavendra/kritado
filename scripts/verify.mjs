@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const platform=process.argv[2];
-const port=platform==='windows'?Number(process.env.KRITADO_VERIFY_PORT||9323):platform==='android'?9324:0;
+const port=['windows','android'].includes(platform)?Number(process.env.KRITADO_VERIFY_PORT||(platform==='windows'?9323:9324)):0;
 if(!port)throw new Error('Specify windows or android. Connect only to an isolated debug build.');
 const persistOnly=process.argv.includes('--persistence');
 const marker='Smoke test grocery list';
@@ -52,6 +52,23 @@ const fill=(selector,value)=>evaluate((s,v)=>{const el=document.querySelector(s)
 const text=selector=>evaluate(s=>document.querySelector(s)?.innerText||'',selector);
 const call=(command,data={})=>evaluate(async(c,d)=>(await import('/native.js')).native(c,d),command,data);
 const submit=async id=>{await evaluate(id=>document.getElementById(id).requestSubmit(),id);await waitFor('#sheet:not([open])');};
+const openSettings=async()=>{
+  await evaluate(()=>{
+    const trigger=[...document.querySelectorAll('[data-action=settings]')].find(el=>el.getClientRects().length);
+    if(!trigger)throw Error('Settings is not reachable');
+    trigger.click();
+  });
+  await waitFor('#settings-form');
+};
+async function openSettingsPanel(name){
+  const panel='#settings-form .settings-section[data-panel='+name+']';
+  await evaluate(selector=>{
+    const summary=document.querySelector(selector+'>summary');
+    if(!summary?.getClientRects().length)throw Error('Settings destination is not visible: '+selector);
+    summary.click();
+  },panel);
+  await waitFor(panel+'[open]');
+}
 const screenshot=async name=>{
   const png=await send('Page.captureScreenshot',{format:'png'});
   await writeFile('.build/'+platform+'-'+name+'.png',Buffer.from(png.data,'base64'));
@@ -59,8 +76,832 @@ const screenshot=async name=>{
 
 try{
   await send('Runtime.enable');
-  await waitFor('.date-cell,#journal-heading');
-  if(process.argv.includes('--planning')){
+  await waitFor('#calendar-heading h1');
+  if(process.argv.includes('--ms-todo-android')){
+    assert.equal(platform,'android');assert.equal(process.env.KRITADO_TEST_DEVICE,'emulator-5554');
+    const {execFileSync}=await import('node:child_process'),{join}=await import('node:path');
+    const adb=join(process.env.ANDROID_HOME,'platform-tools','adb.exe'),file=process.env.KRITADO_TEST_PICKER_FILE;
+    assert.match(file,/^kritado-sample-[a-f0-9]{32}\.json$/);
+    const shell=(...args)=>execFileSync(adb,['-s',process.env.KRITADO_TEST_DEVICE,'shell',...args],{encoding:'utf8',windowsHide:true});
+    assert.equal(shell('pm','list','packages','-e','app.kritado.planner').trim(),'package:app.kritado.planner.test');
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const connected=await evaluate(async()=>{
+      const {native}=await import('/native.js');
+      const rows=await native('load');
+      window.importBaseline=new Map(rows.map(r=>[r.kind+'/'+r.value.id,JSON.stringify(r.value)]));
+      return Boolean(await native('oneDriveRead'));
+    });
+    async function pickSample(){
+      await openSettings();await openSettingsPanel('backups');await click('[data-action=ms-todo]');await waitFor('#ms-todo-file');
+      await click('#ms-todo-file');
+      let searched=false,typed=false,tapped=false,openedRoots=false;
+      for(let i=0;i<16;i++){
+        await delay(250);
+        const capture='/data/local/tmp/'+file+'.xml';
+        shell('uiautomator','dump',capture);
+        let xml='';
+        try{xml=shell('cat',capture);}catch{}finally{shell('rm','-f',capture);}
+        const nodes=[...xml.matchAll(/<node\b[^>]+>/g)].map(m=>m[0]);
+        // Confine taps to the system document picker. Filenames other than the
+        // synthetic fixture stay inside this process and are never printed.
+        const docs=nodes.filter(n=>/package="(?:com\.google\.android\.documentsui|com\.android\.documentsui)"/.test(n));
+        const tap=node=>{
+          const box=/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node);
+          shell('input','tap',String(Math.floor((+box[1]+ +box[3])/2)),String(Math.floor((+box[2]+ +box[4])/2)));
+        };
+        const target=docs.find(n=>n.includes('text="'+file+'"')||n.includes('content-desc="'+file+'"'));
+        if(target){tap(target);tapped=true;break;}
+        if(!searched){
+          const search=docs.find(n=>/content-desc="Search"|resource-id="[^"]+:id\/option_menu_search"/.test(n));
+          if(search){tap(search);searched=true;continue;}
+        }else if(!typed&&docs.some(n=>n.includes('class="android.widget.EditText"'))){
+          shell('input','text',file);shell('input','keyevent','KEYCODE_ENTER');typed=true;continue;
+        }
+        if(!searched&&!openedRoots){
+          const roots=docs.find(n=>n.includes('content-desc="Show roots"'));
+          if(roots){tap(roots);openedRoots=true;continue;}
+        }
+        if(openedRoots){const download=docs.find(n=>n.includes('text="Downloads"'));if(download)tap(download);}
+      }
+      assert(tapped,'The system picker did not show the exact synthetic fixture.');
+      await waitFor('#ms-todo-apply');
+    }
+    const inventory=()=>evaluate(async()=>{
+      const rows=await (await import('/native.js')).native('load');
+      const keys=new Map(rows.map(r=>[r.kind+'/'+r.value.id,r.value]));
+      const unchanged=[...window.importBaseline].every(([key,old])=>JSON.stringify(keys.get(key))===old);
+      return {unchanged,added:rows.length-window.importBaseline.size};
+    });
+    await pickSample();
+    assert.deepEqual(await inventory(),{unchanged:true,added:0});
+    const reviewed=await evaluate(()=>[...document.querySelectorAll('#ms-todo-lists section')].map(s=>s.querySelector('label').textContent.trim()));
+    assert.deepEqual(reviewed,['My Day','Groceries','Personal Projects']);
+    await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+    assert.deepEqual(await inventory(),{unchanged:true,added:0});
+    if(connected){
+      console.log('Android system picker and cancellation passed. Existing debug workspace has a Microsoft sync connection. Left all source and local records unchanged.');
+    }else{
+      await pickSample();
+      // The tester explicitly selected this synthetic sample. Confirm any
+      // ambiguous rows by handoff, as required on workspaces with previous imports.
+      await evaluate(()=>{
+        for(const d of document.querySelectorAll('#ms-todo-lists details'))d.open=true;
+      });
+      await delay(180);
+      await evaluate(()=>{for(const box of document.querySelectorAll('#ms-todo-lists li input:not(:checked)'))box.click();});
+      const counts=await text('#ms-todo-count'),parts=/^(\d+) new tasks? · (\d+) new lists?$/.exec(counts);
+      assert(parts);const tasks=Number(parts[1]),lists=Number(parts[2]);
+      if(tasks+lists){await click('#ms-todo-apply');await waitFor('#sheet:not([open])');}
+      else{await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');}
+      assert.deepEqual(await inventory(),{unchanged:true,added:tasks+lists});
+      await pickSample();
+      const skipped=await evaluate(()=>[...document.querySelectorAll('#ms-todo-lists section p.hint')].reduce((n,p)=>n+Number(/(\d+) already imported/.exec(p.textContent)?.[1]||0),0));
+      assert.equal(skipped,18);assert.equal(await text('#ms-todo-count'),'0 new tasks · 0 new lists');
+      await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+      console.log('Android actual document picker passed: '+tasks+' new tasks, '+lists+' new lists, '+skipped+' left unchanged on a repeat import. Every pre-existing native record matched its baseline.');
+    }
+  }else if(process.argv.includes('--switcher')){
+    assert.equal(platform,'windows');
+    assert(process.env.KRITADO_TEST_PROFILE,'Use an isolated Windows profile');
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const times={};
+    times.seed=await evaluate(async()=>{
+      const {native}=await import('/native.js'), {makeTask}=await import('/model.js');
+      const existing=await native('load');
+      if(existing.some(r=>r.kind==='task'||r.kind==='list'))throw Error('This test needs an empty workspace.');
+      const upsert=[], start=performance.now();
+      const list='switcher-list';
+      upsert.push({kind:'list',value:{id:list,name:'Switcher fixtures',color:'blue',sort:'title',sections:[]}});
+      function task(id,title,fields){upsert.push({kind:'task',value:makeTask(title,{id,listId:list,...fields})});}
+      task('parent','Parent',{});task('child','Child',{parentId:'parent'});task('leaf','Leaf',{parentId:'child'});
+      task('important','Important later',{priority:true,due:'2090-01-03'});task('early','Early',{listId:'',due:'2090-01-01'});
+      task('closing','Closing',{due:'2090-01-01',dueTime:'16:00'});
+      for(let s=0;s<3;s++){
+        const series='repeat-'+s;
+        for(let n=0;n<1825;n++)task(series+':'+n,'Daily '+s,{series,repeat:'daily',occurrence:n,completed:Date.UTC(2015,0,1+n),nextId:series+':'+(n+1),notes:n===111?'History needle':''});
+        task(series+':1825','Daily '+s,{series,repeat:'daily',occurrence:1825});
+      }
+      await native('commit',{upsert,drop:[]});return Math.round(performance.now()-start);
+    });
+    let start=Date.now();await send('Page.reload');await waitFor('[data-action=scope][data-id=switcher-list]');
+    times.reload=Date.now()-start;
+    times.nativeLoads=[];
+    for(let i=0;i<3;i++)times.nativeLoads.push(await evaluate(async()=>{
+      const {native}=await import('/native.js'),start=performance.now();
+      await native('load');return Math.round(performance.now()-start);
+    }));
+    const navigate=id=>click('[data-action=scope][data-id="'+id+'"]');
+    const count=id=>evaluate(id=>document.querySelectorAll('#agenda [data-action=task][data-id="'+id+'"]').length,id);
+    const expand=id=>click('#agenda [data-action=expand-steps][data-id="'+id+'"]');
+    await navigate('switcher-list');assert.equal(await count('child'),0);
+    await expand('parent');assert.equal(await count('child'),1);assert.equal(await count('leaf'),0);
+    await expand('child');assert.equal(await count('leaf'),1);
+    await expand('parent');assert.equal(await count('leaf'),0);assert.equal(await count('child'),0);
+    assert(await evaluate(async()=>{
+      const {listHierarchy}=await import('/agenda.js');
+      const rows=[{id:'a',parentId:'b'},{id:'b',parentId:'a'},{id:'moved',parentId:'a',listId:'elsewhere'},
+        {id:'closed',completed:1},{id:'visible',parentId:'closed'},{id:'orphan',parentId:'unknown'}];
+      const {parents}=listHierarchy(rows);
+      return parents.size===1&&(parents.get('a')==='b'||parents.get('b')==='a');
+    }));
+    await click('[data-action=search]');await waitFor('#search-field');start=Date.now();
+    await fill('#search-field','History needle');await waitFor('#search-results [data-action=task][data-id="repeat-0:111"]');
+    times.search=Date.now()-start;await click('#sheet [data-action=close]');
+    await navigate('deadlines');assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('#agenda .task-body')].slice(0,3).map(b=>b.dataset.id)),['early','closing','important']);
+    await navigate('completed');await click('[data-action=repeat-cleanup]');await waitFor('#repeat-preview');
+    assert.match(await text('#repeat-preview'),/5475 completed/);
+    const chooseSeries=value=>evaluate(value=>{
+      const field=document.querySelector('#repeat-cleanup-form [name=series]');field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
+    },value);
+    await chooseSeries('repeat-0');assert.match(await text('#repeat-preview'),/1825 completed/);
+    await click('[data-action=repeat-trash]');await waitFor('#sheet:not([open])');
+    assert.match(await text('#toast-text'),/1825 moved/);
+    await click('#toast-undo');
+    await waitFor('#toast-undo[hidden]');
+    await click('[data-action=repeat-cleanup]');assert.match(await text('#repeat-preview'),/5475 completed/);
+    start=Date.now();await click('[data-action=repeat-trash]');
+    for(let i=0;i<240&&await evaluate(()=>document.getElementById('sheet').open);i++)await delay(100);
+    await waitFor('#sheet:not([open])');times.cleanup=Date.now()-start;
+    assert.match(await text('#toast-text'),/5475 moved/);
+    await send('Page.reload');await waitFor('[data-action=scope][data-id=switcher-list]');
+    const state=await evaluate(async()=>{
+      const rows=(await (await import('/native.js')).native('load')).filter(r=>r.kind==='task').map(r=>r.value);
+      return [rows.filter(t=>t.deleted&&t.completed).length,rows.filter(t=>t.series&&!t.deleted&&!t.completed).length];
+    });
+    assert.deepEqual(state,[5475,3]);await navigate('trash');
+    const restore='#agenda [data-action=restore]';await waitFor(restore);await click(restore);
+    await navigate('completed');await waitFor('#agenda .task-body');
+    assert.equal(await evaluate(()=>document.querySelectorAll('#agenda .task-row.completed').length),1);
+    await navigate('switcher-list');start=Date.now();
+    await click('#agenda [data-action=complete][data-id="repeat-2:1825"]');
+    await waitFor('#agenda .task-body[data-id="repeat-2:1826"]');times.nextOccurrence=Date.now()-start;
+    assert.equal(exceptions.length,0);
+    console.log('Windows switcher acceptance passed: nested collapse, deadlines, bulk cleanup, undo, restart, restore and 3 live successors.',times);
+  }else if(process.argv.includes('--ms-todo')){
+    assert.equal(platform,'windows');assert(process.env.KRITADO_TEST_PROFILE,'Use a fresh isolated test profile.');
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const file={exportedFrom:'Microsoft To Do',exportedAt:'2026-03-03T12:00:00Z',lists:[
+      {name:'Copied list',tasks:[{title:'Test note',notes:'Body',dueDate:'2026-04-04',completed:true,subtasks:[{title:'First step',completed:true}]}]},
+      {name:'Unchecked list',tasks:[{title:'Skip me',completed:false,subtasks:[]}]}
+    ]};
+    const asset=crypto.randomUUID();
+    const bytes=Buffer.from(JSON.stringify(file));
+    await call('commit',{upsert:[{kind:'attachment',value:{id:asset,name:'source.json',mime:'application/json',content:bytes.toString('base64'),size:bytes.length}}],drop:[]});
+    const counts=async()=>(await call('load')).filter(r=>r.kind==='task'||r.kind==='list').length;
+    assert.equal(await counts(),0);
+    async function openPreview(){
+      await openSettings();await openSettingsPanel('backups');
+      await click('[data-action=ms-todo]');await waitFor('#ms-todo-file');
+      assert(await evaluate(()=>!!document.getElementById('ms-todo-account')));
+      // The native file dialog is the sole substituted boundary. Native asset
+      // reads return the same file payload; all workspace writes go to SQLite.
+      await evaluate(id=>{
+        const host=chrome.webview,post=host.postMessage;
+        host.postMessage=function(msg,...rest){
+          if(msg.command==='pick'){
+            host.postMessage=post;return post.call(this,{...msg,command:'asset',data:{id}});
+          }
+          return post.call(this,msg,...rest);
+        };
+        document.getElementById('ms-todo-file').click();
+      },asset);
+      await waitFor('#ms-todo-apply');
+    }
+    await openPreview();assert.equal(await counts(),0);
+    await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');assert.equal(await counts(),0);
+    await openPreview();await click('#ms-todo-lists section:nth-child(2) input');
+    assert.match(await text('#ms-todo-count'),/1 new task · 1 new list/);
+    await click('#ms-todo-apply');await waitFor('#sheet:not([open])');
+    assert.equal(await counts(),2);
+    const task=(await call('load')).find(row=>row.kind==='task').value;
+    assert.equal(task.title,'Test note');assert.equal(task.notes,'Body');assert.equal(task.due,'2026-04-04');
+    assert.equal(task.completed,Date.parse(file.exportedAt));assert.deepEqual(task.steps,[{text:'First step',done:true}]);
+    await openPreview();assert.match(await text('#ms-todo-lists'),/1 already imported/);
+    await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');assert.equal(await counts(),2);
+    assert.equal(exceptions.length,0);
+    await call('quitTestHost');
+    console.log('Windows Microsoft To Do UI passed with a synthetic file, review, cancellation, selection, native persistence and repeat import.');
+  }else if(process.argv.includes('--recovery')){
+    const points=()=>call('recovery',{action:'list'});
+    const existing=await points();
+    if(platform==='windows')assert.deepEqual(existing,[], 'Use a fresh dedicated Windows test profile.');
+    else for(const id of existing){
+      const rows=JSON.parse(await call('recovery',{action:'read',id})).records;
+      assert(rows.length===3&&rows.some(r=>r.kind==='task'&&r.value.title==='Recovery test'&&r.value.notes==='Version one')&&
+        rows.some(r=>r.kind==='journal'&&r.value.title==='Field notes'&&['Two','Three','Four','Five'].includes(r.value.body))&&
+        rows.some(r=>r.kind==='attachment'&&r.value.content==='TG9jYWwgZGF0YQ=='),
+        'Use an isolated Android test installation with only recovery test fixtures.');
+    }
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const fixture=await evaluate(async()=>{
+      const {makeTask,makeJournal,dayKey}=await import('/model.js'),id=crypto.randomUUID();
+      return [ {kind:'task',value:makeTask('Recovery test',{notes:'Version one'})},
+        {kind:'journal',value:makeJournal(dayKey(),{title:'Field notes',body:'Original journal',attachments:[id]})},
+        {kind:'attachment',value:{id,name:'note.txt',mime:'text/plain',content:'TG9jYWwgZGF0YQ=='}} ];
+    });
+    const encode=rows=>evaluate(async rows=>(await import('/model.js')).writeBackup(rows,false),rows);
+    const nativeSave=async rows=>call('recovery',{action:'save',text:await encode(rows)});
+    const read=async id=>JSON.parse(await call('recovery',{action:'read',id})).records;
+    const wantedJournal=fixture[1].value;
+    if(platform==='windows'){
+      assert(process.env.KRITADO_TEST_PROFILE,'Use a fresh dedicated Windows profile before testing restore.');
+      assert(!(await call('all')).some(r=>r.kind!=='settings'),'This test replaces only synthetic workspace data.');
+      await call('commit',{upsert:fixture,drop:[]});
+      await openSettings();await openSettingsPanel('backups');await click('[data-action=recovery-open]');
+      await waitFor('#recovery-cadence');await evaluate(()=>{document.querySelector('#recovery-cadence').value='1';});
+      await click('[data-action=recovery-schedule]');await waitFor('[data-action=recovery-review]');
+      const first=(await points())[0];
+      await click('[data-action=recovery-save]');
+      assert.deepEqual(await points(),[first]);
+      await call('commit',{upsert:[{kind:'journal',value:{...wantedJournal,body:'Changed after capture'}}],drop:[]});
+      await click('[data-action=recovery-review]');await waitFor('[data-action=import-confirm]');
+      assert.match(await text('#sheet-content'),/1 tasks and 0 lists/);
+      assert((await call('all')).some(row=>row.value.body==='Changed after capture'));
+      await click('[data-action=import-confirm]');await waitFor('#sheet:not([open])');
+      const restored=await call('all');
+      assert(restored.some(row=>row.value.body==='Original journal'));
+      assert(restored.some(row=>row.value.content===fixture[2].value.content));
+      assert.deepEqual(await points(),[first]);
+      await evaluate(()=>localStorage.setItem('kritado.recovery.checked','0'));
+      await call('commit',{upsert:[{kind:'journal',value:{...wantedJournal,body:'Due while closed'}}],drop:[]});
+      await send('Page.reload');
+      for(let i=0;i<70;i++){await delay(100);try{if((await points()).length===2)break;}catch{}}
+      const afterRestart=await points();
+      assert.equal(afterRestart.length,2);
+      assert((await read(afterRestart[0])).some(row=>row.value.body==='Due while closed'));
+    }
+    const ids=[];
+    for(const version of ['Two','Three','Four','Five']){
+      const rows=[fixture[0],{kind:'journal',value:{...wantedJournal,body:version}},fixture[2]];
+      const id=await nativeSave(rows);
+      assert.equal(await nativeSave(rows),id);
+      assert.equal((await read(id)).find(row=>row.kind==='journal').value.body,version);
+      ids.unshift(id);
+    }
+    assert.deepEqual(await points(),ids.slice(0,3));
+    if(platform==='windows'){
+      const {join}=await import('node:path');
+      const {mkdir,rmdir,readFile,writeFile}=await import('node:fs/promises');
+      const dir=join(process.env.KRITADO_TEST_PROFILE,'recovery'),stage=join(dir,'pending.tmp');
+      await mkdir(stage);
+      try{
+        await assert.rejects(nativeSave([fixture[0],{kind:'journal',value:{...wantedJournal,body:'Blocked write'}},fixture[2]]));
+      }finally{await rmdir(stage);}
+      assert.deepEqual(await points(),ids.slice(0,3));
+      const path=join(dir,ids[1]+'.point'),original=await readFile(path);
+      assert(!original.includes(Buffer.from(wantedJournal.title)),'Windows recovery file must protect the journal title.');
+      const damaged=Buffer.from(original);damaged[damaged.length-1]^=1;
+      await writeFile(path,damaged);
+      try{await assert.rejects(call('recovery',{action:'read',id:ids[1]}));}
+      finally{await writeFile(path,original);}
+      assert.equal((await read(ids[0])).find(row=>row.kind==='journal').value.body,'Five');
+    }
+    await assert.rejects(call('recovery',{action:'save',text:''}));
+    await assert.rejects(call('recovery',{action:'read',id:ids[3]}));
+    assert.deepEqual(await points(),ids.slice(0,3));
+    assert((await read(ids[0])).some(row=>row.value.body==='Five'));
+    const earlier=[fixture[0],{kind:'journal',value:{...wantedJournal,body:'Four'}},fixture[2]];
+    await nativeSave(earlier);
+    assert.equal((await points()).length,3);
+    assert.deepEqual((await Promise.all((await points()).map(read))).map(rows=>rows.find(r=>r.kind==='journal').value.body),['Four','Five','Three']);
+    await assert.rejects(call('recovery',{action:'erase',expected:'stale'}));
+    const versions=await points();
+    await openSettings();await openSettingsPanel('backups');await click('[data-action=recovery-open]');await waitFor('#recovery-cadence');
+    await evaluate(()=>{document.getElementById('recovery-cadence').value='0';});
+    await click('[data-action=recovery-schedule]');assert.deepEqual(await points(),versions);
+    await click('[data-action=recovery-remove]');await waitFor('[data-action=recovery-erase]');
+    await click('[data-action=recovery-open]');await waitFor('#recovery-cadence');
+    assert.deepEqual(await points(),versions);
+    await click('[data-action=recovery-remove]');await waitFor('[data-action=recovery-erase]');
+    await click('[data-action=recovery-erase]');await waitFor('#recovery-cadence');
+    assert.deepEqual(await points(),[]);assert.equal(await evaluate(()=>document.getElementById('recovery-cadence').value),'0');
+    console.log(platform+': recovery file verification, duplicate suppression, three-version rotation and failed-save preservation passed.'+
+      (platform==='windows'?' Scheduled capture, offline catch-up and actual journal/attachment restoration passed.':''));
+  }else if(process.argv.includes('--journal-tag')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    assert.equal(await call('journalWidgetTag'),'', 'Use a test profile with no active tag widget.');
+    const {tag,entries}=await evaluate(async()=>{
+      const {makeJournal}=await import('/model.js');
+      const tag='Travel '+Date.now();
+      return {tag,entries:['First','Second','Third','Fourth','','Unrelated'].map((title,i)=>
+        makeJournal('2026-10-0'+(i+1),{title,body:'Private detail '+i,tags:[i===5?'QA personal':i===0?tag.toUpperCase():tag]}))};
+    });
+    const write=values=>call('commit',{upsert:values.map(value=>({kind:'journal',value})),drop:[]});
+    const reload=async()=>{
+      await evaluate(()=>{window.oldJournalTagPage=true;});await send('Page.reload');
+      for(let i=0;i<80;i++){
+        try{if(await evaluate(()=>!window.oldJournalTagPage&&!!document.querySelector('#calendar-heading h1')))return;}
+        catch(error){if(!/context|navigat/i.test(error.message))throw error;}
+        await delay(100);
+      }
+      throw Error('Journal tag fixture reload timed out.');
+    };
+    const launch=()=>evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'showJournalTag'}})));
+    const timelineIds=()=>evaluate(()=>[...document.querySelectorAll('#journal-library-rows [data-action=journal-view-entry]')].map(button=>button.dataset.id));
+    try{
+      await write(entries.slice(0,4).concat(entries[5]));await reload();
+      await launch();await waitFor('#widget-journal-tag');
+      await evaluate(tag=>{
+        const field=document.querySelector('#widget-journal-tag');
+        field.value=[...field.options].find(option=>option.value.toLowerCase()===tag.toLowerCase()).value;
+        field.dispatchEvent(new Event('change',{bubbles:true}));
+      },tag);
+      assert.equal(await text('[aria-label="Widget preview"]'),'2026-10-04 · Fourth\n2026-10-03 · Third\n2026-10-02 · Second');
+      await click('[data-action=journal-tag-enable]');await waitFor('#sheet [data-action=journal-tag-disable]');
+      assert.equal((await call('journalWidgetTag')).toLowerCase(),tag.toLowerCase());
+      await write([entries[4],{...entries[3],tags:[]},{...entries[2],deleted:Date.now()}]);
+      await reload();await launch();await waitFor('#journal-active-filters:not([hidden])');
+      assert.deepEqual(await timelineIds(),[entries[4].id,entries[1].id,entries[0].id]);
+      await click('[data-action=journal-tag-widget]');await waitFor('#sheet [data-action=journal-tag-disable]');
+      assert.equal(await text('[aria-label="Widget preview"]'),'2026-10-05\n2026-10-02 · Second\n2026-10-01 · First');
+      assert(!/Private detail|Unrelated/.test(await text('#sheet-content')));
+      await click('[data-action=journal-tag-disable]');await waitFor('#sheet [data-action=journal-tag-enable]');
+      assert.equal(await call('journalWidgetTag'),'');
+      await click('#sheet [data-action=close]');await launch();await waitFor('#widget-journal-tag');
+      assert.equal(exceptions.length,0);
+      console.log(platform+': tag widget preview, explicit opt-in, future entries, retag, trash, filtered open and revoke passed.');
+    }finally{
+      await call('setJournalWidgetTag',{tag:''});
+      await call('commit',{upsert:[],drop:entries.map(entry=>({kind:'journal',id:entry.id}))});
+    }
+  }else if(process.argv.includes('--journal-sticky')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const fixtures=await evaluate(async()=>{
+      const {native}=await import('/native.js'),{makeJournal,dayKey,shiftDay}=await import('/model.js');
+      const key=crypto.randomUUID(),today=dayKey(),day=shiftDay(today,-2);
+      const photo={id:key+'-photo',name:'Photo.png',mime:'image/png',content:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9z8AAAAASUVORK5CYII='};
+      const voice={id:key+'-voice',name:'Memo.webm',mime:'audio/webm',content:'GkXfo4E='};
+      const entries=[makeJournal(day,{title:key,body:'https://example.org/agenda',attachments:[photo.id]}),
+        makeJournal(today,{title:key,body:'Voice memo',attachments:[voice.id]}),
+        makeJournal(today,{title:key,body:'https://invalid:pass@example.org',deleted:0})];
+      const upsert=[...entries.map(value=>({kind:'journal',value})),...[photo,voice].map(value=>({kind:'attachment',value}))];
+      await native('commit',{upsert,drop:[]});
+      return {key,entries,today,drop:upsert.map(row=>({kind:row.kind,id:row.value.id}))};
+    });
+    const [first,second]=fixtures.entries;
+    const field=id=>'.journal-text[data-journal-id="'+id+'"]';
+    const launch=id=>evaluate(id=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'showJournalEntry',id}})),id);
+    const reload=async()=>{
+      await evaluate(()=>{window.kritadoVerificationReload=true;});
+      await send('Page.reload');
+      for(let i=0;i<100;i++){
+        try {
+          if(await evaluate(()=>!window.kritadoVerificationReload&&Boolean(document.querySelector('#calendar-heading h1'))))return;
+        }catch(error){
+          if(!/context|navigat/i.test(error.message))throw error;
+        }
+        await delay(100);
+      }
+      throw Error('The reloaded journal test workspace did not become ready.');
+    };
+    try{
+      await reload();await launch(first.id);await waitFor(field(first.id));
+      await click('.journal-card .editor-disclosure summary');
+      await click('.journal-card [data-action=journal-sticky]');await waitFor('#sheet[open] [data-action=journal-pin]');
+      assert.match(await text('#sheet-content'),platform==='windows'?/visible on your desktop/:/visible on your Home Screen/);
+      if(platform==='windows')await click('[data-action=journal-pin]');
+      else await click('#sheet [data-action=close]');
+      await waitFor('#sheet:not([open])');
+      await launch(second.id);await waitFor(field(second.id));
+      await launch('j:missing-'+fixtures.key);
+      assert(await evaluate(s=>Boolean(document.querySelector(s)),field(second.id)));
+      await click('#journal-back');await click('[data-action=journal-search]');await fill('#journal-query',fixtures.key);
+      const select=async(type,expected)=>{
+        const ids=await evaluate(type=>{
+          const select=document.querySelector('#journal-search-form [name=content]');
+          select.value=type;select.dispatchEvent(new Event('change',{bubbles:true}));
+          return [...document.querySelectorAll('#journal-search-results button')].map(button=>button.dataset.id);
+        },type);
+        assert.deepEqual(ids,expected);
+      };
+      await select('photo',[first.id]);await select('recording',[second.id]);await select('link',[first.id]);
+      await fill('#journal-search-form [name=from]',fixtures.today);await select('link',[]);
+      await call('commit',{upsert:[{kind:'journal',value:{...first,day:fixtures.today,body:'Edited after pinning'}}],drop:[]});
+      await reload();await launch(first.id);await waitFor(field(first.id));
+      assert.equal(await evaluate(s=>document.querySelector(s).value,field(first.id)),'Edited after pinning');
+      await call('commit',{upsert:[{kind:'journal',value:{...first,deleted:Date.now()}}],drop:[]});
+      await reload();await launch(second.id);await waitFor(field(second.id));await launch(first.id);
+      assert(await evaluate(s=>Boolean(document.querySelector(s)),field(second.id)));
+      assert.equal(exceptions.length,0);
+      console.log(platform+': sticky-note consent, exact entry navigation, moved and trashed entries, and journal content filters passed.');
+    }finally{await call('commit',{upsert:[],drop:fixtures.drop});}
+  }else if(process.argv.includes('--templates-widgets')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const label='Template QA '+Date.now();
+    const inspect=async(kind,predicate)=>(await call('load')).filter(row=>row.kind===kind).map(row=>row.value).find(predicate);
+    const library=async()=>{await openSettings();await click('#settings-form [data-action=templates]');await click('.template-navigation [data-action=task-templates]');};
+    await library();
+    await click('[data-action=task-use-template][data-id="@starter/meeting"]');await waitFor('#capture-title');
+    assert.equal(await evaluate(()=>document.getElementById('capture-template').value),'@starter/meeting');
+    await fill('#capture-title',label+' meeting');
+    await submit('capture-form');
+    const meeting=await inspect('task',row=>row.title===label+' meeting');
+    assert.equal(meeting.notes,'Desired outcome:');assert.equal(meeting.steps.length,3);
+    assert(meeting.steps.every(step=>!step.done));
+    await library();await click('[data-action=task-template-edit]');
+    await fill('#task-template-name',label);await fill('#task-template-form [name=title]',label+' custom task');
+    await fill('#task-template-form [name=steps]','First\nSecond');
+    await fill('#task-template-form [name=notes]','Original');await fill('#task-template-form [name=tags]','review, work');
+    await evaluate(()=>document.getElementById('task-template-form').requestSubmit());
+    await waitFor('.journal-template-row [data-action=task-template-edit]');
+    const custom=await inspect('template',row=>row.name===label);
+    await click('[data-action=task-use-template][data-id="'+custom.id+'"]');await submit('capture-form');
+    await library();await click('[data-action=task-template-edit][data-id="'+custom.id+'"]');
+    await fill('#task-template-form [name=notes]','Edited prompts');
+    await evaluate(()=>document.getElementById('task-template-form').requestSubmit());await waitFor('.template-navigation');
+    const copy=await inspect('task',row=>row.title===label+' custom task');
+    assert.equal(copy.notes,'Original');assert.deepEqual(copy.tags,['review','work']);
+    assert.equal((await inspect('template',row=>row.id===custom.id)).notes,'Edited prompts');
+    await click('.template-navigation [data-action=journal-template]');
+    assert.equal(await evaluate(()=>document.querySelectorAll('[data-action=journal-use-template]:not([data-personal])').length),7);
+    await click('[data-action=journal-use-template][data-id=morning]');
+    await waitFor('#journal-pane.editing-entry .journal-text');
+    const prompt=await evaluate(()=>document.querySelector('.journal-text').value);
+    assert.match(prompt,/What matters today/);
+    const launch=event=>evaluate(event=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event}})),event);
+    await launch('quickAdd');await waitFor('#sheet[open] #capture-title');
+    await launch('writeJournal');await waitFor('#sheet:not([open])');await waitFor('#journal-pane.editing-entry .journal-text');
+    assert.equal(await evaluate(()=>document.querySelector('.journal-text').value),'');
+    assert.equal(exceptions.length,0,exceptions.map(x=>x.text).join('\n'));
+    console.log(platform+': starter task and journal templates, custom template edits, independent task copies, and both widget launch destinations passed.');
+  }else if(process.argv.includes('--calendar-intake-time')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const uid=crypto.randomUUID();
+    try{
+      await send('Emulation.setTimezoneOverride',{timezoneId:'America/Vancouver'});
+      const rows=Array.from({length:52},(_,i)=>['BEGIN:VEVENT','UID:'+uid+'-'+i,'SUMMARY:Invite '+i,
+        'DTSTART:20251102T093000Z','END:VEVENT'].join('\r\n'));
+      const ics=['BEGIN:VCALENDAR','VERSION:2.0',...rows,'END:VCALENDAR'].join('\r\n');
+      await evaluate(text=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'sharedContent',mime:'text/calendar',text}})),ics);
+      await waitFor('#calendar-import-options input');
+      await click('#calendar-select-every');assert(await evaluate(()=>document.querySelector('[data-action=confirm-tasks]').disabled));
+      await click('#calendar-more-events');await click('#calendar-import-options label:last-child input');
+      assert.equal(await text('[data-action=confirm-tasks]'),'Import 1 task');
+      await click('[data-action=confirm-tasks]');await waitFor('#sheet:not([open])');
+      const imported=(await call('load')).filter(r=>r.value.title==='Invite 51').at(-1)?.value;
+      assert(imported?.calendarSource);assert.equal(imported.plannedTime,'01:30');assert.equal(imported.createdZone.name,'America/Vancouver');
+      assert.equal(imported.calendarStart.instant,Date.parse('2025-11-02T09:30:00Z'));
+      const open=()=>evaluate(id=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'showTask',id}})),imported.id);
+      await open();await waitFor('#task-form');
+      await fill('#task-form textarea[name=notes]','Saved draft before travelling');
+      await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+      await send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Kathmandu'});
+      await open();await waitFor('#task-form');
+      assert.equal(await evaluate(()=>document.querySelector('#task-form [name=plannedTime]').value),'15:15');
+      assert.equal(await evaluate(()=>document.querySelector('#task-form [name=notes]').value),'Saved draft before travelling');
+      await fill('#task-form textarea[name=notes]','Preserve the meeting instant');
+      await send('Emulation.setTimezoneOverride',{timezoneId:'UTC'});
+      await submit('task-form');
+      const task=(await call('load')).find(r=>r.value.id===imported.id).value;
+      assert.deepEqual(task.calendarStart,imported.calendarStart);assert.equal(task.plannedTime,'01:30');
+      await send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Kathmandu'});
+      await open();await click('#task-form [data-action=calendar-handoff]');await waitFor('#event-form');
+      assert.equal(await evaluate(()=>document.querySelector('#event-form [name=time]').value),'15:15');
+      await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+      assert.equal(exceptions.length,0,exceptions.map(x=>x.text).join('\n'));
+      console.log(platform+': selected one event from 52, saved across time-zone travel, and reopened its device calendar handoff at the correct local time.');
+    }finally{await send('Emulation.setTimezoneOverride',{timezoneId:''});}
+  }else if(process.argv.includes('--sharing-integrations')){
+    const launch=event=>evaluate(event=>dispatchEvent(new CustomEvent('kritado-native',{detail:event})),event);
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    if(process.argv.includes('--received-intent')){
+      await waitFor('#sheet[open] #intake-form');
+      assert.equal(await evaluate(()=>document.querySelector('#intake-form [name=title]').value),'KritadoShareQA');
+      assert.equal(await evaluate(()=>document.querySelector('#intake-form [name=body]').value),'SharedViaAndroid');
+      await submit('intake-form');
+    }
+    const key=Date.now().toString(16),title='Share review '+key;
+    for(const mode of ['task','journal','note']){
+      const receipt=crypto.randomUUID();
+      const mail='Subject: '+title+'\r\nContent-Type: multipart/alternative; boundary="A"\r\n\r\n--A\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nFirst line\r\nCaf=C3=A9\r\n--A--';
+      const event={event:'sharedContent',mime:'message/rfc822',text:mail,id:receipt};
+      await launch(event);await waitFor('#sheet[open] #intake-form');
+      assert.equal(await evaluate(()=>document.querySelector('#intake-form [name=title]').value),title);
+      await fill('#intake-form [name=destination]',mode);
+      await submit('intake-form');
+      // A host may replay its pending inbox after an interruption between commit and acknowledgement.
+      await launch(event);
+      const item=(await call('load')).find(r=>r.value.id===(mode==='task'?receipt:'j:'+receipt))?.value;
+      assert(item);assert.equal(item.title,title);
+      assert.equal(mode==='task'?item.notes:item.body,'First line\nCafé');
+      if(mode==='note')assert(item.tags.includes('saved-note'));
+      assert.equal(await evaluate(()=>document.querySelector('#sheet').open),false);
+    }
+    const calendar='BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:'+key+'@example.test\r\nDTSTART;VALUE=DATE:20261210\r\nSUMMARY:Calendar '+key+'\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';
+    const drop=()=>evaluate(text=>{
+      const dt=new DataTransfer();dt.items.add(new File([text],'Invited.ics',{type:'text/calendar'}));
+      document.body.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    },calendar);
+    await drop();await waitFor('#sheet[open] [data-action=confirm-tasks]');
+    assert.match(await text('#sheet'),/1 new tasks/);await click('[data-action=confirm-tasks]');await waitFor('#sheet:not([open])');
+    await drop();await waitFor('#sheet[open]');assert.match(await text('#sheet'),/0 new tasks · 1 duplicates/);
+    await click('#sheet-header [data-action=close],#sheet .sheet-header [data-action=close]');await waitFor('#sheet:not([open])');
+    const converted=await evaluate(async()=>(await import('/handoff.js')).sharedContent({mime:'text/html',text:'<p>Quarterly &amp; annual</p><p>Second line</p>'}));
+    assert.equal(converted.body,'Quarterly & annual\nSecond line');
+    assert.equal(exceptions.length,0,exceptions.map(x=>x.text).join('\n'));
+    console.log(platform+': shared email → task, journal, note; UTF-8 decoding; safe HTML; idempotent replay; dropped calendar review/import and duplicate detection passed.');
+  }else if(process.argv.includes('--focused-views')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
+    const fixture=await evaluate(async()=>{
+      const {makeTask,makeJournal,dayKey,shiftDay}=await import('/model.js');
+      const {native}=await import('/native.js');
+      const day=dayKey(), other=shiftDay(day,1), list=crypto.randomUUID();
+      const task=makeTask('Visit the studio',{planned:day,listId:list});
+      const alarm=makeTask('Call at noon',{reminder:day+'T12:00',extraReminders:[day+'T14:00']});
+      const overdue=makeTask('Review the earlier deadline',{due:shiftDay(day,-1)});
+      const pick=makeTask('Prepare for today’s meeting',{dailySelection:day});
+      const unrelated=makeTask('Tomorrow only',{planned:other});
+      const first=makeJournal(day,{title:'Morning note',created:1000});
+      const last=makeJournal(day,{title:'Evening note',created:2000});
+      const records=[{kind:'list',value:{id:list,name:'Studio',color:'indigo'}},
+        ...[task,alarm,overdue,pick,unrelated].map(value=>({kind:'task',value})),...[last,first].map(value=>({kind:'journal',value}))];
+      await native('commit',{upsert:records,drop:[]});
+      return {day,list,task:task.id,alarm:alarm.id,alarmTitle:alarm.title,overdue:overdue.id,overdueTitle:overdue.title,pick:pick.id,pickTitle:pick.title,unrelated:unrelated.id,first:first.id,last:last.id,
+        drop:records.map(({kind,value})=>({kind,id:value.id}))};
+    });
+    const selector=(action,id)=>'[data-action="'+action+'"][data-id="'+id+'"]';
+    const visible=selector=>evaluate(s=>[...document.querySelectorAll(s)].some(el=>el.getClientRects().length),selector);
+    const activate=selector=>evaluate(s=>{
+      const element=[...document.querySelectorAll(s)].find(el=>el.getClientRects().length);
+      if(!element)throw Error('No visible control: '+s);
+      element.click();
+    },selector);
+    const navigate=async selector=>{
+      if(!await visible(selector))await activate('button[aria-controls=rail]');
+      await activate(selector);
+    };
+    const agendaMenu=async action=>{
+      const button='#agenda [data-action='+action+']';
+      if(!await visible(button))await activate('#agenda .action-disclosure summary');
+      await activate(button);
+    };
+    try{
+      await send('Page.reload');await waitFor(selector('scope',fixture.list));
+      await navigate(selector('scope',fixture.list));
+      assert(await evaluate(()=>document.documentElement.classList.contains('focused-list')&&document.querySelector('#calendar').hidden));
+      await waitFor('#agenda '+selector('task',fixture.task));
+      const guides=await evaluate(sel=>{
+        const rect=element=>element.getBoundingClientRect();
+        const task=document.querySelector(sel).querySelector('.task-title');
+        const input=document.querySelector('#inline-title'), mark=rect(task.closest('.task-row').querySelector('.check span'));
+        return {heading:rect(document.querySelector('#calendar-heading h1')).left,title:rect(task).left,
+          capture:rect(input).left+parseFloat(getComputedStyle(input).paddingInlineStart),
+          firstLine:rect(task).top+parseFloat(getComputedStyle(task).lineHeight)/2,check:mark.top+mark.height/2,
+          stage:rect(document.querySelector('.stage')).right,tools:rect(document.querySelector('.top-actions')).right};
+      },'#agenda '+selector('task',fixture.task));
+      assert(Math.abs(guides.title-guides.capture)<1&&Math.abs(guides.stage-guides.tools)<1&&
+        Math.abs(guides.check-guides.firstLine)<1.5,JSON.stringify(guides));
+      assert.equal(await evaluate(s=>!!document.querySelector('#agenda '+s),selector('task',fixture.alarm)),false);
+      await click('#agenda '+selector('task',fixture.task));await waitFor('#sheet[open].task-editor');
+      const bounds=await evaluate(()=>{
+        const box=document.querySelector('#sheet').getBoundingClientRect();
+        return {left:box.left,top:box.top,right:box.right,bottom:box.bottom,width:innerWidth,height:innerHeight};
+      });
+      assert(Math.abs(bounds.left)<1&&Math.abs(bounds.top)<1&&Math.abs(bounds.right-bounds.width)<1&&
+        Math.abs(bounds.bottom-bounds.height)<1,JSON.stringify(bounds));
+      await click('#sheet [data-action=close]');
+      const draftTitle='Draft for Studio '+fixture.list;
+      await fill('#inline-title',draftTitle);
+      await navigate('[data-action=workspace-today]');
+      assert(Math.abs(guides.heading-await evaluate(()=>document.querySelector('#calendar-heading h1').getBoundingClientRect().left))<1);
+      assert.equal(await evaluate(()=>document.querySelector('#inline-title').value),'');
+      await waitFor('#drafts-button:not([hidden])');await activate('#drafts-button');
+      await evaluate(label=>{
+        const draft=[...document.querySelectorAll('#sheet li')].find(item=>item.querySelector('strong')?.textContent===label);
+        if(!draft)throw Error('List draft unavailable');
+        draft.querySelector('[data-action=open-draft]').click();
+      },draftTitle);
+      await waitFor('#sheet:not([open])');
+      assert.equal(await text('#calendar-heading h1'),'Studio');
+      assert.equal(await evaluate(()=>document.querySelector('#inline-title').value),draftTitle);
+      await fill('#inline-title','');await navigate('[data-action=workspace-today]');
+      await waitFor('#agenda '+selector('task',fixture.overdue));await waitFor('#agenda '+selector('task',fixture.alarm));
+      await navigate('[data-action=open-calendar]');
+      await click(selector('date',fixture.day));await waitFor('#calendar-day-heading');
+      await waitFor('#agenda '+selector('task',fixture.alarm));
+      await waitFor('#agenda '+selector('task',fixture.pick));
+      assert.equal(await evaluate(s=>!!document.querySelector('#agenda '+s),selector('task',fixture.unrelated)),false);
+      assert.equal(await evaluate(s=>!!document.querySelector('#agenda '+s),selector('task',fixture.overdue)),false);
+      await agendaMenu('share');await waitFor('#share-form');
+      const shared=await evaluate(()=>document.querySelector('#share-form').preview.rows.map(row=>row.title));
+      assert.equal(shared.filter(title=>title===fixture.alarmTitle).length,1);
+      assert(shared.includes(fixture.pickTitle)&&!shared.includes(fixture.overdueTitle));
+      await click('#sheet [data-action=close]');
+      await agendaMenu('bulk');await waitFor('#bulk-form');
+      const choices=await evaluate(()=>Array.from(document.querySelectorAll('#bulk-form [name=task]'),input=>input.value));
+      assert.equal(choices.filter(id=>id===fixture.alarm).length,1);
+      assert(choices.includes(fixture.pick)&&!choices.includes(fixture.overdue)&&!choices.includes(fixture.unrelated));
+      await click('#sheet [data-action=close]');
+      const date=await text('#calendar-heading .heading-date');
+      await click(selector('calendar-layer','journal'));
+      const ids=await evaluate(()=>[...document.querySelectorAll('#calendar-journal .journal-timeline-entry')].map(b=>b.dataset.id));
+      assert(ids.includes(fixture.first)&&ids.indexOf(fixture.first)<ids.indexOf(fixture.last));
+      assert(await evaluate(()=>document.querySelector('#agenda').hidden));
+      await click('#calendar-journal '+selector('journal-view-entry',fixture.first));await waitFor('#journal-heading');
+      await click('[data-action=journal-back]');await waitFor('#calendar-journal:not([hidden])');
+      assert.equal(await text('#calendar-heading .heading-date'),date);
+      await click(selector('calendar-layer','tasks'));assert.equal(await text('#calendar-heading .heading-date'),date);
+      await click('[data-action=calendar-grid]');await waitFor('.month-grid');
+      assert.equal(await evaluate(()=>!!document.querySelector('.journal-marker')),false);
+      await click(selector('calendar-layer','journal'));await waitFor(selector('date',fixture.day)+' .journal-marker');
+      assert.equal(await evaluate(()=>!!document.querySelector('#calendar .marker.plan')),false);
+      await navigate('[data-action=journal-open], [data-action=scope][data-id=journal]');
+      await waitFor('#journal-library:not([hidden]) '+selector('journal-view-entry',fixture.last));
+      const timeline=await evaluate(()=>Array.from(document.querySelectorAll('#journal-library .journal-timeline-entry'),button=>button.dataset.id));
+      assert(timeline.includes(fixture.first)&&timeline.indexOf(fixture.last)<timeline.indexOf(fixture.first));
+      await activate('#journal-library '+selector('journal-view-entry',fixture.first));
+      await waitFor('.journal-text[data-journal-id="'+fixture.first+'"]');
+      assert.equal(await evaluate(()=>document.querySelectorAll('#journal-entries .journal-card').length),1);
+      await activate('#journal-back');
+      await waitFor('#journal-library:not([hidden])');
+      assert.equal(exceptions.length,0);
+      console.log(platform+': list isolation, draft recovery, full-screen editing, matching day/share/bulk membership, journal ordering and return navigation passed.');
+    }finally{await call('commit',{upsert:[],drop:fixture.drop});}
+  }else if(process.argv.includes('--navigation')){
+    const original=(await call('load')).find(row=>row.kind==='settings'&&row.value.id==='preferences');
+    const prefix='nav-'+Date.now(), filterId=prefix+'-filter';
+    const lists=Array.from({length:24},(_,index)=>({kind:'list',value:{
+      id:prefix+'-'+index,name:'Navigation fixture '+index,group:'Navigation group',favorite:index===0,color:'indigo'
+    }}));
+    const scope=id=>'#rail [data-action="scope"][data-id="'+id+'"]';
+    const pinned=scope(lists[0].value.id), grouped=scope(lists[1].value.id);
+    const opener='.mobile-nav [data-action=toggle-rail]';
+    const settings='#rail [data-action=settings]';
+    const journal='#rail [data-action=journal-open],#rail [data-action=scope][data-id=journal]';
+    const calendar='#rail [data-action=open-calendar],#rail [data-action=journal-month]';
+    const visible=selector=>evaluate(s=>Array.from(document.querySelectorAll(s)).some(el=>
+      el.getClientRects().length&&!el.closest('details:not([open])')),selector);
+    const group=async(selector,open)=>{
+      await evaluate((s,open)=>{
+        const details=document.querySelector(s)?.closest('details');
+        if(!details)throw Error('Missing navigation group for '+s);
+        if(details.open!==open)details.querySelector('summary').click();
+      },selector,open);
+    };
+    const size=width=>send('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:false});
+    const chooseHome=async home=>{
+      await click(await visible(settings)?settings:'.mobile-settings');
+      await waitFor('#settings-form');
+      await fill('#settings-form [name=home]',home);
+      await submit('settings-form');
+      await waitFor('html[data-home='+home+']');
+    };
+    const filter='#rail [data-action=apply-filter][data-id="'+filterId+'"]';
+    try{
+      await call('commit',{upsert:[...lists,{kind:'settings',value:{...original?.value,id:'preferences',
+        home:'both',welcomeSeen:true,carry:'show',filters:[{id:filterId,name:'Navigation filter',status:'open'}]}}],drop:[]});
+      await size(1150);await send('Page.reload');await waitFor(pinned);
+      assert(await visible(pinned),'Pinned list is directly accessible');
+      assert.equal(await evaluate(s=>document.querySelectorAll(s).length,pinned),1);
+      assert(!await visible(grouped),'Named groups start folded');
+      assert(await evaluate(s=>document.querySelector(s).closest('details').querySelector('summary').textContent.includes('Navigation group'),grouped));
+      await group(grouped,true);assert(await visible(grouped));
+      await click(pinned);
+      assert.equal(await text('#calendar-heading h1'),lists[0].value.name);
+      for(const dest of ['#rail [data-action=workspace-today]',scope('inbox'),calendar,journal,grouped]){
+        assert(await visible(dest),'Missing desktop destination in a named list: '+dest);
+      }
+      const footer=await evaluate(selector=>{
+        const control=document.querySelector(selector), before=control.getBoundingClientRect();
+        const scroll=document.querySelector('#rail-collections');
+        if(!scroll)throw Error('Expected a scrolling collection');
+        scroll.scrollTop=scroll.scrollHeight;
+        const after=control.getBoundingClientRect(),distance=scroll.scrollTop;
+        scroll.scrollTop=0;
+        return distance>0&&before.top===after.top&&after.bottom<=innerHeight&&after.top>=0;
+      },settings);
+      assert(footer,'Settings stays in the viewport with many lists');
+      assert(!await visible(scope('trash'))&&!await visible(filter),'Secondary groups start collapsed');
+      await group(filter,true);await click(filter);await waitFor('#filter-form');
+      assert.equal(await evaluate(()=>document.querySelector('#filter-form [name=filterName]').value),'Navigation filter');
+      await click('#sheet [data-action=close]');
+      await group(scope('trash'),true);
+      for(const id of ['unscheduled','completed','trash'])assert(await visible(scope(id)));
+      await group(scope('trash'),false);
+      await chooseHome('tasks');
+      assert(!await visible(journal),'Task-only navigation omits Journal');
+      await chooseHome('journal');
+      assert(await visible(journal)&&await visible(calendar)&&!await visible(scope('inbox')),'Journal home has Journal and Calendar');
+      await size(320);
+      assert(!await visible(opener)&&await visible('.mobile-nav .nav-journal'),'Journal-only phone navigation');
+      await chooseHome('both');
+      await click(opener);await waitFor('#rail.open');
+      assert(!await visible('#rail [data-action=workspace-today]')&&!await visible(calendar)&&!await visible(journal),
+        'The Lists drawer avoids duplicating primary phone destinations');
+      await group(grouped,true);
+      assert(await visible(scope('inbox'))&&await visible(grouped));
+      assert(await evaluate(()=>{
+        document.querySelector('#workspace .search-open').focus();
+        return !!document.activeElement.closest('#rail');
+      }),'Background controls cannot take focus while the drawer is open');
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await waitFor('#rail:not(.open)');
+      assert(await evaluate(s=>document.activeElement.matches(s),opener),'Escape returns focus to Lists');
+      await click(opener);await click(grouped);await waitFor('#rail:not(.open)');
+      assert.equal(await text('#calendar-heading h1'),lists[1].value.name);
+      assert(await evaluate(s=>{
+        const button=document.querySelector(s);
+        return button.getAttribute('aria-expanded')==='false'&&
+          (button.getAttribute('aria-pressed')==='true'||button.getAttribute('aria-current')==='page');
+      },opener),'The closed Lists tab marks the active workspace');
+      await click(opener);
+      await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
+      await waitFor('#rail:not(.open)');
+      assert(await evaluate(s=>document.activeElement.matches(s),opener),'System Back returns focus to Lists');
+      await click(opener);await group(filter,true);await click(filter);await waitFor('#filter-form');
+      assert(await evaluate(()=>!document.querySelector('#rail').classList.contains('open')));
+      await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+      await click(opener);await click('#rail [data-action=list-new]');await waitFor('#list-form');
+      assert(await evaluate(()=>!document.querySelector('#rail').classList.contains('open')));
+      await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+      await click(opener);await waitFor('#rail.open');await size(1150);
+      await waitFor('#rail:not(.open)');
+      assert(await evaluate(()=>!document.querySelector('#workspace').inert),'Desktop resize re-enables the workspace');
+      await click('#rail [data-action=workspace-today]');
+      assert.equal(await text('#calendar-heading h1'),'Today');
+      assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
+      console.log(platform+': desktop destinations, pinned and grouped lists, scrolling, secondary navigation, mobile drawer focus and home modes passed.');
+    }finally{
+      await send('Emulation.clearDeviceMetricsOverride');
+      const drop=lists.map(row=>({kind:row.kind,id:row.value.id}));
+      if(!original)drop.push({kind:'settings',id:'preferences'});
+      await call('commit',{upsert:original?[original]:[],drop});await send('Page.reload');
+    }
+  }else if(process.argv.includes('--widget-focus')){
+    const records=await call('load');
+    const original=records.find(row=>row.kind==='settings'&&row.value.id==='preferences');
+    const settings=original?.value||{id:'preferences'};
+    const widgetIds=async()=>(await call('widgetPreview',{source:'today'})).rows.map(row=>row.id);
+    const fixture=await evaluate(async()=>{
+      const {makeTask,dayKey,shiftDay}=await import('/model.js');
+      const day=dayKey();
+      return {base:makeTask('Today widget verification',{priority:true,created:1}),day,prior:shiftDay(day,-1),next:shiftDay(day,1),
+        week:shiftDay(day,7),later:shiftDay(day,8),list:crypto.randomUUID()};
+    });
+    const check=async(fields,carry,expected)=>{
+      const task={...fixture.base,...fields};
+      await call('commit',{upsert:[{kind:'settings',value:{...settings,carry}},{kind:'task',value:task}],drop:[]});
+      assert.equal((await widgetIds()).filter(id=>id===task.id).length,expected?1:0,
+        'Today widget membership for '+JSON.stringify({fields,carry}));
+    };
+    try{
+      await check({reminder:fixture.day+'T23:59'},'hide',true);
+      await check({extraReminders:[fixture.day+'T23:58',fixture.day+'T23:59']},'hide',true);
+      await check({planned:fixture.prior},'show',true);
+      await check({planned:fixture.prior},'hide',false);
+      await check({due:fixture.prior},'hide',true);
+      await check({due:fixture.prior,dailySelection:fixture.day,planned:fixture.day},'show',true);
+      assert(!(await call('widgetPreview',{source:'today',showOverdue:false})).rows.some(row=>row.id===fixture.base.id));
+      assert((await widgetIds()).includes(fixture.base.id));
+      await check({due:fixture.day},'show',true);
+      assert((await call('widgetPreview',{source:'today',showOverdue:false})).rows.some(row=>row.id===fixture.base.id));
+      await check({reminder:fixture.next+'T23:59'},'show',false);
+      for(const field of ['completed','deleted','skipped'])await check({reminder:fixture.day+'T23:59',[field]:Date.now()},'show',false);
+      const filters=['planned','suggested'].map(status=>({id:fixture.list+'-'+status,name:'QA '+status,status,listId:fixture.list}));
+      await call('commit',{upsert:[{kind:'settings',value:{...settings,filters:[...filters,...(settings.filters||[])]}},
+        {kind:'list',value:{id:fixture.list,name:'Widget filters QA'}}],drop:[]});
+      const cases=[
+        [{},false,true],[{planned:fixture.prior},true,true],[{planned:fixture.day},true,false],
+        [{due:fixture.week},true,true],[{due:fixture.later},true,false],[{due:fixture.later,priority:true},true,true],
+        [{dailySelection:fixture.day},false,false],[{completed:Date.now(),due:fixture.day},false,false]
+      ];
+      for(const [fields,planned,suggested] of cases){
+        const task={...fixture.base,listId:fixture.list,priority:false,...fields};
+        await call('commit',{upsert:[{kind:'task',value:task}],drop:[]});
+        for(const [index,include] of [planned,suggested].entries()){
+          const preview=await call('widgetPreview',{source:'filter/'+filters[index].id});
+          assert.equal(preview.source,'filter/'+filters[index].id);
+          assert.deepEqual(preview.rows.map(row=>row.id),include?[task.id]:[],filters[index].status+' '+JSON.stringify(fields));
+        }
+      }
+    }finally{
+      const drop=[{kind:'task',id:fixture.base.id},{kind:'list',id:fixture.list}];
+      if(!original)drop.push({kind:'settings',id:'preferences'});
+      await call('commit',{upsert:original?[original]:[],drop});
+    }
+    console.log(platform+': Today and saved-filter widget membership passed, including reminder dates, carry preferences and the seven-day suggestion cutoff.');
+  }else if(process.argv.includes('--planning')){
     if(await evaluate(()=>!!document.querySelector('#welcome-flow')))await click('[data-action=welcome-finish]');
     const fixture=await evaluate(async()=>{
       const {makeTask,dayKey,shiftDay}=await import('/model.js'),{data}=await import('/workspace.js');
@@ -76,7 +917,7 @@ try{
     const scope=async()=>evaluate(id=>{const select=document.querySelector('#planning-scope');select.value=id;select.dispatchEvent(new Event('change'));},fixture.id);
     const modelLoads=()=>evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.name.endsWith('/potion.js')).length);
     const setting=async enabled=>{
-      await click('[data-action=settings]');await waitFor('#settings-form');
+      await openSettings();await openSettingsPanel('planning');
       await evaluate(enabled=>{document.querySelector('[name=planningAI]').checked=enabled;},enabled);
       await submit('settings-form');
     };
@@ -125,7 +966,7 @@ try{
     await fill('[data-journal-id="'+field+'"]',body);
     await launch();
     assert.equal(await evaluate(()=>document.activeElement.value),body);
-    await click('[data-action=settings]');await waitFor('#settings-form');await click('#sheet [data-action=close]');
+    await openSettings();await click('#sheet [data-action=close]');
     await waitFor('#sheet:not([open])');await delay(300);
     assert((await call('load')).some(row=>row.kind==='journal'&&row.value.id===field&&row.value.body===body));
     await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'quickAdd'}})));
@@ -136,6 +977,30 @@ try{
     await click('[data-action=drafts]');assert((await text('#sheet-content')).includes(draftTitle));
     await click('#sheet [data-action=close]');
     console.log(platform+': journal shortcut focus, repeated activation, empty-entry suppression, autosave and task draft preservation passed.');
+  }else if(process.argv.includes('--quiet-reminder-test')){
+    assert.equal(platform,'windows');
+    assert(process.env.KRITADO_TEST_PROFILE,'Use a fresh, isolated test profile.');
+    assert.notEqual(process.env.KRITADO_TEST_REMINDERS,'1');
+    assert.equal((await call('all')).length,0,'Use a fresh, isolated test profile.');
+    const {DatabaseSync}=await import('node:sqlite');
+    const {join}=await import('node:path');
+    const db=new DatabaseSync(join(process.env.KRITADO_TEST_PROFILE,'kritado.sqlite3'),{readOnly:true});
+    const task=await evaluate(async()=>{
+      const {makeTask,dayKey}=await import('/model.js');
+      const date=new Date(Date.now()-60000);
+      return makeTask('Call at noon',{reminder:dayKey(date)+'T'+date.toTimeString().slice(0,5)});
+    });
+    try{
+      await call('commit',{upsert:[{kind:'task',value:task}],drop:[]});
+      assert(db.prepare('SELECT 1 FROM alarms WHERE taskId=? AND at=?').get(task.id,task.reminder));
+      // A commit rearms the Windows delivery timer for one second.
+      await delay(3500);
+      assert.equal(db.prepare('SELECT 1 FROM delivered WHERE token=?').get(task.id+'|'+task.reminder),undefined);
+      console.log('Windows QA reminder remained scheduled and undelivered.');
+    }finally{
+      db.close();
+      await call('commit',{upsert:[],drop:[{kind:'task',id:task.id}]});
+    }
   }else if(process.argv.includes('--arm-wake-test')){
     assert.equal(platform,'windows');
     assert.equal((await call('all')).length,0,'Use a fresh isolated Windows test profile.');
@@ -147,7 +1012,7 @@ try{
       return makeTask('Disposable reminder wake check',{reminder:dayKey(date)+'T'+time});
     });
     await call('commit',{upsert:[{kind:'task',value:task}],drop:[]});
-    await click('[data-action=settings]');await waitFor('#after-quit:not([disabled])');await click('#after-quit');
+    await openSettings();await openSettingsPanel('reminders');await waitFor('#after-quit:not([disabled])');await click('#after-quit');
     await waitFor('#after-quit[data-enabled="true"]');
     console.log(JSON.stringify({id:task.id,at:task.reminder,enabled:await call('reminderWakeStatus')}));
     await call('quitTestHost');
@@ -254,6 +1119,7 @@ try{
     await click('#task-form .detail-extra > summary');await record('[data-action=capture-voice]');
     await waitFor('#task-form');await click('#sheet [data-action=close]');
     await click('[data-action=journal-open]');const attach='[data-action=journal-add-file][data-id="'+entry+'"]';
+    await click('#journal-library [data-action=journal-view-entry][data-id="'+entry+'"]');
     await waitFor(attach);await click(attach);await record('[data-action=journal-record-audio]');
     const durations=await evaluate(async(task,entry)=>{
       const {native}=await import('/native.js'),rows=await native('all');
@@ -330,9 +1196,10 @@ try{
     await waitFor('#inline-form[data-active=false]');
     const saved=(await call('load')).find(r=>r.kind==='task'&&r.value.title==='Water '+key)?.value;
     assert.equal(saved.repeat,'daily');assert(saved.planned);
-    await click('[data-action=settings]');
+    await openSettings();
     const original=await evaluate(()=>{const f=document.getElementById('settings-form');return [f.elements.smartCapture.checked,f.elements.keepCaptureText.checked];});
     async function setRecognition(enabled,keep){
+      await openSettingsPanel('planning');
       await evaluate((on,keep)=>{const f=document.getElementById('settings-form');f.elements.smartCapture.checked=on;f.elements.keepCaptureText.checked=keep;},enabled,keep);
       await submit('settings-form');
     }
@@ -344,17 +1211,17 @@ try{
     await setRecognition(false,false);
     const literal=await capture('Literal '+key+' every month tomorrow');
     assert.equal(literal.repeat,'none');assert.equal(literal.planned,'');
-    await click('[data-action=settings]');await setRecognition(true,true);
+    await openSettings();await setRecognition(true,true);
     const retained=await capture('Retained '+key+' every month tomorrow');
     assert.equal(retained.repeat,'monthly');assert.equal(retained.planned,scenario.tomorrow);
-    await click('[data-action=settings]');await setRecognition(...original);
+    await openSettings();await setRecognition(...original);
 
     assert.equal((await call('load')).find(r=>r.kind==='task'&&r.value.id===parent.id).value.notes,'**<b>literal</b>**');
     assert.equal(exceptions.length,0);
     console.log(platform+': smart lists, Today suggestions, task order, independent list copy, safe notes and recurring capture passed.');
   }else if(process.argv.includes('--device-first')){
     const choose=async home=>{
-      await click('[data-action=settings]');await waitFor('#settings-form');
+      await openSettings();
       await evaluate(home=>{const el=document.querySelector('#settings-form [name=home]');el.value=home;el.dispatchEvent(new Event('change',{bubbles:true}));},home);
       await submit('settings-form');
     };
@@ -367,8 +1234,8 @@ try{
     await evaluate(()=>window.dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'quickAdd'}})));
     await waitFor('#capture-form');await click('#sheet [data-action=close]');
     assert.equal(await evaluate(()=>document.querySelector('#journal-context').getClientRects().length),0);
-    await choose('tasks');await waitFor('html[data-home=tasks]');assert.equal(await evaluate(()=>!!document.querySelector('.journal-agenda-row')),false);
-    await choose('both');await waitFor('.journal-agenda-row');
+    await choose('tasks');await waitFor('html[data-home=tasks]');assert(await evaluate(()=>document.querySelector('#journal-pane').hidden));
+    await choose('both');await waitFor('html[data-home=both] .nav-journal');
     assert.deepEqual((await call('all')).filter(r=>r.kind!=='settings'),before);
     const report=await evaluate(async()=>{
       const {protectBackup,protectedBackup,unlockBackup,base64Bytes}=await import('/backup.js');
@@ -385,7 +1252,7 @@ try{
       return {equal:JSON.stringify(roundTrip)===JSON.stringify(readBackup(original)),protected:protectedBackup(sealed),wrong,tampered,length:atob(base64Bytes(sealed)).length===sealed.length};
     });
     assert(Object.values(report).every(Boolean),JSON.stringify(report));
-    await click('[data-action=settings]');await click('#settings-form [data-action=protected-backup]');await waitFor('#backup-password');
+    await openSettings();await openSettingsPanel('backups');await click('#settings-form [data-action=protected-backup]');await waitFor('#backup-password');
     await fill('#backup-passphrase','fixture-only passphrase');await fill('#backup-password [name=repeat]','fixture-only mismatch');
     await evaluate(()=>document.querySelector('#backup-password').requestSubmit());await delay(180);
     assert.match(await text('#sheet-content'),/passphrases do not match/);
@@ -440,7 +1307,7 @@ try{
     await waitFor('#inline-form');
     await delay(250);
     assert.equal(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow')),false);
-    await click('[data-action=settings]');
+    await openSettings();await openSettingsPanel('help');
     await click(action('welcome-open'));
     assert.match(await text('#sheet-title'),/Welcome to Kritado/);
     assert.doesNotMatch(await text('#welcome-result'),/Planned · Tomorrow/);
@@ -459,8 +1326,8 @@ try{
     });
     assert.equal(brand.header.length,2);
     assert(brand.header.every(value=>value.includes('/kritado-mark.svg')));
-    assert.deepEqual(brand.background,[35,72,181,255]);
-    assert.deepEqual(brand.glyph,[242,202,112,255]);
+    assert.deepEqual(brand.background,[0,95,184,255]);
+    assert.deepEqual(brand.glyph,[255,255,255,255]);
     const token='parity-task-'+Date.now();
     const launch=async event=>evaluate(event=>dispatchEvent(new CustomEvent('kritado-native',{detail:event})),event);
     await evaluate(async id=>{
@@ -508,7 +1375,7 @@ try{
     await click('#sheet [data-action=close]');
     await click('[data-action=share]');
     const labels=await evaluate(()=>Array.from(document.querySelectorAll('#share-form .form-actions button'),b=>b.textContent));
-    assert.deepEqual(labels,['Print / PDF','Copy text','Save image','Share text','Share image']);
+    assert.deepEqual(labels,['Print / PDF','Share PDF','Copy text','Save image','Share text','Share image']);
     await recordNative();await click('[data-action=copy-checklist]');
     const copy=await request();
     assert.equal(copy.command,'copyText');
@@ -520,8 +1387,9 @@ try{
     assert.match(saved.data.base64,/^iVBORw0KGgo/);
     await launch({event:'systemBack'});
     await waitFor('#sheet:not([open])');
-    await click('[data-action=settings]');
+    await openSettings();await openSettingsPanel('tools');
     assert.equal(await evaluate(()=>document.querySelector('#settings-form [data-action=widget]').textContent),'Task widget');
+    await click('#settings-back');
     await launch({event:'systemBack'});
     await waitFor('#sheet:not([open])');
     await click('[data-action=journal-open]');
@@ -530,18 +1398,19 @@ try{
       for(const width of [320,1200]){
         await send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
         const sizing=await evaluate(()=>({width:innerWidth,fit:document.documentElement.scrollWidth<=innerWidth,
-          columns:getComputedStyle(document.querySelector('.journal-layout')).gridTemplateColumns.split(' ').length}));
+          browsing:!document.querySelector('#journal-library').hidden,editors:document.querySelectorAll('#journal-pane .journal-card').length}));
         assert.equal(sizing.width,width);
         assert.equal(sizing.fit,true);
-        assert.equal(sizing.columns,width===320?1:2);
+        assert(sizing.browsing&&sizing.editors===0);
       }
     }finally{await send('Emulation.clearDeviceMetricsOverride');}
     await launch({event:'systemBack'});await waitFor('#journal-pane[hidden]');
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
-    console.log(platform+': shared controls, clipboard, image save, calendar request, Back, and one- and two-column Journal layouts passed.');
+    console.log(platform+': shared controls, clipboard, image save, calendar request, Back, and focused Journal browsing on phone and desktop layouts passed.');
   }else if(process.argv.includes('--journal180-layout')){
     await click('[data-action=workspace-today]');
     await click('[data-action=journal-open]');
+    await click('.journal-write-now');
     await waitFor('#journal-pane:not([hidden]) .journal-text');
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:700,deviceScaleFactor:1,mobile:false});
     try{
@@ -627,11 +1496,16 @@ try{
     const openEntry=()=>click('#journal-library '+action('journal-view-entry',entryId));
     const close=()=>click('#sheet[open] '+action('close'));
     try{
-      await reload();await click(action('workspace-today'));await click(action('journal-open'));await waitFor(field);
+      await reload();await click(action('workspace-today'));await click(action('journal-open'));await openEntry();await waitFor(field);
       await fill('.journal-title-field[data-journal-title="'+entryId+'"]',title);
       await wait(()=>row('journal',entryId).then(entry=>entry?.title===title),'Entry title did not autosave.');
       await click(action('journal-reading',entryId));
       assert(await evaluate(id=>document.querySelector('[data-id="'+id+'"] .journal-reading').innerHTML.includes('**stars**'),entryId));
+      assert(await evaluate(expected=>{
+        const card=document.querySelector('.journal-card'), heading=card.querySelector('.journal-read-title');
+        return heading.textContent===expected&&heading.checkVisibility()&&!card.querySelector('.journal-title-field').checkVisibility()&&
+          !card.querySelector('.journal-editor-tools details').checkVisibility();
+      },title),'Reading presents the entry title and text together.');
       await click(action('journal-reading',entryId));
       await fill(field,'Hello the river <script>');
       await evaluate(s=>{document.querySelector(s).setSelectionRange(0,5);},field);
@@ -645,17 +1519,24 @@ try{
       await fill('#journal-details-form [name=place]','West shore');
       await choose('#journal-details-form [name=mood]','4');
       await click('#journal-details-form [name=favorite]');
+      await click('#journal-details-form details summary');
+      assert.equal(await evaluate(()=>document.querySelectorAll('.journal-tracker-row:not([hidden])').length),1);
       await fill('#journal-details-form [name=tracker]','Distance');
       await fill('#journal-details-form [name=value]','3 km');
+      await click(action('journal-add-tracker'));
+      assert(await evaluate(()=>document.querySelectorAll('.journal-tracker-row:not([hidden])').length===2&&
+        document.activeElement===document.querySelectorAll('.journal-tracker-row [name=tracker]')[1]));
       await submit('journal-details-form');
       const saved=await row('journal',entryId);
       assert.deepEqual(saved.tags,[tag]);
       assert.deepEqual([saved.place,saved.mood,saved.favorite,saved.trackers[0].value],['West shore',4,true,'3 km']);
-      await click(action('journal-month'));
-      await waitFor('#sheet[open] .journal-month-grid');
-      assert(await evaluate((s)=>!!document.querySelector(s+' .journal-month-dot'),action('journal-month-day',today)));
-      await click(action('journal-month-day',today));
-      await click(action('journal-view','timeline'));
+      await click('#journal-back');
+      await click('.journal-views '+action('journal-month'));
+      await waitFor('#calendar:not([hidden]) .month-grid');
+      assert(await evaluate((s)=>!!document.querySelector(s+' .journal-marker'),action('date',today)));
+      await click(action('date',today));
+      await click('#calendar-journal '+action('journal-view-entry',entryId));
+      await click('#journal-back');await click(action('journal-open'));
       await waitFor('#journal-library:not([hidden]) '+action('journal-view-entry',entryId));
       await click(action('journal-filter','favorites'));
       assert((await text('#journal-library-rows')).includes(title));
@@ -679,10 +1560,11 @@ try{
       await click('#journal-library '+action('journal-file',photoId));
       await waitFor('#sheet[open] .attachment-preview');
       await close();
-      await openEntry();await waitFor(field);
+      await openEntry();await waitFor(field);await click('#journal-back');
       await click(action('journal-search'));await fill('#journal-query','West shore');
       await waitFor('#journal-search-results '+action('journal-view-entry',entryId));
       await close();
+      await click('.journal-write-now');
       await click(action('journal-template'));await click(action('journal-template-edit'));
       await fill('#journal-template-form [name=name]','A trip report');
       await fill('#journal-template-form [name=body]','Write the route '+leaf);
@@ -693,6 +1575,7 @@ try{
       await wait(()=>call('load').then(rows=>rows.some(r=>r.kind==='journal'&&r.value.body===template.body)),'Custom template did not create writing.');
       const copied=(await call('load')).find(r=>r.kind==='journal'&&r.value.body===template.body);
       drops.push({kind:'journal',id:copied.value.id});
+      await click('#journal-back');
       await click(action('journal-export'));await choose('#journal-export-form [name=format]','html');
       await click('#journal-export-form [name=photos]');
       await evaluate(()=>{
@@ -719,6 +1602,7 @@ try{
         return rejected&&entry.favorite&&entry.formatted&&entry.attachments.includes(photoId)&&entry.trackers[0].name==='Distance';
       },[entryId,photoId]);
       assert(valid);
+      await click(action('journal-open'));await openEntry();await waitFor(field);
       await send('Emulation.setDeviceMetricsOverride',{width:1200,height:840,deviceScaleFactor:1,mobile:false});
       try{
         await evaluate(()=>{document.activeElement.blur();window.scrollTo(0,0);});
@@ -767,8 +1651,8 @@ try{
       await reload();
       await click(action('workspace-today'));
       await waitFor('#agenda '+action('task',origin.id));
-      assert(await evaluate(()=>document.querySelector('#journal-slot').nextElementSibling.id==='inline-slot'));
-      assert(!((await text('#journal-slot')).includes(marker)));
+      assert(await evaluate(()=>document.querySelector('#agenda').firstElementChild.id==='inline-slot'));
+      assert(!((await text('#agenda')).includes(marker)));
       await click(action('journal-open'));
       await click(action('journal-search'));
       await fill('#journal-query',marker);
@@ -811,6 +1695,7 @@ try{
       const taskId=created[0].value.id;
       assert.deepEqual((await row('journal',entry.id)).taskIds,[taskId]);
       await click('.journal-linked '+action('task',taskId));await waitFor('#task-form');
+      await click('#task-form details:has(>div>.task-journal)>summary');
       assert((await text('.task-journal summary')).includes('(1)'));
       await click('.task-journal summary');
       await click('#task-form '+action('journal-view-entry',entry.id));await waitFor(field);
@@ -852,7 +1737,7 @@ try{
       assert(note);
       drops.push({kind:'journal',id:note.value.id});
       await close();
-      await click(action('journal-open'));
+      await click(action('journal-open'));await click(action('journal-view','day'));
       await click(action('journal-review'));
       await waitFor('#journal-review:not([hidden]) '+action('plan-task',origin.id));
       await click('#journal-review '+action('plan-task',origin.id));
@@ -879,6 +1764,9 @@ try{
         const sizing=await evaluate(()=>({width:innerWidth,content:document.documentElement.scrollWidth}));
         assert(sizing.content<=sizing.width,'Review overflowed at 320px: '+JSON.stringify(sizing));
       }finally{await send('Emulation.clearDeviceMetricsOverride');}
+      assert(await evaluate(()=>!document.querySelector('.journal-layout').checkVisibility()));
+      await click(action('journal-close-review'));
+      assert(await evaluate(()=>document.querySelector('.journal-layout').checkVisibility()&&document.querySelector('#journal-review').hidden));
       const exports=[];
       for(const format of ['txt','md']){
         await click(action('journal-export'));
@@ -902,6 +1790,7 @@ try{
       assert(exports[0].name.endsWith('.txt')&&exports[1].name.endsWith('.md'));
       assert(exports[0].text.includes(marker)&&!exports[0].text.includes('Private task note')&&!exports[0].text.includes('Out of range'));
       assert(exports[1].text.includes('Private task note')&&exports[1].text.includes('&lt;script&gt;')&&!exports[1].text.includes('<script>'));
+      await click('.journal-write-now');
       await click(action('journal-template'));
       await click(action('journal-use-template','decision'));
       await wait(()=>view().then(rows=>rows.some(r=>r.kind==='journal'&&r.value.day===today&&r.value.body.startsWith('What changed?'))),'Template did not create a dated entry.');
@@ -926,7 +1815,43 @@ try{
       await call('commit',{upsert:[],drop:drops});
       await reload();
     }
+  }else if(process.argv.includes('--journal-trash')){
+    const fixture=await evaluate(async()=>{
+      const {native}=await import('/native.js'),{makeTask,makeJournal,dayKey}=await import('/model.js');
+      const original=(await native('load')).find(r=>r.kind==='settings'&&r.value.id==='preferences');
+      const settings={kind:'settings',value:{...original?.value,id:'preferences',home:'journal',welcomeSeen:true}};
+      const deleted=Date.now(),task=makeTask('Private deleted task '+crypto.randomUUID(),{deleted});
+      const entries=Array.from({length:51},(_,i)=>makeJournal(dayKey(),{title:'Fixture '+i,deleted:deleted-i}));
+      const records=[{kind:'task',value:task},...entries.map(value=>({kind:'journal',value}))];
+      await native('commit',{upsert:[settings,...records],drop:[]});
+      return {original,task:task.title,first:entries[0].id,last:entries[50].id,drop:records.map(r=>({kind:r.kind,id:r.value.id}))};
+    });
+    try{
+      await send('Page.reload');await waitFor('html[data-home=journal] #journal-library:not([hidden])');
+      await click('.journal-tools summary');await click('.journal-tools [data-action=journal-trash]');await waitFor('#sheet[open] #journal-trash-rows');
+      assert(!(await text('#journal-trash-rows')).includes(fixture.task));
+      await click('#sheet [data-action=journal-trash-more]');
+      await waitFor('#sheet [data-id="'+fixture.last+'"]');
+      await click('#sheet [data-action=journal-restore][data-id="'+fixture.first+'"]');
+      await waitFor('#journal-library [data-action=journal-view-entry][data-id="'+fixture.first+'"]');
+      await evaluate(()=>window.confirm=()=>false);
+      await click('#sheet [data-action=journal-purge][data-id="'+fixture.last+'"]');
+      assert((await call('load')).some(r=>r.kind==='journal'&&r.value.id===fixture.last));
+      await evaluate(()=>window.confirm=()=>true);
+      await click('#sheet [data-action=journal-purge][data-id="'+fixture.last+'"]');
+      for(let attempt=0;attempt<30&&(await call('load')).some(r=>r.kind==='journal'&&r.value.id===fixture.last);attempt++)await delay(50);
+      assert(!(await call('load')).some(r=>r.kind==='journal'&&r.value.id===fixture.last));
+      await click('#sheet [data-action=close]');await waitFor('#sheet:not([open])');
+      assert(await evaluate(()=>!document.querySelector('#journal-library').hidden&&document.documentElement.dataset.home==='journal'));
+      assert.equal(exceptions.length,0);
+      console.log(platform+': Journal-only Trash pagination, task isolation, restore, confirmed deletion and return passed.');
+    }finally{
+      await call('commit',{upsert:fixture.original?[fixture.original]:[],drop:fixture.original?fixture.drop:[...fixture.drop,{kind:'settings',id:'preferences'}]});
+    }
   }else if(process.argv.includes('--journal180')){
+    if(await evaluate(()=>Boolean(document.querySelector('#sheet[open] #welcome-flow')))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
     const day='2024-02-29', marker='kritado-journal-privacy-fixture';
     const suffix=Date.now();
     const fields='.journal-text';
@@ -942,8 +1867,8 @@ try{
     },value);
     const open=async()=>{
       await click(action('scope','journal'));
-      await waitFor('#journal-pane:not([hidden]) '+fields);
-      await chooseDay(day);
+      await waitFor('#journal-library:not([hidden])');
+      await click(action('journal-view','day'));await chooseDay(day);
     };
     const entry=async id=>(await entries()).find(e=>e.id===id);
     const status=()=>text('#journal-entries .journal-status');
@@ -971,20 +1896,22 @@ try{
     }else await open();
     await wait(()=>evaluate(id=>!!document.querySelector('#journal-context [data-id="'+id+'"]'),done),'Your day did not load.');
     assert.equal((await entries()).filter(e=>e.day===day).length,before);
+    await click('.journal-day-tasks>summary');
     assert.match(await text('#journal-context'),/Focus 42 min/);
     const preview=await evaluate(()=>document.querySelector('#journal-context').innerHTML);
     assert(!preview.includes('<b> title')&&!preview.includes('Deleted completion'));
     assert(!await evaluate(id=>!![...document.querySelectorAll('#journal-context .journal-reopen')].find(b=>b.dataset.id===id+'-next'),done));
+    await click('#journal-context '+action('task',done));
+    await waitFor('#task-form');
+    await click('#sheet '+action('close'));
+    assert(await evaluate(()=>!document.querySelector('#journal-pane').hidden));
+    await click('#journal-day-timeline '+action('start-writing'));
     const id=await evaluate(()=>document.querySelector('.journal-text').dataset.journalId);
     const original=marker+'\nLine two <script>\nPrivate third line';
     await fill(fields,original);
     assert.match(await status(),/Saving/);
     await wait(async()=>(await entry(id))?.body===original,'Journal debounce did not save.');
     await wait(async()=>/Saved on this device/.test(await status()),'Missing saved announcement.');
-    await click('#journal-context '+action('task',done));
-    await waitFor('#task-form');
-    await click('#sheet '+action('close'));
-    assert(await evaluate(()=>!document.querySelector('#journal-pane').hidden));
     await click(action('journal-insert'));
     await wait(async()=>(await entry(id))?.body.includes('- Literal <b> title #1'),'Completed task snapshot did not save.');
     const snapshot=(await entry(id)).body;
@@ -1011,11 +1938,13 @@ try{
     await wait(async()=>(await entry(id))?.body===latest,'Retry did not persist the entry.');
 
     await fill(fields,latest+'\nFlushed before leaving');
+    await click('#journal-back');await waitFor('#journal-day-timeline:not([hidden])');
     await chooseDay('2024-03-01');
     await wait(async()=>(await entry(id))?.body.endsWith('Flushed before leaving'),'Changing dates lost the pending journal edit.');
     await chooseDay(day);
     const saved=await entry(id);
     const deleteEntry=async()=>{
+      await click('#journal-day-timeline '+action('journal-view-entry',id));
       await click(action('journal-entry-menu',id));await waitFor('#sheet[open] #journal-date-form');
       await click('#sheet '+action('journal-delete',id));await waitFor('#sheet:not([open])');
     };
@@ -1026,6 +1955,7 @@ try{
     await evaluate(day=>{
       const model=document.querySelector('[data-action=workspace-today]');
       model.click();document.querySelector('[data-action=journal-open]').click();
+      document.querySelector('[data-action=journal-view][data-id=day]').click();
       const field=document.querySelector('#journal-date');field.value=day;field.dispatchEvent(new Event('change',{bubbles:true}));
     },day);
     await deleteEntry();
@@ -1048,15 +1978,15 @@ try{
     await click(action('journal-purge',id));
     await wait(async()=>!(await entry(id)),'Confirmed deletion did not remove the record.');
 
-    await open();
+    await open();await click('#journal-day-timeline '+action('start-writing'));
     await fill(fields,marker);
     await wait(async()=>(await entries()).some(e=>e.body===marker),'Persistent fixture was not written.');
     const persisted=(await entries()).find(e=>e.body===marker);
     await evaluate(()=>document.querySelector('.journal-text').focus());
     await keyboard('Escape');
-    assert.equal(await evaluate(()=>document.activeElement.id),'journal-heading');
-    await keyboard('Escape');
-    await waitFor('#journal-pane[hidden]');
+    assert(await evaluate(()=>document.activeElement.id==='journal-back'&&document.activeElement.getClientRects().length>0));
+    await keyboard('Escape');await waitFor('#journal-day-timeline:not([hidden])');
+    await keyboard('Escape');await waitFor('#journal-pane[hidden]');
     await click(action('workspace-today'));
     await click(action('journal-open'));
     await chooseDay(day);
@@ -1064,19 +1994,23 @@ try{
       const back=document.querySelector('[data-action=journal-back]');
       back.click();
     });
-    await click(action('toggle-dates'));
+
     await click(action('scope','journal'));
     await chooseDay(day);
     const validation=await evaluate(async(saved)=>{
-      const {readBackup,makeJournal}=await import('/model.js');
+      const {readBackup,writeBackup,makeJournal}=await import('/model.js');
       const pack=values=>JSON.stringify({format:'kritado',version:1,records:values.map(value=>({kind:'journal',value}))});
       const reject=values=>{try{readBackup(pack(values));return false;}catch{return true;}};
       const legacy=readBackup('{"format":"kritado","version":1,"records":[]}');
       const restored=readBackup(pack([saved]))[0].value;
-      const exact=Object.keys(saved).every(field=>saved[field]===restored[field]);
-      return {exact,old:legacy.length===0,day:reject([{...saved,day:'2023-02-29'}]),
+      const exact=Object.keys(saved).every(field=>JSON.stringify(saved[field])===JSON.stringify(restored[field]));
+      const roundTrip=readBackup(writeBackup([{kind:'journal',value:saved}]));
+      const tooMany=Array.from({length:20001},(_,i)=>({kind:'journal',value:{...saved,id:'j:cap'+i}}));
+      let exportRejected=false;
+      try{writeBackup(tooMany);}catch(error){exportRejected=/too many journal entries/.test(error.message);}
+      return {exportRoundTrip:roundTrip[0].value.body===saved.body,exportRejected,exact,old:legacy.length===0,day:reject([{...saved,day:'2023-02-29'}]),
         size:reject([{...saved,body:'x'.repeat(40001)}]),dup:reject([saved,saved]),
-        cap:reject(Array.from({length:20001},(_,i)=>({...makeJournal(saved.day),id:'j:cap'+i})))};
+        cap:reject(tooMany.map(row=>row.value))};
     },persisted);
     assert(Object.values(validation).every(Boolean),JSON.stringify(validation));
     assert((await call('all')).some(r=>r.kind==='journal'&&r.value.id===persisted.id));
@@ -1091,17 +2025,19 @@ try{
       return {row,pref,today};
     },marker+'-today');
     await click(action('workspace-today'));
-    await wait(async()=>/SECOND_LINE/.test(await text('.journal-agenda-row')),'Today preview did not include the second line.');
-    assert(!/HIDDEN_THIRD_LINE/.test(await text('.journal-agenda-row')));
+    assert(!(await text('#agenda')).includes('SECOND_LINE'));
     await click(action('open-calendar'));
+    await click(action('calendar-layer','journal'));
     const dateCell=action('date',privacy.today);
     await waitFor(dateCell+' .journal-marker');
     assert.match(await evaluate(s=>document.querySelector(s).getAttribute('aria-label'),dateCell),/journal entry/);
     assert.match(await text('.calendar-legend'),/Journal entry/);
+    await click(dateCell);
+    await wait(async()=>/SECOND_LINE/.test(await text('#calendar-journal')),'Missing calendar journal preview.');
     await call('commit',{upsert:[{kind:'settings',value:{...privacy.pref,reminderPrivacy:false,journalPreviews:false}}],drop:[]});
     await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
+    await wait(async()=>!(await text('#calendar-journal')).includes('SECOND_LINE'),'Privacy did not hide the journal preview.');
     await click(action('workspace-today'));
-    await wait(async()=>!(await text('.journal-agenda-row')).includes('SECOND_LINE'),'Privacy did not hide the journal preview.');
     await call('commit',{upsert:[{kind:'settings',value:privacy.pref}],drop:[{kind:'journal',id:privacy.row.id}]});
     const roundtrip=await evaluate(async id=>{
       const {native}=await import('/native.js'), {readBackup}=await import('/model.js');
@@ -1116,9 +2052,10 @@ try{
       const restored=loaded.find(r=>r.kind==='journal'&&r.value.id===id)?.value;
       const tasks=loaded.filter(r=>r.kind==='task').map(r=>r.value);
       const text=[taskNotesText(tasks,()=> '',()=>''),taskNotesMarkdown(tasks,()=> '',()=> '')];
-      return oldRestored&&restored&&Object.keys(journal).every(key=>journal[key]===restored[key])&&!text.some(value=>value.includes(journal.body));
+      return {oldRestored,journal,restored,privateJournal:text.every(value=>!value.includes(journal.body))};
     },persisted.id);
-    assert(roundtrip);
+    assert(roundtrip.oldRestored&&roundtrip.privateJournal);
+    assert.deepEqual(roundtrip.restored,roundtrip.journal);
     await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}})));
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
     console.log(platform+': journal autosave, recovery and retry, date flush, task context and insertion, backup validation, and Trash passed.');
@@ -1234,7 +2171,7 @@ try{
     await press('End',35);
     const last=await evaluate(()=>Array.from(document.querySelectorAll('#calendar .date-cell')).indexOf(document.activeElement));
     assert(last>=0&&last%7===6);
-    await click('[data-action=settings]');
+    await openSettings();await openSettingsPanel('help');
     await click('[data-action=privacy]');
     assert.match(await text('#policy-content'),/Kritado does not collect personal information/);
     assert.doesNotMatch(await text('#policy-content'),/arrival reminder/i);
@@ -1243,30 +2180,127 @@ try{
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
     console.log(platform+': Today picks, inline subtasks, Undo, recurrence, widget and share parity, calendar keyboard navigation, and the bundled privacy policy passed.');
   }else if(process.argv.includes('--appearance150')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');}
     const dataset=()=>evaluate(()=>({
       palette:document.documentElement.dataset.palette,
       theme:document.documentElement.dataset.theme,
+      font:document.documentElement.dataset.font,
       text:document.documentElement.dataset.text
     }));
     const prefs=async()=>(await call('load')).find(row=>row.kind==='settings')?.value||{};
     const change=(selector,value)=>evaluate((s,v)=>{
       const input=document.querySelector(s);input.value=v;input.dispatchEvent(new Event('change',{bubbles:true}));
     },selector,value);
-    const choose=key=>click('#settings-form input[name=palette][value='+key+']');
-    const settings=()=>click('[data-action=settings]');
+    const choose=key=>click('#settings-form label:has(input[name=palette][value='+key+'])');
+    const settings=async()=>{await openSettings();await openSettingsPanel('appearance');};
+    const visible=selector=>evaluate(s=>!!document.querySelector(s)?.checkVisibility(),selector);
+    const focused=selector=>evaluate(s=>{
+      const target=document.querySelector(s);
+      return !!target?.checkVisibility()&&document.activeElement===target;
+    },selector);
+    const back=async name=>{
+      await click('#settings-back');
+      const summary='#settings-form .settings-section[data-panel='+name+']>summary';
+      assert(await focused(summary),'Focus returns to the visible '+name+' destination');
+    };
     const close=async()=>{
       await click('#sheet [data-action=close]');
       await waitFor('#sheet:not([open])');
     };
     const initial=await dataset(), storedInitial=await prefs();
-    await settings();await choose('clay');await change('#settings-form [name=theme]','dark');
+    await openSettings();
+    const pages={planning:'[name=planningAI]',reminders:'[name=quietStart]',journal:'[name=journalPreviews]',
+      tools:'[data-action=focus]',backups:'[data-action=protected-backup]',help:'[data-action=privacy]'};
+    assert(await visible('#preference-home'));
+    assert(await visible('#settings-form [data-action=sync-open]'));
+    assert(!await visible('#preference-fontFamily'),'Appearance fields start behind their destination');
+    const saveButton='#settings-form .form-actions [type=submit]', cancelButton='#settings-form .form-actions [data-action=cancel]';
+    const home=await evaluate(()=>document.querySelector('#settings-form [name=home]').value);
+    assert(!await visible(saveButton)&&!await visible(cancelButton),'Clean settings index has a single close action');
+    await change('#settings-form [name=home]',home==='tasks'?'both':'tasks');
+    assert(await visible(saveButton)&&await visible(cancelButton),'Unsaved home choice exposes Save and Cancel');
+    await change('#settings-form [name=home]',home);
+    assert(!await visible(saveButton)&&!await visible(cancelButton),'Restoring the saved home choice hides redundant actions');
+    for(const [name,control] of Object.entries(pages)){
+      await openSettingsPanel(name);
+      assert(await visible('#settings-form '+control),name+' exposes its settings');
+      assert(await visible(saveButton)&&await visible(cancelButton),name+' keeps Save and Cancel reachable');
+      assert(!await visible('#preference-home')&&!await visible('#settings-form [data-action=sync-open]'),
+        'Root settings stay outside the open panel');
+      await back(name);
+    }
+    await openSettingsPanel('planning');
+    const centered=async()=>assert(await evaluate(()=>{
+      const r=document.getElementById('sheet').getBoundingClientRect();
+      const body=document.getElementById('sheet-content').getBoundingClientRect();
+      return Math.abs(r.left+r.width/2-innerWidth/2)<2 && Math.abs(r.top+r.height/2-innerHeight/2)<2 &&
+        Math.abs(body.height-r.height)<3;
+    }),'Preference menu is centered in the visible viewport');
+    await click('#preference-carry');
+    await centered();
+    const originalCarry=await evaluate(()=>document.querySelector('#settings-choices [aria-pressed=true]').value);
+    assert(await focused('#settings-choices [aria-pressed=true]'),'Current choice receives focus');
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35});
+    assert(await focused('#settings-choices button:last-child'));
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'End',code:'End',windowsVirtualKeyCode:35});
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    assert(await focused('#preference-carry'));
+    assert.equal(await evaluate(()=>document.querySelector('[name=carry]').value),originalCarry);
+    await click('#preference-carry');
+    await click('#settings-choices button[value=hide]');
+    assert(await focused('#preference-carry'));
+    assert.match(await text('#preference-carry'),/Hide on Today/);
+    assert.equal(await evaluate(()=>document.querySelector('[name=carry]').value),'hide');
+    await back('planning');
+    await openSettingsPanel('reminders');
+    await change('[name=quietStart]','22:30');await change('[name=quietEnd]','');
+    await back('reminders');
+    await click('#settings-form button[type=submit]');
+    await waitFor('.settings-section[data-panel=reminders][open]');
+    assert(await focused('.settings-section[data-panel=reminders] [name=quietStart]'));
+    assert.match(await text('#form-error'),/both quiet hours/);
+    await click('#settings-form [data-action=cancel]');await waitFor('#sheet:not([open])');
+    await openSettings();
+    const appearanceSummary='#settings-form .settings-section[data-panel=appearance]>summary';
+    await evaluate(s=>document.querySelector(s).focus(),appearanceSummary);
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await waitFor('.settings-section[data-panel=appearance][open]');
+    const controls=await evaluate(()=>{
+      const form=document.querySelector('#settings-form');
+      return {themes:form.querySelectorAll('[name=palette]').length,fonts:form.elements.fontFamily.length,separateAccent:!!form.elements.accent};
+    });
+    assert(controls.themes>0&&controls.themes<=8);
+    assert(controls.fonts>0&&controls.fonts<=8);
+    assert.equal(controls.separateAccent,false);
+    await choose('clay');await change('#settings-form [name=theme]','dark');
+    assert.equal(await text('#settings-palette-name'),'Clay');
+    assert(await evaluate(()=>[...document.querySelectorAll('#settings-form [name=palette]')]
+      .every(input=>input.labels[0]?.textContent.trim()&&input.labels[0].querySelector('.palette-swatch'))));
+    await change('[name=fontFamily]','atkinson');
+    const inspectFont=()=>evaluate(async()=>{
+      const family=getComputedStyle(document.body).fontFamily.split(',')[0].replaceAll('"','').trim();
+      const faces=await document.fonts.load('16px "'+family+'"','Kritado');
+      return {family,embedded:faces.length>0&&faces.every(f=>f.status==='loaded')};
+    });
+    assert.deepEqual(await inspectFont(),{family:'Atkinson Hyperlegible Next',embedded:true});
+    await back('appearance');await openSettingsPanel('help');
+    await click('.settings-reference>summary');
+    await click('#settings-help details summary');
+    assert.match(await text('#settings-help'),/Ubuntu Sans/);
+    assert.equal(await evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()),'#ffc0a5');
     assert.equal((await dataset()).palette,'clay');
     assert.equal((await dataset()).theme,'dark');
     assert.equal((await prefs()).palette,storedInitial.palette);
-    await close();
+    await back('help');await openSettingsPanel('appearance');
+    assert.equal(await evaluate(()=>document.querySelector('#settings-form [name=fontFamily]').value),'atkinson');
+    await click('#settings-form [data-action=cancel]');await waitFor('#sheet:not([open])');
     assert.deepEqual(await dataset(),initial);
 
     await settings();await choose('royal');await change('#settings-form [name=theme]','light');
+    await click('#preference-fontFamily');
+    await click('#settings-choices button[value=noto]');
     if(await evaluate(()=>!document.querySelector('[name=calendarListColors]').checked))await click('[name=calendarListColors]');
     await submit('settings-form');
     assert.equal((await prefs()).palette,'royal');
@@ -1274,19 +2308,23 @@ try{
     await waitFor('#inline-title');
     assert.equal((await dataset()).palette,'royal');
     assert.equal((await dataset()).theme,'light');
+    assert.equal(await evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()),'#2348b5');
+    assert.equal((await dataset()).font,'noto');
+    assert.deepEqual(await inspectFont(),{family:'Noto Serif',embedded:true});
     await settings();
     await evaluate(()=>document.querySelector('#settings-form input[name=palette]:checked').focus());
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
     await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
-    assert.equal((await dataset()).palette,'indigo');
+    assert.equal((await dataset()).palette,'clay');
     await close();
     assert.equal((await dataset()).palette,'royal');
     const restored=await evaluate(async(pref)=>{
       const {readBackup}=await import('/model.js');
       const restore=value=>readBackup(JSON.stringify({format:'kritado',version:1,records:[{kind:'settings',value:{id:'preferences',...value}}]}))[0].value;
-      return [restore(pref).palette,restore({palette:'pine'}).palette,restore({palette:'indigo'}).palette,restore({}).calendarListColors,restore({calendarListColors:false}).calendarListColors];
+      const upgraded=restore({...pref,accent:'burgundy'}), legacy=restore({palette:'pine',fontFamily:'unknown'});
+      return [upgraded.palette, 'accent' in upgraded, upgraded.fontFamily,legacy.palette,legacy.fontFamily,restore({}).calendarListColors,restore({calendarListColors:false}).calendarListColors];
     },await prefs());
-    assert.deepEqual(restored,['royal','royal','indigo',true,false]);
+    assert.deepEqual(restored,['royal',false,'noto','indigo','ubuntu',true,false]);
 
     const contrast=await evaluate(async()=>{
       const theme=document.documentElement;
@@ -1305,7 +2343,7 @@ try{
           const css=getComputedStyle(theme);
           for(const [ink,background] of [
             ['ink','bg'],['muted','bg'],['muted','surface'],['ink','rail'],['accent','bg'],
-            ['accent','selected'],['on-accent','accent'],['gold','bg'],['gold','hover'],['danger','danger-bg']
+            ['accent','selected'],['on-accent','accent'],['on-accent','accent-hover'],['gold','bg'],['gold','hover'],['danger','danger-bg']
           ]){
             const colors=[ink,background].map(key=>luminance(css.getPropertyValue('--'+key).trim())).sort((a,b)=>b-a);
             const ratio=(colors[0]+.05)/(colors[1]+.05);
@@ -1338,10 +2376,13 @@ try{
       dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
       return planned;
     },list.id);
+    await click('[data-action=open-calendar]');
     await click('[data-action=mode][data-id=week]');
     const day='.date-cell[data-id="'+today+'"]';
     await waitFor(day+' .marker.plan.brick');
+    await click(day);
     assert.equal(await text('.agenda-completion span'),'1 of 3 done');
+    await click('[data-action=calendar-grid]');
     assert(await evaluate(s=>document.querySelector(s).getAttribute('aria-label').includes('1 due'),day));
     await evaluate(()=>document.querySelector('#toast').hidden=true);
     await screenshot('appearance-week');
@@ -1361,9 +2402,35 @@ try{
         return document.documentElement.dataset.text==='large'&&
           sheet.getBoundingClientRect().width<=window.innerWidth&&panel.scrollWidth<=panel.clientWidth+1;
       }));
+      await screenshot('appearance-settings-phone');
+      await click('#preference-fontFamily');
+      await centered();
+      await screenshot('preference-choices-phone');
+      await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
+      assert(await focused('#preference-fontFamily'),'System Back dismisses only the choice menu');
+      await evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
+      assert(await focused(appearanceSummary),'System Back restores focus to Appearance');
+      await screenshot('settings-index-phone');
+      await openSettingsPanel('planning');
+      await evaluate(()=>{
+        const list=document.querySelector('#settings-form [name=defaultList]');
+        for(let i=0;i<60;i++)list.add(new Option('Example list '+i, 'qa-list-'+i));
+        list.add(new Option('Z'.repeat(70),'qa-long'));
+      });
+      await click('#preference-defaultList');
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35});
+      assert(await evaluate(()=>{
+        const menu=document.getElementById('settings-choices'), end=menu.lastElementChild;
+        return document.activeElement===end && menu.scrollHeight>menu.clientHeight &&
+          menu.scrollWidth<=menu.clientWidth+1 && end.getBoundingClientRect().bottom<=menu.getBoundingClientRect().bottom+1;
+      }),'Long list names wrap and keyboard navigation reveals the final choice');
+      await click('#settings-back');
+      assert(await focused('#preference-defaultList'));
     }finally{await send('Emulation.clearDeviceMetricsOverride');}
     await close();
-    assert.deepEqual(await dataset(),{palette:'royal',theme:'light',text:initial.text});
+    assert.deepEqual(await dataset(),{palette:'royal',theme:'light',font:'noto',text:initial.text});
+    await settings();await change('[name=fontFamily]','ubuntu');await submit('settings-form');
+    assert.deepEqual(await inspectFont(),{family:'Ubuntu Sans',embedded:true});
     await click('[data-action=open-calendar]');
     await waitFor('.month-grid');
     const typography=await evaluate(async()=>{
@@ -1373,17 +2440,16 @@ try{
       return {family,headingFamily:heading.fontFamily,headingWeight:heading.fontWeight,
         loaded:[...document.fonts].filter(face=>face.status==='loaded').map(face=>face.family)};
     });
-    assert.match(typography.family,/Atkinson Hyperlegible Next/);
+    assert.match(typography.family,/Ubuntu Sans/);
     assert.equal(typography.headingFamily,typography.family);
-    assert.equal(typography.headingWeight,'700');
-    assert.equal(typography.loaded.length,1);
-    assert.match(typography.loaded[0],/Atkinson Hyperlegible Next/);
+    assert.equal(typography.headingWeight,'560');
+    assert(typography.loaded.some(font=>font.includes('Ubuntu Sans')));
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:690,deviceScaleFactor:1,mobile:true});
     try{
       assert(await evaluate(()=>{
         const textSize=document.documentElement.dataset.text;
         document.documentElement.dataset.text='large';
-        const heading=document.querySelector('#calendar-heading'), title=heading.querySelector('h1'), tools=heading.querySelector('.calendar-tools');
+        const heading=document.querySelector('#calendar-heading'), title=heading.querySelector('h1'), tools=heading.querySelector('.calendar-paging');
         const titleBox=title.getBoundingClientRect(), toolsBox=tools.getBoundingClientRect();
         document.documentElement.dataset.text=textSize;
         return titleBox.right<=window.innerWidth&&toolsBox.right<=window.innerWidth&&
@@ -1392,7 +2458,7 @@ try{
     }finally{await send('Emulation.clearDeviceMetricsOverride');}
     await screenshot('month-typography');
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
-    console.log(platform+': appearance preview and cancel, persistence, backup, palette contrast, list swatches, and 320px settings passed.');
+    console.log(platform+': Settings categories, keyboard and Back, hidden-field validation, preview and cancel, persistence, palette contrast, and 320px dark appearance passed.');
   }else if(process.argv.includes('--followup140')){
     const model=await evaluate(async()=>{
       const m=await import('/model.js'), h=await import('/handoff.js');
@@ -1532,7 +2598,7 @@ try{
         {kind:'task',value:m.makeTask('Checklist <literal> '+token,{id:token+'-second',listId,planned:model.date,due:model.date})}],drop:[]});
       window.old130=true;location.reload();
     },token,listId,model);
-    await waitUntil(()=>evaluate(()=>!window.old130&&Boolean(document.querySelector('.date-cell'))));
+    await waitUntil(()=>evaluate(()=>!window.old130&&Boolean(document.querySelector('#calendar-heading h1'))));
     await evaluate(id=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'showTask',id}})),token);
     await waitFor('#task-form');
     await click('[data-action=calendar-handoff]');
@@ -1557,6 +2623,43 @@ try{
       await click('#sheet [data-action=close]');
       await click('[data-action=scope][data-id="'+listId+'"]');
       await click('[data-action=share]');
+      if(process.argv.includes('--image-pages')){
+        await click('#sheet [data-action=close]');
+        await evaluate(async listId=>{
+          const {makeTask}=await import('/model.js'),{native}=await import('/native.js');
+          const upsert=Array.from({length:29},(_,i)=>({kind:'task',value:makeTask('Image item '+i,{listId,created:Date.now()+i})}));
+          await native('commit',{upsert,drop:[]});location.reload();
+        },listId);
+        await waitFor('[data-action=scope][data-id="'+listId+'"]');
+        await click('[data-action=scope][data-id="'+listId+'"]');await click('[data-action=share]');
+        await waitFor('#share-image-page option[value="1"]');
+        await evaluate(()=>{
+          const picker=document.querySelector('#share-image-page');
+          picker.value='1';picker.dispatchEvent(new Event('change',{bubbles:true}));
+          const canvas=CanvasRenderingContext2D.prototype,paint=canvas.fillText,labels=[];
+          canvas.fillText=function(label,...args){labels.push(label);return paint.call(this,label,...args);};
+          const host=window.chrome?.webview||MessagePort.prototype,post=host.postMessage;
+          host.postMessage=function(value,...rest){
+            const d=typeof value==='string'?JSON.parse(value):value;
+            if(d.command!=='export')return post.call(this,value,...rest);
+            host.postMessage=post;canvas.fillText=paint;
+            window.pageImage={labels,name:d.data.name,header:d.data.base64.slice(0,44)};
+            throw Error('Captured PNG from isolated QA');
+          };
+        });
+        await click('[data-action=save-checklist-image]');
+        const image=await waitUntil(()=>evaluate(()=>window.pageImage));
+        assert.match(image.name,/-2\.png$/);assert(image.labels.includes('2 / 2')&&image.labels.includes('Image item 28'));
+        assert(!image.labels.includes('Image item 27'));assert.equal(Buffer.from(image.header,'base64').readUInt32BE(20),303);
+        console.log(platform+': page two of a 31-task list rendered the final task in a separately named PNG.');
+      }
+      if(process.argv.includes('--share-pdf-ui')){
+        await click('[data-action=share-pdf]');
+        await delay(1500);
+        const error=await text('#form-error');
+        assert(!error,error);
+        assert.equal(await evaluate(()=>document.querySelectorAll('#print-document li').length),2);
+      }
       if(process.argv.includes('--print-ui')||process.argv.includes('--pdf-file')){
         if(process.argv.includes('--pdf-file'))await evaluate(()=>{
           const action=document.querySelector('[data-action=print-checklist]');
@@ -1642,12 +2745,15 @@ try{
     await click('[data-action=dismiss-missed][data-id="'+id+'-missed"]');
     await waitUntil(()=>evaluate(id=>!document.querySelector('[data-action=dismiss-missed][data-id="'+id+'"]'),id+'-missed'));
     await evaluate(()=>{window.old120=true;location.reload();});
-    await waitUntil(()=>evaluate(()=>!window.old120&&Boolean(document.querySelector('.date-cell'))));
+    await waitUntil(()=>evaluate(()=>!window.old120&&Boolean(document.querySelector('#calendar-heading h1'))));
     await delay(350);
     assert(!(await call('missedReminders')).some(row=>row.id===id+'-missed'));
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
     console.log(platform+': widgets, missed reminder grouping and durable dismissal, capture fields, and repeat forecasts passed.');
   }else if(process.argv.includes('--patch111')){
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
+      await click('[data-action=welcome-finish]');await waitFor('#sheet:not([open])');
+    }
     const uid=String(Date.now());
     const prefix='Patch '+uid;
     const key='patch-'+uid, listId=key+'-list';
@@ -1673,7 +2779,7 @@ try{
     const waitUntil=async(fn)=>{for(let i=0;i<35;i++){const result=await fn();if(result)return result;await delay(100);}throw new Error('State change did not arrive');};
     const reloadPage=async()=>{
       await evaluate(()=>{window.patch111OldPage=true;location.reload();});
-      await waitUntil(()=>evaluate(()=>!window.patch111OldPage&&Boolean(document.querySelector('.date-cell'))));
+      await waitUntil(()=>evaluate(()=>!window.patch111OldPage&&Boolean(document.querySelector('#calendar-heading h1'))));
     };
     await reloadPage();
     await launch('showTask',key);await waitFor('#task-form');
@@ -1746,7 +2852,7 @@ try{
     assert.equal(literal.planned,initial.day);assert.equal(literal.reminder,'');
     console.log(platform+': inline capture finished');
     // Simulate the clock crossing midnight while the app remains open.
-    await click('[data-action=settings]');await control('[name=carry]','move');await submit('settings-form');
+    await openSettings();await openSettingsPanel('planning');await control('[name=carry]','move');await submit('settings-form');
     await evaluate(()=>{
       const RealDate=Date;
       window.shiftClock=days=>{
@@ -1760,7 +2866,7 @@ try{
       };
       shiftClock(1);
     });
-    assert.equal(await evaluate(()=>document.querySelector('.date-cell.chosen')?.dataset.id),initial.next);
+    assert.match(await text('#calendar-heading h1'),/^Today$/);
     await waitUntil(async()=>((await record(literal.id))?.planned===initial.next));
     assert.equal((await record(literal.id)).planned,initial.next);
     assert.equal((await record(scheduled.id)).due,initial.later);
@@ -1771,6 +2877,7 @@ try{
     await click('[data-action=open-calendar]');
     await click('.date-cell[data-id="'+initial.later+'"]');
     await evaluate(()=>shiftClock(2));
+    await click('[data-action=calendar-grid]');
     assert.equal(await evaluate(()=>document.querySelector('.date-cell.chosen')?.dataset.id),initial.later);
     await evaluate(()=>shiftClock(0));
     assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
@@ -1839,10 +2946,15 @@ try{
     await fill('#search-field',titles[1]);
     await fill('[name=filterName]','My filter '+suffix);
     await evaluate(()=>document.querySelector('#filter-form').requestSubmit());
-    for(let i=0;i<30&&!(await text('#rail')).includes('My filter '+suffix);i++)await delay(100);
-    assert.match(await text('#rail'),new RegExp('My filter '+suffix));
+    await waitFor('#filter-form [data-action=remove-filter]');
     await click('[data-action=close]');await closed();
-    await click('[data-action=settings]');
+    const mobileLists=await evaluate(()=>!!document.querySelector('.mobile-nav [data-action=toggle-rail]').getClientRects().length);
+    if(mobileLists)await click('.mobile-nav [data-action=toggle-rail]');
+    await waitFor('#rail-filters:not([hidden])');
+    if(!await evaluate(()=>document.querySelector('#rail-filters').open))await click('#rail-filters > summary');
+    assert.match(await text('#rail-filters'),new RegExp('My filter '+suffix));
+    if(mobileLists)await click('#rail .drawer-close');
+    await openSettings();await openSettingsPanel('tools');
     await click('[data-action=focus]');
     await fill('#focus-form [name=minutes]','1');
     await evaluate(()=>document.querySelector('#focus-form').requestSubmit());
@@ -1889,9 +3001,7 @@ try{
       await click('#toast-undo');await waitFor('#toast-undo[hidden]');
       await click('[data-action=workspace-today]');
       assert.match(await text('h1'),/^Today$/);
-      await click('[data-action=toggle-dates]');
-      assert(!await evaluate(()=>document.getElementById('calendar').hidden));
-      await click('[data-action=toggle-dates]');
+      assert(await evaluate(()=>document.getElementById('calendar').hidden&&!document.querySelector('#calendar .date-cell')));
       await delay(4400);
       await screenshot('redesign-today');
       await click('[data-action=open-calendar]');
@@ -1905,13 +3015,13 @@ try{
       assert(await evaluate(()=>{const rect=document.querySelector('#task-form [type=submit]').getBoundingClientRect();return rect.top>=0&&rect.bottom<=innerHeight+1;}),'Save stays in view');
       await screenshot('redesign-detail');
       await click('[data-action=close]');
-      await click('[data-action=settings]');
+      await openSettings();await openSettingsPanel('appearance');
       await evaluate(()=>{document.querySelector('#settings-form [name=theme]').value='dark';});
       await submit('settings-form');
       assert.equal(await evaluate(()=>document.documentElement.dataset.theme),'dark');
       await delay(4400);
       await screenshot('redesign-dark');
-      await click('[data-action=settings]');
+      await openSettings();await openSettingsPanel('appearance');
       await evaluate(()=>{document.querySelector('#settings-form [name=theme]').value='system';});
       await submit('settings-form');
       assert.equal(exceptions.length,0,exceptions.map(e=>e.exception?.description||e.text).join('\n'));
@@ -1946,7 +3056,7 @@ try{
       console.log(platform+': bulk replan and undo preserve the due date, and sharing omits private notes.');
       console.log(platform+': reminder due at '+reminder);
       await screenshot('today');
-      await click('[data-action=mode][data-id=month]');await screenshot('month');
+      await click('[data-action=open-calendar]');await screenshot('month');
       await click('[data-action=add]');await waitFor('#capture-title');await screenshot('capture');await click('[data-action=close]');
     }
   }else{
@@ -1961,8 +3071,7 @@ try{
     assert.match(await text('#agenda'),/Smoke test grocery list/);
     await click('[data-action=search]');await fill('#search-field','grocary');await waitFor('#search-results .task-row');
     assert.match(await text('#search-results'),/Smoke test grocery list/);await click('[data-action=close]');
-    await click('[data-action=workspace-today]');
-    await click('[data-action=mode][data-id=month]');
+    await click('[data-action=open-calendar]');
     assert(await evaluate(()=>document.querySelectorAll('.month-cell').length>=28));
     assert.equal(await evaluate(()=>document.querySelector('.date-cell.chosen').dataset.id),day);
     await click('[data-action=mode][data-id=week]');
@@ -2028,8 +3137,8 @@ try{
       const {native}=await import('/native.js');await native('commit',{upsert:records,drop:[]});return records.length;
     },day);
     assert(demo>=10);
-    await send('Page.reload');await waitFor('.date-cell');
-    await screenshot('today');await click('[data-action=mode][data-id=month]');await screenshot('month');
+    await send('Page.reload');await waitFor('#calendar-heading h1');
+    await screenshot('today');await click('[data-action=open-calendar]');await screenshot('month');
     await click('[data-action=add]');await waitFor('#capture-title');await screenshot('capture');await click('[data-action=close]');
     // Benchmark one durable transaction and loading a large, realistic archive.
     const measurement=await evaluate(async day=>{

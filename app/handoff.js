@@ -8,7 +8,13 @@ const text=value=>value.replace(/[\u0000-\u0008\u000B-\u000C\u000E-\u001F\u007F]
 
 export function calendarChoices(task) {
   const choices=[];
-  if(validDay(task.planned))choices.push({key:'plan',label:'Planned date',date:task.planned,time:task.plannedTime||'',length:task.duration||30});
+  if(validDay(task.planned)){
+    const source=task.calendarStart, useSource=source&&source.local===task.planned+'T'+task.plannedTime;
+    const original=useSource?new Date(source.instant):null;
+    choices.push({key:'plan',label:original?'Imported event · '+source.zone:'Planned date',
+      date:original?dayKey(original):task.planned,time:original?original.toTimeString().slice(0,5):task.plannedTime||'',
+      length:task.duration||30,...(original?{instant:source.instant}:{})});
+  }
   if(validDay(task.due))choices.push({key:'due',label:'Deadline',date:task.due,time:task.dueTime||'',length:30});
   const reminders=[...new Set([task.reminder,...(task.extraReminders||[])].filter(localMoment))];
   reminders.forEach((time,index)=>choices.push({key:index?'reminder-'+index:'reminder',
@@ -27,7 +33,9 @@ export function eventDetails(task, fields) {
   const local=date+'T'+time;
   if(!localMoment(local)||!validDay(tomorrow))throw new Error('Choose a valid event date and time.');
   if(!allDay&&(!Number.isInteger(length)||length<1||length>1440))throw new Error('Set a duration from 1 minute to 24 hours.');
-  const start=new Date(local), end=allDay?new Date(tomorrow+'T00:00'):new Date(start.getTime()+length*60000);
+  const preset=fields.preset==='plan'&&task.calendarStart?calendarChoices(task).find(item=>item.key==='plan'):null;
+  const sameInstant=!allDay&&preset?.instant!=null&&preset.date===date&&preset.time===time;
+  const start=new Date(sameInstant?preset.instant:local), end=allDay?new Date(tomorrow+'T00:00'):new Date(start.getTime()+length*60000);
   const resultingTime=start.toTimeString().slice(0,5);
   if(!Number.isFinite(end.valueOf())||(!allDay&&(dayKey(start)!==date||resultingTime!==time))) {
     throw new Error('That local time does not occur on this date. Choose another time.');
@@ -59,6 +67,76 @@ export function calendarFile(event,created=Date.now()) {
   return [...lines,'END:VEVENT','END:VCALENDAR'].map(foldLine).join('\r\n')+'\r\n';
 }
 
+// A template's inert document keeps pasted markup detached from the app and network.
+function sharedHtmlText(html){
+  const template=document.createElement('template');
+  template.innerHTML=html.replace(/<br\s*\/?>|<\/(?:div|p|li|tr)>/gi,'\n');
+  template.content.querySelectorAll('script,style,template,head').forEach(el=>el.remove());
+  return template.content.textContent.trim();
+}
+
+function decodeMailPart(raw,encoding,charset){
+  if(!/^(base64|quoted-printable)$/i.test(encoding))return raw;
+  let bytes;
+  if(/^base64$/i.test(encoding))bytes=Uint8Array.from(atob(raw.replace(/\s+/g,'')),c=>c.charCodeAt(0));
+  else bytes=Uint8Array.from(raw.replace(/=\r?\n/g,'').replace(/=([0-9a-f]{2})/ig,(_,hex)=>String.fromCharCode(parseInt(hex,16))),c=>c.charCodeAt(0));
+  return new TextDecoder(charset||'utf-8').decode(bytes);
+}
+
+function readSharedMail(raw){
+  let parts=0,subject='',plain='',html='';
+  function read(part,depth){
+    if(++parts>128||depth>8)throw new Error('This message has too many MIME parts.');
+    const split=/\r?\n\r?\n/.exec(part);
+    if(!split||split.index>64000)throw new Error('The email headers could not be read.');
+    const headers=new Map();
+    for(const line of part.slice(0,split.index).replace(/\r?\n[ \t]+/g,' ').split(/\r?\n/)){
+      const at=line.indexOf(':');
+      if(at>0)headers.set(line.slice(0,at).toLowerCase(),line.slice(at+1).trim());
+    }
+    if(!depth)subject=(headers.get('subject')||'').replace(/=\?([^? ]+)\?([bq])\?([^?]+)\?=/ig,(_,cs,en,value)=>
+      decodeMailPart(en.toLowerCase()==='q'?value.replaceAll('_',' '):value,en.toLowerCase()==='b'?'base64':'quoted-printable',cs));
+    if(/^attachment\b/i.test(headers.get('content-disposition')||''))return;
+    const type=headers.get('content-type')||'text/plain',body=part.slice(split.index+split[0].length);
+    if(/^multipart\//i.test(type)){
+      const boundary=/;\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(type);
+      const token=boundary?.[1]||boundary?.[2];
+      if(!token||token.length>70)throw new Error('The email has an unreadable multipart boundary.');
+      const marker='--'+token, lines=body.split(/\r?\n/);
+      let start=-1;
+      for(let i=0;i<lines.length;i++){
+        const value=lines[i].trimEnd();
+        if(value!==marker&&value!==marker+'--')continue;
+        if(start>=0)read(lines.slice(start,i).join('\n'),depth+1);
+        if(value===marker+'--')break;
+        start=i+1;
+      }
+    }else if(/^text\/(?:plain|html)\b/i.test(type)){
+      const charset=/;\s*charset\s*=\s*"?([^;"\s]+)/i.exec(type)?.[1];
+      const content=decodeMailPart(body,headers.get('content-transfer-encoding')||'',charset).trim();
+      if(/^text\/plain\b/i.test(type)&&!plain)plain=content;
+      if(/^text\/html\b/i.test(type)&&!html)html=content;
+    }
+  }
+  read(raw,0);
+  return {subject,text:plain||(html?sharedHtmlText(html):'')};
+}
+
+export function sharedContent(input){
+  const mime=String(input.mime||'text/plain').split(';')[0].toLowerCase();
+  let subject=String(input.subject||''),text=String(input.text||'');
+  if(text.length>2*1024*1024)throw new Error('Share a message or calendar file smaller than 2 MB.');
+  if(mime==='text/calendar'||mime==='application/ics'||/^BEGIN:VCALENDAR(?:\r?\n|$)/i.test(text.trimStart()))return {calendar:text};
+  if(mime==='message/rfc822'){
+    const mail=readSharedMail(text);subject=mail.subject||subject;text=mail.text;
+  }else if(mime==='text/html')text=sharedHtmlText(text);
+  if(typeof input.comment==='string'&&input.comment.trim()&&input.comment.trim()!==text.trim())text=input.comment.trim()+'\n'+text;
+  text=text.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,'').trim();
+  subject=subject.replace(/[\u0000-\u001F\u007F]+/g,' ').trim();
+  if(text.length>40000)throw new Error('This share exceeds 40,000 characters. Share a shorter excerpt.');
+  return {title:(subject||text.split('\n')[0]||input.file?.name||'').slice(0,160),body:text};
+}
+
 export function httpsLink(raw) {
   const value=String(raw||'').trim();
   if(!value||value.length>2048||/[\s\u0000-\u001f]/.test(value))return null;
@@ -68,11 +146,12 @@ export function httpsLink(raw) {
   }catch{return null;}
 }
 
-const localZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+let localZone;
 const zoneFormats=new Map();
 function sourceMoment(value,params) {
   const zone=/(?:^|;)TZID=(?:"([^"]+)"|([^;]+))/i.exec(params);
   const timeZone=zone?.[1]||zone?.[2];
+  if(timeZone&&(timeZone.length>80||!/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(timeZone)))return null;
   const m=/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z)?)?$/i.exec(value);
   if(!m)return null;
   const day=m[1]+'-'+m[2]+'-'+m[3];
@@ -83,7 +162,7 @@ function sourceMoment(value,params) {
   const foreign=timeZone?timeZone!==localZone:!!m[7]&&!['UTC','Etc/UTC'].includes(localZone);
   if(timeZone&&m[7])return null;
   let date;
-  if(timeZone&&foreign){
+  if(timeZone){
     try{
       let format=zoneFormats.get(timeZone);
       if(!format){
@@ -92,20 +171,24 @@ function sourceMoment(value,params) {
         if(zoneFormats.size<32)zoneFormats.set(timeZone,format);
       }
       const expected=Date.parse(local+':'+m[6]+'Z');
-      let stamp=expected;
-      for(let i=0;i<3;i++){
-        const p=Object.fromEntries(format.formatToParts(stamp).map(part=>[part.type,part.value]));
-        const offset=expected-Date.parse(p.year.padStart(4,'0')+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':'+p.second+'Z');
-        if(offset===0){date=new Date(stamp);break;}
-        stamp+=offset;
-      }
+      const offsetAt=instant=>{
+        const p=Object.fromEntries(format.formatToParts(instant).map(part=>[part.type,part.value]));
+        return Date.parse(p.year.padStart(4,'0')+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':'+p.second+'Z')-instant;
+      };
+      // RFC 5545 uses the earlier occurrence of a duplicated hour and the
+      // pre-transition offset for a civil time inside a spring-forward gap.
+      const before=offsetAt(expected-86400000), after=offsetAt(expected+86400000);
+      const candidates=[expected-before,expected-after].sort((a,b)=>a-b);
+      const instant=before===after?candidates[0]:candidates.find(at=>at+offsetAt(at)===expected);
+      date=new Date(instant??expected-before);
     }catch{return null;}
   }else{
     date=new Date(local+':'+m[6]+(m[7]?'Z':''));
     if(!m[7]&&(dayKey(date)!==day||date.toTimeString().slice(0,5)!==local.slice(11)))return null;
   }
   if(!date||!Number.isFinite(date.valueOf())||!validDay(dayKey(date)))return null;
-  return {day:dayKey(date),time:date.toTimeString().slice(0,5),stamp:date.getTime(),foreign};
+  return {day:dayKey(date),time:date.toTimeString().slice(0,5),stamp:date.getTime(),foreign,
+    zone:timeZone||(m[7]?'UTC':'')};
 }
 
 function durationMinutes(value){
@@ -173,11 +256,13 @@ function readCalendarRecord(kind,fields,alarms) {
     (fields.has('COMPLETED')&&!completed);
   const priority=fields.get('PRIORITY')?.[0];
   return {uid,unsupported:Boolean(unsupported),task:{title,notes,planned:start?.day||'',plannedTime:start?.time||'',duration,
+    ...(start?.zone?{calendarStart:{instant:start.stamp,local:start.day+'T'+start.time,zone:start.zone}}:{}),
     due:due?.day||'',dueTime:due?.time||'',completed,priority:/^[1-4]$/.test(priority||''),
     reminder:reminders[0]||'',extraReminders:reminders.slice(1,5),...repeat}};
 }
 
 export function readCalendarFile(raw) {
+  localZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(raw.length>2*1024*1024)throw new Error('Choose a calendar file under 2 MB.');
   const lines=raw.replace(/(?:\r\n|\n|\r)[ \t]/g,'').split(/\r\n|\n|\r/);
   const stack=[], records=[];

@@ -19,7 +19,11 @@ namespace Kritado {
                         Execute("INSERT OR IGNORE INTO sync_dirty(k) SELECT kind||'/'||id FROM records");
                         Execute("INSERT INTO sync_scope VALUES(?)",workspace);
                     }
-                    var dirty=Query("SELECT k FROM sync_dirty ORDER BY k LIMIT 20").ConvertAll(row=>row[0]);
+                    var excluded=Query("SELECT payload FROM records WHERE kind='attachment' AND id=(SELECT id FROM sync_excluded LIMIT 1)");
+                    string excludedFile=excluded.Count==0?"":Read(DecodeRecord(excluded[0][0]),"name");
+                    if(excluded.Count!=0&&String.IsNullOrWhiteSpace(excludedFile))excludedFile="Unnamed attachment";
+                    var dirty=Query("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20").ConvertAll(row=>row[0]);
+                    if(((IList)request["keys"]).Count>20||((IList)request["names"]).Count>200)throw new ArgumentException("Invalid sync page.");
                     var keys=new HashSet<string>(dirty);
                     foreach(string key in (IList)request["keys"])keys.Add(key);
                     var rows=new List<object>();
@@ -28,12 +32,16 @@ namespace Kritado {
                         if(parts.Length!=2||!Kinds.Contains(parts[0]))throw new ArgumentException("Invalid sync record.");
                         var data=Query("SELECT payload FROM records WHERE kind=? AND id=?",parts[0],Id(parts[1]));
                         var shadow=Query("SELECT value FROM sync_shadow WHERE k=?",key);
-                        rows.Add(new {key=key,value=data.Count==0?null:DecodeRecord(data[0][0]),shadow=shadow.Count==0?null:LocalProtection.Decrypt(shadow[0][0])});
+                        var value=data.Count==0?null:DecodeRecord(data[0][0]);
+                        var blockedLinks=new List<string>();object links;
+                        if(excluded.Count!=0&&value!=null&&value.TryGetValue("attachments",out links)&&links is IList)
+                            foreach(object raw in (IList)links){string id=raw as string;if(id!=null&&Query("SELECT 1 FROM sync_excluded WHERE id=?",id).Count!=0)blockedLinks.Add(id);}
+                        rows.Add(new {key=key,value=value,blockedLinks=blockedLinks,shadow=shadow.Count==0?null:LocalProtection.Decrypt(shadow[0][0])});
                     }
                     var seen=new List<string>();
                     foreach(string name in (IList)request["names"])if(Query("SELECT 1 FROM sync_seen WHERE name=?",name).Count!=0)seen.Add(name);
                     Execute("COMMIT");
-                    return new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen};
+                    return new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen,excludedFile=excludedFile};
                 }catch{Execute("ROLLBACK");throw;}
             }
         }
@@ -41,7 +49,7 @@ namespace Kritado {
             lock(mutex){
                 Execute("BEGIN IMMEDIATE");
                 try{
-                    foreach(string table in new[]{"sync_control","sync_dirty","sync_shadow","sync_seen","sync_chunks","sync_scope"})Execute("DELETE FROM "+table);
+                    foreach(string table in new[]{"sync_control","sync_dirty","sync_shadow","sync_seen","sync_chunks","sync_scope","sync_excluded"})Execute("DELETE FROM "+table);
                     Execute("COMMIT");
                 }catch{Execute("ROLLBACK");throw;}
             }
@@ -57,12 +65,15 @@ namespace Kritado {
                     return rows.Count==0?null:rows[0][0];
                 }
                 string body=Read(data,"body");
-                if(body.Length>750000)throw new ArgumentException("Sync chunk too large.");
+                if(body.Length>750000||direction=="sent"&&body!="sent")throw new ArgumentException("Invalid sync checkpoint.");
                 Execute("INSERT OR REPLACE INTO sync_chunks VALUES(?,?)",key,body);
+                Execute("DELETE FROM sync_chunks WHERE rowid IN (SELECT rowid FROM sync_chunks WHERE name LIKE 'received%' ORDER BY rowid DESC LIMIT -1 OFFSET 16)");
                 return null;
             }
         }
         private void SyncUpdate(Dictionary<string,object> txn){
+            string blocked=Read(txn,"blocked");
+            if(blocked.StartsWith("attachment/",StringComparison.Ordinal))Execute("INSERT OR IGNORE INTO sync_excluded(id) VALUES(?)",Id(blocked.Substring(11)));
             foreach(var raw in (IList)txn["shadows"]){
                 var row=Object(raw);string key=Read(row,"key");
                 Execute("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",key,LocalProtection.Encrypt(Read(row,"shadow")));

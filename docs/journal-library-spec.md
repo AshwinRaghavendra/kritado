@@ -1,5 +1,12 @@
 # Kritado journal library specification
 
+## Journal screen design
+
+- Timeline and the selected day align each date or time with its entry title. Month headings and space group the writing. Gallery gives the image, file name and link to its entry one shared column without tile frames.
+- An open entry leads with its date, title and writing in a readable column. Back returns to the originating view. Formatting, linked tasks, attachments and save status remain reachable. Reading a formatted entry hides writing controls until the user chooses Write.
+- A daily or weekly review owns the day area while open. Each plan keeps its follow-up actions together. Return to day restores the timeline.
+- Search, templates, entry history and Trash use flat rows. Entry details starts with saved trackers and one empty tracker when there is room. Add tracker reveals further name/value pairs up to the existing limit of eight. Inputs, images and option buttons fit a narrow screen and retain visible keyboard focus.
+
 ## Local journal experience
 
 - Journal keeps the selected calendar date. **Day** opens the writing area and related tasks. **Calendar** marks dates with journal entries and opens the date you select. **Timeline** groups dated entries by month and can filter by tag, favorites, or On This Day. **Gallery** browses saved attachments. These views sit inside Journal on Windows and Android.

@@ -1,4 +1,5 @@
 import {joinJournalExport} from './handoff.js';
+import {recordedAt} from './record-time.js';
 
 const escapes={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 export const journalEscape=value=>String(value??'').replace(/[&<>"']/g,char=>escapes[char]);
@@ -48,6 +49,7 @@ export function journalBodyHtml(body,formatted) {
 
 export function journalDetailsText(entry,attachmentName) {
   return [
+    entry.created&&'Recorded '+recordedAt(entry),
     entry.place&&'Place '+entry.place,
     entry.mood&&'Mood '+entry.mood+'/5',
     entry.tags?.length&&'Tags '+entry.tags.join(', '),
@@ -75,9 +77,9 @@ export function journalArticle(entry,label,attachmentName,photoSource=()=>null) 
 export function journalHtml(entries,kind,attachmentName,photoSource=()=>null) {
   const header='<!doctype html><html lang="en"><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'">'+
-    '<title>Kritado journal</title><style>body{margin:3rem auto;padding:0 1.2rem;max-width:44rem;font:1rem/1.6 system-ui;color:#1e2521}'+
+    '<title>Kritado journal</title><style>body{margin:3rem auto;padding:0 1.2rem;max-width:44rem;font:1rem/1.6 system-ui;color:#192c40}'+
     'article+article{border-top:1px solid #ddd;margin-top:2rem;padding-top:2rem}h1{margin:0}.journal-literal{white-space:pre-wrap}'+
-    '.journal-meta{color:#42534a}blockquote{margin-inline:0;padding-inline:1rem;border-inline-start:2px solid #88968c}'+
+    '.journal-meta{color:#536579}blockquote{margin-inline:0;padding-inline:1rem;border-inline-start:2px solid #8096ac}'+
     'img{max-width:100%;height:auto}figure{margin:1rem 0}article{overflow-wrap:anywhere}</style>'+
     '<main>';
   function* parts(){

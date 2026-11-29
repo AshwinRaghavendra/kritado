@@ -1,6 +1,6 @@
 # Kritado first-run experience
 
-A new, untouched workspace on Windows or Android opens a short, skippable welcome guide. A launch through Quick Add, a widget, or a shared item opens that action directly. Existing workspaces open normally. **Settings → Welcome guide** can replay the same examples at any time.
+A new, untouched workspace on Windows or Android opens a short, skippable welcome guide. A launch through Quick Add, a widget, or a shared item opens that action directly. Existing workspaces open normally. **Settings → Help & privacy → Welcome guide** can replay the same examples at any time.
 
 | Example | What the user can try |
 | --- | --- |

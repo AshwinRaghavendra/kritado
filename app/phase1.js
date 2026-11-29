@@ -1,10 +1,12 @@
 // Standalone planning and file import. Files contain data only.
+import {readZone} from './record-time.js';
 export const taskDetails = value => ({
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
   duration: integer(value.duration, 1440), parentId: id(value.parentId),
   agendaRank: integer(value.agendaRank, 2000000000), agendaOrderDay: dateOnly(value.agendaOrderDay),
   dailySelection: dateOnly(value.dailySelection), dismissedDay: dateOnly(value.dismissedDay),
   calendarSource: typeof value.calendarSource === 'string' && /^[a-f0-9]{64}$/.test(value.calendarSource) ? value.calendarSource : '',
+  ...(value.calendarStart?{calendarStart:calendarStart(value.calendarStart)}:{}),
   occurrenceSchedule: value.occurrenceSchedule && typeof value.occurrenceSchedule === 'object' ? scheduleSnapshot(value.occurrenceSchedule) : null,
   section: text(value.section, 60), rank: integer(value.rank, 2000000000),
   repeatDays: Array.isArray(value.repeatDays) ? [...new Set(value.repeatDays.filter(n => Number.isInteger(n) && n >= 1 && n <= 7))] : [],
@@ -31,6 +33,7 @@ export const journalDetails = value => ({
   type: JOURNAL_TYPES.includes(value.type)?value.type:'entry',
   body: typeof value.body==='string'?value.body.slice(0,MAX_JOURNAL_BODY):'',
   created: journalTime(value.created), updated: journalTime(value.updated), deleted: journalTime(value.deleted),
+  ...(value.createdZone!=null?{createdZone:readZone(value.createdZone)}:{}),
   ...(Array.isArray(value.taskIds)?{taskIds:[...new Set(value.taskIds.slice(0,MAX_JOURNAL_TASKS).map(id).filter(Boolean))]}:{}),
   ...(Array.isArray(value.history)?{history:journalHistory(value.history)}:{}),
   ...journalMetadata(value)
@@ -98,6 +101,12 @@ export const listDetails = value => ({
 export const localMoment = s => typeof s === 'string' && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(s) &&
   Number.isFinite(Date.parse(s + ':00Z')) && new Date(s + ':00Z').toISOString().slice(0, 16) === s;
 const dateOnly = value => localMoment(value + 'T00:00') ? value : '';
+function calendarStart(source){
+  if(!localMoment(source.local)||!Number.isSafeInteger(source.instant)||Math.abs(source.instant)>253402300799000||
+    typeof source.zone!=='string'||!source.zone.length||source.zone.length>80||
+    !/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(source.zone))throw Error('Invalid imported calendar start.');
+  return {instant:source.instant,local:source.local,zone:source.zone};
+}
 export const scheduleSnapshot = value => ({
   planned:dateOnly(value.planned), due:dateOnly(value.due),
   reminder:localMoment(value.reminder)?value.reminder:'',
@@ -108,8 +117,10 @@ const text = (s, limit) => typeof s === 'string' ? s.slice(0, limit).trim() : ''
 const id = s => typeof s === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(s) ? s : '';
 const integer = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
 
-export const APP_PALETTES = Object.freeze({royal:'Royal Blue & Gold', indigo:'Indigo', clay:'Clay', plum:'Plum', graphite:'Graphite'});
-export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'royal';
+export const APP_PALETTES = Object.freeze({indigo:'Blue', royal:'Royal Blue & Gold', clay:'Clay', plum:'Plum', graphite:'Graphite'});
+export const UI_FONTS = Object.freeze({ubuntu:'Ubuntu Sans',atkinson:'Atkinson Hyperlegible Next',noto:'Noto Serif'});
+export const normalizeFont = key => Object.hasOwn(UI_FONTS,key)?key:'ubuntu';
+export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'indigo';
 
 export const settingsDetails = value => ({
   smartCapture: value.smartCapture !== false, keepCaptureText: value.keepCaptureText === true,
@@ -118,7 +129,7 @@ export const settingsDetails = value => ({
   firstDay: ['mon','sun'].includes(value.firstDay)?value.firstDay:'locale',
   carry: ['show', 'hide', 'move'].includes(value.carry) ? value.carry : 'show',
   quietStart: clock(value.quietStart), quietEnd: clock(value.quietEnd), vacationUntil: text(value.vacationUntil, 10),
-  highContrast: value.highContrast === true, largeText: value.largeText === true,
+  fontFamily:normalizeFont(value.fontFamily), highContrast: value.highContrast === true, largeText: value.largeText === true,
   todayByList: value.todayByList === true, journalPreviews: value.journalPreviews === true,
   journalTemplates: journalTemplates(value.journalTemplates),
   home: ['tasks','journal'].includes(value.home)?value.home:'both',
