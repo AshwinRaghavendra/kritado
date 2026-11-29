@@ -2,7 +2,7 @@
 
 The launch sequence is local use, cross-device sync and optional on-device models, then integrations. The [feature research](research/task-app-research.md) supplies the inventory. Use the phase boundaries below when specifying each feature and its acceptance criteria. Launch platforms and the detailed behavior of individual features remain open.
 
-The [product and governance proposal](product-and-governance-plan.md) defines the proposed fork policy, independent task and journal experiences, parity criteria and assistant access.
+The product and governance plan records the adopted fork policy and describes the roadmap for independent task and journal experiences, parity and assistant access. [Product and governance plan](product-and-governance-plan.md)
 
 ## Phase 1 — Standalone app
 

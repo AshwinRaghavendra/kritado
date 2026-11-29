@@ -16,7 +16,11 @@ Kritado is a local-first task planner and journal for Windows, Android and iOS. 
 | Move my lists or keep a recovery copy | [Microsoft To Do import](docs/microsoft-todo-import.md) · [Export and restore](docs/journal-and-data-guide.md#choosing-an-export) · [Personal OneDrive sync](docs/onedrive-sync.md) |
 | Find the code or the spec behind a feature | [Developer map](docs/developer-map.md) · [Feature and settings reference](docs/feature-review.md) |
 
-Repository access is private. Sign in to GitHub with an invited account to clone the source or use the issue forms. The sole maintainer publishes official Kritado builds. The [build guide](docs/build-your-own-app.md#make-an-independent-app) explains the current permissions for independent distribution. For privacy questions about the app, read the [policy](docs/privacy/index.html) or open **Settings → Help & privacy → Privacy policy**. For a suspected vulnerability, use the [security reporting instructions](SECURITY.md).
+The upstream repository is private. An account with access can clone it, request features and propose changes. Only the repository owner, **AshwinRaghavendra**, merges into `main` and publishes official Kritado builds. [Contributing](CONTRIBUTING.md)
+
+Kritado’s project-owned code is licensed under the Mozilla Public License 2.0. You may modify it and publish your own independently branded app, free or paid. If you distribute a build, make its MPL-covered source available to recipients and tell them how to obtain it. This includes your changes to covered files. Third-party components retain their own licenses. [License](LICENSE) · [Scope and third-party notices](NOTICE) · [Brand policy](BRAND.md) · [Build a fork](docs/build-your-own-app.md#make-an-independent-app)
+
+For information about workspace data, read the [privacy policy](docs/privacy/index.html) or open **Settings → Help & privacy → Privacy policy**. For a suspected vulnerability, use the [security reporting instructions](SECURITY.md).
 
 ## Run a local build
 

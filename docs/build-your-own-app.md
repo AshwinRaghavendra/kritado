@@ -87,7 +87,9 @@ Repeat preparation after shared UI or version changes. For a physical iPhone, co
 
 ## Make an independent app
 
-The repository is private and currently has no project-wide license granting redistribution. For a private experiment, use the checkout you were given access to. Before sharing source or distributing a derivative, obtain the maintainer's permission or follow a license the maintainer has since adopted. The governance plan describes a proposed license. Fonts and model weights carry their own notices. [Governance plan](product-and-governance-plan.md) · [Font notices](../app/fonts/NOTICE.txt) · [Model provenance](../models/potion/README.md)
+Kritado’s project-owned code uses MPL-2.0. You can build for yourself, share a modified copy, or publish an independently branded app for free or for sale. Only the upstream owner publishes official Kritado builds. The private repository setting controls access to this GitHub checkout. Recipients can exercise their MPL rights over copies they receive. [License](../LICENSE) · [Brand policy](../BRAND.md)
+
+If you distribute source, keep the covered files under MPL-2.0 and preserve their notices. If you distribute a binary, make the matching covered source available to its recipients and tell them how to get it. For example, include a source archive with the release or provide a download link accessible to everyone who receives that build. A link to an invitation-only upstream repository works only for people with access. Honor the separate licenses of bundled fonts, model weights and other third-party material. [MPL sections 3.1–3.4](../LICENSE) · [Font notices](../app/fonts/NOTICE.txt) · [Model provenance](../models/potion/README.md)
 
 ### Start a private line of development
 

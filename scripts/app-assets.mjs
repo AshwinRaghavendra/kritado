@@ -9,6 +9,9 @@ export function installAppAssets(root, destination) {
     'app.js','ms-todo.js','ms-todo-panel.js','agenda.js','record-time.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js','sync-crypto.js',
     'sync.js','sync-files.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js'];
   for(const asset of assets)copyFileSync(join(root,'app',asset),join(destination,asset));
+  copyFileSync(join(root,'LICENSE'),join(destination,'Kritado-LICENSE.txt'));
+  copyFileSync(join(root,'NOTICE'),join(destination,'Kritado-NOTICE.txt'));
+  copyFileSync(join(root,'BRAND.md'),join(destination,'Kritado-BRAND.txt'));
   // Generate a data module so both locked-down WebViews can load weights on demand
   // without permitting fetch, opening network access or depending on an OS runtime.
   const modelDir=join(root,'models','potion');

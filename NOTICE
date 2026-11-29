@@ -1,0 +1,33 @@
+Kritado licensing notice
+
+SPDX-License-Identifier: MPL-2.0
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+This notice applies to the original source code, tests, build scripts,
+configuration and documentation contributed to Kritado, subject to the
+exceptions below. The full license is in LICENSE in the repository and
+Kritado-LICENSE.txt in the packaged app assets.
+
+The Kritado name, official app icon and store artwork are governed by
+the brand policy in BRAND.md (Kritado-BRAND.txt in app assets). It covers
+local development, attribution and independently branded forks. Third-party
+content and marks depicted in documentation remain subject to their
+respective owners' terms.
+
+Third-party material retains its original notices and licenses:
+
+  - Bundled fonts: app/fonts/NOTICE.txt lists Ubuntu Sans (Ubuntu Font
+    Licence 1.0), Atkinson Hyperlegible Next and Noto Serif (both SIL
+    Open Font License 1.1), with the corresponding license files.
+  - Potion weights and vocabulary: models/potion/LICENSE.txt (MIT).
+    Its terms also apply to this model data in generated app assets.
+  - Unicode CLDR Windows time-zone mappings: the Unicode License V3
+    and attribution are included in app/windows-zones.js.
+  - Gradle wrapper launcher and JAR: Apache License 2.0. See the
+    header in release/expo/android/gradlew and META-INF/LICENSE in
+    release/expo/android/gradle/wrapper/gradle-wrapper.jar.
+  - Dependencies obtained during a build remain under their respective
+    terms. Preserve their applicable license and distribution notices.

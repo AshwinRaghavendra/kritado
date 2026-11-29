@@ -1,5 +1,17 @@
 # Store builds
 
+Only **AshwinRaghavendra** publishes packages under the official Kritado store identities. To release your own app, first configure your own brand, package identifiers, signing and publisher accounts. [Independent app guide](build-your-own-app.md#make-an-independent-app) · [License](../LICENSE) · [Brand policy](../BRAND.md)
+
+## Provide the source for a release
+
+Build from a clean commit. Once the package is in `dist/`, run the following in Git Bash or a macOS terminal from the same checkout. The ZIP contains the tracked files at that commit, including the build scripts and license notices.
+
+```bash
+git archive --format=zip --prefix=kritado/ --output="dist/Kritado-source-$(git rev-parse --short HEAD).zip" HEAD
+```
+
+Give recipients the matching source archive with the build, or provide a download location they can access and identify it in the app or its release information. For a public store release from the private upstream, verify the download as a store user without GitHub repository access. The packaged app assets also contain the MPL text, licensing notice and brand policy.
+
 ## Versioning
 
 Update `version` in the root `package.json` for each release. Use RAM Panchanga’s `YYMM.DD.release` format and increment the Kritado release counter. For example, `2611.27.30` uses iOS build number and Android version code `30`. Windows uses the same version for the ZIP and the executable’s product version. Its MSIX and executable file version add a fourth component of `0` and omit leading zeroes from individual components.

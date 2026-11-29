@@ -30,12 +30,12 @@ Prioritize simple user-initiated handoffs in Phase 1, personal cross-device data
 
 ## Official releases and forks
 
-Recommend MPL-2.0 for project-owned code and a separate brand-use policy for the Kritado name, icon and store artwork. MPL permits commercial redistribution and requires distributors to make covered source files, including their modifications, available under the license. Fork authors may publish independent branded builds, including competing paid builds. Attribution and truthful references to Kritado should remain possible. Only the maintainer authorizes official Kritado releases under their developer identity. If exclusive publication of every derivative is essential, choose a source-available license and describe the project accordingly. [Open Source Definition](https://opensource.org/osd) · [Mozilla MPL FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)
+The project licenses its own code under MPL-2.0. Recipients may develop and distribute independently branded forks, including paid builds. The brand policy reserves the official Kritado identity and allows truthful attribution. Third-party material keeps its separate terms and notices. [License](../LICENSE) · [Brand policy](../BRAND.md)
 
-1. Before applying a license or publishing the repository, inventory project-owned code, upstream contributions, fonts, icons, dependencies and bundled binaries. Preserve their notices and check redistribution terms for each target store. Review tracked history for signing material and credentials before making it public.
-2. Accept issue reports, feature proposals and pull requests. Document that contributions use the project license and contributors retain their copyright. The sole maintainer decides scope, approves merges, tags releases and handles security reports privately.
-3. Publish local build instructions with a development identity that contributors can use. Reserve production signing, store accounts, identifiers and release workflows for the official publisher. Isolate contributor builds from publishing credentials. Link official builds to their source tags and publish artifact checksums.
-4. Keep recovery instructions and backups of release credentials in the maintainer's custody. Contributors and users should be able to build the app and recover exported data even if official releases pause.
+1. The upstream GitHub repository is private. People with access may open issues and propose changes in pull requests. Contributors retain copyright in their contributions and license submitted code under MPL-2.0. [Contribution guide](../CONTRIBUTING.md)
+2. Only the repository owner, **AshwinRaghavendra**, merges into upstream `main` and publishes official Kritado builds. Store identities and production signing credentials stay under the owner's control. Independent publishers use their own branding, identifiers, signing and store accounts. [Build a fork](build-your-own-app.md#make-an-independent-app)
+3. For each distributed build, make its matching MPL-covered source available and tell recipients how to obtain it. A source archive lets a distributor serve recipients while keeping its development repository private. [Mozilla MPL FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)
+4. Keep recovery instructions and backups of official release credentials in the maintainer's custody. Preserve third-party notices and check redistribution terms before adding a dependency. Review tracked history for signing material and credentials before any future change to public visibility.
 
 ## Three ways to use one app
 
@@ -85,7 +85,7 @@ Authorize each caller and scope access by operation and list. Treat task and not
 
 ## Delivery order
 
-1. **Before public release:** settle fork publication rights, audit provenance and signing, then adopt a license, contribution guide, brand policy and verifiable official release process.
+1. Before making the upstream repository public, recheck provenance, signing, access permissions and the official release process. The project already has an MPL-2.0 license, brand policy and contribution guide.
 2. **Phase 1:** finish and test the three home preferences, task-only and journal-only export boundaries, complete local recovery, and publish a measured personal To Do parity matrix. Specify the shared assistant operations and exercise them through existing local shortcuts.
 3. **Phase 2:** ship one encrypted personal sync provider on one phone/desktop pair after correctness and performance verification. Evaluate optional on-device models independently of sync.
 4. **Phase 3:** ship one end-to-end assistant write workflow, then additional verified clients, Microsoft integrations and provider-backed shared lists. Update the privacy policy and store disclosures alongside each user-authorized external data flow.
