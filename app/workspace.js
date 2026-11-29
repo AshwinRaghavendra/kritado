@@ -22,6 +22,10 @@ export async function commitWorkspace(updates,drop,journalChanged) {
     return task?{id,completed:task.completed,deleted:task.deleted,skipped:task.skipped||0}:{id,absent:true};
   }) : [];
   await native('commit',{upsert,drop,checks});
+  applyWorkspaceChanges(upsert,drop,journalChanged);
+}
+
+export function applyWorkspaceChanges(upsert,drop,journalChanged) {
   for (const {kind,id} of drop) {
     if(kind==='journal')journalChanged(data.journal.get(id),null);
     data[kind].delete(id);

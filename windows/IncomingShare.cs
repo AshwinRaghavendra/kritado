@@ -45,7 +45,8 @@ namespace Kritado {
         }
         private static async Task<Dictionary<string,object>> Read(DataPackageView data){
             string id=Guid.NewGuid().ToString("D");
-            var item=new Dictionary<string,object>{{"event","sharedContent"},{"id",id},{"subject",data.Properties.Title??""}};
+            string subject=data.Properties.Title??"";
+            var item=new Dictionary<string,object>{{"event","sharedContent"},{"id",id},{"subject",subject.Substring(0,Math.Min(500,subject.Length))}};
             if(data.Contains(StandardDataFormats.StorageItems)){
                 var files=await data.GetStorageItemsAsync();
                 var file=files.Count==1?files[0] as StorageFile:null;
@@ -63,11 +64,8 @@ namespace Kritado {
                 }
                 bool binary=type.StartsWith("image/")||type=="application/pdf";
                 using(var input=await file.OpenStreamForReadAsync()){
-                    if(input.Length<1||input.Length>(binary?Store.FileLimit:2097152))throw new IOException("The shared file is empty or too large.");
-                    byte[] bytes=new byte[(int)input.Length];
-                    int offset=0,n;
-                    while(offset<bytes.Length&&(n=await input.ReadAsync(bytes,offset,bytes.Length-offset))>0)offset+=n;
-                    if(offset!=bytes.Length)throw new IOException("The shared file changed while opening.");
+                    byte[] bytes=FileInput.Read(input,binary?Store.FileLimit:2097152);
+                    if(bytes.Length==0)throw new IOException("The shared file is empty.");
                     if(binary){
                         bool valid=type=="image/jpeg"?bytes.Take(3).SequenceEqual(new byte[]{255,216,255}):
                             type=="image/png"?bytes.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}):
@@ -80,20 +78,37 @@ namespace Kritado {
                 }
             }else if(data.Contains(StandardDataFormats.Text))item["text"]=await data.GetTextAsync();
             else if(data.Contains(StandardDataFormats.WebLink))item["text"]=(await data.GetWebLinkAsync()).AbsoluteUri;
-            else if(data.Contains(StandardDataFormats.Html)){item["text"]=HtmlFormatHelper.GetStaticFragment(await data.GetHtmlFormatAsync());item["mime"]="text/html";}
+            else if(data.Contains(StandardDataFormats.Html)){
+                string html=await data.GetHtmlFormatAsync();
+                if(html.Length>2097152)throw new IOException("The shared HTML exceeds 2 MB.");
+                item["text"]=HtmlFormatHelper.GetStaticFragment(html);item["mime"]="text/html";
+            }
             else throw new IOException("The source did not supply readable content.");
             if(Store.Read(item,"text").Length>2097152)throw new IOException("The shared text exceeds 2 MB.");
             return item;
         }
         private static Dictionary<string,object> Load(string file){
-            if(!File.Exists(file)||new FileInfo(file).Length>16*1024*1024)throw new IOException("The shared draft is unavailable.");
-            return Store.Object(Store.Json().DeserializeObject(LocalProtection.Decrypt(File.ReadAllText(file))));
+            using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                byte[] bytes=FileInput.Read(input,16*1024*1024);
+                // Queues created by earlier builds contain a UTF-8 preamble.
+                int start=bytes.Length>=3&&bytes[0]==0xef&&bytes[1]==0xbb&&bytes[2]==0xbf?3:0;
+                string encoded=Encoding.UTF8.GetString(bytes,start,bytes.Length-start);
+                return Store.Object(Store.Json().DeserializeObject(LocalProtection.Decrypt(encoded)));
+            }
         }
         internal static IEnumerable<object> Pending(string profile){
             string folder=Folder(profile);if(!Directory.Exists(folder))yield break;
+            bool unreadable=false;
             foreach(var file in Directory.GetFiles(folder,"*.share").OrderBy(File.GetCreationTimeUtc).Take(16)){
-                var row=Load(file);row.Remove("content");yield return row;
+                Dictionary<string,object> row;
+                try{row=Load(file);}
+                catch(Exception error){
+                    if(!(error is IOException||error is ArgumentException||error is InvalidOperationException||error is UnauthorizedAccessException))throw;
+                    unreadable=true;continue;
+                }
+                row.Remove("content");yield return row;
             }
+            if(unreadable)yield return new{@event="shareError",message="Some shared drafts could not be opened. Kritado kept their files for recovery."};
         }
         internal static string Content(string profile,string id){return Store.Read(Load(Receipt(profile,id)),"content");}
         internal static void Discard(string profile,string id){File.Delete(Receipt(profile,id));}

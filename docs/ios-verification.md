@@ -24,6 +24,13 @@ The November 28 Windows-side checks covered the shared sync boundary and retenti
 4. Set manual sync, make a local edit and background the app. Check that the other device sees it only after **Sync now**. Repeat in automatic mode and confirm that returning to the foreground resumes sync. Disconnect and verify the local records remain usable offline.
 5. Build `npm run build:ios -- --release`. Confirm that this release candidate offers backup transfer in the OneDrive panel. Enable the release capability only after recording the signed iPhone and cross-device results here.
 
+### Native retry, picker, and reminder regression checks
+
+- Open the app with its protected workspace temporarily unavailable. Once it becomes available, choose **Retry** in the same app session and confirm the saved workspace opens.
+- Choose a large backup from Files, cancel a second picker, then choose a photo. Check that each result reaches its originating editor once. Repeat with a swipe dismissal of the Calendar and Share sheets.
+- Share two distinct notes in succession, finish both captures, and verify Kritado presents them in arrival order. Verify an oversized document leaves the current draft intact.
+- Schedule a reminder during quiet hours. After its original time passes, extend quiet hours and check that delivery moves to the new end time. On another pending reminder, turn quiet hours off and check that it fires once. Complete a third task with a pending reminder and confirm that it stays silent.
+
 ### Capture widgets and incoming shares on Mac
 
 The Xcode project embeds `KritadoCaptureWidgets.appex` and `KritadoShare.appex`. Their device bundle identifiers are `com.ashwinraghavendra.kritado.widgets` and `com.ashwinraghavendra.kritado.share`. For device signing, enable both App Groups on the host. Give the widget extension `group.com.ashwinraghavendra.kritado.widgets` and the share extension `group.com.ashwinraghavendra.kritado.share`. The widget group contains the limited previews explicitly enabled on this device. Build with entitlements when testing widget access.
@@ -59,3 +66,9 @@ Verified November 26, 2026 against upstream commit `d42466c`.
 - Xcode used a Kritado-specific App Store profile for `com.ashwinraghavendra.kritado`. Distribution signature verification passed and the exported profile disabled the development entitlement. Apple accepted the upload and build 1 was attached to the existing 1.15.0 iOS draft.
 - The simulator Release build opened the existing iPhone workspace. Today and Overview were checked with synthetic task data on an isolated iPhone. A separate iPad displayed a saved journal entry and its linked task. The iPhone and iPad screenshots were uploaded to the app's Asset Library. Apple still requires product page placements.
 - The App Review submission remains a draft. Apple indicated missing export compliance. Public privacy and support URLs, private review contact, copyright, and content rights also need publisher input. OneDrive remains unavailable in this iOS release candidate.
+
+## Security boundary checks for the next iOS build
+
+- The packaged workspace document is the only main-frame navigation that can call the native bridge. Local assets are read-only, bundled JS, styles, the app mark, or packaged fonts.
+- Share a photo, calendar, and text document from Files and another app. Typed provider files must import successfully. A provider offering only a file URL needs an OS-granted read scope. Opening a file through Kritado's own document picker continues to work with its system-supplied copy.
+- Verify calendar export, image sharing, copying text and protected backup export at their supported sizes. Oversize input must fail before the system handoff or file write.

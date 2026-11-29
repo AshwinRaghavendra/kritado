@@ -18,6 +18,14 @@ private func secureURL(_ url: URL) -> Bool {
     url.scheme == "https" && url.user == nil && url.password == nil && url.fragment == nil && (url.port == nil || url.port == 443)
 }
 
+private func downloadAllowed(_ url: URL) -> Bool {
+    guard secureURL(url), url.absoluteString.utf8.count <= 32_768, let host = url.host?.lowercased() else { return false }
+    return host == "my.microsoftpersonalcontent.com" || host.hasSuffix(".files.1drv.com") ||
+        host == "onedrive.live.com" || host.hasSuffix(".onedrive.live.com") ||
+        host == "storage.live.com" || host.hasSuffix(".storage.live.com") ||
+        host == "storage.msn.com" || host.hasSuffix(".storage.msn.com") || host.hasSuffix(".livefilestore.com")
+}
+
 private func parameters(_ items: [URLQueryItem]?) throws -> [String: String] {
     var result: [String: String] = [:]
     for item in items ?? [] {
@@ -142,7 +150,7 @@ private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard allowed, remaining > 0, let url = request.url, secureURL(url) else { completionHandler(nil); return }
+        guard allowed, remaining > 0, let url = request.url, downloadAllowed(url) else { completionHandler(nil); return }
         remaining -= 1
         completionHandler(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
     }
@@ -158,10 +166,11 @@ private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         defer { session.finishTasksAndInvalidate() }
         if rejectedSize { continuation.resume(throwing: HostError(message: "Microsoft response is too large.")); return }
-        if let error { continuation.resume(throwing: error); return }
+        if error != nil { continuation.resume(throwing: HostError(message: "Microsoft could not be reached. Check the connection and try again.")); return }
         guard let http = task.response as? HTTPURLResponse, let text = String(data: body, encoding: .utf8) else {
             continuation.resume(throwing: HostError(message: "Invalid Microsoft response.")); return
         }
+        guard !(300..<400).contains(http.statusCode) else { continuation.resume(throwing: HostError(message: "Microsoft download redirect was refused.")); return }
         continuation.resume(returning: ["status": http.statusCode, "body": text, "retryAfter": http.value(forHTTPHeaderField: "Retry-After") ?? ""])
     }
 }

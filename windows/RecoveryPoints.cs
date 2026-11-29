@@ -16,9 +16,10 @@ namespace Kritado {
             using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
         }
         private static byte[] Read(string path,string id){
-            var file=new FileInfo(path);
-            if(!file.Exists||file.Length>Limit+65536)throw new IOException("The recovery point is missing or too large.");
-            byte[] bytes=ProtectedData.Unprotect(File.ReadAllBytes(path),Context,DataProtectionScope.CurrentUser);
+            byte[] bytes;
+            using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                bytes=ProtectedData.Unprotect(FileInput.Read(input,Limit+65536),Context,DataProtectionScope.CurrentUser);
+            }
             if(bytes.Length>Limit||Hash(bytes)!=id.Substring(14))throw new IOException("The recovery point failed verification.");
             return bytes;
         }

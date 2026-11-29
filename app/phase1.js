@@ -229,6 +229,20 @@ function parseCsv(input) {
   return rows;
 }
 
+export const MAX_EXPORT_BYTES=48*1024*1024;
+const exportEncoder=new TextEncoder();
+export function boundedText(parts,separator='',limit=MAX_EXPORT_BYTES){
+  const chunks=[],separatorBytes=exportEncoder.encode(separator).byteLength;
+  let remaining=limit;
+  for(const part of parts){
+    if(chunks.length)remaining-=separatorBytes;
+    if(part.length>remaining||(remaining-=exportEncoder.encode(part).byteLength)<0)
+      throw Error('This export is too large. Choose fewer items.');
+    chunks.push(part);
+  }
+  return chunks.join(separator);
+}
+
 export function writeTaskCsv(rows) {
   const header=['Title','List','Notes','Planned','Due date','Due time','Reminder','Important','Tags','Completed'];
   // Spreadsheet programs can interpret fields as formulas, even inside double quotes.
@@ -237,7 +251,11 @@ export function writeTaskCsv(rows) {
     if (/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(text)) text="'"+text;
     return '"'+text.replaceAll('"','""')+'"';
   };
-  return [header.join(','),...rows.map(row=>row.map(cell).join(','))].join('\r\n')+'\r\n';
+  function* lines(){
+    yield header.join(',')+'\r\n';
+    for(const row of rows)yield row.map(cell).join(',')+'\r\n';
+  }
+  return boundedText(lines());
 }
 
 export function taskFingerprint(t) {

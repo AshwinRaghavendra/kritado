@@ -1,4 +1,4 @@
-import {joinJournalExport} from './handoff.js';
+import {boundedText} from './phase1.js';
 import {recordedAt} from './record-time.js';
 
 const escapes={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -71,7 +71,7 @@ function* articleParts(entry,label,attachmentName,photoSource) {
 }
 
 export function journalArticle(entry,label,attachmentName,photoSource=()=>null) {
-  return joinJournalExport(articleParts(entry,label,attachmentName,photoSource));
+  return boundedText(articleParts(entry,label,attachmentName,photoSource));
 }
 
 export function journalHtml(entries,kind,attachmentName,photoSource=()=>null) {
@@ -87,5 +87,5 @@ export function journalHtml(entries,kind,attachmentName,photoSource=()=>null) {
     for(const entry of entries)yield* articleParts(entry,kind(entry),attachmentName,photoSource);
     yield '</main></html>';
   }
-  return joinJournalExport(parts());
+  return boundedText(parts());
 }

@@ -6,10 +6,11 @@ import {oneDriveClientId} from './sync-config.js';
 const cadenceKey='kritado.sync.cadence';
 const cadences=new Map([['automatic',15000],['minute',60000],['five',300000],['manual',0]]);
 
-export function oneDriveSettings({dialog,header,escape,canApply,reload}){
+export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
   const mobileAuth=isAndroid||isIOS;
   let available=!isIOS;
-  let config=null,session=null,timer=0,dueAt=0,signingIn=false,unreadable=false,refreshNeeded=false,busy=false,retryAt=0,status='Sync is off.';
+  let config=null,session=null,timer=0,dueAt=0,signingIn=false,unreadable=false,busy=false,retryAt=0,status='Sync is off.';
+  let applying=null,disconnecting=false;
   let cadence=localStorage.getItem(cadenceKey);
   if(!cadences.has(cadence))cadence='automatic';
   let followUp=false,requestTextOnly=false;
@@ -44,7 +45,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,reload}){
         .map(([value,label])=>'<option value="'+value+'"'+(value===cadence?' selected':'')+'>'+label+'</option>').join('')+
       '</select></label><p class="hint">Automatic checks run while Kritado is open and online. Local edits wait safely when offline.</p>'+
       '<p id="onedrive-status" class="hint" role="status">'+escape(status)+'</p><div class="settings-controls">'+
-      (signingIn&&mobileAuth?'<button class="outline" data-action="sync-cancel">Cancel sign-in</button>':old&&!config?'<button class="outline" data-action="sync-disconnect">Disconnect preview workspace</button>':
+      (disconnecting?'<button class="primary" data-action="sync-disconnect">Finish disconnecting</button>':signingIn&&mobileAuth?'<button class="outline" data-action="sync-cancel">Cancel sign-in</button>':old&&!config?'<button class="outline" data-action="sync-disconnect">Disconnect preview workspace</button>':
       config&&!config.fullWorkspace?'<button class="primary" data-action="sync-expand">Enable full workspace sync</button><button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
       (config||unreadable)?'<button class="primary" data-action="sync-now">Sync now</button>'+(config?.fullWorkspace?'<button class="quiet" data-action="sync-clean">Clean up sync history</button>':'')+'<button class="outline" data-action="sync-connect">Sign in again</button><button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
       '<button class="primary" data-action="sync-connect">Connect OneDrive</button>')+'</div></div>');
@@ -57,6 +58,12 @@ export function oneDriveSettings({dialog,header,escape,canApply,reload}){
     if(files)files.onchange=()=>{requestTextOnly=files.value==='text';};
   }
   const save=value=>native('oneDriveSave',{value:JSON.stringify(value)});
+  function commitRecords(data){
+    applying=native('commit',data).then(()=>onApplied(data.upsert,data.drop)).finally(()=>{applying=null;});
+    return applying;
+  }
+  // Queue user actions only during a local database write, never during a network request.
+  function afterCommit(action){return applying?applying.then(action,()=>action()):action();}
   async function connect(interactive){
     let tokens;
     if(!interactive)tokens=config;
@@ -95,7 +102,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,reload}){
       (result.next?' Choose Clean up again to continue.':''));
   }
   async function run(interactive=false,expand=false,manual=false,cleanup=false){
-    if(busy||(!interactive&&!expand&&!config?.fullWorkspace))return;
+    if(busy||disconnecting||(!interactive&&!expand&&!config?.fullWorkspace))return;
     if(navigator.onLine===false){show('Changes are saved on this device. Reconnect to sync.');return;}
     if(!interactive&&!expand&&Date.now()<retryAt){
       if(manual)show('Try syncing again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');
@@ -110,22 +117,35 @@ export function oneDriveSettings({dialog,header,escape,canApply,reload}){
       if(interactive||!session)await connect(interactive);
       if(cleanup){show('Checking sync history…');await clean(true);return;}
       show('Syncing workspace…');
-      const excluded=await syncTasks({...session,canApply,onProgress:show,onApplied:()=>{refreshNeeded=true;}});
+      const excluded=await syncTasks({...session,commitRecords,canApply,onProgress:show});
       retryAt=0;show(excluded?'Other changes synced. “'+excluded+'” stayed on this device. '+(session.textOnly?'This workspace accepts UTF-8 text attachments.':'Replace the file with a supported format to sync it.'):'Synced at '+new Date().toLocaleTimeString());
       try{await clean(false);}catch(error){show('Workspace synced. History cleanup will retry. '+error.message);retryAt=Date.now()+(error.retryAfter||60)*1000;}
     }catch(error){
       show(error.message);retryAt=Date.now()+(error.retryAfter||15)*1000;
     }finally{
-      try{
-        if(refreshNeeded&&canApply()){await reload();refreshNeeded=false;}
-      }catch(error){show(error.message);}
-      busy=false;schedule(refreshNeeded||followUp&&cadence==='automatic'?1500:cadences.get(cadence));
+      busy=false;schedule(followUp&&cadence==='automatic'?1500:cadences.get(cadence));
     }
+  }
+  async function finishDisconnect(){
+    // A persisted, token-free marker makes both local cleanup steps restartable.
+    disconnecting=true;config=null;session=null;stopTimer();retryAt=0;
+    try{
+      await native('syncDisconnect');
+      await native('oneDriveSave',{value:''});
+    }catch{
+      show('Sync is off. Choose Finish disconnecting to clear the local connection.');
+      return;
+    }
+    localStorage.removeItem(legacy);unreadable=false;disconnecting=false;show('Sync is off.');
   }
   const initialized=(async()=>{
     if(isIOS){available=await native('oneDriveCapability').catch(()=>false);if(!available)return;}
     const raw=await native('oneDriveRead');
-    if(raw){config=JSON.parse(raw);show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming OneDrive sync…'):'Review the expanded workspace before resuming sync.');schedule(0);}
+    if(raw){
+      config=JSON.parse(raw);
+      if(config.disconnecting){await finishDisconnect();return;}
+      show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming OneDrive sync…'):'Review the expanded workspace before resuming sync.');schedule(0);
+    }
   })().catch(()=>{unreadable=true;show('The saved Microsoft connection could not be opened. Sign in again.');});
   async function action(name){
     await initialized;
@@ -143,13 +163,11 @@ export function oneDriveSettings({dialog,header,escape,canApply,reload}){
       if(name==='sync-clean'){await run(false,false,true,true);return;}
       if(name==='sync-disconnect'){
         if(busy){show('Wait for the current operation to finish.');return;}
-        if(!confirm('Disconnect this device and discard its sync queue? Local tasks and OneDrive files are kept. Sync first to publish pending edits.'))return;
+        if(!disconnecting&&!confirm('Disconnect this device and discard its sync queue? Local tasks and OneDrive files are kept. Sync first to publish pending edits.'))return;
         busy=true;
         try{
-          await native('syncDisconnect');
-          await native('oneDriveSave',{value:''});
-          config=null;session=null;unreadable=false;retryAt=0;stopTimer();localStorage.removeItem(legacy);
-          show('Sync is off.');open();
+          if(!disconnecting)await save({disconnecting:true});
+          await finishDisconnect();open();
         }finally{busy=false;}
       }
     }catch(error){show(error.message);}
@@ -159,5 +177,5 @@ export function oneDriveSettings({dialog,header,escape,canApply,reload}){
   addEventListener('focus',()=>schedule(0));
   addEventListener('kritado-native',event=>{if(event.detail?.event==='resumed')schedule(0);});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTimer();else schedule(0);});
-  return {action,schedule};
+  return {action,schedule,afterCommit};
 }

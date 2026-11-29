@@ -1,26 +1,46 @@
 // Local fixtures only. Run with node scripts/verify-sync-boundaries.mjs.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 
 let reply;
+let incoming=false,commitReached,commitReply,remainingRead,remainingReply;
+let connection=JSON.stringify({fullWorkspace:true,brokerAccount:'fixture'}),failDisconnect=false;
+const confirmed=new Set();
 const transport=[];
 globalThis.chrome={webview:{
   addEventListener(_,callback){reply=callback;},
   postMessage({id,command,data}){
     transport.push(command);
     let value;
-    if(command==='oneDriveRead')value=JSON.stringify({fullWorkspace:true,brokerAccount:'fixture'});
+    if(command==='oneDriveRead')value=connection;
+    else if(command==='oneDriveSave')connection=data.value;
     else if(command==='oneDriveSignIn')value={access_token:'fixture',expires_in:3600};
     else if(command==='oneDriveHttp'){
       const url=new URL(data.url);
-      const body=url.pathname.endsWith('/children')?{value:[]}:url.pathname.endsWith(':/content')?marker:folder;
-      value={status:200,body:JSON.stringify(body)};
-    }else if(command==='syncRead')value={actor,rev:0,clock:0,rows:[],dirty:[],seen:[]};
-    else assert.equal(command,'oneDriveSave');
+      if(incoming&&url.pathname.endsWith('/children')){
+        value={status:200,body:JSON.stringify({value:[name,validName].map(name=>({name}))})};
+      }else if(incoming&&url.pathname.endsWith('/'+name+':/content')){
+        value={status:200,body:uiEnvelope};
+      }else if(incoming&&url.pathname.endsWith('/'+validName+':/content')){
+        remainingReply=()=>reply({data:{id,ok:true,value:{status:200,body:taskEnvelope}}});
+        remainingRead();return;
+      }else{
+        const body=url.pathname.endsWith('/children')?{value:[]}:url.pathname.endsWith(':/content')?marker:folder;
+        value={status:200,body:JSON.stringify(body)};
+      }
+    }else if(command==='syncRead')value={actor,rev:0,clock:0,rows:data.keys.map(key=>({key,value:null})),dirty:[],seen:data.names.filter(n=>confirmed.has(n))};
+    else if(command==='commit'){
+      confirmed.add(data.syncTxn.seen);
+      if(data.syncTxn.seen===name){commitReply=()=>reply({data:{id,ok:true}});commitReached();return;}
+    }else if(command==='syncDisconnect'&&failDisconnect){
+      failDisconnect=false;
+      queueMicrotask(()=>reply({data:{id,ok:false,error:'Disk unavailable'}}));return;
+    }else assert.equal(command,'syncDisconnect');
     queueMicrotask(()=>reply({data:{id,ok:true,value}}));
   }
 }};
 const {graphDrive,openCloud}=await import('../app/onedrive.js');
-const {checkedAttachment,uploadFile,downloadFile}=await import('../app/sync-files.js');
+const {checkedAttachment,attachmentExport,uploadFile,downloadFile}=await import('../app/sync-files.js');
 const {batchCipher,bytes64,decodeBatch,syncTasks}=await import('../app/sync.js');
 const {oneDriveSettings}=await import('../app/sync-ui.js');
 const actor=crypto.randomUUID(),name='k3-'+actor+'-1.bin';
@@ -36,6 +56,7 @@ for(const change of [
   {key:'task/one',fields:{unrecognized:'value'}},
   {key:'settings/preferences',fields:{reminderPrivacy:true}},
   {key:'task/constructor',fields:null},
+  {key:'list/deadlines',fields:{name:'Reserved'}},
   {key:'journal/j:one',fields:{body:'notes'},bodyAt:0},
   {key:'task/one',fields:null,revive:true},
   {key:'attachment/one',fields:{file:{chars:4,parts:['misc.txt']}}}
@@ -46,6 +67,14 @@ assert.deepEqual(changes[0].fields.steps,[{text:'Read',done:false}]);
 const key='asset',asset=(name,mime,bytes)=>({id:key,name,mime,content:Buffer.from(bytes).toString('base64')});
 assert.equal(checkedAttachment(asset('field.md','application/octet-stream','Café')).mime,'text/plain');
 assert.equal(checkedAttachment(asset('readme.txt','text/plain','Hello')).name,'readme.txt');
+for(const [name,mime,out] of [
+  ['café.txt','text/plain','café.txt'],['archived.dat','application/octet-stream','kritado-attachment.bin'],
+  ['bad-preview.png','image/png','kritado-attachment.bin'],['budget\u2066.txt','text/plain','kritado-attachment.bin']
+]){
+  const original=asset(name,mime,'Quarterly notes');
+  assert.deepEqual(attachmentExport(original),{name:out,base64:original.content});
+}
+assert.throws(()=>attachmentExport({name:'old.dat',content:'incomplete'}),/encoding/);
 assert.equal(checkedAttachment(asset('sample.pdf','application/pdf','%PDF-1.7\n%%EOF')).mime,'application/pdf');
 for(const bad of [asset('demo.js','text/plain','hello'),asset('note.txt','text/plain',[0xc0,0xaf]),
   asset('note.txt','text/plain',[0]),asset('report.pdf','application/pdf','hello'),asset('CON.txt','text/plain','hi'),
@@ -76,12 +105,14 @@ function reader(){
   const seen=new Set(), records=[];
   return {seen,records,async call(command,data){
     if(command==='commit'){seen.add(data.syncTxn.seen);records.push(...data.upsert);return;}
+    if(command==='syncChunk')return null;
     assert.equal(command,'syncRead');
     return {dirty:[],pending:'',clock:0,rev:0,actor,seen:data.names.filter(n=>seen.has(n)),
       rows:data.keys.map(key=>({key,value:null}))};
   }};
 }
 const recovered=reader(), taskEnvelope=await cipher.seal(validName,[{key:'task/two',fields:{title:'Later task'}}]);
+const uiEnvelope=await cipher.seal(name,[{key:'task/one',fields:{title:'First task'}}]);
 let listings=0,available=false;
 const recoveringDrive=graphDrive('',{access_token:'fixture',expires_in:3600},()=>{},async(_,d)=>{
   const path=new URL(d.url).pathname;
@@ -110,6 +141,20 @@ for(const [filename,textOnly,reason] of [['agenda.pdf',true,/refused/],['agenda.
   assert.deepEqual(inspected,[name,validName]);
   assert.deepEqual([...result.seen],[validName]);assert.equal(result.records[0].value.title,'Later task');assert(retried);
 }
+const partial=reader(),filename='file3-'+createHash('sha256').update('abc').digest('hex')+'.bin';
+const attachmentEnvelope=await cipher.seal(name,[{key:'attachment/file',fields:{name:'agenda.txt',mime:'text/plain',file:{chars:4,parts:[filename]}}}]);
+const cloudFiles=new Map([[name,attachmentEnvelope],[validName,taskEnvelope]]);
+let retryCalls=0;
+const partialSync={workspace:marker.id,cipher,call:partial.call,drive:{
+  async *pages(){yield [...cloudFiles.keys()];},get:async n=>cloudFiles.get(n)??null,retryListing(){retryCalls++;}
+}};
+await assert.rejects(syncTasks(partialSync),/chunk is missing/);
+assert.equal(retryCalls,1);assert.deepEqual([...partial.seen],[validName]);
+assert.deepEqual(partial.records.map(r=>r.kind),['task']);
+cloudFiles.set(filename,await cipher.seal(filename,'YWJj'));
+await syncTasks(partialSync);
+assert.deepEqual([...partial.seen],[validName,name]);
+assert.deepEqual(partial.records.at(-1).value,{id:'file',name:'agenda.txt',mime:'text/plain',content:'YWJj'});
 let sent=[];
 const drive=graphDrive('fixture',{access_token:'test',expires_in:3600},()=>{},async(_,data)=>{
   const url=new URL(data.url);sent.push(url.pathname);
@@ -141,6 +186,26 @@ await assert.rejects(downloadFile(key,{...textManifest,name:'doc.pdf',mime:'appl
 remote.set(markerName,JSON.stringify({...header,format:'kritado-sync-2'}));
 await assert.rejects(openCloud(strictFolder,second.bound),/policy changed/);
 await assert.rejects(openCloud(strictFolder,null,true),/workspace allows media/);
+const replacement={...header,key:Buffer.alloc(32,7).toString('base64')};
+remote.set(markerName,JSON.stringify(replacement));
+await assert.rejects(openCloud(strictFolder,second.bound),/recovery key/);
+const legacyBound={...second.bound};delete legacyBound.keyHash;
+await assert.rejects(openCloud(strictFolder,legacyBound),/recovery key/);
+await assert.rejects(openCloud(strictFolder),/recovery key/);
+remote.set(markerName,JSON.stringify(header));
+assert.deepEqual((await openCloud(strictFolder,legacyBound)).bound,second.bound);
+const restoringFolder={...strictFolder,async *pages(){yield [name,...remote.keys()];},
+  get:n=>n===name?'damaged':strictFolder.get(n)};
+assert.deepEqual((await openCloud(restoringFolder)).bound,second.bound);
+const vanished={...strictFolder,async *pages(){yield [name];}};
+await assert.rejects(openCloud(vanished),/files changed/);
+let verificationReads=0;
+const unavailable={...strictFolder,
+  async *pages(){yield Array.from({length:24},(_,i)=>'k3-'+actor+'-'+(i+1)+'.bin');},
+  async get(n){if(n===markerName)return remote.get(n);verificationReads++;return null;}
+};
+await assert.rejects(openCloud(unavailable),/download limit/);
+assert.equal(verificationReads,16);
 
 // Exercise the settings form, native RPC adapter and timers together with a controlled clock.
 const store=new Map(),listeners=new EventTarget();
@@ -165,7 +230,10 @@ async function advance(ms){
   for(let i=0;i<100;i++)await new Promise(resolve=>setImmediate(resolve));
 }
 try{
-  const panel=oneDriveSettings({dialog(){},header(){return '';},escape:s=>s,canApply:()=>true,reload:async()=>{}});
+  const visibleRows=[];
+  const panel=oneDriveSettings({dialog(){},header(){return '';},escape:s=>s,canApply:()=>true,onApplied:(rows,drop)=>{
+    assert.deepEqual(drop,[]);visibleRows.push(...rows.map(r=>r.value.title));
+  }});
   await panel.action('sync-open');assert.equal(jobs.size,0);
   panel.schedule();listeners.dispatchEvent(new Event('focus'));assert.equal(jobs.size,0);
   await panel.action('sync-now');assert.match(status.textContent,/Synced/);assert.equal(jobs.size,0);
@@ -178,7 +246,31 @@ try{
   change('minute');await advance(0);assert.deepEqual([...jobs.values()].map(j=>j.at-clock),[60000]);
   change('five');await advance(0);assert.deepEqual([...jobs.values()].map(j=>j.at-clock),[300000]);
   change('manual');assert.equal(jobs.size,0);assert(transport.includes('oneDriveHttp'));
+  incoming=true;folder.cTag='added';
+  const writing=new Promise(resolve=>{commitReached=resolve;});
+  const waitingForNetwork=new Promise(resolve=>{remainingRead=resolve;});
+  const syncing=panel.action('sync-now');
+  await writing;
+  let editorOpened=false;
+  const editor=panel.afterCommit(()=>{assert.deepEqual(visibleRows,['First task']);editorOpened=true;});
+  assert.equal(editorOpened,false);commitReply();
+  await editor;await waitingForNetwork;
+  assert.equal(editorOpened,true);
+  assert.equal(panel.afterCommit(()=>visibleRows.length),1);
+  remainingReply();await syncing;
+  assert.deepEqual(visibleRows,['First task','Later task']);assert.equal(jobs.size,0);
+  globalThis.confirm=()=>true;
+  failDisconnect=true;
+  await panel.action('sync-disconnect');
+  assert.deepEqual(JSON.parse(connection),{disconnecting:true});
+  assert.match(status.textContent,/Finish disconnecting/);
+  const before=transport.length;
+  await panel.action('sync-connect');assert.equal(transport.length,before);
+  const restarted=oneDriveSettings({dialog(){},header(){return '';},escape:s=>s,canApply:()=>true,onApplied(){assert.fail();}});
+  await restarted.action('sync-open');
+  assert.deepEqual(transport.slice(before),['oneDriveRead','syncDisconnect','oneDriveSave']);
+  assert.equal(connection,'');assert.equal(jobs.size,0);assert.equal(status.textContent,'Sync is off.');
 }finally{
   Date.now=wall;globalThis.setTimeout=originalTimer;globalThis.clearTimeout=originalClear;
 }
-console.log('Sync checks passed for file admission, field schemas, authenticated envelopes, Graph pagination and all four foreground schedules.');
+console.log('Verified attachment recovery, immutable recovery keys, schema validation, Graph pagination, all four schedules, visibility during sync and interrupted disconnect.');

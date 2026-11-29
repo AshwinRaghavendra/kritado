@@ -46,9 +46,13 @@ final class Occurrences {
         if(series.isEmpty())series=task.getString("id");
         String nextId=series+":"+(occurrence+1);
         if(nextId.length()>100)return null;
+        ZonedDateTime created=Instant.ofEpochMilli(stamp).atZone(ZoneId.systemDefault());
+        String zone=created.getZone().getId();
         JSONObject next=new JSONObject(task.toString()).put("id",nextId).put("series",series).put("seed",seed.toString())
             .put("anchor",anchor).put("occurrence",occurrence+1).put("completed",0).put("deleted",0).put("skipped",0).put("nextId","")
             .put("rank",0).put("agendaRank",0).put("agendaOrderDay","").put("dailySelection","").put("dismissedDay","").put("calendarSource","").put("occurrenceSchedule",JSONObject.NULL).put("history",new JSONArray()).put("focusMinutes",0).put("created",stamp)
+            .put("calendarStart",JSONObject.NULL)
+            .put("createdZone",new JSONObject().put("name",zone.matches("[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*")?zone:"").put("offsetMinutes",created.getOffset().getTotalSeconds()/60))
             .put("planned",planned.isEmpty()?seed.toString():shift(planned,offset)).put("due",shift(due,offset)).put("reminder",shift(reminder,offset));
         JSONArray steps=next.optJSONArray("steps");
         if(steps!=null)for(int i=0;i<steps.length();i++)steps.getJSONObject(i).put("done",false);

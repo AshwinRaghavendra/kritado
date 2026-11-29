@@ -22,16 +22,16 @@ namespace Kritado {
             return File.Exists(path)?LocalProtection.Decrypt(File.ReadAllText(path)):null;
         }
         private static void SaveProtected(string path,string value){
-            if(String.IsNullOrEmpty(value)){File.Delete(path);return;}
             string temp=path+".new";
+            if(String.IsNullOrEmpty(value)){File.Delete(temp);File.Delete(path);return;}
             File.WriteAllText(temp,LocalProtection.Encrypt(value));
             if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
         }
         internal string Read(){return ReadProtected(settingsPath);}
         internal void Save(string value){
             if(value.Length>65536)throw new ArgumentException("Invalid OneDrive connection.");
+            if(value.Length==0){client=null;SaveProtected(cachePath,null);}
             SaveProtected(settingsPath,value);
-            if(value.Length==0){client=null;File.Delete(cachePath);}
         }
         private IPublicClientApplication Broker(bool persist=true){
             if(persist&&client!=null)return client;

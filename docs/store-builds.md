@@ -8,7 +8,7 @@ Update `version` in the root `package.json` for each release. Use RAM Panchangaâ
 
 Android store builds target the reserved Play application ID `com.ashwinraghavendra.kritado`. Local user-test APKs keep `app.kritado.planner` to preserve installed data. The two installations have separate Android storage. Store builds use release-only code, the approved Kritado artwork and the same offline assets as the tested apps. Private keys and passwords stay outside the repository.
 
-Run `node scripts/build.mjs android --store` to generate and validate an unsigned Android App Bundle. Set `KRITADO_UPLOAD_KEYSTORE` to the release upload keystore path and `KRITADO_UPLOAD_ALIAS` to its alias to sign a separate upload copy. Run signing interactively so the JDK can prompt for the keystore password. Verify the resulting signer against the upload certificate in Play Console before uploading.
+Run `node scripts/build.mjs android --store` to generate and validate an unsigned Android App Bundle using the same Gradle project and build dependencies as EAS. The initial build needs access to the public dependency repositories. Set `KRITADO_UPLOAD_KEYSTORE` to the release upload keystore path and `KRITADO_UPLOAD_ALIAS` to its alias to sign a separate upload copy. Run signing interactively so the JDK can prompt for the keystore password. Verify the resulting signer against the upload certificate in Play Console before uploading.
 
 Run `node scripts/build.mjs windows --store` with `KRITADO_STORE_NAME`, `KRITADO_STORE_PUBLISHER`, and `KRITADO_STORE_PUBLISHER_DISPLAY_NAME` set to the exact values from Partner Centerâ€™s Product identity page. MakeAppx validates the x64 package. Microsoft signs the MSIX for Store distribution.
 

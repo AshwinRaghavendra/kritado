@@ -1,11 +1,11 @@
 import {captureZone,readZone} from './record-time.js';
-import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, JOURNAL_TYPES, MAX_JOURNAL_BODY } from './phase1.js';
+import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, JOURNAL_TYPES, MAX_JOURNAL_BODY, MAX_EXPORT_BYTES, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
 export const DEFAULT_LIST_COLOR = 'indigo';
 export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color : DEFAULT_LIST_COLOR;
-export const MAX_BACKUP = 48 * 1024 * 1024;
+export const MAX_BACKUP = MAX_EXPORT_BYTES;
 export const MAX_FILE = 5 * 1024 * 1024;
 const MAX_BACKUP_BASE64 = 40 * 1024 * 1024;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -59,16 +59,46 @@ const uid = () => crypto.randomUUID();
 
 function taskRecord(title, fields) {
   return {
-    id: uid(), title, listId: '', notes: '', steps: [], tags: [], attachments: [],
+    id: fields.id??uid(), title, listId: '', notes: '', steps: [], tags: [], attachments: [],
     planned: '', due: '', reminder: '', priority: false, repeat: 'none', interval: 1,
     repeatFrom: 'schedule', anchor: 0, series: '', occurrence: 0, seed: '',
-    created: Date.now(), completed: 0, deleted: 0, nextId: '', ...taskDetails(fields), ...fields
+    created: fields.created??Date.now(), completed: 0, deleted: 0, nextId: '', ...fields
   };
 }
 
 export function makeTask(title, fields = {}) {
   const created=fields.created??Date.now();
-  return taskRecord(title,{...fields,created,createdZone:captureZone(created)});
+  return taskRecord(title,{...taskDetails(fields),...fields,created,createdZone:captureZone(created)});
+}
+
+function sameValue(a,b) {
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a);
+  return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&sameValue(a[key],b[key]));
+}
+
+// Undo only if the fields written by this action still have their saved values.
+export function undoTaskChange(before,after,current) {
+  if(!current)return null;
+  const changed=Object.keys(after).filter(key=>!sameValue(before[key],after[key]));
+  if(changed.some(key=>!sameValue(after[key],current[key])))return null;
+  const restored={...current};
+  for(const key of changed){
+    if(Object.hasOwn(before,key))restored[key]=before[key];
+    else delete restored[key];
+  }
+  return restored;
+}
+
+// Earlier workspace formats omit empty optional fields, and native stores may reorder keys.
+export function disposableOccurrence(expected,tasks,journals) {
+  const current=tasks.get(expected.id);
+  const defaults={dailySelection:'',calendarStart:null};
+  if(!current||!sameValue({...defaults,...current},{...defaults,...expected}))return false;
+  for(const task of tasks.values())if(task.parentId===current.id)return false;
+  for(const entry of journals.values())if(entry.taskIds?.includes(current.id))return false;
+  return true;
 }
 
 // Planning uses civil time unless the task still follows its imported calendar event.
@@ -159,11 +189,6 @@ export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
   }
   title=(title+text.slice(cursor)).replace(/\s{2,}/g,' ').trim();
   return title?{title,fields,...attributes}:{title:text.trim(),fields:[],tags:[]};
-}
-
-export function parseCapture(text,today=dayKey()) {
-  const [plan,reminder]=recognizeDate(text,today);
-  return plan?{title:text.slice(0,plan.start).trim(),planned:plan.value,reminder:reminder?.value||''}:null;
 }
 
 function advance(key, task, anchor) {
@@ -336,14 +361,24 @@ function isEarlierBackup(data) {
 
 export function writeBackup(records,includeExportTime=true) {
   const data={format:'kritado',version:1,...(includeExportTime?{exported:new Date().toISOString()}:{}),records};
+  if(!Array.isArray(records)||records.length>100000)throw Error('The backup exceeds the supported record limit.');
+  function* parts(){
+    const header={format:data.format,version:data.version,...(data.exported?{exported:data.exported}:{})};
+    yield JSON.stringify(header).slice(0,-1)+',"records":[';
+    for(const [i,record] of records.entries()){
+      if(i)yield ',';
+      yield JSON.stringify(record)??'null';
+    }
+    yield ']}';
+  }
+  const raw=boundedText(parts());
   validateBackup(data,false);
-  const raw=JSON.stringify(data);
-  if(new TextEncoder().encode(raw).byteLength>MAX_BACKUP)throw new Error('This workspace exceeds the backup size limit.');
   return raw;
 }
 
 export function readBackup(raw, individualSyncRecord=false) {
-  if (typeof raw !== 'string' || raw.length > MAX_BACKUP) throw new Error('The backup exceeds the supported size.');
+  if (typeof raw !== 'string' || raw.length > MAX_BACKUP ||
+      (raw.length>Math.floor(MAX_BACKUP/3)&&new Blob([raw]).size>MAX_BACKUP)) throw new Error('The backup exceeds the supported size.');
   return validateBackup(JSON.parse(raw),individualSyncRecord);
 }
 
@@ -365,6 +400,7 @@ function validateBackup(data,individualSyncRecord) {
     if (kind === 'task') {
       const title = string(value.title,500).trim();
       if (!title) throw new Error('The backup contains a task without a title.');
+      const details=taskDetails(value);
       clean = limitTaskHistory(taskRecord(title, {
         id:value.id, listId:key(value.listId), notes:string(value.notes,40000),
         steps:steps(value.steps), tags:tags(value.tags),
@@ -376,8 +412,8 @@ function validateBackup(data,individualSyncRecord) {
         occurrence:Math.max(0,Math.min(10000000,Math.trunc(value.occurrence)||0)),
         created:timestamp(value.created),completed:timestamp(value.completed),deleted:timestamp(value.deleted), nextId:key(value.nextId),
         ...(value.createdZone!=null?{createdZone:readZone(value.createdZone)}:{}),
-        ...taskDetails(value), repeatUntil:day(value.repeatUntil),
-        history:taskDetails(value).history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
+        ...details, repeatUntil:day(value.repeatUntil),
+        history:details.history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
       }));
     } else if (kind === 'journal') {
       if(++journalCount>20000)throw new Error('This backup contains too many journal entries.');
@@ -389,7 +425,7 @@ function validateBackup(data,individualSyncRecord) {
       Object.assign(clean,journalDetails(value));
     } else if (kind === 'list') {
       clean.name=string(value.name,70).trim();
-      if (['all','inbox','unscheduled','completed','trash','journal'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
+      if (['all','inbox','unscheduled','completed','trash','journal','deadlines'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
       if (!clean.name) throw new Error('The backup contains a list without a name.');
       clean.color=normalizeListColor(value.color);
       clean.favorite=value.favorite===true;

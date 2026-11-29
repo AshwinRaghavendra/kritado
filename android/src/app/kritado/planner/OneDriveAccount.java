@@ -13,7 +13,23 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 final class OneDriveAccount {
-    static final String REDIRECT="msal42fdad43-6ebc-411d-8b78-e119f6703c53://auth";
+    static final String CLIENT="42fdad43-6ebc-411d-8b78-e119f6703c53";
+    static final String REDIRECT="msal"+CLIENT+"://auth";
+    static final String DRIVE_SCOPE="https://graph.microsoft.com/Files.ReadWrite.AppFolder offline_access";
+    static final String TODO_SCOPE="https://graph.microsoft.com/Tasks.Read";
+    static boolean authorizationAllowed(android.net.Uri url,String state,boolean todo){
+        if(url.toString().length()>8192||!url.isHierarchical()||
+            !"https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize".equals(url.buildUpon().clearQuery().build().toString()))return false;
+        java.util.Set<String> names=url.getQueryParameterNames();
+        if(names.size()!=9)return false;
+        for(String key:names)if(url.getQueryParameters(key).size()!=1)return false;
+        String challenge=url.getQueryParameter("code_challenge");
+        return CLIENT.equals(url.getQueryParameter("client_id"))&&REDIRECT.equals(url.getQueryParameter("redirect_uri"))&&
+            (todo?TODO_SCOPE:DRIVE_SCOPE).equals(url.getQueryParameter("scope"))&&"code".equals(url.getQueryParameter("response_type"))&&
+            "query".equals(url.getQueryParameter("response_mode"))&&"select_account".equals(url.getQueryParameter("prompt"))&&
+            "S256".equals(url.getQueryParameter("code_challenge_method"))&&challenge!=null&&challenge.matches("[A-Za-z0-9_-]{43}")&&
+            state.matches("[A-Za-z0-9_-]{43}")&&state.equals(url.getQueryParameter("state"));
+    }
     static boolean isCallback(android.net.Uri uri){
         if(uri==null||!uri.isHierarchical()||uri.getFragment()!=null)return false;
         String path=uri.getEncodedPath();

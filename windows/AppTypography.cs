@@ -31,13 +31,21 @@ namespace Kritado {
             file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app","fonts",asset);
             if(!File.Exists(file))return;
             try{
-                fonts.AddFontFile(file);
-                families=fonts.Families;
-                if(families.Length==0)return;
-                Font=new Font(families[0],SystemFonts.MessageBoxFont.SizeInPoints);
-                // Native WinForms controls use GDI, while the font object uses GDI+.
-                registered=AddFontResourceExW(file,PrivateResource,IntPtr.Zero)>0;
-            }catch(ArgumentException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
+                using(var locked=File.OpenRead(file)){
+                    string mime;
+                    using(var verified=PackagedWeb.Open("/fonts/"+asset,out mime)){
+                        if(verified==null)return;
+                    }
+                    fonts.AddFontFile(file);
+                    families=fonts.Families;
+                    if(families.Length==0)return;
+                    Font=new Font(families[0],SystemFonts.MessageBoxFont.SizeInPoints);
+                    // GDI and GDI+ load the same verified file under the read lock.
+                    registered=AddFontResourceExW(file,PrivateResource,IntPtr.Zero)>0;
+                }
+            }catch(IOException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
+            catch(UnauthorizedAccessException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
+            catch(ArgumentException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
             catch(ExternalException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
         }
         public void Dispose(){

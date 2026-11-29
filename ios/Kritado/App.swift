@@ -76,9 +76,14 @@ final class Assets: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         do {
-            guard let url = task.request.url, url.host == "app", let root else { throw HostError(message: "Invalid asset URL.") }
-            let file = root.appendingPathComponent(url.path).standardizedFileURL
-            guard file.path.hasPrefix(root.path + "/") else { throw HostError(message: "Invalid asset path.") }
+            guard let url = task.request.url, task.request.httpMethod == "GET", let root else { throw HostError(message: "Invalid asset URL.") }
+            let prefix = "kritado://app/"
+            guard url.absoluteString.hasPrefix(prefix) else { throw HostError(message: "Invalid asset URL.") }
+            let path = String(url.absoluteString.dropFirst(prefix.count))
+            guard path.range(of: #"\A(?:index\.html|app\.css|kritado-mark\.svg|[a-z][a-z0-9-]*\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"#, options: .regularExpression) != nil else {
+                throw HostError(message: "Invalid asset path.")
+            }
+            let file = root.appendingPathComponent(path)
             let data = try Data(contentsOf: file)
             let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "ttf": "font/ttf"]
             task.didReceive(URLResponse(url: url, mimeType: types[file.pathExtension] ?? "application/octet-stream", expectedContentLength: data.count, textEncodingName: "utf-8"))
@@ -89,14 +94,22 @@ final class Assets: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-final class HostController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+@MainActor
+private final class WorkspaceBridge: NSObject, WKScriptMessageHandler {
+    weak var host: HostController?
+    init(_ host: HostController) { self.host = host }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        host?.receive(message)
+    }
+}
+
+final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private static let logger = Logger(subsystem: "app.kritado.planner", category: "WebView")
     private static let workspaceURL = URL(string: "kritado://app/index.html")!
     private static let recoveryQueue = DispatchQueue(label: "Kritado.recovery", qos: .utility)
     private var web: WKWebView!
     private var loadFailure: UIStackView?
     private var store: Store?
-    private var startupError: Error?
     private lazy var integrations = Integrations(owner: self)
     private lazy var microsoft = MicrosoftConnection(owner: self)
     private var reminders: Reminders?
@@ -110,13 +123,16 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
     }
 
     func refreshReminders() { reminders?.schedule() }
+    private func workspace() throws -> Store {
+        if let store { return store }
+        let opened = try Store()
+        store = opened
+        reminders = Reminders(store: opened)
+        refreshReminders()
+        return opened
+    }
     override func viewDidLoad() {
         super.viewDidLoad()
-        do {
-            let store = try Store()
-            self.store = store
-            reminders = Reminders(store: store)
-        } catch { startupError = error }
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(Assets(), forURLScheme: "kritado")
         // WebKit's bundled custom origin may expose getRandomValues without
@@ -130,7 +146,7 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
                 return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');
             }});
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        config.userContentController.add(self, name: "kritado")
+        config.userContentController.add(WorkspaceBridge(self), name: "kritado")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -202,16 +218,16 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let url = action.request.url
-        decisionHandler(url?.scheme == "kritado" && url?.host == "app" ? .allow : .cancel)
+        let workspace = action.targetFrame?.isMainFrame == true && action.request.httpMethod == "GET" &&
+            action.request.url?.absoluteString == Self.workspaceURL.absoluteString
+        decisionHandler(workspace ? .allow : .cancel)
     }
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == "kritado", message.frameInfo.securityOrigin.host == "app",
+    fileprivate func receive(_ message: WKScriptMessage) {
+        guard message.webView === web, message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == Self.workspaceURL.absoluteString,
+              message.frameInfo.securityOrigin.protocol == "kritado", message.frameInfo.securityOrigin.host == "app",
               let body = message.body as? [String: Any], let id = body["id"] as? Int, let command = body["command"] as? String else { return }
         let data = body["data"] as? [String: Any] ?? [:]
         do {
-            if let startupError { throw startupError }
-            guard let store else { throw HostError(message: "Workspace unavailable.") }
             if command == "oneDriveCapability" || command == "microsoftTodoCapability" {
                 reply(id, value: MicrosoftConnection.available)
                 return
@@ -227,7 +243,7 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
             }
             let value: Any
             switch command {
-            case "load", "all": value = try store.records(content: command == "all")
+            case "load", "all": value = try workspace().records(content: command == "all")
             case "stickyNoteStatus":
                 guard let noteID = data["id"] as? String, StickyPreview.validID(noteID) else {
                     throw HostError(message: "Invalid journal entry.")
@@ -236,15 +252,15 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
             case "journalWidgetTag": value = StickyPreview.readTag()?.label ?? ""
             case "setJournalWidgetTag":
                 guard let tag = data["tag"] as? String else { throw HostError(message: "Invalid journal tag.") }
-                try store.setJournalWidgetTag(tag)
+                try workspace().setJournalWidgetTag(tag)
                 value = true
             case "setStickyNote":
                 guard let noteID = data["id"] as? String, let enabled = data["enabled"] as? Bool else {
                     throw HostError(message: "Invalid widget selection.")
                 }
-                value = try store.setStickyNote(id: noteID, enabled: enabled)
+                value = try workspace().setStickyNote(id: noteID, enabled: enabled)
             case "commit":
-                try store.commit(data)
+                try workspace().commit(data)
                 if Store.affectsReminders(data) { refreshReminders() }
                 value = true
             case "recovery":
@@ -257,10 +273,10 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
                     }
                 }
                 return
-            case "readDrafts": value = try store.readDrafts()
+            case "readDrafts": value = try workspace().readDrafts()
             case "writeDrafts":
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
-                try store.writeDrafts(drafts); value = true
+                try workspace().writeDrafts(drafts); value = true
             case "ready":
                 webReady = true
                 value = pendingLaunch as Any? ?? NSNull()
@@ -269,7 +285,7 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
             case "oneDriveRead":
                 // Keychain may survive uninstall. Only a previously linked database
                 // can resume a connection without a new interactive sign-in.
-                if try store.syncRows("SELECT 1 FROM sync_control").isEmpty { try MicrosoftConnection.save(""); value = NSNull() }
+                if try workspace().syncRows("SELECT 1 FROM sync_control").isEmpty { try MicrosoftConnection.save(""); value = NSNull() }
                 else { value = try MicrosoftConnection.read() }
             case "oneDriveSave":
                 guard let connection = data["value"] as? String else { throw HostError(message: "Invalid OneDrive connection.") }
@@ -284,17 +300,17 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
                 }
                 return
             case "syncSeal", "syncOpen": value = try MicrosoftConnection.crypto(command, data)
-            case "syncRead": value = try store.readSync(data)
-            case "syncChunk": value = try store.syncChunk(data)
-            case "syncDisconnect": try store.disconnectSync(); value = true
+            case "syncRead": value = try workspace().readSync(data)
+            case "syncChunk": value = try workspace().syncChunk(data)
+            case "syncDisconnect": try workspace().disconnectSync(); value = true
             case "missedReminders", "dismissMissed": value = [Any]()
-            case "handleBack": value = true
-            case "asset": value = try store.asset(id: data["id"] as? String ?? "") as Any? ?? NSNull()
-            case "attachmentSize": value = try store.attachmentSize()
+            case "asset": value = try workspace().asset(id: data["id"] as? String ?? "") as Any? ?? NSNull()
+            case "attachmentSize": value = try workspace().attachmentSize()
             case "appearance":
                 if let background = data["background"] as? String { applyAppearance(background, dark: data["dark"] as? Bool == true) }
                 value = true
             case "notifications":
+                _ = try workspace()
                 guard let reminders else { throw HostError(message: "Reminders are unavailable.") }
                 Task {
                     do { reply(id, value: try await reminders.authorize()) }
@@ -302,7 +318,8 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
                 }
                 return
             case "copyText":
-                UIPasteboard.general.string = data["text"] as? String
+                guard let text = data["text"] as? String, text.utf16.count <= 250000 else { throw HostError(message: "Choose less text to copy.") }
+                UIPasteboard.general.string = text
                 value = "Copied to clipboard"
             case "openLink":
                 guard let raw = data["url"] as? String, let url = URL(string: raw), url.scheme == "https",

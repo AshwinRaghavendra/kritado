@@ -129,6 +129,7 @@ export async function openCloud(drive,bound,requestTextOnly=false){
   const folder=await drive.identity();
   if(bound&&bound.folder!==folder)throw Error('Sign in with the OneDrive account originally connected to this device.');
   let body=await drive.get(marker);
+  let createdKey;
   if(body===null){
     if(bound)throw Error('The OneDrive workspace marker is missing. Restore it from the OneDrive recycle bin.');
     // Never initialize over orphaned encrypted data.
@@ -136,6 +137,7 @@ export async function openCloud(drive,bound,requestTextOnly=false){
     // A distinct format also prevents older clients from publishing media here.
     const newMarker={format:requestTextOnly?'kritado-sync-text-1':'kritado-sync-2',id:crypto.randomUUID(),key:base64Bytes(crypto.getRandomValues(new Uint8Array(32)))};
     await drive.create(marker,JSON.stringify(newMarker));
+    createdKey=newMarker.key;
     body=await drive.get(marker);
   }
   let data;
@@ -148,5 +150,27 @@ export async function openCloud(drive,bound,requestTextOnly=false){
   if(bound&&bound.id!==data.id)throw Error('The OneDrive workspace changed. Reconnect explicitly to use another workspace.');
   if(bound&&Boolean(bound.textOnly)!==textOnly)throw Error('The workspace file policy changed. Restore its original marker before syncing.');
   if(!textOnly&&requestTextOnly)throw Error('This OneDrive workspace allows media. A text-only connection requires a text-only workspace.');
-  return {bound:{id:data.id,folder,...(textOnly?{textOnly:true}:{})},workspace:data.id,textOnly,cipher:await batchCipher(data.key,data.id),drive};
+  const keyHash=base64Bytes(await syncDigest(bytes64(data.key)));
+  const cipher=await batchCipher(data.key,data.id);
+  const keyError='Could not verify the workspace recovery key. Restore the original workspace file from OneDrive history.';
+  if(bound?.keyHash){
+    if(bound.keyHash!==keyHash)throw Error(keyError);
+  }else if(data.key!==createdKey){
+    // First connection, or an older installation without a saved fingerprint.
+    // Authenticate an existing object before allowing any new writes with this key.
+    let verified=false,attempts=0,missing=false;
+    listing: for await(const names of drive.pages()){
+      for(const name of names){
+        if(!batchName.test(name)&&!chunkName.test(name))continue;
+        if(++attempts>16)throw Error('Could not verify the workspace recovery key within the download limit. Check the workspace file and restore damaged files from OneDrive history.');
+        const body=await drive.get(name);
+        if(body===null){missing=true;continue;}
+        try{await cipher.open(name,body);verified=true;break listing;}
+        catch{/* A single damaged object must not block recovery of healthy data. */}
+      }
+    }
+    if(missing&&!verified)throw Error('Workspace files changed during recovery key verification. Try syncing again.');
+    if(attempts&&!verified)throw Error(keyError);
+  }
+  return {bound:{id:data.id,folder,keyHash,...(textOnly?{textOnly:true}:{})},workspace:data.id,textOnly,cipher,drive};
 }

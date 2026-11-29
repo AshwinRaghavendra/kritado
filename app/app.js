@@ -7,16 +7,18 @@ import {$,escape,fmt,longDate,now,weekDayFormat,formatClock,formError} from './u
 import {openMicrosoftImport} from './ms-todo-panel.js';
 import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} from './backup.js';
-import {data,loadWorkspace,commitWorkspace} from './workspace.js';
+import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
 import { native, isAndroid, isIOS, isWindows } from './native.js';
 import {Journal, journalHasContent, journalKey, journalKind, withJournalBody, MAX_ENTRIES_PER_DAY} from './journal.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
-  showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween
+  showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
+  disposableOccurrence,undoTaskChange
 } from './model.js';
 import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, journalTemplates, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,writeDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,clearLocalDrafts,readEditor,writeEditor} from './drafts.js';
+import {attachmentExport,checkedAttachment} from './sync-files.js';
 
 import {readCalendarFile,httpsLink,taskNotesText,taskNotesMarkdown,journalText,sharedContent} from './handoff.js';
 
@@ -66,7 +68,6 @@ const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filte
 const listName = id => data.list.get(id)?.name || 'Inbox';
 const listColor = id => data.list.has(id)?normalizeListColor(data.list.get(id).color):'';
 const listDot = color => color?'<i class="list-dot '+color+'" aria-hidden="true"></i>':'';
-const counts = rows => rows.length;
 const selected = (a,b) => a === b ? ' selected' : '';
 const checked = value => value ? ' checked' : '';
 const scopeTitle = () => ({
@@ -328,7 +329,7 @@ function announceError(error) {
 async function work(fn) {
   if (state.busy || !state.ready) return;
   state.busy = true;
-  try { await fn(); }
+  try { await cloudSync.afterCommit(fn); }
   catch (error) { announceError(error); }
   finally {
     state.busy=false;
@@ -743,7 +744,7 @@ function renderAgenda(visible,forecast) {
   function section(label,rows,empty,accent='',context='',color='') {
     const slice=rows.slice(0,state.limit);
     return '<div class="agenda-group"><div class="group-head">'+listDot(color)+'<h3>'+escape(label)+'</h3>'+
-      (rows.length?'<span class="group-count '+accent+'">'+counts(rows)+'</span>':'')+'</div>'+
+      (rows.length?'<span class="group-count '+accent+'">'+rows.length+'</span>':'')+'</div>'+
       (rows.length?slice.map(t=>tree?treeRows(t,context):row(t,context,childrenByParent.get(t.id))).join(''):'<p class="group-empty">'+escape(empty)+'</p>')+
       (rows.length>slice.length?'<button class="quiet more" data-action="more">Show more</button>':'')+'</div>';
   }
@@ -1219,6 +1220,10 @@ const imageTypes=new Set(['image/png','image/jpeg','image/webp']);
 const attachmentLabel=id=>data.attachment.get(id)?.name;
 const previewImage=asset=>asset&&imageTypes.has(asset.mime)&&canPreviewImage(asset.mime,asset.content)
   ?'data:'+asset.mime+';base64,'+asset.content:null;
+function previewAudio(asset){
+  if(asset.mime!=='audio/webm')return false;
+  try{checkedAttachment(asset);return true;}catch{return false;}
+}
 const journalMediaObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(records=>{
   for(const {target,isIntersecting} of records){
     if(!isIntersecting)continue;
@@ -1466,7 +1471,7 @@ function assetUsed(id, skipTask='', skipEntry='') {
 async function openJournalAsset(id,entryId) {
   const asset=await native('asset',{id});
   if(!asset)throw new Error('The file could not be found.');
-  const photo=previewImage(asset), audio=asset.mime==='audio/webm'&&asset.content.startsWith('GkXf');
+  const photo=previewImage(asset), audio=previewAudio(asset);
   dialog(sheetHeader(asset.name)+
     (photo?'<img class="attachment-preview" alt="'+escape(asset.name)+'" src="'+photo+'">':
       audio?'<audio class="capture-media" id="journal-voice" controls></audio>':'')+
@@ -1907,10 +1912,16 @@ function refreshSharedDraft() {
 function discardSharedFile(file) {
   if(isAndroid&&file)void native('discardShared',{id:file.id}).catch(()=>{});
 }
+function acknowledgeAndroidShare(id){
+  if(isAndroid&&id)void native('shareHandled',{id}).catch(()=>{});
+}
 function releaseShare(key){
   if(!key?.startsWith('share:'))return;
   const id=key.slice(6);
-  if(isAndroid)discardSharedFile(sharedDraftFile(drafts.get(key)?.snapshot?.values?.sharedFile?.[0]));
+  if(isAndroid){
+    acknowledgeAndroidShare(id);
+    discardSharedFile(sharedDraftFile(drafts.get(key)?.snapshot?.values?.sharedFile?.[0]));
+  }
   else if(isIOS||isWindows)void native('discardShared',{id}).catch(()=>{});
 }
 function nextCalendarShare(){
@@ -1952,13 +1963,14 @@ function receiveContent(event){
       return;
     }
     const id=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(event.id)?event.id:crypto.randomUUID(), key='share:'+id;
-    if(data.task.has(id)||data.journal.has('j:'+id)){releaseShare(key);return;}
-    if(drafts.has(key))return;
+    if(data.task.has(id)||data.journal.has('j:'+id)){discardSharedFile(file);releaseShare(key);return;}
+    if(drafts.has(key)){if(!storageWarning)acknowledgeAndroidShare(event.id);return;}
     const values={title:[content.title],body:[content.body],destination:['task'],sharedFile:[file?JSON.stringify(file):'']};
     const draft={label:content.title||'Shared content',snapshot:{values},at:Date.now()};
     // The native receipt remains recoverable if draft storage is full.
     encodeDrafts(new Map(drafts).set(key,draft));
     storeDraft(key,draft);
+    if(!storageWarning)acknowledgeAndroidShare(event.id);
     if(editor||($('sheet').open&&!welcomeIsOpen())){notify('Shared content is in Drafts.');return;}
     openSharedContent(key);
   }catch(error){notify(error.message||'Could not read this share.');}
@@ -2652,7 +2664,13 @@ function homeField(value){
   return '<label>Home workspace<select name="home">'+[['both','Tasks + Journal'],['tasks','Tasks'],['journal','Journal']].map(([key,label])=>
     '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+'</select></label>';
 }
-const cloudSync=oneDriveSettings({dialog,header:sheetHeader,escape,reload:async()=>{await reload();missedDirty=true;},
+let syncRenderFrame=0;
+const cloudSync=oneDriveSettings({dialog,header:sheetHeader,escape,onApplied:(upsert,drop)=>{
+  applyWorkspaceChanges(upsert,drop,(previous,next)=>journal.recordChanged(previous,next));
+  if(undo)notify('Workspace refreshed');
+  missedDirty=true;
+  if(!syncRenderFrame)syncRenderFrame=requestAnimationFrame(()=>{syncRenderFrame=0;render();refreshMissed();});
+},
   canApply:()=>state.ready&&!state.busy&&!editor&&!journal.hasUnsaved()&&(!$('sheet').open||Boolean($('onedrive-panel')))});
 function settingsSection(key,title){
   return '<details class="settings-section" data-panel="'+key+'"><summary data-action="settings-panel"><span>'+title+'</span>'+
@@ -3000,11 +3018,12 @@ async function importBackup(){
   previewRestore(file.name,readBackup(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
 }
 function previewRestore(name,parsed){
-  dialog(sheetHeader('Restore backup','REVIEW')+'<p class="restore-notice">This replaces the current workspace on this device and discards task editor drafts.</p><p>'+parsed.filter(r=>r.kind==='task').length+
-    ' tasks and '+parsed.filter(r=>r.kind==='list').length+' lists from <strong>'+escape(name)+'</strong>.</p>'+
+  const tasks=parsed.filter(r=>r.kind==='task').length,lists=parsed.filter(r=>r.kind==='list').length;
+  dialog(sheetHeader('Restore backup','REVIEW')+'<p class="restore-notice">This replaces the current workspace on this device and discards task editor drafts.</p><p>'+tasks+
+    (tasks===1?' task and ':' tasks and ')+lists+(lists===1?' list':' lists')+' from <strong>'+escape(name)+'</strong>.</p>'+
     '<p>Journal entries: '+parsed.filter(r=>r.kind==='journal').length+'</p>'+
     '<p class="hint">Export your current workspace first if you may need it again.</p>'+
-    (isIOS?'':'<p class="hint">If OneDrive is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>')+formError()+
+    '<p class="hint">If OneDrive is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
     '<div class="form-actions"><button type="button" class="outline" data-action="backup">Export current backup</button><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div>','sheet-title');
   importDraft=parsed;
 }
@@ -3015,17 +3034,19 @@ async function reload(fromHome=false){
   if(fromHome)applyHome();
   state.ready=true;render();
 }
-function sameOccurrence(left,right){
-  const {dailySelection:leftPick='',...leftTask}=left;
-  const {dailySelection:rightPick='',...rightTask}=right;
-  return leftPick===rightPick&&JSON.stringify(leftTask)===JSON.stringify(rightTask);
-}
 async function toggleComplete(id){
   const t=data.task.get(id);if(!t||t.deleted||t.skipped)return;
   if(t.completed){
     const next=t.nextId&&data.task.get(t.nextId);
-    const original=nextOccurrence(t,dayKey(new Date(t.completed)));
-    const safe=next&&original&&next.created===t.completed&&sameOccurrence(next,{...original,created:t.completed});
+    const day=next?.createdZone?recordedAt(next).slice(0,10):dayKey(new Date(t.completed));
+    const original=next&&next.created===t.completed&&nextOccurrence(t,day);
+    let safe=false;
+    if(original){
+      original.created=t.completed;
+      if(next.createdZone)original.createdZone=next.createdZone;
+      else delete original.createdZone;
+      safe=disposableOccurrence(original,data.task,data.journal);
+    }
     const updated={...t,completed:0,nextId:''};
     await commit([put('task',updated)],safe?[remove('task',next.id)]:[]);
     notify('Task reopened');return;
@@ -3035,18 +3056,24 @@ async function toggleComplete(id){
 async function advanceTask(t,skip){
   const stamp=Date.now(), candidate=nextOccurrence(t);
   const next=candidate&&!data.task.has(candidate.id)?{...candidate,created:stamp}:null;
-  await commit([put('task',{...t,completed:skip?0:stamp,skipped:skip?stamp:0,nextId:next?.id||candidate?.id||''}),...(next?[put('task',next)]:[])]);
+  const after={...t,completed:skip?0:stamp,skipped:skip?stamp:0,nextId:next?.id||candidate?.id||''};
+  await commit([put('task',after),...(next?[put('task',next)]:[])]);
   notify(skip?'Occurrence skipped':next?'Done · next occurrence scheduled':'Task completed',async ()=>{
-    const current=next&&data.task.get(next.id);
-    const unchanged=current&&JSON.stringify(current)===JSON.stringify(next);
-    await commit([put('task',t)],unchanged?[remove('task',next.id)]:[]);
+    const restored=undoTaskChange(t,after,data.task.get(t.id));
+    if(!restored){notify('Task changed since completion');return;}
+    await commit([put('task',restored)],next&&disposableOccurrence(next,data.task,data.journal)?[remove('task',next.id)]:[]);
     notify('Completion undone');
   });
 }
 async function taskTrash(id,restore){
   const t=data.task.get(id);if(!t)return;
-  await commit([put('task',{...t,deleted:restore?0:Date.now()})]);closeSheet();
-  notify(restore?'Task restored':'Moved to Trash',async()=>{await commit([put('task',t)]);notify('Change undone');});
+  const after={...t,deleted:restore?0:Date.now()};
+  await commit([put('task',after)]);closeSheet();
+  notify(restore?'Task restored':'Moved to Trash',async()=>{
+    const restored=undoTaskChange(t,after,data.task.get(id));
+    if(!restored){notify('Task changed since this action');return;}
+    await commit([put('task',restored)]);notify('Change undone');
+  });
 }
 function openRepeatCleanup(){
   dialog(sheetHeader('Clean up completed repeats')+
@@ -3110,7 +3137,7 @@ async function addAttachment(purpose='attachment') {
 async function attachmentChoice(id){
   const attachment=await native('asset',{id});
   if(!attachment)throw new Error('The file could not be found.');
-  if(attachment.mime==='audio/webm'&&/^[A-Za-z0-9+/]+={0,2}$/.test(attachment.content)&&atob(attachment.content.slice(0,8)).startsWith('\x1a\x45\xdf\xa3')){
+  if(previewAudio(attachment)){
     const taskId=$('task-form')?.dataset.id;
     dialog(sheetHeader(attachment.name)+'<audio class="capture-media" id="voice-preview" controls></audio>'+
       '<footer class="form-actions"><button class="outline" data-action="task" data-id="'+escape(taskId)+'">Back to task</button>'+
@@ -3127,7 +3154,7 @@ async function attachmentChoice(id){
     if(safe){dialog(sheetHeader(attachment.name,'ATTACHMENT')+'<img class="attachment-preview" alt="'+escape(attachment.name)+'" src="data:'+mime+';base64,'+
       attachment.content+'"><footer class="form-actions"><button class="outline" data-action="task" data-id="'+escape(t)+'">Back to task</button><button class="primary" data-action="attachment-save" data-id="'+escape(id)+'">Save file</button></footer>','sheet-title');return;}
   }
-  await native('export',{name:attachment.name,base64:attachment.content});
+  await native('export',attachmentExport(attachment));
 }
 
 function openBatch(){
@@ -3171,9 +3198,16 @@ async function editBatch(form){
       notify('Today picks restored');
       return;
     }
-    const unused=[...nextItems.values()].filter(t=>JSON.stringify(data.task.get(t.id))===JSON.stringify(t));
-    await commit(selectedTasks.map(t=>put('task',t)),unused.map(t=>remove('task',t.id)));
-    notify('Bulk change undone');
+    const restored=[],unused=[];
+    for(const [i,before] of selectedTasks.entries()){
+      const after=changes[i].value, previous=undoTaskChange(before,after,data.task.get(before.id));
+      if(!previous)continue;
+      restored.push(put('task',previous));
+      const next=nextItems.get(after.nextId);
+      if(next&&disposableOccurrence(next,data.task,data.journal))unused.push(remove('task',next.id));
+    }
+    if(restored.length)await commit(restored,unused);
+    notify(restored.length===selectedTasks.length?'Bulk change undone':restored.length+' of '+selectedTasks.length+' changes undone');
   });
 }
 
@@ -3337,7 +3371,7 @@ function onAction(e){
       const day=reviewPeriod().first;
       const existing=reviewEntry(day,reviewMode);
       if(!existing&&journal.entries(day).length>=MAX_ENTRIES_PER_DAY){notify('That date already has 20 journal entries');return;}
-      openJournal(day,(existing||journal.start(day,false,{type:reviewMode})).id);
+      openJournal(day,(existing||journal.start(day,{type:reviewMode})).id);
       return;
     }
     case 'journal-review-follow-up':openJournalTaskComposer('', '', id);return;
@@ -3628,7 +3662,7 @@ function onAction(e){
         break;
       }
       case 'attachment-open':await attachmentChoice(id);break;
-      case 'attachment-save':{const a=await native('asset',{id});if(a)await native('export',{name:a.name,base64:a.content});break;}
+      case 'attachment-save':{const a=await native('asset',{id});if(a)await native('export',attachmentExport(a));break;}
       case 'attachment-remove':{
         const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
         if(!t.title)throw new Error('Enter a title first.');
@@ -3766,14 +3800,17 @@ function onAction(e){
         await commit([...draft.lists.map(l=>put('list',l)),...selected.map(t=>put('task',t))]);
         closeSheet();fileDraft=null;notify(selected.length+(selected.length===1?' task imported':' tasks imported'));break;
       }
-      case 'import-confirm':
-        if(!importDraft)break;
+      case 'import-confirm':{
+        const records=importDraft;
+        if(!records)break;
         if(!await journal.flushAll())throw new Error('Retry your unsaved journal entries before replacing this workspace.');
-        await native('commit',{replace:true,upsert:importDraft,drop:[]});importDraft=null;
-        journal.blank.clear();journal.defaultBlank.clear();
+        if(!currentSheet(b)||importDraft!==records)break;
+        await native('commit',{replace:true,upsert:records,drop:[]});importDraft=null;
+        journal.blank.clear();
         for(const key of drafts.keys())if(key.startsWith('task:'))drafts.delete(key);
-        persistDrafts();
+        await persistDrafts();
         state.scope='all';await reload(true);missedDirty=true;closeSheet();notify('Backup restored');break;
+      }
       case 'reminder-wake':{
         const button=$('after-quit'),enabled=await native('reminderWake',{enabled:button.dataset.enabled!=='true'});
         showWakeSetting(button,enabled);
@@ -3784,7 +3821,7 @@ function onAction(e){
     }
   });
 }
-document.addEventListener('click',onAction);
+document.addEventListener('click',event=>cloudSync.afterCommit(()=>onAction(event)));
 const dropTarget=e=>e.target.closest(state.mode==='week'?'[data-plan-row], #calendar [data-action=date]':'[data-plan-row]');
 let markedDrop=null;
 function sharedTextFile(name,text){
@@ -4218,7 +4255,7 @@ async function applyNativeChange(event) {
     else if(scopedActive(data.task.get(event.id)||{deleted:true})) await toggleComplete(event.id);
   });
 }
-addEventListener('kritado-native',e=>handleLaunch(e.detail));
+addEventListener('kritado-native',e=>cloudSync.afterCommit(()=>handleLaunch(e.detail)));
 function flushLocalEditing(){
   void journal.flushAll();
   flushDrafts();

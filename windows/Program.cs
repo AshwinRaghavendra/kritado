@@ -66,7 +66,6 @@ namespace Kritado {
         private readonly NotifyIcon tray=new NotifyIcon();
         private readonly Timer timer=new Timer{Interval=3000};
         private readonly Store store;
-        private string initialLaunch, initialTaskId;
         private ChecklistShare checklistShare;
 #if TESTING
         private readonly bool presentTestReminders;
@@ -111,7 +110,7 @@ namespace Kritado {
             workspaceProfile=profile;wakeOnly=wake;
             scheduledWake=new ReminderWake(profile);
             if(wake){WindowState=FormWindowState.Minimized;ShowInTaskbar=false;}
-            initialLaunch=launch;initialTaskId=taskId;
+            if(launch!="")pendingActivation=new{@event=launch,id=taskId};
             appFonts=fonts;
             Text=TaskLinks.WindowCaption;Width=1210;Height=865;MinimumSize=new Size(340,500);StartPosition=FormStartPosition.CenterScreen;
             BackColor=Color.White;
@@ -186,8 +185,7 @@ namespace Kritado {
             string taskId=TaskLinks.Receive(m);
             if(taskId!=""){
                 Reveal();
-                if(ready)Emit(new{@event="showTask",id=taskId});
-                else{initialLaunch="showTask";initialTaskId=taskId;}
+                Emit(new{@event="showTask",id=taskId});
                 m.Result=new IntPtr(1);return;
             }
             if(ShellLaunch!=0&&m.Msg==(int)ShellLaunch){
@@ -215,10 +213,10 @@ namespace Kritado {
                 var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(profile,"browser"));
                 await web.EnsureCoreWebView2Async(environment);
                 var core=web.CoreWebView2;
-                core.SetVirtualHostNameToFolderMapping("kritado.local",Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app"),CoreWebView2HostResourceAccessKind.Deny);
                 core.NavigationStarting+=(s,e)=>{if(e.Uri!=Origin)e.Cancel=true;};
                 core.FrameNavigationStarting+=(s,e)=>e.Cancel=true;
                 core.NewWindowRequested+=(s,e)=>e.Handled=true;
+                core.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
                 core.PermissionRequested+=(s,e)=>{
                     e.State=CoreWebView2PermissionState.Deny;
                     if(e.Uri!="https://kritado.local/"&&e.Uri!=Origin)return;
@@ -230,10 +228,11 @@ namespace Kritado {
                 core.DownloadStarting+=(s,e)=>e.Cancel=true;
                 core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
                 core.WebResourceRequested+=(s,e)=>{
-                    Uri uri;
-                    if(e.Request.Method!="GET"||!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out uri)||uri.Scheme!="https"||uri.Host!="kritado.local"||!uri.IsDefaultPort||
-                        uri.Query.Length!=0||!System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,@"\A/(?:index\.html|app\.css|kritado-mark\.svg|(?:app|ms-todo|ms-todo-panel|agenda|record-time|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|sync-crypto|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"))
-                        e.Response=environment.CreateWebResourceResponse(null,403,"Forbidden","");
+                    Uri uri;string mime=null;Stream bytes=null;
+                    if(e.Request.Method=="GET"&&Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out uri)&&uri.Scheme=="https"&&uri.Host=="kritado.local"&&uri.IsDefaultPort&&uri.UserInfo.Length==0&&uri.Query.Length==0)
+                        bytes=PackagedWeb.Open(uri.AbsolutePath,out mime);
+                    e.Response=bytes==null?environment.CreateWebResourceResponse(null,403,"Forbidden","Cache-Control: no-store"):
+                        environment.CreateWebResourceResponse(bytes,200,"OK","Content-Type: "+mime+"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store");
                 };
                 core.Settings.AreHostObjectsAllowed=false;
                 core.Settings.AreDevToolsEnabled=false;
@@ -328,7 +327,7 @@ namespace Kritado {
                     var response=await Task.Run(()=>OneDriveHttp.Send(data,command=="microsoftTodoRead"));Reply(new{id=id,ok=true,value=response});return;
                 }
 #if TESTING
-                if(Store.Read(request,"command")=="oneDriveResumeTestAccount"){
+                if(command=="oneDriveResumeTestAccount"){
                     var previous=await oneDrive.ResumeTestAccount(Handle);Reply(new{id=id,ok=true,value=previous});return;
                 }
 #endif
@@ -345,7 +344,7 @@ namespace Kritado {
                 if(working)throw new ArgumentException("The workspace is busy. Retry.");
                 working=true;ownsQueue=true;
                 object value;
-                switch(Store.Read(request,"command")){
+                switch(command){
                     case "ready":
                         if(!ready&&!wakeOnly){
                             var pinned=await Task.Run(()=>store.PinnedJournals());
@@ -353,7 +352,7 @@ namespace Kritado {
                             var pinnedTag=await Task.Run(()=>store.JournalWidgetTag());
                             if(pinnedTag!="")stickyNotes.ShowTag(pinnedTag,await Task.Run(()=>store.TagRows(pinnedTag,false)));
                         }
-                        ready=true;timer.Start();value=pendingActivation??(initialLaunch==""?null:new{@event=initialLaunch,id=initialTaskId});pendingActivation=null;break;
+                        ready=true;timer.Start();value=pendingActivation;pendingActivation=null;break;
                     case "oneDriveRead":value=oneDrive.Read();break;
                     case "oneDriveSave":oneDrive.Save(Store.Read(data,"value"));value=true;break;
                     case "syncChunk":value=await Task.Run(()=>store.SyncChunk(data));break;
@@ -427,8 +426,8 @@ namespace Kritado {
                         if(text.Length>250000)throw new ArgumentException("Choose fewer tasks to share.");
                         Clipboard.SetText(text);value="Copied to clipboard";break;
                     case "shareImage":value=(await Export(data))?"Image saved":null;break;
-                    case "sharedInbox":value=new List<object>(IncomingShare.Pending(workspaceProfile));break;
-                    case "readSharedFile":value=IncomingShare.Content(workspaceProfile,Store.Read(data,"id"));break;
+                    case "sharedInbox":value=await Task.Run(()=>new List<object>(IncomingShare.Pending(workspaceProfile)));break;
+                    case "readSharedFile":value=await Task.Run(()=>IncomingShare.Content(workspaceProfile,Store.Read(data,"id")));break;
                     case "discardShared":IncomingShare.Discard(workspaceProfile,Store.Read(data,"id"));value=true;break;
                     case "enableTaskLinks":
 #if TESTING
@@ -502,10 +501,7 @@ namespace Kritado {
                 return await Task.Run<object>(()=>{
                     using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
                         int max=todo?32*1024*1024:backup?Store.BackupLimit:(tasks||calendar)?2*1024*1024:Store.FileLimit;
-                        if(input.Length>max)throw new IOException("The file is larger than the supported limit.");
-                        byte[] bytes=new byte[(int)input.Length];int total=0,n;
-                        while(total<bytes.Length&&(n=input.Read(bytes,total,bytes.Length-total))>0)total+=n;
-                        if(total!=bytes.Length||input.ReadByte()!=-1)throw new IOException("The selected file changed while reading.");
+                        byte[] bytes=FileInput.Read(input,max);
                         string name=CleanName(Path.GetFileName(file));string mime;
                         switch(Path.GetExtension(name).ToLowerInvariant()){
                             case ".png":mime="image/png";break;
@@ -569,14 +565,16 @@ namespace Kritado {
         }
         private async Task<bool> Export(Dictionary<string,object> data){return await SaveExport(data)!=null;}
         private async Task<string> SaveExport(Dictionary<string,object> data,string requiredExtension=null){
-            string name=CleanName(Store.Read(data,"name"));
-            byte[] bytes=data.ContainsKey("base64")?Convert.FromBase64String(Store.Read(data,"base64")):Encoding.UTF8.GetBytes(Store.Read(data,"text"));
+            bool binary=data.ContainsKey("base64");
+            string name=ExportName(Store.Read(data,"name"),binary);
+            byte[] bytes=binary?Convert.FromBase64String(Store.Read(data,"base64")):Encoding.UTF8.GetBytes(Store.Read(data,"text"));
             if(bytes.Length>Store.BackupLimit)throw new IOException("The export is larger than the supported file limit.");
             using(var dialog=new SaveFileDialog{FileName=name,OverwritePrompt=true,AddExtension=false,Filter=name.EndsWith(".kritado")?"Protected Kritado backup (*.kritado)|*.kritado":name.EndsWith(".json")?"Kritado backup (*.json)|*.json":name.EndsWith(".png")?"PNG image (*.png)|*.png":name.EndsWith(".ics")?"Calendar event (*.ics)|*.ics":name.EndsWith(".txt")?"Text files (*.txt)|*.txt":name.EndsWith(".md")?"Markdown (*.md)|*.md":name.EndsWith(".html")?"HTML (*.html)|*.html":"All files (*.*)|*.*"}){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
                 string file=dialog.FileName;
                 if(requiredExtension!=null&&!String.Equals(Path.GetExtension(file),requiredExtension,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Save the event with an .ics file extension.");
+                if(!SupportedExportName(Path.GetFileName(file),binary))throw new IOException("Keep a supported file extension when saving this export.");
                 await Task.Run(()=>{
                     string temporary=TemporaryExport(file);
                     try {
@@ -606,9 +604,21 @@ namespace Kritado {
         }
         private static string CleanName(string name){
             foreach(char invalid in Path.GetInvalidFileNameChars())name=name.Replace(invalid,'_');
-            name=name.Trim().TrimEnd('.');
+            name=System.Text.RegularExpressions.Regex.Replace(name,@"[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]","_").Trim().TrimEnd('.',' ');
             if(System.Text.RegularExpressions.Regex.IsMatch(name,@"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\z)",System.Text.RegularExpressions.RegexOptions.IgnoreCase))name="_"+name;
-            return name.Length==0?"File":name.Substring(0,Math.Min(180,name.Length));
+            if(name.Length<=180)return name.Length==0?"File":name;
+            string extension=Path.GetExtension(name);
+            return extension.Length>=1&&extension.Length<=16?name.Substring(0,180-extension.Length)+extension:"File";
+        }
+        private static bool SupportedExportName(string name,bool binary){
+            string ext=Path.GetExtension(name).ToLowerInvariant();
+            if(ext==".txt"||ext==".md"||ext==".csv")return true;
+            return binary?ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".webp"||ext==".pdf"||ext==".webm"||ext==".kritado"||ext==".bin":
+                ext==".ics"||ext==".json"||ext==".html";
+        }
+        private static string ExportName(string name,bool binary){
+            string safe=CleanName(name);
+            return SupportedExportName(safe,binary)?safe:binary?"Attachment.bin":"Export.txt";
         }
         private void Reply(object value){
             if(!IsDisposed&&web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(Store.Json().Serialize(value));

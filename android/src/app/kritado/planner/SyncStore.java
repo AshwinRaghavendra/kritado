@@ -7,6 +7,9 @@ import java.util.Set;
 import org.json.*;
 
 final class SyncStore {
+    private static final String RECORD_KEY="(?:task|list|journal|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}";
+    private static final String BATCH_FILE="k[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}[.]bin";
+    private static final String CHUNK_FILE="file3-[a-f0-9]{64}[.]bin";
     static JSONObject read(SQLiteDatabase db,JSONObject request)throws JSONException{
         db.beginTransactionNonExclusive();
         try{
@@ -37,7 +40,7 @@ final class SyncStore {
             if(requested.length()>20||names.length()>200)throw new IllegalArgumentException("Invalid sync page.");
             for(int i=0;i<requested.length();i++)keys.add(requested.getString(i));
             for(String key:keys){
-                if(!key.matches("(task|list|journal|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}"))throw new IllegalArgumentException("Invalid sync record.");
+                if(!key.matches(RECORD_KEY))throw new IllegalArgumentException("Invalid sync record.");
                 String[] parts=key.split("/");
                 String value=scalar(db,"SELECT payload FROM records WHERE kind=? AND id=?",parts);
                 JSONObject record=value==null?null:new JSONObject(value);
@@ -48,7 +51,11 @@ final class SyncStore {
                 }
                 rows.put(new JSONObject().put("key",key).put("value",record==null?JSONObject.NULL:record).put("blockedLinks",blockedLinks).put("shadow",scalar(db,"SELECT value FROM sync_shadow WHERE k=?",key)));
             }
-            for(int i=0;i<names.length();i++)if(scalar(db,"SELECT name FROM sync_seen WHERE name=?",names.getString(i))!=null)seen.put(names.getString(i));
+            for(int i=0;i<names.length();i++){
+                String name=names.getString(i);
+                if(!name.matches(BATCH_FILE))throw new IllegalArgumentException("Invalid sync batch name.");
+                if(scalar(db,"SELECT name FROM sync_seen WHERE name=?",name)!=null)seen.put(name);
+            }
             db.setTransactionSuccessful();return result.put("rows",rows).put("dirty",dirty).put("seen",seen);
         }finally{db.endTransaction();}
     }
@@ -64,7 +71,7 @@ final class SyncStore {
     }
     static String chunk(SQLiteDatabase db,JSONObject data)throws JSONException{
         String file=data.getString("name"),direction=data.getString("direction");
-        if(!file.matches("file3-[a-f0-9]{64}[.]bin")||!direction.matches("sent|received"))throw new IllegalArgumentException("Invalid sync chunk.");
+        if(!file.matches(CHUNK_FILE)||!direction.matches("sent|received"))throw new IllegalArgumentException("Invalid sync chunk.");
         String key=direction+file;
         if(!data.has("body"))return scalar(db,"SELECT body FROM sync_chunks WHERE name=?",key);
         String body=data.getString("body");
@@ -75,18 +82,34 @@ final class SyncStore {
         return null;
     }
     static void update(SQLiteDatabase db,JSONObject txn)throws JSONException{
-        String blocked=txn.optString("blocked");
-        if(blocked.startsWith("attachment/"))db.execSQL("INSERT OR IGNORE INTO sync_excluded(id) VALUES(?)",new Object[]{Store.id(blocked.substring(11))});
         JSONArray shadows=txn.getJSONArray("shadows");
+        JSONArray received=txn.has("received")?txn.getJSONArray("received"):null;
+        Object rawClock=txn.get("clock");
+        String pending=txn.getString("pending"),seen=txn.getString("seen");
+        if(!(rawClock instanceof Integer||rawClock instanceof Long)||txn.getLong("clock")<0||txn.getLong("clock")>9007199254740991L||
+            shadows.length()>20||received!=null&&received.length()>14||!(txn.get("pending") instanceof String)||pending.length()>1700256||
+            !seen.isEmpty()&&!seen.matches(BATCH_FILE))throw new IllegalArgumentException("Invalid sync transaction.");
+        if(txn.has("blocked")){
+            String blocked=txn.getString("blocked");
+            if(!blocked.startsWith("attachment/")||!blocked.matches(RECORD_KEY))throw new IllegalArgumentException("Invalid excluded attachment.");
+            db.execSQL("INSERT OR IGNORE INTO sync_excluded(id) VALUES(?)",new Object[]{Store.id(blocked.substring(11))});
+        }
         for(int i=0;i<shadows.length();i++){
-            JSONObject row=shadows.getJSONObject(i);String key=row.getString("key");
-            db.execSQL("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",new Object[]{key,row.getString("shadow")});
+            JSONObject row=shadows.getJSONObject(i);String key=row.getString("key"),shadow=row.getString("shadow");
+            if(!key.matches(RECORD_KEY)||!(row.get("shadow") instanceof String)||shadow.length()>1500000)
+                throw new IllegalArgumentException("Invalid sync metadata.");
+            db.execSQL("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",new Object[]{key,shadow});
             db.delete("sync_dirty","k=?",new String[]{key});
         }
-        if(!txn.optString("seen").isEmpty())db.delete("sync_chunks","name LIKE 'sent%'",null);
-        JSONArray received=txn.optJSONArray("received");
-        if(received!=null)for(int i=0;i<received.length();i++)db.delete("sync_chunks","name=?",new String[]{"received"+received.getString(i)});
-        if(!txn.optString("seen").isEmpty())db.execSQL("INSERT OR IGNORE INTO sync_seen VALUES(?)",new Object[]{txn.getString("seen")});
-        db.execSQL("UPDATE sync_control SET rev=rev+1,clock=?,pending=?",new Object[]{txn.getLong("clock"),txn.optString("pending").isEmpty()?null:txn.getString("pending")});
+        if(!seen.isEmpty()){
+            db.delete("sync_chunks","name LIKE 'sent%'",null);
+            db.execSQL("INSERT OR IGNORE INTO sync_seen VALUES(?)",new Object[]{seen});
+        }
+        if(received!=null)for(int i=0;i<received.length();i++){
+            String part=received.getString(i);
+            if(!part.matches(CHUNK_FILE))throw new IllegalArgumentException("Invalid received chunk.");
+            db.delete("sync_chunks","name=?",new String[]{"received"+part});
+        }
+        db.execSQL("UPDATE sync_control SET rev=rev+1,clock=?,pending=?",new Object[]{txn.getLong("clock"),pending.isEmpty()?null:pending});
     }
 }

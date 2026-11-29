@@ -1,10 +1,12 @@
 {
   "name": "kritado",
-  "version": "2611.28.40",
+  "version": "2611.28.42",
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test scripts/verify-edit-integrity.mjs scripts/verify-content-boundaries.mjs scripts/verify-record-time.mjs scripts/verify-ms-todo.mjs scripts/verify-sync-boundaries.mjs scripts/verify-sync-retention.mjs scripts/verify-ios-sync-bridge.mjs",
     "build:trial": "node scripts/build-trial.mjs",
+    "audit:release": "node scripts/audit-release-dependencies.mjs",
     "build": "node scripts/build.mjs",
     "build:windows": "node scripts/build.mjs windows",
     "build:android": "node scripts/build.mjs android",

@@ -1,9 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 namespace Kritado {
     internal sealed partial class Store {
+        private const string SyncRecordKey=@"\A(?:task|list|journal|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}\z";
+        private const string SyncBatchFile=@"\Ak[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}[.]bin\z";
+        private const string SyncChunkFile=@"\Afile3-[a-f0-9]{64}[.]bin\z";
         internal object SyncRead(Dictionary<string,object> request){
             lock(mutex){
                 Execute("BEGIN IMMEDIATE");
@@ -39,7 +43,10 @@ namespace Kritado {
                         rows.Add(new {key=key,value=value,blockedLinks=blockedLinks,shadow=shadow.Count==0?null:LocalProtection.Decrypt(shadow[0][0])});
                     }
                     var seen=new List<string>();
-                    foreach(string name in (IList)request["names"])if(Query("SELECT 1 FROM sync_seen WHERE name=?",name).Count!=0)seen.Add(name);
+                    foreach(string name in (IList)request["names"]){
+                        if(!Regex.IsMatch(name,SyncBatchFile))throw new ArgumentException("Invalid sync batch name.");
+                        if(Query("SELECT 1 FROM sync_seen WHERE name=?",name).Count!=0)seen.Add(name);
+                    }
                     Execute("COMMIT");
                     return new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen,excludedFile=excludedFile};
                 }catch{Execute("ROLLBACK");throw;}
@@ -56,7 +63,7 @@ namespace Kritado {
         }
         internal string SyncChunk(Dictionary<string,object> data){
             string file=Read(data,"name"),direction=Read(data,"direction");
-            if(!System.Text.RegularExpressions.Regex.IsMatch(file,"^file3-[a-f0-9]{64}[.]bin$")||(direction!="sent"&&direction!="received"))
+            if(!Regex.IsMatch(file,SyncChunkFile)||(direction!="sent"&&direction!="received"))
                 throw new ArgumentException("Invalid sync chunk.");
             lock(mutex){
                 string key=direction+file;
@@ -72,17 +79,31 @@ namespace Kritado {
             }
         }
         private void SyncUpdate(Dictionary<string,object> txn){
-            string blocked=Read(txn,"blocked");
-            if(blocked.StartsWith("attachment/",StringComparison.Ordinal))Execute("INSERT OR IGNORE INTO sync_excluded(id) VALUES(?)",Id(blocked.Substring(11)));
-            foreach(var raw in (IList)txn["shadows"]){
-                var row=Object(raw);string key=Read(row,"key");
-                Execute("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",key,LocalProtection.Encrypt(Read(row,"shadow")));
+            var shadows=txn["shadows"] as IList;
+            var received=txn.ContainsKey("received")?(IList)txn["received"]:null;
+            var pending=txn["pending"] as string;
+            var name=txn["seen"] as string;
+            var rawClock=txn["clock"];
+            if(!(rawClock is int||rawClock is long)||Convert.ToInt64(rawClock)<0||Convert.ToInt64(rawClock)>9007199254740991L||
+                shadows==null||shadows.Count>20||received!=null&&received.Count>14||
+                pending==null||pending.Length>1700256||name==null||name!=""&&!Regex.IsMatch(name,SyncBatchFile))
+                throw new ArgumentException("Invalid sync transaction.");
+            if(txn.ContainsKey("blocked")){
+                string blocked=Read(txn,"blocked");
+                if(!blocked.StartsWith("attachment/",StringComparison.Ordinal)||!Regex.IsMatch(blocked,SyncRecordKey))throw new ArgumentException("Invalid excluded attachment.");
+                Execute("INSERT OR IGNORE INTO sync_excluded(id) VALUES(?)",Id(blocked.Substring(11)));
+            }
+            foreach(var raw in shadows){
+                var row=Object(raw);string key=Read(row,"key");var shadow=row["shadow"] as string;
+                if(!Regex.IsMatch(key,SyncRecordKey)||shadow==null||shadow.Length>1500000)throw new ArgumentException("Invalid sync metadata.");
+                Execute("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",key,LocalProtection.Encrypt(shadow));
                 Execute("DELETE FROM sync_dirty WHERE k=?",key);
             }
-            string name=Read(txn,"seen");
             if(name!=""){Execute("INSERT OR IGNORE INTO sync_seen VALUES(?)",name);Execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'");}
-            if(txn.ContainsKey("received"))foreach(string part in (IList)txn["received"])Execute("DELETE FROM sync_chunks WHERE name=?","received"+part);
-            string pending=Read(txn,"pending");
+            if(received!=null)foreach(string part in received){
+                if(!Regex.IsMatch(part,SyncChunkFile))throw new ArgumentException("Invalid received chunk.");
+                Execute("DELETE FROM sync_chunks WHERE name=?","received"+part);
+            }
             Execute("UPDATE sync_control SET rev=rev+1,clock=?,pending=?",Convert.ToString(txn["clock"]),pending==""?null:LocalProtection.Encrypt(pending));
         }
     }

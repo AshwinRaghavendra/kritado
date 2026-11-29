@@ -3,6 +3,7 @@ import SQLite3
 
 private let recordKey = #"^(task|list|template|attachment|journal|settings)/[A-Za-z0-9:_-]{1,100}\z"#
 private let chunkFile = #"^file3-[a-f0-9]{64}\.bin\z"#
+private let batchFile = #"^k[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}\.bin\z"#
 private func valid(_ text: String, _ expression: String) -> Bool {
     text.range(of: expression, options: .regularExpression) != nil
 }
@@ -66,7 +67,7 @@ extension Store {
         guard let space = request["workspace"] as? String, !space.isEmpty, space.utf8.count <= 512,
               let keys = request["keys"] as? [String], keys.count <= 20,
               let names = request["names"] as? [String], names.count <= 200,
-              names.allSatisfy({ $0.utf8.count <= 128 }) else { throw HostError(message: "Invalid sync page.") }
+              names.allSatisfy({ valid($0, batchFile) }) else { throw HostError(message: "Invalid sync page.") }
         return try syncTransaction {
             if try syncRows("SELECT 1 FROM sync_control").isEmpty {
                 try execute("INSERT INTO sync_control(singleton,workspace,actor) VALUES(1,?,?)", [space, UUID().uuidString.lowercased()])
@@ -107,7 +108,7 @@ extension Store {
         guard let clock = txn["clock"] as? Int64, (0...9_007_199_254_740_991).contains(clock),
               let shadows = txn["shadows"] as? [[String: String]], shadows.count <= 20,
               let pending = txn["pending"] as? String, pending.utf8.count <= 1_700_256,
-              let seen = txn["seen"] as? String, seen.utf8.count <= 128 else { throw HostError(message: "Invalid sync transaction.") }
+              let seen = txn["seen"] as? String, seen.isEmpty || valid(seen, batchFile) else { throw HostError(message: "Invalid sync transaction.") }
         if let blocked = txn["blocked"] as? String {
             guard blocked.hasPrefix("attachment/"), valid(blocked, recordKey) else { throw HostError(message: "Invalid excluded attachment.") }
             try execute("INSERT OR IGNORE INTO sync_excluded VALUES(?)", [String(blocked.dropFirst(11))])
@@ -123,9 +124,12 @@ extension Store {
             try execute("INSERT OR IGNORE INTO sync_seen VALUES(?)", [seen])
             try execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'")
         }
-        for name in txn["received"] as? [String] ?? [] {
-            guard valid(name, chunkFile) else { throw HostError(message: "Invalid received chunk.") }
-            try execute("DELETE FROM sync_chunks WHERE name=?", ["received" + name])
+        if let receipts = txn["received"] {
+            guard let names = receipts as? [String], names.count <= 14 else { throw HostError(message: "Invalid received chunks.") }
+            for name in names {
+                guard valid(name, chunkFile) else { throw HostError(message: "Invalid received chunk.") }
+                try execute("DELETE FROM sync_chunks WHERE name=?", ["received" + name])
+            }
         }
         try execute("UPDATE sync_control SET clock=?,pending=?,rev=rev+1", [String(clock), pending])
     }

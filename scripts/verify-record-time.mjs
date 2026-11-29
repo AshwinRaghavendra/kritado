@@ -12,7 +12,7 @@ const task=makeTask('Travel notes',{created:winter});
 assert.deepEqual(task.createdZone,{name:'America/Vancouver',offsetMinutes:-480});
 const records=new Map();
 const journal=new Journal(records,async row=>records.set(row.id,row),()=>{});
-const entry=journal.start('2025-06-30',false,{created:summer});
+const entry=journal.start('2025-06-30',{created:summer});
 const clock=recordClock(entry,true);
 assert.equal(entry.createdZone.offsetMinutes,-420);
 journal.input(entry.id,'Before travelling');

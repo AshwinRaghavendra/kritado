@@ -30,6 +30,8 @@ import org.json.*;
 public final class MainActivity extends Activity {
     private static final String HOST = "https://kritado.local/";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    // External content providers can take arbitrarily long to return. Keep workspace writes independent.
+    private final ExecutorService shareReader=Executors.newSingleThreadExecutor();
     private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
     private WebView web;
     private WebMessagePort channel;
@@ -43,7 +45,12 @@ public final class MainActivity extends Activity {
         }
     }
     private JSONObject launchEvent;
+    private String shareReceipt;
+    private boolean shareHandled;
     private final java.util.ArrayDeque<JSONObject> pendingShares=new java.util.ArrayDeque<>();
+    private static final int MAX_INCOMING_SHARES=8;
+    private int readingShares;
+    private boolean shareQueueFull;
     private boolean ready;
     private android.print.PrintJob checklistJob;
     private PendingFile pendingFile;
@@ -59,12 +66,7 @@ public final class MainActivity extends Activity {
         try{
             android.net.Uri url=android.net.Uri.parse(data.getString("url"));
             String state=data.getString("state");
-            if(!"https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize".equals(url.buildUpon().clearQuery().build().toString())
-                ||!OneDriveAccount.REDIRECT.equals(url.getQueryParameter("redirect_uri"))
-                ||!(todo?"https://graph.microsoft.com/Tasks.Read":"https://graph.microsoft.com/Files.ReadWrite.AppFolder offline_access").equals(url.getQueryParameter("scope"))
-                ||!"42fdad43-6ebc-411d-8b78-e119f6703c53".equals(url.getQueryParameter("client_id"))
-                ||!"S256".equals(url.getQueryParameter("code_challenge_method"))
-                ||!state.matches("[A-Za-z0-9_-]{43}")||!state.equals(url.getQueryParameter("state")))
+            if(!OneDriveAccount.authorizationAllowed(url,state,todo))
                 throw new IllegalArgumentException();
             signInHandler.removeCallbacks(cancelSignIn);signInTicket=ticket;signInState=state;
             startActivity(new Intent(Intent.ACTION_VIEW,url).addCategory(Intent.CATEGORY_BROWSABLE));
@@ -74,10 +76,12 @@ public final class MainActivity extends Activity {
     private boolean returnFromSignIn(Intent intent){
         android.net.Uri uri=intent.getData();
         if(!OneDriveAccount.isCallback(uri))return false;
-        if(signInTicket!=0&&signInState.equals(uri.getQueryParameter("state"))){
+        if(signInTicket!=0&&uri.toString().length()<=32768&&uri.getQueryParameters("state").size()==1&&
+            signInState.equals(uri.getQueryParameter("state"))){
             int ticket=signInTicket;signInTicket=0;signInState=null;signInHandler.removeCallbacks(cancelSignIn);
             String code=uri.getQueryParameter("code");
-            if(code==null||code.isEmpty()||code.length()>16384)fail(ticket,"Microsoft sign-in was cancelled or declined.");
+            if(uri.getQueryParameters("code").size()!=1||uri.getQueryParameter("error")!=null||code==null||code.isEmpty()||code.length()>16384)
+                fail(ticket,"Microsoft sign-in was cancelled or declined.");
             else try{reply(ticket,new JSONObject().put("code",code).put("state",uri.getQueryParameter("state")));}
             catch(JSONException e){fail(ticket,"Invalid Microsoft sign-in response.");}
         }
@@ -87,7 +91,12 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         active=new java.lang.ref.WeakReference<>(this);
-        acceptLaunch(getIntent());
+        boolean restoring=state!=null&&state.containsKey("shareReceipt");
+        if(restoring){
+            shareReceipt=state.getString("shareReceipt");
+            shareHandled=state.getBoolean("shareHandled");
+        }
+        if(!restoring||!isIncomingShare(getIntent())||shareReceipt!=null&&!shareHandled)acceptLaunch(getIntent());
         web = new WebView(this);
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
@@ -122,8 +131,8 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri=request.getUrl();
                 String path=uri.getEncodedPath();
-                if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
-                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|(?:app|ms-todo|ms-todo-panel|agenda|record-time|model|native|phase1|drafts|handoff|journal|journal-format|workspace|backup|sync|sync-files|sync-crypto|onedrive|sync-ui|sync-config|ui|welcome|calendar-handoff|planning|planning-panel|semantic|potion)\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
+                if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || uri.getEncodedUserInfo()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
+                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|[a-z][a-z0-9-]*\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
                     return blocked();
                 }
                 try {
@@ -226,8 +235,18 @@ public final class MainActivity extends Activity {
         if(!worker.isShutdown())worker.execute(() -> {ReminderReceiver.refresh(this);StickyNoteWidget.refreshAll(this);});
     }
     @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);if(returnFromSignIn(intent))return;setIntent(intent);acceptLaunch(intent);
+        super.onNewIntent(intent);if(returnFromSignIn(intent))return;
+        shareReceipt=null;shareHandled=false;setIntent(intent);acceptLaunch(intent);
         if(ready && launchEvent!=null)emit(takeLaunch());
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        state.putString("shareReceipt",shareReceipt);
+        state.putBoolean("shareHandled",shareHandled);
+    }
+    private static boolean isIncomingShare(Intent intent){
+        return intent!=null&&(Intent.ACTION_SEND.equals(intent.getAction())||Intent.ACTION_VIEW.equals(intent.getAction())
+            &&intent.getData()!=null&&"content".equals(intent.getData().getScheme()));
     }
     private JSONObject takeLaunch(){
         JSONObject event=launchEvent;
@@ -273,19 +292,29 @@ public final class MainActivity extends Activity {
     }
 
     private void receiveShare(Intent intent,Uri uri){
+        if(readingShares+pendingShares.size()>=MAX_INCOMING_SHARES){
+            if(!shareQueueFull)android.widget.Toast.makeText(this,"Finish the current shares, then share this item again.",android.widget.Toast.LENGTH_LONG).show();
+            shareQueueFull=true;
+            return;
+        }
+        shareQueueFull=false;
+        if(shareReceipt==null)shareReceipt=java.util.UUID.randomUUID().toString();
+        final String receipt=shareReceipt;
         final String type=intent.getType()==null?"text/plain":intent.getType().toLowerCase(java.util.Locale.ROOT);
         final String subject=intent.getStringExtra(Intent.EXTRA_SUBJECT);
         CharSequence supplied=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if(supplied==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()==1)supplied=intent.getClipData().getItemAt(0).getText();
         final String html=intent.getStringExtra(Intent.EXTRA_HTML_TEXT);
         final String caption=supplied==null?null:supplied.toString();
-        worker.execute(()->{
+        readingShares++;
+        shareReader.execute(()->{
             try{
-                JSONObject event=new JSONObject().put("event","sharedContent");
-                if(subject!=null)event.put("subject",subject);
+                JSONObject event=new JSONObject().put("event","sharedContent").put("id",receipt);
+                if(subject!=null)event.put("subject",subject.substring(0,Math.min(500,subject.length())));
+                if(caption!=null&&caption.length()>2*1024*1024)throw new IOException("Choose a shorter text excerpt.");
                 if(uri!=null&&IncomingShare.accepts(type)){
-                    JSONObject file=IncomingShare.stage(this,uri,type);
-                    event.put("file",file).put("id",file.getString("id")).put("text",caption==null?"":caption);
+                    JSONObject file=IncomingShare.stage(this,uri,type,receipt);
+                    event.put("file",file).put("text",caption==null?"":caption);
                 }else if(uri!=null&&(type.startsWith("text/")||type.equals("message/rfc822")||type.equals("application/ics"))){
                     event.put("mime",type).put("text",IncomingShare.readText(this,uri));
                 }else if(caption!=null||html!=null){
@@ -302,7 +331,11 @@ public final class MainActivity extends Activity {
         });
     }
     private void shareEvent(JSONObject event){
-        runOnUiThread(()->{if(ready)emit(event);else pendingShares.addLast(event);});
+        runOnUiThread(()->{
+            readingShares--;
+            if(isDestroyed()||isFinishing())return;
+            if(ready)emit(event);else pendingShares.addLast(event);
+        });
     }
 
     private static WebResourceResponse blocked() {
@@ -369,13 +402,19 @@ public final class MainActivity extends Activity {
                             Store.WidgetCatalog catalog=store.widgetCatalog();
                             WidgetSource source=catalog.source(d.optString("source"));
                             JSONArray widgetRows=new JSONArray();
-                            for(JSONObject task:store.widgetTasks(java.time.LocalDate.now().toString(),source,catalog,3,d.optBoolean("showOverdue",true)))
+                            int previewLimit=Math.max(1,Math.min(256,d.optInt("limit",3)));
+                            for(JSONObject task:store.widgetTasks(java.time.LocalDate.now().toString(),source,catalog,previewLimit,d.optBoolean("showOverdue",true)))
                                 widgetRows.put(new JSONObject().put("id",task.optString("id")).put("completed",task.optLong("completed")!=0));
                             reply(id,new JSONObject().put("source",source.key).put("rows",widgetRows));break;
                         case "dismissMissed":
                             store.dismissMissed(d.getString("id"),ReminderReceiver.missedCutoff());
                             reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
                         case "attachmentSize": reply(id,store.attachmentSize());break;
+                        case "shareHandled":{
+                            final String receipt=d.getString("id");final int ticket=id;
+                            runOnUiThread(()->{if(receipt.equals(shareReceipt))shareHandled=true;reply(ticket,true);});
+                            break;
+                        }
                         case "discardShared":
                             IncomingShare.discard(MainActivity.this,d.getString("id"));reply(id,true);break;
                         case "commit":
@@ -438,7 +477,7 @@ public final class MainActivity extends Activity {
                         }
                         case "export": {
                             final int ticket=id;
-                            String name=cleanName(d.getString("name"));
+                            String name=exportName(d.getString("name"),d.has("base64"));
                             byte[] bytes=d.has("base64")?Base64.decode(d.getString("base64"),Base64.DEFAULT):d.getString("text").getBytes(StandardCharsets.UTF_8);
                             if(bytes.length>Store.BACKUP_LIMIT)throw new IOException("The export is larger than the supported file limit.");
                             runOnUiThread(() -> save(ticket,name,bytes));break;
@@ -662,8 +701,19 @@ public final class MainActivity extends Activity {
     }
     static String cleanName(String name){
         if(name==null)return "File";
-        String safe=name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_").trim();
-        return safe.isEmpty()?"File":safe.substring(0,Math.min(180,safe.length()));
+        String safe=name.replaceAll("[\\\\/:*?\"<>|\\p{Cc}\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]","_").trim().replaceFirst("[. ]+$","");
+        if(safe.matches("(?i)^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\\..*)?$"))safe="_"+safe;
+        if(safe.length()<=180)return safe.isEmpty()?"File":safe;
+        int dot=safe.lastIndexOf('.');
+        int ext=dot<0?0:safe.length()-dot;
+        return ext>=1&&ext<=16?safe.substring(0,180-ext)+safe.substring(dot):"File";
+    }
+    static String exportName(String name,boolean binary){
+        String safe=cleanName(name);
+        int dot=safe.lastIndexOf('.');
+        String ext=dot<0?"":safe.substring(dot+1).toLowerCase(java.util.Locale.ROOT);
+        if(ext.matches("txt|md|csv")||ext.matches(binary?"png|jpg|jpeg|webp|pdf|webm|kritado|bin":"ics|json|html"))return safe;
+        return binary?"Attachment.bin":"Export.txt";
     }
     private static void cancelFinishedReminders(android.app.NotificationManager manager, JSONObject changes) throws JSONException {
         JSONArray updates=changes.getJSONArray("upsert"), drops=changes.getJSONArray("drop");
@@ -707,6 +757,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy(){
         signInHandler.removeCallbacks(cancelSignIn);
         syncNetwork.shutdownNow();
+        shareReader.shutdownNow();
         if(channel!=null){channel.close();channel=null;}
         if(speech!=null){speech.destroy();speech=null;}
         if(mediaRequest!=null){mediaRequest.deny();mediaRequest=null;}

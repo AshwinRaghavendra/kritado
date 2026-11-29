@@ -1,5 +1,6 @@
-import {MAX_BACKUP,dayKey, shiftDay, validDay, dateOf} from './model.js';
-import {localMoment} from './phase1.js';
+import {dayKey, shiftDay, validDay, dateOf} from './model.js';
+import {boundedText,localMoment} from './phase1.js';
+export {boundedText as joinJournalExport};
 
 const dateLine=date=>date.replaceAll('-','');
 const stamp=time=>new Date(time).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
@@ -69,6 +70,10 @@ export function calendarFile(event,created=Date.now()) {
 
 // A template's inert document keeps pasted markup detached from the app and network.
 function sharedHtmlText(html){
+  let count=0;
+  for(let i=html.indexOf('<');i!==-1;i=html.indexOf('<',i+1)){
+    if(++count>20000)throw new Error('This message is too complex to import. Share a shorter excerpt.');
+  }
   const template=document.createElement('template');
   template.innerHTML=html.replace(/<br\s*\/?>|<\/(?:div|p|li|tr)>/gi,'\n');
   template.content.querySelectorAll('script,style,template,head').forEach(el=>el.remove());
@@ -197,7 +202,7 @@ function durationMinutes(value){
   return (m[1]==='-'?-1:1)*(Number(m[2]||0)*10080+Number(m[3]||0)*1440+Number(m[4]||0)*60+Number(m[5]||0));
 }
 function calendarRepeat(rule,base){
-  if(!rule||!base||base.foreign)return null;
+  if(!rule||rule.length>512||!base||base.foreign)return null;
   const names=['MO','TU','WE','TH','FR','SA','SU'];
   const allowed=['FREQ','INTERVAL','COUNT','UNTIL','BYDAY','WKST'];
   const parts=rule.toUpperCase().split(';').map(part=>part.split('='));
@@ -261,14 +266,17 @@ function readCalendarRecord(kind,fields,alarms) {
     reminder:reminders[0]||'',extraReminders:reminders.slice(1,5),...repeat}};
 }
 
+const eventProperties=new Set(['UID','SUMMARY','DESCRIPTION','RECURRENCE-ID','STATUS','DTSTART','DUE','DTEND','DURATION','COMPLETED',
+  'RRULE','RDATE','EXDATE','URL','ATTACH','LOCATION','PRIORITY']);
+const alarmProperties=new Set(['ACTION','REPEAT','TRIGGER']);
 export function readCalendarFile(raw) {
   localZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(raw.length>2*1024*1024)throw new Error('Choose a calendar file under 2 MB.');
-  const lines=raw.replace(/(?:\r\n|\n|\r)[ \t]/g,'').split(/\r\n|\n|\r/);
+  const lines=raw.replace(/(?:\r\n|\n|\r)[ \t]/g,'').matchAll(/[^\r\n]+/g);
   const stack=[], records=[];
   let fields=null, alarms=[], alarm=null, opened=false, closed=false, skipped=0, total=0;
   const malformed=()=>new Error('Choose a complete iCalendar file.');
-  for(const line of lines){
+  for(const [line] of lines){
     if(!line.trim())continue;
     const boundary=/^(BEGIN|END):([A-Z0-9-]+)$/i.exec(line);
     if(boundary){
@@ -301,9 +309,18 @@ export function readCalendarFile(raw) {
     if(!stack.length)throw malformed();
     const properties=stack.length===2?fields:stack.length===3?alarm:null;
     if(!properties)continue;
-    // Parameters can contain quoted colons. Only a colon outside quotes starts the value.
-    const property=/^([A-Z0-9-]+)((?:[^:"]|"[^"]*")*):(.*)$/i.exec(line);
-    if(property&&!properties.has(property[1].toUpperCase()))properties.set(property[1].toUpperCase(),[property[3],property[2]]);
+    const header=/^([A-Z0-9-]+)([;:])/i.exec(line);
+    if(!header)continue;
+    const name=header[1].toUpperCase();
+    if(!(properties===alarm?alarmProperties:eventProperties).has(name)||properties.has(name))continue;
+    // Scan quoted parameters once. Only an unquoted colon starts their value.
+    let colon=name.length, quoted=false;
+    while(colon<line.length){
+      if(line[colon]==='"')quoted=!quoted;
+      else if(line[colon]===':'&&!quoted)break;
+      colon++;
+    }
+    if(colon<line.length)properties.set(name,[line.slice(colon+1),line.slice(name.length,colon)]);
   }
   if(!closed||stack.length)throw malformed();
   return {records,skipped};
@@ -323,16 +340,20 @@ function taskNoteFields(task, list) {
 const attachmentNames=(task, name)=>(task.attachments||[]).map(name).filter(Boolean);
 
 export function taskNotesText(tasks, listName, attachmentName) {
-  const lines=[];
-  for(const task of tasks){
-    lines.push(task.title, ...taskNoteFields(task,listName(task.listId)).map(([key,value])=>key+': '+value));
-    if(task.notes)lines.push('', 'Notes', task.notes);
-    if(task.steps?.length)lines.push('', 'Checklist', ...task.steps.map(step=>(step.done?'[x] ':'[ ] ')+step.text));
-    const names=attachmentNames(task,attachmentName);
-    if(names.length)lines.push('', 'Attachment names', ...names.map(name=>'- '+name));
-    lines.push('', '--------------------', '');
+  function* parts(){
+    yield 'Kritado task export\n\n';
+    let separator='';
+    for(const task of tasks){
+      const lines=[task.title,...taskNoteFields(task,listName(task.listId)).map(([key,value])=>key+': '+value)];
+      if(task.notes)lines.push('', 'Notes', task.notes);
+      if(task.steps?.length)lines.push('', 'Checklist', ...task.steps.map(step=>(step.done?'[x] ':'[ ] ')+step.text));
+      const names=attachmentNames(task,attachmentName);
+      if(names.length)lines.push('', 'Attachment names', ...names.map(name=>'- '+name));
+      lines.push('', '--------------------', '');
+      yield separator+lines.join('\n');separator='\n';
+    }
   }
-  return 'Kritado task export\n\n'+lines.join('\n');
+  return boundedText(parts());
 }
 
 const markdownText=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
@@ -343,19 +364,6 @@ function markdownNotes(notes) {
     .replace(/^[ \t]+/g,prefix=>prefix.replaceAll(' ','&#32;').replaceAll('\t','&#9;'))
     .replace(/^[-+=]/,'\\$&')
     .replace(/^(\d+)([.)])(?=[ \t])/,'$1\\$2')).join('  \n');
-}
-
-export function joinJournalExport(parts,separator='',limit=MAX_BACKUP) {
-  const encoder=new TextEncoder(), chunks=[];
-  const separatorBytes=encoder.encode(separator).byteLength;
-  let remaining=limit;
-  for(const part of parts){
-    if(chunks.length)remaining-=separatorBytes;
-    remaining-=encoder.encode(part).byteLength;
-    if(remaining<0)throw new Error('This export is too large. Choose a shorter date range.');
-    chunks.push(part);
-  }
-  return chunks.join(separator);
 }
 
 export function journalText(entries,markdown,kind,details=()=>[]) {
@@ -376,7 +384,7 @@ export function journalText(entries,markdown,kind,details=()=>[]) {
       yield markdown?markdownNotes(entry.body):entry.body;yield '';
     }
   }
-  return joinJournalExport(lines(),'\n');
+  return boundedText(lines(),'\n');
 }
 
 export function taskNotesMarkdown(tasks, listName, attachmentName) {
@@ -386,17 +394,19 @@ export function taskNotesMarkdown(tasks, listName, attachmentName) {
     groups.get(task.listId).push(task);
   }
   const inline=value=>markdownText(value.replace(/[\r\n]+/g,' '));
-  const lines=['# Kritado task export', ''];
-  for(const [id,group] of groups){
-    lines.push('## '+inline(listName(id)), '');
-    for(const task of group){
-      lines.push('### '+inline(task.title), '');
-      lines.push(...taskNoteFields(task).map(([key,value])=>'- **'+key+'** '+inline(value)), '');
-      if(task.notes)lines.push('#### Notes', '', markdownNotes(task.notes), '');
-      if(task.steps?.length)lines.push('#### Checklist', '', ...task.steps.map(step=>'- '+(step.done?'[x] ':'[ ] ')+inline(step.text)), '');
-      const names=attachmentNames(task,attachmentName);
-      if(names.length)lines.push('#### Attachment names', '', ...names.map(name=>'- '+inline(name)), '');
+  function* parts(){
+    yield '# Kritado task export\n';
+    for(const [id,group] of groups){
+      yield '## '+inline(listName(id))+'\n';
+      for(const task of group){
+        const lines=['### '+inline(task.title), '',...taskNoteFields(task).map(([key,value])=>'- **'+key+'** '+inline(value)), ''];
+        if(task.notes)lines.push('#### Notes', '', markdownNotes(task.notes), '');
+        if(task.steps?.length)lines.push('#### Checklist', '', ...task.steps.map(step=>'- '+(step.done?'[x] ':'[ ] ')+inline(step.text)), '');
+        const names=attachmentNames(task,attachmentName);
+        if(names.length)lines.push('#### Attachment names', '', ...names.map(name=>'- '+inline(name)), '');
+        yield lines.join('\n');
+      }
     }
   }
-  return lines.join('\n');
+  return boundedText(parts(),'\n');
 }

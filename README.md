@@ -12,6 +12,8 @@ See the [device-first refactor and verification](docs/device-first-refactor.md) 
 
 ## Run a local build
 
+For private vulnerability reporting, release checks and the security review, see the [security policy](SECURITY.md).
+
 From the repository root, run this command in Git Bash on Windows.
 
 ```bash
@@ -114,6 +116,8 @@ For Microsoft Store MSIX and Google Play App Bundle packaging, see the [store bu
 Windows uses a pinned, hash-checked WebView2 package. Both packages include local assets and have no runtime package-manager dependencies.
 
 ## What to try
+
+Run `npm test` for the shared editing, data recovery, time-zone, import and sync regression checks. See the [2611.28.41 reliability review](docs/code-review-2611.28.41.md) for packaged-app test results and device coverage.
 
 1. Add a task using the inline field on Today. It should appear in Planned without acquiring a due date.
 2. Add a task from Inbox. It should stay undated. Open it and try setting a plan, a deadline, and a reminder independently.

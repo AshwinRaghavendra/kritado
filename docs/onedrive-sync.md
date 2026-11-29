@@ -18,9 +18,17 @@ The OneDrive writer accepts generated workspace, batch and chunk names. It write
 
 Sequential edits should coalesce before upload. Deduplicate unchanged fields and file chunks. Keep local partial-download checkpoints bounded. Any remote cleanup must preserve tombstones, recovery on a new device, offline edits, and simultaneous writers.
 
+The native transport accepts only Kritado’s registered personal-account client and the grants used by the installed platform. A token exchange is scoped to either the OneDrive app folder or a separate read-only To Do import. Only a file-content GET can follow a download redirect. Every hop uses HTTPS and a fresh request without the bearer token, bounded to known personal OneDrive storage hosts. An unrecognized storage host must fail closed until reviewed. [Graph file downloads](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content?view=graph-rest-1.0) · [OneDrive consumer endpoints](https://learn.microsoft.com/en-us/sharepoint/required-urls-and-ports)
+
+Initial recovery-key verification downloads at most 16 candidate envelopes. The native database transaction validates up to 20 record shadows and 14 received chunks and rolls back the entire record edit if its sync metadata is invalid. On a Windows development checkout with the Android SDK and JDK configured, run `scripts/verify-onedrive-transport.ps1 -Executable <compiled-Kritado.exe>` in Windows PowerShell to exercise the native transport policies, interrupted account-cache cleanup, and SQLite rollback using synthetic data.
+
 An unsupported attachment already present locally remains available on its original device. Sync other records and omit this file from shared task and journal links. Report the exception in the sync panel. Replacing or removing the local file should make it eligible for reconsideration. Remote integrity failures must leave the original cloud object eligible for retry and preserve the local copy.
 
 A malformed or unauthenticated record batch must leave later valid batches available to sync. Report the offending generated filename. Invalidate the folder-tag cache so a subsequent sync retries the item, including when its listing has the same tag.
+
+If a referenced file chunk is missing, apply independent records and retry the complete attachment after the chunk returns. Publish each committed change to the open workspace before fetching the next remote batch, including in manual mode. When connecting, verify the recovery key against the existing encrypted data. Remember its fingerprint on this device and stop before uploading if the key later changes.
+
+Once a device records a confirmed disconnect, it must stop syncing. If the app closes before local cleanup finishes, the next launch must finish disconnecting before allowing another connection.
 
 After a successful sync a device may compact its own authenticated batches. Check a bounded window at most once per day automatically, or use **Clean up sync history**. Remove a batch only if newer retained changes cover every field it carried, keeping seven distinct journal bodies. Preserve batches containing attachment references, attachment manifests, deletions or recreations. Use the listed file version as a precondition for each removal. Other devices, unknown files, the recovery marker and file chunks are outside this operation. Cloud items removed through Graph go to the OneDrive recycle bin. [Microsoft Graph deletion semantics](https://learn.microsoft.com/en-us/graph/api/driveitem-delete?view=graph-rest-1.0)
 

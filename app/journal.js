@@ -10,10 +10,26 @@ const searchIndex=entry=>journalKey([entry.body,entry.title,entry.place,...(entr
   ...(entry.trackers||[]).flatMap(row=>[row.name,row.value])].join('\n'));
 export const journalKind=entry=>({taskNote:'Task note',daily:'Daily review',weekly:'Weekly review'}[entry.type]||'Journal entry');
 
-export function withJournalBody(entry,body,stamp=Date.now()) {
+// An editor change replaces the span between its common prefix and suffix.
+function removedMajority(previous,body) {
+  const keep=Math.ceil(previous.length/2);
+  if(body.length<keep)return true;
+  let prefix=0;
+  while(prefix<keep&&previous[prefix]===body[prefix])prefix++;
+  let suffix=0;
+  while(prefix+suffix<keep&&previous[previous.length-1-suffix]===body[body.length-1-suffix])suffix++;
+  return prefix+suffix<keep;
+}
+
+export function withJournalBody(entry,body,stamp=Date.now(),autosave=false) {
   if(entry.body===body)return entry;
-  const history=journalHistory([{at:entry.updated||entry.created,body:entry.body},...(entry.history||[])]);
-  return {...entry,body,updated:Math.max(stamp,entry.updated),...(history.length?{history}:{})};
+  const previous=entry.updated||entry.created;
+  const next={...entry,body,updated:Math.max(stamp,previous)};
+  const history=entry.history||[];
+  if(!autosave||(!history.length&&entry.body)||stamp-previous>=10*60*1000||removedMajority(entry.body,body)){
+    if(history[0]?.body!==entry.body)next.history=journalHistory([{at:previous,body:entry.body},...history]);
+  }
+  return next;
 }
 
 export class Journal {
@@ -22,11 +38,9 @@ export class Journal {
     this.save=save;
     this.statusChanged=statusChanged;
     this.byDay=new Map();
-    this.previews=new Map();
     this.byTask=new Map();
     this.searchText=new Map();
     this.blank=new Map();
-    this.defaultBlank=new Map();
     this.pending=new Map();
     this.queue=Promise.resolve();
   }
@@ -67,17 +81,8 @@ export class Journal {
     return operation;
   }
 
-  updatePreview(day) {
-    const rows=[...(this.byDay.get(day)?.values()||[])].sort(chronological);
-    const first=rows.find(entry=>entry.type==='entry'&&(entry.title||entry.body.trim()))||rows.find(entry=>entry.title||entry.body.trim());
-    if(first)this.previews.set(day,first.title||first.body.trim().split(/\r?\n/,2).map(line=>line.slice(0,160)).join('\n').slice(0,200));
-    else this.previews.delete(day);
-    if(!rows.length)this.byDay.delete(day);
-  }
-
   rebuild() {
     this.byDay.clear();
-    this.previews.clear();
     this.byTask.clear();
     this.searchText.clear();
     for(const entry of this.records.values()){
@@ -85,12 +90,13 @@ export class Journal {
       this.index(entry);
       if(!entry.deleted)this.searchText.set(entry.id,searchIndex(entry));
     }
-    for(const day of this.byDay.keys())this.updatePreview(day);
   }
 
   recordChanged(before,after) {
     if(before){
-      this.byDay.get(before.day)?.delete(before.id);
+      const entries=this.byDay.get(before.day);
+      entries?.delete(before.id);
+      if(entries&&!entries.size)this.byDay.delete(before.day);
       for(const id of before.taskIds||[]){
         const entries=this.byTask.get(id);
         entries?.delete(before.id);
@@ -104,32 +110,24 @@ export class Journal {
     }
     if(after){
       this.blank.delete(after.id);
-      if(this.defaultBlank.get(after.day)===after.id)this.defaultBlank.delete(after.day);
       this.index(after);
     }
-    if(before&&before.day!==after?.day)this.updatePreview(before.day);
-    if(after)this.updatePreview(after.day);
   }
 
   entries(day) {
     const rows=[...(this.byDay.get(day)?.values()||[])];
-    const placeholder=this.defaultBlank.get(day);
-    if(rows.some(entry=>entry.type==='entry')&&placeholder&&!this.text(placeholder).trim()&&!this.title(placeholder))this.discardBlank(placeholder);
     for(const entry of this.blank.values())if(entry.day===day)rows.push(entry);
     return rows.sort(chronological);
   }
 
-  start(day,automatic=false,fields={}) {
+  start(day,fields={}) {
     const row=makeJournal(day,fields);
     this.blank.set(row.id,row);
-    if(automatic)this.defaultBlank.set(day,row.id);
     return row;
   }
 
   discardBlank(id) {
     if(this.pending.has(id))return false;
-    const entry=this.blank.get(id);
-    if(entry&&this.defaultBlank.get(entry.day)===id)this.defaultBlank.delete(entry.day);
     return this.blank.delete(id);
   }
 
@@ -186,7 +184,7 @@ export class Journal {
         if(saved?.deleted)throw new Error('Entry is in Trash.');
         if(saved?(saved.body!==body||(saved.title||'')!==title):Boolean(body.trim()||title)){
           const stamp=Math.max(Date.now(),saved?.updated||0);
-          const next=saved?withJournalBody(saved,body,stamp):{...current.entry,body};
+          const next=saved?withJournalBody(saved,body,stamp,true):{...current.entry,body};
           await this.save({...next,...(title||saved?.title?{title}:{}),updated:stamp});
         }else if(!saved){
           this.blank.set(id,{...current.entry,body});

@@ -11,6 +11,11 @@ final class Store {
     private var db: OpaquePointer?
     private let kinds: Set<String> = ["task", "list", "template", "attachment", "settings", "journal"]
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private static let activeReminder = """
+        kind='task' AND coalesce(json_extract(payload,'$.completed'),0)=0
+        AND coalesce(json_extract(payload,'$.deleted'),0)=0 AND coalesce(json_extract(payload,'$.skipped'),0)=0
+        AND (coalesce(json_extract(payload,'$.reminder'),'')<>'' OR json_array_length(payload,'$.extraReminders')>0)
+        """
 
     init() throws {
         var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Kritado", isDirectory: true)
@@ -25,6 +30,7 @@ final class Store {
         }
         try execute("PRAGMA synchronous=FULL")
         try execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(kind,id))")
+        try execute("CREATE INDEX IF NOT EXISTS task_reminders ON records(kind) WHERE " + Self.activeReminder)
         try execute("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)")
         try execute("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)")
@@ -35,7 +41,12 @@ final class Store {
     func statement(_ sql: String, _ args: [String]) throws -> OpaquePointer {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw HostError(message: "Could not prepare workspace operation.") }
-        for (index, value) in args.enumerated() { sqlite3_bind_text(stmt, Int32(index + 1), value, -1, transient) }
+        for (index, value) in args.enumerated() {
+            guard sqlite3_bind_text(stmt, Int32(index + 1), value, -1, transient) == SQLITE_OK else {
+                sqlite3_finalize(stmt)
+                throw HostError(message: "Could not bind workspace operation.")
+            }
+        }
         return stmt
     }
     func execute(_ sql: String, _ args: [String] = []) throws {
@@ -43,10 +54,20 @@ final class Store {
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_DONE else { throw HostError(message: "Could not save workspace changes.") }
     }
-    func records(content: Bool, kinds: [String] = []) throws -> [[String: Any]] {
+    func records(content: Bool) throws -> [[String: Any]] {
         let payload = content ? "payload" : "CASE WHEN kind='attachment' THEN json_remove(payload,'$.content') ELSE payload END"
-        let filter = kinds.isEmpty ? "" : " WHERE kind IN (" + Array(repeating: "?", count: kinds.count).joined(separator: ",") + ")"
-        let stmt = try statement("SELECT kind," + payload + " FROM records" + filter, kinds)
+        return try readRecords("SELECT kind," + payload + " FROM records")
+    }
+    func reminderRecords() throws -> [[String: Any]] {
+        try readRecords("""
+            SELECT kind,payload FROM records WHERE kind='settings'
+            UNION ALL SELECT kind,json_object('id',id,'title',json_extract(payload,'$.title'),
+                'reminder',json_extract(payload,'$.reminder'),'extraReminders',json_extract(payload,'$.extraReminders'))
+            FROM records WHERE \(Self.activeReminder)
+            """)
+    }
+    private func readRecords(_ sql: String) throws -> [[String: Any]] {
+        let stmt = try statement(sql, [])
         defer { sqlite3_finalize(stmt) }
         var result: [[String: Any]] = []
         var status = sqlite3_step(stmt)
@@ -276,7 +297,10 @@ final class Store {
         }
     }
     private func identity(_ row: [String: Any], _ value: [String: Any]) throws -> (String, String) {
-        guard let kind = row["kind"] as? String, kinds.contains(kind), let id = value["id"] as? String, id.range(of: "^[A-Za-z0-9:_-]{1,100}$", options: .regularExpression) != nil else { throw HostError(message: "Invalid record identity.") }
+        guard let kind = row["kind"] as? String, kinds.contains(kind), let id = value["id"] as? String,
+              id.utf8.count <= 100, id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil else {
+            throw HostError(message: "Invalid record identity.")
+        }
         return (kind, id)
     }
     func readDrafts() throws -> Any {

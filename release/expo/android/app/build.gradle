@@ -3,8 +3,13 @@ plugins {
 }
 
 def repo = rootProject.file('../../..')
+def inputsDir = file(providers.gradleProperty('kritadoInputs').getOrElse(new File(repo, '.build/android-inputs').absolutePath))
+if (providers.gradleProperty('kritadoBuildDir').isPresent()) {
+    layout.buildDirectory.set(file(providers.gradleProperty('kritadoBuildDir').get()))
+}
 def releaseVersion = new groovy.json.JsonSlurper().parse(new File(repo, 'package.json')).version
 android {
+    enableKotlin = false
     namespace 'app.kritado.planner'
     compileSdk 36
     defaultConfig {
@@ -15,9 +20,16 @@ android {
         versionName releaseVersion
     }
     sourceSets.main {
-        manifest.srcFile new File(repo, '.build/android-inputs/GradleManifest.xml')
+        manifest.srcFile new File(inputsDir, 'GradleManifest.xml')
         java.srcDirs = [new File(repo, 'android/src')]
-        res.srcDirs = [new File(repo, '.build/android-inputs/res')]
-        assets.srcDirs = [new File(repo, '.build/android-inputs/assets')]
+        res.srcDirs = [new File(inputsDir, 'res')]
+        assets.srcDirs = [new File(inputsDir, 'assets')]
     }
+}
+
+tasks.register('validateKritadoBundle', JavaExec) {
+    dependsOn 'bundleRelease'
+    classpath = rootProject.buildscript.configurations.classpath
+    mainClass = 'com.android.tools.build.bundletool.BundleToolMain'
+    args 'validate', '--bundle=' + layout.buildDirectory.file('outputs/bundle/release/app-release.aab').get().asFile
 }

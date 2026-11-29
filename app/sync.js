@@ -256,13 +256,14 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
 
 // Local mutations and their dirty IDs commit together in each host. A sync decision
 // can commit only against the revision it read, including native widget changes.
-export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,onApplied=()=>{},onProgress=()=>{},canApply=()=>true}){
+export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,commitRecords=data=>call('commit',data),onProgress=()=>{},canApply=()=>true}){
   const transport={drive,cipher,textOnly,call,onProgress};
   const read=(keys=[],names=[])=>call('syncRead',{workspace,keys,names});
   async function save(s,meta,upsert=[],drop=[]){
     if(!canApply())throw Error('Sync paused while editing. Changes are saved on this device.');
-    await call('commit',{upsert,drop,syncTxn:{workspace,rev:s.rev,clock:s.clock,pending:'',seen:'',shadows:[],...meta}});
-    if(upsert.length||drop.length)await onApplied();
+    const data={upsert,drop,syncTxn:{workspace,rev:s.rev,clock:s.clock,pending:'',seen:'',shadows:[],...meta}};
+    if(upsert.length||drop.length)await commitRecords(data);
+    else await call('commit',data);
   }
   async function flush(s){
     while(s.pending||s.dirty.length){

@@ -1,4 +1,5 @@
 import EventKitUI
+import ImageIO
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
@@ -14,33 +15,30 @@ extension HostController {
 @MainActor
 final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, @preconcurrency EKEventEditViewDelegate {
     typealias Reply = (Result<Any, Error>) -> Void
-    private nonisolated static let fileLimit = 5 * 1024 * 1024
     private static let backupLimit = 48 * 1024 * 1024
 
     private weak var owner: UIViewController?
-    private var reply: Reply?
+    private var active: (controller: UIViewController, reply: Reply)?
     private var exportFolder: URL?
-    private var importLimit = fileLimit
-    private var calendarStore: EKEventStore?
+    private var importLimit = ShareInbox.fileLimit
 
     init(owner: UIViewController) { self.owner = owner }
 
     private func present(_ controller: UIViewController, reply: @escaping Reply) throws {
-        guard let owner, owner.presentedViewController == nil, self.reply == nil else {
+        guard let owner, owner.presentedViewController == nil, active == nil else {
             throw HostError(message: "Finish the current system action first.")
         }
-        self.reply = reply
-        controller.presentationController?.delegate = self
+        active = (controller, reply)
         owner.present(controller, animated: true)
+        controller.presentationController?.delegate = self
     }
 
-    private func finish(_ result: Result<Any, Error>) {
+    private func takeReply(for controller: UIViewController) -> Reply? {
+        guard let active, active.controller === controller else { return nil }
+        self.active = nil
         if let exportFolder { try? FileManager.default.removeItem(at: exportFolder) }
         exportFolder = nil
-        calendarStore = nil
-        let reply = self.reply
-        self.reply = nil
-        reply?(result)
+        return active.reply
     }
 
     func pick(_ purpose: String, reply: @escaping Reply) throws {
@@ -65,20 +63,22 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = self
         try present(picker, reply: reply)
-        importLimit = purpose == "microsoftTodo" ? 32 * 1024 * 1024 : purpose == "backup" ? Self.backupLimit : Self.fileLimit
+        importLimit = purpose == "microsoftTodo" ? 32 * 1024 * 1024 : purpose == "backup" ? Self.backupLimit : ShareInbox.fileLimit
     }
 
     func export(_ data: [String: Any], reply: @escaping Reply) throws {
-        let name = try filename(data["name"] as? String)
+        let name = exportFilename(data["name"] as? String, binary: data["base64"] is String)
         let bytes: Data
-        if let base64 = data["base64"] as? String, let decoded = Data(base64Encoded: base64) {
+        if let base64 = data["base64"] as? String {
+            guard base64.utf8.count <= ((Self.backupLimit + 2) / 3) * 4,
+                  let decoded = Data(base64Encoded: base64), decoded.count <= Self.backupLimit else { throw HostError(message: "Invalid or oversized export.") }
             bytes = decoded
         } else if let text = data["text"] as? String {
+            guard text.utf8.count <= Self.backupLimit else { throw HostError(message: "This export exceeds 48 MB.") }
             bytes = Data(text.utf8)
         } else {
             throw HostError(message: "Could not prepare this export.")
         }
-        guard bytes.count <= Self.backupLimit else { throw HostError(message: "This export exceeds 48 MB.") }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let file = folder.appendingPathComponent(name)
         do {
@@ -95,29 +95,33 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        if exportFolder != nil {
-            finish(.success(!urls.isEmpty))
+        let exporting = exportFolder != nil
+        guard let reply = takeReply(for: controller) else { return }
+        if exporting {
+            reply(.success(!urls.isEmpty))
             return
         }
-        guard let url = urls.first else { finish(.success(NSNull())); return }
+        guard let url = urls.first else { reply(.success(NSNull())); return }
         let limit = importLimit
-        Task.detached {
-            let result = Result { try Self.readFile(url, limit: limit) }
-            await self.finish(result.map { $0 as Any })
+        Task {
+            let result = await Task.detached { Result { try Self.readFile(url, limit: limit) } }.value
+            reply(result.map { $0 as Any })
         }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finish(.success(exportFolder == nil ? NSNull() as Any : false))
+        let value: Any = exportFolder == nil ? NSNull() as Any : false
+        takeReply(for: controller)?(.success(value))
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard let reply = takeReply(for: picker) else { return }
         picker.dismiss(animated: true)
-        guard let provider = results.first?.itemProvider else { finish(.success(NSNull())); return }
+        guard let provider = results.first?.itemProvider else { reply(.success(NSNull())); return }
         let types: [UTType] = [.jpeg, .png, .webP]
         let original = provider.registeredTypeIdentifiers.lazy.compactMap { UTType($0) }.first { types.contains($0) }
         guard let type = original ?? types.first(where: { provider.hasItemConformingToTypeIdentifier($0.identifier) }) else {
-            finish(.failure(HostError(message: "Choose a JPEG, PNG, or WebP photo under 5 MB.")))
+            reply(.failure(HostError(message: "Choose a JPEG, PNG, or WebP photo under 5 MB.")))
             return
         }
         let name = provider.suggestedName
@@ -125,39 +129,41 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
             let result = Result {
                 if let error { throw error }
                 guard let url else { throw HostError(message: "Could not open the photo.") }
-                var file = try Self.readFile(url, limit: Self.fileLimit)
+                var file = try Self.readFile(url, limit: ShareInbox.fileLimit)
                 if let name, let suffix = type.preferredFilenameExtension {
                     file["name"] = ((name as NSString).deletingPathExtension + "." + suffix)
                 }
                 file["mime"] = type.preferredMIMEType ?? "application/octet-stream"
                 return file
             }
-            Task { @MainActor in self.finish(result.map { $0 as Any }) }
+            Task { @MainActor in reply(result.map { $0 as Any }) }
         }
     }
 
     private nonisolated static func readFile(_ url: URL, limit: Int) throws -> [String: String] {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        guard let bytes = try handle.read(upToCount: limit + 1), !bytes.isEmpty, bytes.count <= limit else {
-            throw HostError(message: "Choose a nonempty file under \(limit / 1024 / 1024) MB.")
-        }
+        let bytes = try ShareInbox.readFile(url, limit: limit)
         return ["name": String(url.lastPathComponent.prefix(180)),
                 "mime": UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
                 "content": bytes.base64EncodedString()]
     }
 
-    private func filename(_ name: String?) throws -> String {
-        guard let name, !name.isEmpty, name.utf8.count <= 240, name != ".", name != "..",
-              !name.contains("/"), !name.contains("\\"), name.rangeOfCharacter(from: .controlCharacters) == nil else {
-            throw HostError(message: "This file has an invalid name.")
-        }
-        return name
+    private func exportFilename(_ name: String?, binary: Bool) -> String {
+        let fallback = binary ? "Attachment.bin" : "Export.txt"
+        guard let name, !name.isEmpty, name.utf8.count <= 240,
+              !name.hasPrefix("."), name == name.trimmingCharacters(in: .whitespacesAndNewlines),
+              name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)) == nil
+        else { return fallback }
+        let ext = (name as NSString).pathExtension.lowercased()
+        let formats = binary ? ["png","jpg","jpeg","webp","pdf","webm","kritado","bin"] : ["ics","json","html"]
+        return (["txt","md","csv"].contains(ext) || formats.contains(ext)) ? name : fallback
     }
 
     func calendar(_ data: [String: Any], reply: @escaping Reply) throws {
-        guard let title = data["title"] as? String, !title.isEmpty,
-              let start = data["start"] as? Double, let end = data["end"] as? Double, end > start else {
+        let notes = data["notes"] as? String ?? ""
+        guard let title = data["title"] as? String, !title.isEmpty, title.utf16.count <= 500, notes.utf16.count <= 40000,
+              let start = data["start"] as? Double, let end = data["end"] as? Double,
+              start.isFinite, end.isFinite, start >= -62135596800000, end < 253402300800000,
+              end > start, end - start <= 27 * 60 * 60 * 1000 else {
             throw HostError(message: "Choose a valid event title and date.")
         }
         let store = EKEventStore()
@@ -166,27 +172,35 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         event.startDate = Date(timeIntervalSince1970: start / 1000)
         event.endDate = Date(timeIntervalSince1970: end / 1000)
         event.isAllDay = data["allDay"] as? Bool ?? false
-        event.notes = data["notes"] as? String
-        if let alert = data["alert"] as? Int { event.addAlarm(EKAlarm(relativeOffset: -Double(alert) * 60)) }
+        event.notes = notes
+        if let alert = data["alert"] as? Int {
+            guard [0, 5, 15, 30, 60, 1440].contains(alert) else { throw HostError(message: "Choose a supported calendar alert.") }
+            event.addAlarm(EKAlarm(relativeOffset: -Double(alert) * 60))
+        }
         let editor = EKEventEditViewController()
         editor.eventStore = store
         editor.event = event
         editor.editViewDelegate = self
         try present(editor, reply: reply)
-        calendarStore = store
     }
 
     func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) {
+        guard let reply = takeReply(for: controller) else { return }
         controller.dismiss(animated: true) {
-            self.finish(.success(action == .saved ? "Calendar event saved" : ""))
+            reply(.success(action == .saved ? "Calendar event saved" : ""))
         }
     }
 
     func share(_ data: [String: Any], reply: @escaping Reply) throws {
         let item: Any
-        if let text = data["text"] as? String {
+        if let text = data["text"] as? String, text.utf16.count <= 250000 {
             item = text
-        } else if let base64 = data["base64"] as? String, let bytes = Data(base64Encoded: base64),
+        } else if let base64 = data["base64"] as? String, base64.utf8.count <= ((ShareInbox.fileLimit + 2) / 3) * 4,
+                  let bytes = Data(base64Encoded: base64), bytes.count <= ShareInbox.fileLimit, bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) == 1,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...4096).contains(width),
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...4096).contains(height),
                   let image = UIImage(data: bytes) {
             item = image
         } else {
@@ -226,8 +240,9 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         if let bounds = owner?.view.bounds {
             sheet.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
         }
-        sheet.completionWithItemsHandler = { _, _, _, error in
-            self.finish(error.map { .failure($0) } ?? .success(""))
+        sheet.completionWithItemsHandler = { [weak self, weak sheet] _, _, _, error in
+            guard let sheet else { return }
+            self?.takeReply(for: sheet)?(error.map { .failure($0) } ?? .success(""))
         }
         try present(sheet, reply: reply)
     }
@@ -260,10 +275,11 @@ private final class ChecklistPages: UIPrintPageRenderer {
 
 extension Integrations: UIAdaptivePresentationControllerDelegate {
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        switch presentationController.presentedViewController {
+        let controller = presentationController.presentedViewController
+        switch controller {
         case let picker as UIDocumentPickerViewController: documentPickerWasCancelled(picker)
-        case is EKEventEditViewController, is UIActivityViewController: finish(.success(""))
-        default: finish(.success(NSNull()))
+        case is EKEventEditViewController, is UIActivityViewController: takeReply(for: controller)?(.success(""))
+        default: takeReply(for: controller)?(.success(NSNull()))
         }
     }
 }

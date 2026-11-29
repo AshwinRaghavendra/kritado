@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, existsSync, cpSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join,relative,sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { installAndroidBrand } from './brand.mjs';
 import { installAppAssets } from './app-assets.mjs';
-import { version, buildNumber } from './version.mjs';
+import { version, buildNumber, webView2Version } from './version.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = join(root, '.build');
@@ -45,7 +45,7 @@ function windows(stage) {
   const pkg=join(deps,'webview2.nupkg');
   ensure(bin,deps);
   if (!existsSync(pkg)) {
-    const release='1.0.4314.35';
+    const release=webView2Version;
     run('curl.exe',['-fLsS','--retry','2','https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/'+release+'/microsoft.web.webview2.'+release+'.nupkg','-o',pkg+'.download']);
     copyFileSync(pkg+'.download',pkg);
   }
@@ -83,7 +83,14 @@ function windows(stage) {
     }
   }
   copyFileSync(join(root,'windows','Kritado.exe.config'),join(bin,'Kritado.exe.config'));
-  installAppAssets(root,join(bin,'app'));
+  const webAssets=join(bin,'app');
+  installAppAssets(root,webAssets);
+  const webManifest=join(stage,'web-assets.txt');
+  const served=sources(webAssets,'').filter(file=>/\.(?:html|css|js|svg|ttf)$/.test(file)).sort();
+  writeFileSync(webManifest,served.map(file=>{
+    const name=relative(webAssets,file).split(sep).join('/'),bytes=readFileSync(file);
+    return [name,bytes.length,createHash('sha256').update(bytes).digest('base64')].join('\t');
+  }).join('\n'));
   const framework=join(windowsDir,'Microsoft.NET','Framework64','v4.0.30319');
   const branding=join(stage,'brand');
   ensure(branding);
@@ -107,7 +114,7 @@ function windows(stage) {
     '[assembly: System.Reflection.AssemblyInformationalVersion("'+version+'")]\n');
   run(join(framework,'csc.exe'),[
     '/nologo','/target:winexe','/platform:x64','/optimize+', '/out:'+join(bin,'Kritado.exe'),
-    '/win32icon:'+icon,
+    '/win32icon:'+icon,'/resource:'+webManifest+',kritado.web-assets',
     ...(testing?['/define:TESTING']:[]),
     '/reference:'+winmd,...contracts.map(ref=>'/reference:'+ref),...['System.Runtime','System.Runtime.InteropServices.WindowsRuntime','System.Runtime.WindowsRuntime'].map(name=>'/reference:'+join(framework,name+'.dll')),
     ...['WindowsBase','PresentationCore','PresentationFramework'].map(name=>'/reference:'+join(framework,'WPF',name+'.dll')),
@@ -162,8 +169,9 @@ function androidInputs(destination) {
     .replace('package="app.kritado.planner"','package="com.ashwinraghavendra.kritado"')
     .replace(/android:name="\.(\w+)"/g,'android:name="app.kritado.planner.$1"')
     .replace('app.kritado.planner.share','com.ashwinraghavendra.kritado.share');
-  writeFileSync(join(destination,'StoreManifest.xml'),storeManifest);
-  writeFileSync(join(destination,'GradleManifest.xml'),storeManifest.replace(' package="com.ashwinraghavendra.kritado"',''));
+  // The Gradle release project supplies the application ID and min/target SDKs.
+  const gradleManifest=storeManifest.replace(' package="com.ashwinraghavendra.kritado"','').replace(/^\s*<uses-sdk\b[^>]*\/>/m,'');
+  writeFileSync(join(destination,'GradleManifest.xml'),gradleManifest);
 }
 
 function android(stage) {
@@ -172,6 +180,25 @@ function android(stage) {
   const java=process.env.JAVA_HOME||(win?'C:/Program Files/Android/Android Studio/jbr':'');
   const exe=name=>name+(win?'.exe':'');
   const j=name=>java?join(java,'bin',exe(name)):exe(name);
+  if(store){
+    const project=join(root,'release','expo','android');
+    const wrapper=join(project,'gradle','wrapper','gradle-wrapper.jar');
+    const inputs=join(stage,'inputs'),build=join(stage,'gradle-output');
+    androidInputs(inputs);
+    run(j('java'),['-cp',wrapper,'org.gradle.wrapper.GradleWrapperMain','-p',project,
+      '-PkritadoInputs='+inputs,'-PkritadoBuildDir='+build,':app:validateKritadoBundle','--no-daemon','--console=plain']);
+    const unsigned=join(build,'outputs','bundle','release','app-release.aab'),name='Kritado-Android-'+version;
+    copyFileSync(unsigned,join(output,name+'-unsigned.aab'));
+    console.log('Validated unsigned Android bundle: '+join(output,name+'-unsigned.aab'));
+    const key=process.env.KRITADO_UPLOAD_KEYSTORE,alias=process.env.KRITADO_UPLOAD_ALIAS;
+    if(!key&&!alias)return;
+    if(!key||!alias||alias.toLowerCase()==='androiddebugkey')throw Error('Supply the release upload keystore and its upload alias.');
+    const signed=join(stage,name+'.aab');
+    run(j('jarsigner'),['-keystore',key,'-signedjar',signed,unsigned,alias]);
+    run(j('jarsigner'),['-verify',signed]);
+    renameSync(signed,join(output,name+'.aab'));
+    return;
+  }
   const tools=versioned(join(sdk,'build-tools'),'36.0.0','Android build-tools');
   const jar=join(versioned(join(sdk,'platforms'),'android-36','Android platform'),'android.jar');
   const build=join(stage,'android');
@@ -179,7 +206,7 @@ function android(stage) {
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');
   ensure(build,gen,classes,dex,assets,output);
   androidInputs(build);
-  let manifest=store?join(build,'StoreManifest.xml'):join(android,'AndroidManifest.xml');
+  let manifest=join(android,'AndroidManifest.xml');
   if(testing){
     const appId='app.kritado.planner';
     const xml=readFileSync(manifest,'utf8')
@@ -196,43 +223,11 @@ function android(stage) {
   run(join(tools,exe('aapt2')),['compile','--dir',resourceInput,'-o',resources]);
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
     '--version-name',version,'--version-code',buildNumber,
-    ...(testing?['--debug-mode']:[]),...(store?['--proto-format']:[]),resources]);
+    ...(testing?['--debug-mode']:[]),resources]);
   run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java')]);
   const classesJar=join(build,'classes.jar');
   run(j('jar'),['--create','--file',classesJar,'-C',classes,'.']);
   run(j('java'),['-cp',join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--lib',jar,'--min-api','26','--output',dex,classesJar]);
-  if(store){
-    const bundletool=join(temp,'deps','bundletool-all-1.18.3.jar');
-    if(!existsSync(bundletool)){
-      ensure(join(temp,'deps'));
-      const download=join(stage,'bundletool.jar');
-      run(win?'curl.exe':'curl',['-fLsS','--retry','2','https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar','-o',download]);
-      if(!verifiedBundletool(download))throw Error('Downloaded bundletool failed its checksum.');
-      copyFileSync(download,bundletool);
-    }
-    if(!verifiedBundletool(bundletool))throw Error('Cached bundletool failed its checksum.');
-    const base=join(build,'base'),module=join(build,'base.zip');
-    ensure(base,join(base,'manifest'),join(base,'dex'));
-    run(j('jar'),['xf',linked],base);
-    renameSync(join(base,'AndroidManifest.xml'),join(base,'manifest','AndroidManifest.xml'));
-    copyFileSync(join(dex,'classes.dex'),join(base,'dex','classes.dex'));
-    cpSync(assets,join(base,'assets'),{recursive:true});
-    run(j('jar'),['cMf',module,'-C',base,'.']);
-    const bundle='Kritado-Android-'+version, unsigned=join(stage,bundle+'-unsigned.aab');
-    run(j('java'),['-jar',bundletool,'build-bundle','--modules='+module,'--output='+unsigned]);
-    run(j('java'),['-jar',bundletool,'validate','--bundle='+unsigned]);
-    copyFileSync(unsigned,join(output,bundle+'-unsigned.aab'));
-    console.log('Validated unsigned Android bundle: '+join(output,bundle+'-unsigned.aab'));
-    const key=process.env.KRITADO_UPLOAD_KEYSTORE, alias=process.env.KRITADO_UPLOAD_ALIAS;
-    if(!key&&!alias)return;
-    if(!key||!alias||alias.toLowerCase()==='androiddebugkey')throw Error('Supply the release upload keystore and its upload alias.');
-    const signed=join(stage,bundle+'.aab');
-    run(j('jarsigner'),['-keystore',key,'-signedjar',signed,unsigned,alias]);
-    run(j('jarsigner'),['-verify',signed]);
-    run(j('java'),['-jar',bundletool,'validate','--bundle='+signed]);
-    renameSync(signed,join(output,bundle+'.aab'));
-    return;
-  }
   run(j('jar'),['-uf',linked,'-C',dex,'classes.dex','-C',build,'assets']);
   const aligned=join(build,'aligned.apk');
   run(join(tools,exe('zipalign')),['-f','4',linked,aligned]);
@@ -248,9 +243,6 @@ function android(stage) {
   renameSync(apk,join(output,name));
   if(existsSync(apk+'.idsig'))renameSync(apk+'.idsig',join(output,name+'.idsig'));
   console.log('Android APK: '+join(output,name));
-}
-function verifiedBundletool(path){
-  return createHash('sha256').update(readFileSync(path)).digest('hex')==='a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29';
 }
 if(platform==='android-inputs'){
   androidInputs(join(temp,'android-inputs'));

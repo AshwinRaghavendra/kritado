@@ -4,6 +4,24 @@ $ErrorActionPreference='Stop'
 $assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $Executable))
 $incoming=$assembly.GetType('Kritado.IncomingShare',$true)
 $methods=[Reflection.BindingFlags]'NonPublic,Static'
+$exportName=$assembly.GetType('Kritado.Planner',$true).GetMethod('ExportName',$methods)
+foreach($case in @(
+    @('photo.jpg',$true,'photo.jpg'),@('older-format.data',$true,'Attachment.bin'),
+    @('page.html',$false,'page.html'),@('page.html',$true,'Attachment.bin'),
+    @(('family'+[char]0x202e+'photo.png'),$true,'family_photo.png')
+)){
+    if($exportName.Invoke($null,@($case[0],$case[1])) -cne $case[2]){throw 'Unexpected export filename policy.'}
+}
+$read=$assembly.GetType('Kritado.FileInput',$true).GetMethod('Read',$methods)
+$sample=[IO.MemoryStream]::new([byte[]](1,2,3))
+try{
+    if($read.Invoke($null,@($sample,3)).Length -ne 3){throw 'A file at the allowed limit should be accepted.'}
+    $sample.Position=0
+    $rejected=$false
+    try{$null=$read.Invoke($null,@($sample,2))}
+    catch{if($_.Exception.GetBaseException() -is [IO.IOException]){$rejected=$true}else{throw}}
+    if(!$rejected){throw 'An oversized file should be rejected.'}
+}finally{$sample.Dispose()}
 $stage=$incoming.GetMethod('Stage',$methods)
 $pending=$incoming.GetMethod('Pending',$methods)
 $discard=$incoming.GetMethod('Discard',$methods)

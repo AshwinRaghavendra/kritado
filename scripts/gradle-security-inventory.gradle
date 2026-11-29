@@ -1,0 +1,35 @@
+import groovy.json.JsonOutput
+
+// Run explicitly with -I scripts/gradle-security-inventory.gradle kritadoSecurityInventory.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.tasks.register('kritadoSecurityInventory') {
+        notCompatibleWithConfigurationCache('Inspects the active build and its tool installation')
+        doLast {
+            def coordinates = { configuration ->
+                configuration.resolvedConfiguration.resolvedArtifacts.collect { artifact ->
+                    def id = artifact.moduleVersion.id
+                    [name: id.group + ':' + id.name, version: id.version]
+                }.unique().sort { a, b -> a.name <=> b.name ?: a.version <=> b.version }
+            }
+            def files = root.fileTree(new File(gradle.gradleHomeDir, 'lib'))
+            def jars = files.matching { include '**/*.jar'; exclude '**/gradle-*.jar' }.files.collect { it.name }.toSet()
+            def shipped = [:]
+            files.matching { include '**/*.properties' }.files.each { file ->
+                def p = new Properties()
+                file.withInputStream { stream -> p.load(stream) }
+                if (jars.contains(p.jarFile) && p['alias.group'] && p['alias.name'] && p['alias.version']) {
+                    shipped[p.jarFile] = [name: p['alias.group'] + ':' + p['alias.name'], version: p['alias.version']]
+                }
+            }
+            def missing = jars - shipped.keySet()
+            if (!missing.empty) throw new GradleException('Missing Gradle component metadata for ' + missing.sort().join(', '))
+            def result = [
+                build: coordinates(root.buildscript.configurations.classpath),
+                runtime: coordinates(root.project(':app').configurations.releaseRuntimeClasspath),
+                gradle: shipped.values().toList().unique().sort { a, b -> a.name <=> b.name ?: a.version <=> b.version }
+            ]
+            println('KRITADO_SECURITY_INVENTORY ' + JsonOutput.toJson(result))
+        }
+    }
+}

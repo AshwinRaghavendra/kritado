@@ -6,21 +6,6 @@ final class ShareViewController: SLComposeServiceViewController {
     private var saving = false
     override func isContentValid() -> Bool { !saving && (contentText?.utf16.count ?? 0) <= 40000 }
 
-    private nonisolated static func read(_ url: URL, limit: Int) throws -> Data {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let metadata = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard metadata.isRegularFile == true, metadata.isSymbolicLink != true else {
-            throw ShareInboxError(message: "Choose a regular file.")
-        }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        guard let bytes = try handle.read(upToCount: limit + 1), !bytes.isEmpty, bytes.count <= limit else {
-            throw ShareInboxError(message: "The shared file is empty or too large.")
-        }
-        return bytes
-    }
-
     private func fileURL(_ provider: NSItemProvider) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { value, error in
@@ -38,7 +23,7 @@ final class ShareViewController: SLComposeServiceViewController {
                 do {
                     if let error { throw error }
                     guard let url else { throw ShareInboxError(message: "The source could not provide the file.") }
-                    continuation.resume(returning: try Self.read(url, limit: limit))
+                    continuation.resume(returning: try ShareInbox.readFile(url, limit: limit))
                 } catch { continuation.resume(throwing: error) }
             }
         }
@@ -47,8 +32,10 @@ final class ShareViewController: SLComposeServiceViewController {
         try await withCheckedThrowingContinuation { continuation in
             provider.loadItem(forTypeIdentifier: type) { value, error in
                 if let error { continuation.resume(throwing: error); return }
-                if let value = value as? String { continuation.resume(returning: value); return }
-                if let value = value as? URL, !value.isFileURL { continuation.resume(returning: value.absoluteString); return }
+                if let value = value as? String, value.utf8.count <= 2097152 { continuation.resume(returning: value); return }
+                if let value = value as? URL, !value.isFileURL, value.absoluteString.utf8.count <= 2048 {
+                    continuation.resume(returning: value.absoluteString); return
+                }
                 if let value = value as? Data, value.count <= 2097152, let text = String(data: value, encoding: .utf8) {
                     continuation.resume(returning: text); return
                 }
@@ -78,8 +65,9 @@ final class ShareViewController: SLComposeServiceViewController {
                 if let (type,mime,suffix) = match {
                     let limit = mime.hasPrefix("text/") || mime == "message/rfc822" ? 2097152 : ShareInbox.fileLimit
                     let raw: Data
-                    if let suppliedURL { raw = try Self.read(suppliedURL, limit: limit) }
-                    else { raw = try await file(provider,type,limit: limit) }
+                    if provider.hasItemConformingToTypeIdentifier(type) { raw = try await file(provider,type,limit: limit) }
+                    else if let suppliedURL { raw = try ShareInbox.readFile(suppliedURL, limit: limit, requireScope: true) }
+                    else { throw ShareInboxError(message: "The source could not provide the file.") }
                     if mime.hasPrefix("text/") || mime == "message/rfc822" {
                         guard let text = String(data: raw, encoding: .utf8) else { throw ShareInboxError(message:"Share a UTF-8 calendar or email file.") }
                         envelope["mime"] = mime; envelope["text"] = text

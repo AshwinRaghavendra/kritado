@@ -10,10 +10,7 @@ enum RecoveryPoints {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
     private static func read(_ file: URL, id: String) throws -> Data {
-        guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 && size <= limit else {
-            throw HostError(message: "The recovery point is missing or too large.")
-        }
-        let bytes = try Data(contentsOf: file)
+        let bytes = try ShareInbox.readFile(file, limit: limit)
         guard digest(bytes) == String(id.suffix(64)) else { throw HostError(message: "The recovery point failed verification.") }
         return bytes
     }

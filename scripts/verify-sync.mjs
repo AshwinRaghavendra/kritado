@@ -153,7 +153,9 @@ async function init(device){
       window.qaFiles=new Map(incoming);
       try{
         window.qaCloud??=await openCloud(drive);
-        const excluded=await syncTasks({...qaCloud,onApplied:()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}))});
+        const excluded=await syncTasks({...qaCloud,async commitRecords(data){
+          await request('commit',data);dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'workspaceChanged'}}));
+        }});
         return {files:[...qaFiles],excluded};
       }catch(e){return {files:[...qaFiles],error:e.message};}
     };

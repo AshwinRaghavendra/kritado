@@ -20,22 +20,25 @@ function fileType(name,mime){
   }else if(mime==='text/csv'||mime==='text/markdown')mime='text/plain';
   const extensions=allowedFiles.get(mime);
   if(typeof name!=='string'||!name.length||name.length>180||
-    /[\\/:*?"<>|\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|^[. ]|[. ]$/.test(name)||
-    /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)||
+    /[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|^[. ]|[. ]$/.test(name)||
+    /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9]) *(?:\.|$)/i.test(name.normalize('NFKC'))||
     !extensions?.includes(extension)){
     throw Error('Unsupported attachment name or type. Choose a PNG, JPEG, WebP, PDF, WebM or UTF-8 text file with a matching extension.');
   }
   return mime;
 }
 
-export function checkedAttachment(asset){
-  const {name,content}=asset;
-  const mime=fileType(name,asset.mime);
-  const checked=mime===asset.mime?asset:{...asset,mime};
+function checkEncoding(content){
   // Canonical base64 prevents alternate encodings from splitting chunk identity.
   if(typeof content!=='string'||!content.length||content.length>Math.ceil(MAX_FILE/3)*4||content.length%4||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(content)||btoa(atob(content.slice(-4)))!==content.slice(-4)||
     content.length/4*3-(content.endsWith('==')?2:Number(content.endsWith('=')))>MAX_FILE)throw Error('Invalid attachment encoding or size.');
+}
+
+function checkFormat(asset){
+  const {name,content}=asset;
+  const mime=fileType(name,asset.mime);
+  const checked=mime===asset.mime?asset:{...asset,mime};
   if(mime.startsWith('image/')&&canPreviewImage(mime,content))return checked;
   const head=atob(content.slice(0,256));
   if(mime==='application/pdf'&&/^%PDF-(?:1\.\d|2\.0)/.test(head)&&atob(content.slice(-2048)).includes('%%EOF'))return checked;
@@ -47,6 +50,19 @@ export function checkedAttachment(asset){
     if(!/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text))return checked;
   }
   throw Error('Attachment contents do not match the supported format for '+name+'.');
+}
+
+export function checkedAttachment(asset){
+  checkEncoding(asset.content);
+  return checkFormat(asset);
+}
+
+export function attachmentExport(asset){
+  checkEncoding(asset.content);
+  let name;
+  try{name=checkFormat(asset).name;}
+  catch{name='kritado-attachment.bin';}
+  return {name,base64:asset.content};
 }
 
 async function nameFor(text){
@@ -94,7 +110,7 @@ export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProg
     const cached=await call('syncChunk',{name:filename,direction:'received'});
     const expected=Math.min(chunkChars,file.chars-pieces.length*chunkChars);
     async function verify(sealed){
-      if(!sealed)throw Error('An attachment chunk is missing from OneDrive. Restore it and retry.');
+      if(sealed===null)throw new RejectedAttachment('An attachment chunk is missing from OneDrive. Restore it and retry.');
       try{
         const part=await cipher.open(filename,sealed);
         if(typeof part==='string'&&part.length===expected&&await nameFor(part)===filename)return part;

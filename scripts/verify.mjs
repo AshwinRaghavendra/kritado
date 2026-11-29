@@ -77,7 +77,49 @@ const screenshot=async name=>{
 try{
   await send('Runtime.enable');
   await waitFor('#calendar-heading h1');
-  if(process.argv.includes('--ms-todo-android')){
+  if(process.argv.includes('--native-review')){
+    const moduleZone=await evaluate(async()=>(await import('/windows-zones.js')).windowsZones.get('Nepal Standard Time'));
+    assert.equal(moduleZone,'Asia/Katmandu');
+    // Start the Windows test host with --today to exercise its shell launch path.
+    assert.equal(await call('ready'),null,'A consumed startup action must not replay.');
+    const task=await evaluate(async()=>(await import('/model.js')).makeTask('Native workspace validation'));
+    const row={kind:'task',value:task};
+    try{
+      await call('commit',{upsert:[row],drop:[]});
+      for(const invalid of [{drop:[]},{upsert:{},drop:[]}]){
+        await assert.rejects(call('commit',{replace:true,...invalid}));
+      }
+      assert((await call('load')).some(r=>r.kind==='task'&&r.value.id===task.id),'Rejected replacement must preserve stored records.');
+    }finally{
+      await call('commit',{upsert:[],drop:[{kind:'task',id:task.id}]});
+    }
+    if(platform==='windows'){
+      const {join}=await import('node:path');
+      const {mkdir}=await import('node:fs/promises');
+      const {execFileSync}=await import('node:child_process');
+      assert(process.env.KRITADO_TEST_PROFILE,'Use a disposable Windows profile.');
+      const folder=join(process.env.KRITADO_TEST_PROFILE,'incoming-shares');
+      const intact=crypto.randomUUID(),damaged=crypto.randomUUID();
+      await mkdir(folder,{recursive:true});
+      try{
+        const sample=JSON.stringify({event:'sharedContent',id:intact,subject:'Review sample',text:'One intact draft'});
+        const encoded=execFileSync('powershell.exe',['-NoProfile','-Command',[
+          'Add-Type -AssemblyName System.Security',
+          '$bytes=[Text.Encoding]::UTF8.GetBytes($env:KRITADO_SAMPLE)',
+          '$context=[Text.Encoding]::UTF8.GetBytes("Kritado workspace v1")',
+          '[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($bytes,$context,"CurrentUser"))'
+        ].join(';')],{env:{...process.env,KRITADO_SAMPLE:sample},encoding:'utf8',windowsHide:true}).trim();
+        await writeFile(join(folder,damaged+'.share'),'');
+        await writeFile(join(folder,intact+'.share'),encoded);
+        const pending=await call('sharedInbox');
+        assert(pending.some(row=>row.event==='shareError'));
+        assert(pending.some(row=>row.id===intact&&row.text==='One intact draft'));
+      }finally{
+        for(const id of [intact,damaged])await call('discardShared',{id});
+      }
+    }
+    console.log(platform+': Rendered workspace, bundled time zones, one-shot activation and rejected workspace replacements passed.');
+  }else if(process.argv.includes('--ms-todo-android')){
     assert.equal(platform,'android');assert.equal(process.env.KRITADO_TEST_DEVICE,'emulator-5554');
     const {execFileSync}=await import('node:child_process'),{join}=await import('node:path');
     const adb=join(process.env.ANDROID_HOME,'platform-tools','adb.exe'),file=process.env.KRITADO_TEST_PICKER_FILE;
@@ -241,6 +283,38 @@ try{
     await waitFor('#agenda .task-body[data-id="repeat-2:1826"]');times.nextOccurrence=Date.now()-start;
     assert.equal(exceptions.length,0);
     console.log('Windows switcher acceptance passed: nested collapse, deadlines, bulk cleanup, undo, restart, restore and 3 live successors.',times);
+  }else if(process.argv.includes('--recurring-undo')){
+    assert.equal(platform,'windows');assert(process.env.KRITADO_TEST_PROFILE);
+    assert(!(await call('load')).some(r=>r.kind==='task'),'Use a fresh test profile.');
+    if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow')))await click('[data-action=welcome-finish]');
+    const fixture=await evaluate(async()=>{
+      const {makeTask,dayKey}=await import('/model.js'),{native}=await import('/native.js');
+      const task=makeTask('Reopen my daily task',{repeat:'daily',planned:dayKey()});
+      await native('commit',{upsert:[{kind:'task',value:task}],drop:[]});
+      return task;
+    });
+    const successor=fixture.id+':1', complete='#agenda [data-action=complete][data-id="'+fixture.id+'"]';
+    const openScope=async name=>{
+      const selector='[data-action=scope][data-id="'+name+'"]';await waitFor(selector);await click(selector);await waitFor(complete);
+    };
+    const state=async(completed,hasNext)=>{
+      for(let i=0;i<50;i++){
+        const rows=await call('load'),task=rows.find(r=>r.kind==='task'&&r.value.id===fixture.id)?.value;
+        if(task&&Boolean(task.completed)===completed&&rows.some(r=>r.kind==='task'&&r.value.id===successor)===hasNext)return;
+        await delay(100);
+      }
+      throw Error('Expected durable completion and successor state did not arrive.');
+    };
+    await send('Page.reload');await openScope('inbox');await click(complete);await state(true,true);
+    await openScope('completed');await click(complete);await state(false,false);
+    await openScope('inbox');await click(complete);await state(true,true);
+    await evaluate(async id=>{
+      const {makeJournal,dayKey}=await import('/model.js'),{native}=await import('/native.js');
+      await native('commit',{upsert:[{kind:'journal',value:makeJournal(dayKey(),{body:'Keep this link',taskIds:[id]})}],drop:[]});
+    },successor);
+    await send('Page.reload');await openScope('completed');await click(complete);await state(false,true);
+    assert((await call('load')).some(r=>r.kind==='journal'&&r.value.taskIds?.includes(successor)));
+    console.log('Windows reopens a recurring task, removes its untouched successor and preserves a journal-linked successor after restart.');
   }else if(process.argv.includes('--ms-todo')){
     assert.equal(platform,'windows');assert(process.env.KRITADO_TEST_PROFILE,'Use a fresh isolated test profile.');
     if(await evaluate(()=>!!document.querySelector('#sheet[open] #welcome-flow'))){
@@ -320,11 +394,30 @@ try{
       await click('[data-action=recovery-schedule]');await waitFor('[data-action=recovery-review]');
       const first=(await points())[0];
       await click('[data-action=recovery-save]');
+      for(let i=0;i<80&&await text('#toast-text')!=='Recovery point verified';i++)await delay(100);
+      assert.equal(await text('#toast-text'),'Recovery point verified');
       assert.deepEqual(await points(),[first]);
       await call('commit',{upsert:[{kind:'journal',value:{...wantedJournal,body:'Changed after capture'}}],drop:[]});
       await click('[data-action=recovery-review]');await waitFor('[data-action=import-confirm]');
-      assert.match(await text('#sheet-content'),/1 tasks and 0 lists/);
+      assert.match(await text('#sheet-content'),/1 task and 0 lists/);
       assert((await call('all')).some(row=>row.value.body==='Changed after capture'));
+      // Cancel in the interval between the user's confirmation and the last journal write.
+      await evaluate(async()=>{
+        const {Journal}=await import('/journal.js'), flush=Journal.prototype.flushAll;
+        let resume;
+        Journal.prototype.flushAll=()=>new Promise(resolve=>{resume=resolve;});
+        try{
+          document.querySelector('[data-action=import-confirm]').click();
+          if(!resume)throw Error('Restore did not wait for journal writes.');
+          document.querySelector('#sheet').close();
+          resume(true);
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }finally{Journal.prototype.flushAll=flush;}
+      });
+      await waitFor('#sheet:not([open])');
+      assert((await call('all')).some(row=>row.value.body==='Changed after capture'),'Cancelled restore changed the workspace.');
+      await openSettings();await openSettingsPanel('backups');await click('[data-action=recovery-open]');
+      await waitFor('[data-action=recovery-review]');await click('[data-action=recovery-review]');await waitFor('[data-action=import-confirm]');
       await click('[data-action=import-confirm]');await waitFor('#sheet:not([open])');
       const restored=await call('all');
       assert(restored.some(row=>row.value.body==='Original journal'));
@@ -852,7 +945,15 @@ try{
     const records=await call('load');
     const original=records.find(row=>row.kind==='settings'&&row.value.id==='preferences');
     const settings=original?.value||{id:'preferences'};
-    const widgetIds=async()=>(await call('widgetPreview',{source:'today'})).rows.map(row=>row.id);
+    const widgetIds=async(showOverdue=true)=>{
+      const preview=async(limit)=>(await call('widgetPreview',{source:'today',showOverdue,limit})).rows.map(row=>row.id);
+      const visible=await preview(3);
+      if(platform!=='android')return visible;
+      // The real three-row surface can already be full of higher-priority existing tasks.
+      const eligible=await preview(256);
+      assert.deepEqual(visible,eligible.slice(0,3));
+      return eligible;
+    };
     const fixture=await evaluate(async()=>{
       const {makeTask,dayKey,shiftDay}=await import('/model.js');
       const day=dayKey();
@@ -872,7 +973,7 @@ try{
       await check({planned:fixture.prior},'hide',false);
       await check({due:fixture.prior},'hide',true);
       await check({due:fixture.prior,dailySelection:fixture.day,planned:fixture.day},'show',true);
-      assert(!(await call('widgetPreview',{source:'today',showOverdue:false})).rows.some(row=>row.id===fixture.base.id));
+      assert(!(await widgetIds(false)).includes(fixture.base.id));
       assert((await widgetIds()).includes(fixture.base.id));
       await check({due:fixture.day},'show',true);
       assert((await call('widgetPreview',{source:'today',showOverdue:false})).rows.some(row=>row.id===fixture.base.id));
