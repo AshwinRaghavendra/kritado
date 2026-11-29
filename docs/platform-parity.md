@@ -28,9 +28,9 @@ The iOS preview uses the shared interface and approved in-app mark. iOS handles 
 
 ## Approved identity
 
-The master is `app/kritado-mark.svg`. It uses a white glyph on blue (#005FB8), paired with the selected interface font for the wordmark in the app. The shared asset supplies the header and the checklist image. Windows builds derive a multi-size ICO for the executable, tray, and Jump List. Android builds derive the adaptive foreground and background, the monochrome silhouette, and the notification and Quick Settings glyph. The iOS app icon uses an opaque 1024 px render with a full-bleed blue background so iOS can apply its own icon mask.
+The master is `app/kritado-mark.svg`. It shows gold curled journal pages (#F2CA70) on royal blue (#2348B5), with a check cut into the cover. The Kritado wordmark uses the selected interface font. The shared asset supplies the header and the checklist image. Windows builds derive a multi-size ICO for the executable, tray, and Jump List. Android builds derive the adaptive foreground and background, the monochrome silhouette, and the notification and Quick Settings glyph. The iOS app icon uses an opaque 1024 px render with a full-bleed blue background so iOS can apply its own icon mask.
 
-Kritado 1.8.0+parity.1 contains the approved identity and parity fixes. Android uses version code 16.
+Kritado 2611.29.43 introduces the Curled Pages mark across iOS, Windows, and Android.
 
 ## Verification
 

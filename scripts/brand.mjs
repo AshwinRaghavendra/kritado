@@ -1,35 +1,62 @@
-import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-export function installAndroidBrand(source,resources) {
-  const svg=readFileSync(source,'utf8');
-  const panel=svg.match(/<rect\b[^>]*>/)?.[0];
-  const glyph=svg.match(/<path\b[^>]*>/)?.[0];
-  const attr=(tag,name)=>tag?.match(new RegExp('(?:^| )'+name+'="([^"]+)"'))?.[1];
-  const fill=attr(panel,'fill'), stroke=attr(glyph,'stroke');
-  const radius=Number(attr(panel,'rx')), weight=Number(attr(glyph,'stroke-width')), shape=attr(glyph,'d');
-  if(!svg.includes('viewBox="0 0 108 108"')||!/^#[0-9a-f]{6}$/i.test(fill)||!/^#[0-9a-f]{6}$/i.test(stroke)||
-    !Number.isInteger(radius)||radius<1||radius>54||!Number.isInteger(weight)||weight<1||!shape||!/^[MLHVC0-9 ,.-]+$/.test(shape))
-    throw new Error('The Kritado mark must use the approved inset vector format.');
+const namespace = 'xmlns:android="http://schemas.android.com/apk/res/android"';
+const attribute = (tag, name) => tag?.match(new RegExp('\\s' + name + '="([^"]+)"'))?.[1];
+const isColor = value => /^#[0-9a-f]{6}$/i.test(value);
 
-  const namespace='xmlns:android="http://schemas.android.com/apk/res/android"';
-  const vector=(paths, size=108, viewport=108)=>'<vector '+namespace+' android:width="'+size+'dp" android:height="'+size+'dp"'+
-    ' android:viewportWidth="'+viewport+'" android:viewportHeight="'+viewport+'">\n'+paths+'\n</vector>\n';
-  const outline=color=>'  <path android:pathData="'+shape+'" android:strokeColor="'+color+'" android:strokeWidth="'+weight+
-    '" android:strokeLineCap="round" android:strokeLineJoin="round"/>';
-  const r=radius, edge=108-r;
-  const corner='A'+r+','+r+' 0 0 1 ';
-  const rounded='M'+r+',0 H'+edge+' '+corner+'108,'+r+' V'+edge+' '+corner+edge+',108 H'+r+
-    ' '+corner+'0,'+edge+' V'+r+' '+corner+r+',0 Z';
+function vector(paths, size = 108, viewport = 256) {
+  return `<vector ${namespace} android:width="${size}dp" android:height="${size}dp" android:viewportWidth="${viewport}" android:viewportHeight="${viewport}">
+${paths}
+</vector>
+`;
+}
 
-  const drawable=join(resources,'drawable'), adaptive=join(resources,'drawable-v26'), values=join(resources,'values');
-  for(const directory of [drawable,adaptive,values])mkdirSync(directory,{recursive:true});
-  writeFileSync(join(values,'kritado_brand.xml'),'<resources><color name="kritado_icon_background">'+fill+'</color></resources>\n');
-  writeFileSync(join(drawable,'app_icon.xml'),vector('  <path android:fillColor="'+fill+'" android:pathData="'+rounded+'"/>\n'+outline(stroke)));
-  writeFileSync(join(drawable,'app_icon_foreground.xml'),vector(
-    '  <group android:pivotX="54" android:pivotY="54" android:scaleX="0.667" android:scaleY="0.667">\n'+outline(stroke)+'\n  </group>'));
-  writeFileSync(join(drawable,'app_icon_glyph.xml'),vector(
-    '  <group android:translateX="-18" android:translateY="-18">\n'+outline('#FFFFFF')+'\n  </group>',24,72));
-  writeFileSync(join(adaptive,'app_icon.xml'),'<adaptive-icon '+namespace+'>\n  <background android:drawable="@color/kritado_icon_background"/>\n'+
-    '  <foreground android:drawable="@drawable/app_icon_foreground"/>\n  <monochrome android:drawable="@drawable/app_icon_foreground"/>\n</adaptive-icon>\n');
+export function installAndroidBrand(source, resources) {
+  const svg = readFileSync(source, 'utf8');
+  const panel = svg.match(/<rect\b[^>]*>/)?.[0];
+  const background = attribute(panel, 'fill');
+  const radius = Number(attribute(panel, 'rx'));
+  if (!svg.includes('viewBox="0 0 256 256"') || /<g\b|\stransform=/.test(svg) ||
+      !isColor(background) || !Number.isInteger(radius) || radius < 1 || radius > 128) {
+    throw new Error('Expected a 256 × 256 Kritado mark with a rounded background and untransformed paths.');
+  }
+  const paths = [...svg.matchAll(/<path\b[^>]*>/g)].map(([tag]) => {
+    const fill = attribute(tag, 'fill');
+    const data = attribute(tag, 'd')?.trim().replace(/\s+/g, ' ');
+    if (!isColor(fill) || attribute(tag, 'fill-rule') !== 'evenodd' ||
+        !data || !/^[MLHVCSQTAZ0-9., +\-]+$/i.test(data)) {
+      throw new Error('Each Kritado foreground path requires a fill color, even-odd fill and SVG path data.');
+    }
+    return {fill, data};
+  });
+  if (!paths.length) throw new Error('Kritado foreground artwork is missing.');
+
+  const artwork = tint => paths.map(({fill, data}) =>
+    `    <path android:fillType="evenOdd" android:fillColor="${tint ?? fill}" android:pathData="${data}"/>`).join('\n');
+  const edge = 256 - radius;
+  const corner = `A${radius},${radius} 0 0 1`;
+  const rounded = `M${radius},0 H${edge} ${corner} 256,${radius} V${edge} ${corner} ${edge},256 H${radius} ${corner} 0,${edge} V${radius} ${corner} ${radius},0 Z`;
+  const drawable = join(resources, 'drawable');
+  const adaptive = join(resources, 'drawable-v26');
+  const values = join(resources, 'values');
+  for (const directory of [drawable, adaptive, values]) mkdirSync(directory, {recursive: true});
+
+  writeFileSync(join(values, 'kritado_brand.xml'), `<resources><color name="kritado_icon_background">${background}</color></resources>\n`);
+  writeFileSync(join(drawable, 'app_icon.xml'), vector(
+    `  <path android:fillColor="${background}" android:pathData="${rounded}"/>\n${artwork()}`));
+
+  // Android masks the inner 72dp of each 108dp adaptive layer. Keep the same proportions as the legacy icon.
+  writeFileSync(join(drawable, 'app_icon_foreground.xml'), vector(
+    `  <group android:pivotX="128" android:pivotY="128" android:scaleX="0.666667" android:scaleY="0.666667">\n${artwork()}\n  </group>`));
+  // Use more of the 24dp notification/tile canvas while keeping the curled edges inside the viewport.
+  writeFileSync(join(drawable, 'app_icon_glyph.xml'), vector(
+    `  <group android:translateX="-24" android:translateY="-24">\n${artwork('#FFFFFF')}\n  </group>`, 24, 208));
+  // The themed launcher uses the foreground's alpha channel, including the check and page gaps.
+  writeFileSync(join(adaptive, 'app_icon.xml'), `<adaptive-icon ${namespace}>
+  <background android:drawable="@color/kritado_icon_background"/>
+  <foreground android:drawable="@drawable/app_icon_foreground"/>
+  <monochrome android:drawable="@drawable/app_icon_foreground"/>
+</adaptive-icon>
+`);
 }

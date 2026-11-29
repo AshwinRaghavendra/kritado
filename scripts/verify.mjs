@@ -1420,15 +1420,19 @@ try{
     const brand=await evaluate(async()=>{
       const image=new Image();
       image.src='kritado-mark.svg';await image.decode();
-      const canvas=document.createElement('canvas');canvas.width=108;canvas.height=108;
-      const context=canvas.getContext('2d');context.drawImage(image,0,0,108,108);
+      const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;
+      const context=canvas.getContext('2d');context.drawImage(image,0,0,256,256);
+      const pixel=(x,y)=>[...context.getImageData(x,y,1,1).data];
       const header=[...document.querySelectorAll('.brand-mark')].map(mark=>getComputedStyle(mark).backgroundImage);
-      return {header,background:[...context.getImageData(54,10,1,1).data],glyph:[...context.getImageData(48,30,1,1).data]};
+      return {header,background:pixel(128,12),cover:pixel(75,95),check:pixel(108,116),page:pixel(70,173),gap:pixel(70,165)};
     });
     assert.equal(brand.header.length,2);
     assert(brand.header.every(value=>value.includes('/kritado-mark.svg')));
-    assert.deepEqual(brand.background,[0,95,184,255]);
-    assert.deepEqual(brand.glyph,[255,255,255,255]);
+    assert.deepEqual(brand.background,[35,72,181,255]);
+    assert.deepEqual(brand.cover,[242,202,112,255]);
+    assert.deepEqual(brand.check,brand.background);
+    assert.deepEqual(brand.page,brand.cover);
+    assert.deepEqual(brand.gap,brand.background);
     const token='parity-task-'+Date.now();
     const launch=async event=>evaluate(event=>dispatchEvent(new CustomEvent('kritado-native',{detail:event})),event);
     await evaluate(async id=>{

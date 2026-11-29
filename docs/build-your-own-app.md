@@ -107,7 +107,7 @@ Choose a display name, an identifier under a domain you control, and a destinati
 
 #### Shared UI and artwork
 
-Edit the app title and visible labels in [the workspace HTML](../app/index.html). Windows and Android generate their artwork from [the shared mark](../app/kritado-mark.svg). The renderers expect a 108 × 108 SVG with a rounded rectangle and a stroked path. If your logo uses another construction, adapt the [Android renderer](../scripts/brand.mjs) and [Windows renderer](../scripts/BrandIcon.cs). Supply the matching [iOS app icon](../ios/Kritado/Assets.xcassets/AppIcon.appiconset) separately. Update welcome, help and privacy text to describe your app. Check the launcher, task switcher and notifications on each target.
+Edit the app title and visible labels in [the workspace HTML](../app/index.html). Windows and Android generate their artwork from [the shared mark](../app/kritado-mark.svg). The renderers expect a 256 × 256 SVG with a rounded background rectangle and filled foreground paths. Set the fill color and even-odd fill rule directly on each path. If your logo uses another construction, adapt the [Android renderer](../scripts/brand.mjs) and [Windows renderer](../scripts/BrandIcon.cs). Supply the matching [iOS app icon](../ios/Kritado/Assets.xcassets/AppIcon.appiconset) separately. Update welcome, help and privacy text to describe your app. Check the launcher, task switcher and notifications on each target.
 
 #### Windows identity and storage
 

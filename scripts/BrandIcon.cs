@@ -11,13 +11,18 @@ internal static class BrandIcon {
     private static void Main(string[] args) {
         XElement image=XDocument.Load(args[0]).Root;
         XNamespace ns="http://www.w3.org/2000/svg";
-        XElement panel=image.Element(ns+"rect"), glyph=image.Element(ns+"path");
+        XElement panel=image.Element(ns+"rect");
+        var bounds=new Rect(0,0,(double)panel.Attribute("width"),(double)panel.Attribute("height"));
         double radius=(double)panel.Attribute("rx");
-        var background=Brush((string)panel.Attribute("fill"));
-        var outline=new Pen(Brush((string)glyph.Attribute("stroke")),(double)glyph.Attribute("stroke-width")){
-            StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round
-        };
-        var mark=Geometry.Parse((string)glyph.Attribute("d"));
+        var mark=new DrawingGroup();
+        using(var artwork=mark.Open()){
+            artwork.DrawRoundedRectangle(Brush((string)panel.Attribute("fill")),null,bounds,radius,radius);
+            foreach(XElement path in image.Elements(ns+"path")){
+                string rule=(string)path.Attribute("fill-rule")=="evenodd"?"F0 ":"F1 ";
+                var shape=Geometry.Parse(rule+(string)path.Attribute("d"));
+                artwork.DrawGeometry(Brush((string)path.Attribute("fill")),null,shape);
+            }
+        }
         int[] sizes={16,20,24,32,40,48,64,128,256};
         var frames=new List<byte[]>();
         var requested=new List<int>(sizes);
@@ -25,9 +30,8 @@ internal static class BrandIcon {
         foreach(int size in requested){
             var drawing=new DrawingVisual();
             using(var canvas=drawing.RenderOpen()){
-                canvas.PushTransform(new ScaleTransform(size/108.0,size/108.0));
-                canvas.DrawRoundedRectangle(background,null,new Rect(0,0,108,108),radius,radius);
-                canvas.DrawGeometry(null,outline,mark);
+                canvas.PushTransform(new ScaleTransform(size/bounds.Width,size/bounds.Height));
+                canvas.DrawDrawing(mark);
                 canvas.Pop();
             }
             var bitmap=new RenderTargetBitmap(size,size,96,96,PixelFormats.Pbgra32);
