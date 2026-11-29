@@ -1,7 +1,8 @@
 .trial-intro { max-width: 38rem; margin: clamp(3rem,12vh,8rem) auto; padding: 0 1.5rem; line-height: 1.55; }
 .trial-intro h1 { margin: 1rem 0 .25rem; }
 .trial-intro p, .trial-intro li { color: var(--muted); }
-.trial-intro a { display: inline-flex; margin: .75rem 0 1.25rem; padding: .6rem 1rem; border-radius: .5rem; background: var(--accent); color: var(--on-accent); text-decoration: none; font-weight: 600; }
+.trial-intro a { color: var(--accent); }
+.trial-intro a.primary { display: inline-flex; margin: .75rem 0 1.25rem; padding: .6rem 1rem; border-radius: .5rem; background: var(--accent); color: var(--on-accent); text-decoration: none; font-weight: 600; }
 .trial-intro li + li { margin-top: .45rem; }
 .trial-intro ul { padding-inline-start: 1.25rem; }
 .trial-exit { margin-inline-end: auto; font-size: .9rem; font-weight: 600; color: var(--accent); white-space: nowrap; }
