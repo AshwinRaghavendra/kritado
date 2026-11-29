@@ -1,5 +1,7 @@
 # Kritado
 
+**[Try Kritado](https://ashwinraghavendra.github.io/kritado/)** in your browser with sample tasks and journal entries. No account or installation required. The sample resets when you refresh or exit.
+
 Kritado is a local-first task planner and journal for Windows, Android and iOS. Plan a day, check off a list, or turn a line from a journal entry into a follow-up task. Choose **Tasks**, **Journal**, or **Tasks + Journal** in the welcome guide. Everyday use works offline without a Kritado account. The native apps save to a private SQLite workspace on each device.
 
 ![Kritado’s Today screen in the browser sample, with an overdue task and four tasks due today](docs/images/guide/today.png)
@@ -9,7 +11,7 @@ Kritado is a local-first task planner and journal for Windows, Android and iOS. 
 | I want to… | Open |
 | --- | --- |
 | See how Today, the task editor, Calendar and Journal work | [Illustrated app tour](docs/app-tour.md) |
-| Try the interface using disposable sample data | [Run the browser sample](docs/build-your-own-app.md#try-the-interface-without-a-device) |
+| Run the browser sample on my own computer | [Local preview instructions](docs/build-your-own-app.md#try-the-interface-without-a-device) |
 | Clone the repo and run a native build | [Clone, test and build on Windows, Android or macOS](docs/build-your-own-app.md) |
 | Build an independently branded app from this code | [Forks, app identity, storage isolation and signing](docs/build-your-own-app.md#make-an-independent-app) |
 | Ask for a feature, report a bug or contribute a change | [Contributor walkthrough with examples](CONTRIBUTING.md) · [Open the issue chooser](https://github.com/AshwinRaghavendra/kritado/issues/new/choose) |
