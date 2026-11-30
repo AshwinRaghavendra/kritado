@@ -20,7 +20,19 @@ credentials.json
 .playwright-cli/
 .expo/
 *service-account*.json
-/android/.gradle/
-/android/**/build/
+.gradle/
+**/android/**/build/
 
 /ios/**/xcuserdata/
+
+/AGENTS.md
+/AGENTS.local.md
+/.agents/
+/.codex/
+/.serena/
+.DS_Store
+*.xcarchive/
+*.ipa
+*.apk
+*.aab
+*.msix
