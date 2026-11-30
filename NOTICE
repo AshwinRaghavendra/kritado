@@ -27,7 +27,7 @@ Third-party material retains its original notices and licenses:
   - Unicode CLDR Windows time-zone mappings: the Unicode License V3
     and attribution are included in app/windows-zones.js.
   - Gradle wrapper launcher and JAR: Apache License 2.0. See the
-    header in release/expo/android/gradlew and META-INF/LICENSE in
-    release/expo/android/gradle/wrapper/gradle-wrapper.jar.
+    header in android/gradlew and META-INF/LICENSE in
+    android/gradle/wrapper/gradle-wrapper.jar.
   - Dependencies obtained during a build remain under their respective
     terms. Preserve their applicable license and distribution notices.

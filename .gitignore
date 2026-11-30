@@ -19,9 +19,8 @@ credentials.json
 **/local.properties
 .playwright-cli/
 .expo/
-/release/expo/*service-account*.json
-/release/expo/android/.gradle/
-/release/expo/android/**/build/
+*service-account*.json
+/android/.gradle/
+/android/**/build/
 
-/.serena/
 /ios/**/xcuserdata/

@@ -22,8 +22,8 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
           tar -xzf "$archive" gitleaks
           ./gitleaks git --redact=100 --log-opts=--all "$GITHUB_WORKSPACE"
-      - name: Verify the Android release wrapper
-        run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  release/expo/android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
+      - name: Verify the Android Gradle wrapper
+        run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
