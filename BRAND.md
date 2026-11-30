@@ -11,7 +11,7 @@ You may keep the name and icon in a source fork, build it for your own use, and 
 You may release or sell an independently branded fork without asking the maintainer for permission. When you distribute a build, make its corresponding MPL-covered source available under MPL-2.0 and tell recipients where to obtain it. Preserve the applicable license and attribution notices, including those for bundled third-party components. [Code license](LICENSE) · [Font notices](app/fonts/NOTICE.txt) · [Model notices](models/potion/README.md)
 
 - Choose a distinct product name and a recognizably different icon. Use them in the launcher, widgets, notifications, store listing and promotional artwork. Present yourself as the publisher and support contact.
-- Use your own store accounts, package and bundle identifiers, signing credentials and, if offered, Microsoft sign-in registration. The build guide identifies each platform file to change. [Independent app setup](docs/build-your-own-app.md#make-an-independent-app)
+- Use your own store accounts, package and bundle identifiers, signing credentials and, if offered, Microsoft sign-in registration.
 - You may explain the relationship in plain language. For example, “Field Notes is an independent app based on Kritado.” Reserve claims such as “official Kritado release” and artwork implying Kritado endorsement for the maintainer’s releases.
 
 ## Referring to Kritado

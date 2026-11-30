@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, existsSync, cpSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join,relative,sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
+import {androidSdk, javaHome} from './android-tools.mjs';
 import { createHash } from 'node:crypto';
 import { installAndroidBrand } from './brand.mjs';
 import { installAppAssets } from './app-assets.mjs';
@@ -17,8 +17,8 @@ const store = flags.includes('--store');
 if(store && testing)throw Error('Store and test builds are separate build modes.');
 const output=(testing&&process.env.KRITADO_TEST_OUTPUT)||(store&&process.env.KRITADO_STORE_OUTPUT)||join(root,'dist');
 
-function run(file, args, cwd=root) {
-  const result = spawnSync(file, args, { cwd, stdio:'inherit', windowsHide:true });
+function run(file, args, cwd=root, env=process.env) {
+  const result = spawnSync(file, args, { cwd, env, stdio:'inherit', windowsHide:true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error('Build step failed: ' + file);
 }
@@ -176,17 +176,16 @@ function androidInputs(destination) {
 
 function android(stage) {
   const win=process.platform==='win32';
-  const sdk=process.env.ANDROID_HOME||process.env.ANDROID_SDK_ROOT||(win?join(homedir(),'AppData','Local','Android','Sdk'):join(homedir(),'Android','Sdk'));
-  const java=process.env.JAVA_HOME||(win?'C:/Program Files/Android/Android Studio/jbr':'');
   const exe=name=>name+(win?'.exe':'');
-  const j=name=>java?join(java,'bin',exe(name)):exe(name);
+  const j=name=>javaHome?join(javaHome,'bin',exe(name)):exe(name);
   if(store){
-    const project=join(root,'release','expo','android');
+    const project=join(root,'android');
     const wrapper=join(project,'gradle','wrapper','gradle-wrapper.jar');
     const inputs=join(stage,'inputs'),build=join(stage,'gradle-output');
     androidInputs(inputs);
     run(j('java'),['-cp',wrapper,'org.gradle.wrapper.GradleWrapperMain','-p',project,
-      '-PkritadoInputs='+inputs,'-PkritadoBuildDir='+build,':app:validateKritadoBundle','--no-daemon','--console=plain']);
+      '-PkritadoInputs='+inputs,'-PkritadoBuildDir='+build,':app:validateKritadoBundle','--no-daemon','--console=plain'],
+      root,{...process.env,ANDROID_HOME:androidSdk});
     const unsigned=join(build,'outputs','bundle','release','app-release.aab'),name='Kritado-Android-'+version;
     copyFileSync(unsigned,join(output,name+'-unsigned.aab'));
     console.log('Validated unsigned Android bundle: '+join(output,name+'-unsigned.aab'));
@@ -199,8 +198,8 @@ function android(stage) {
     renameSync(signed,join(output,name+'.aab'));
     return;
   }
-  const tools=versioned(join(sdk,'build-tools'),'36.0.0','Android build-tools');
-  const jar=join(versioned(join(sdk,'platforms'),'android-36','Android platform'),'android.jar');
+  const tools=versioned(join(androidSdk,'build-tools'),'36.0.0','Android build-tools');
+  const jar=join(versioned(join(androidSdk,'platforms'),'android-36','Android platform'),'android.jar');
   const build=join(stage,'android');
   const android=join(root,'android');
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');

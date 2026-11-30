@@ -3,11 +3,11 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {javaHome} from './android-tools.mjs';
 import {webView2Version} from './version.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const project=join(root,'release','expo','android');
-const javaHome=process.env.JAVA_HOME||(process.platform==='win32'?'C:/Program Files/Android/Android Studio/jbr':'');
+const project=join(root,'android');
 const java=javaHome?join(javaHome,'bin',process.platform==='win32'?'java.exe':'java'):'java';
 const report=spawnSync(java,['-cp',join(project,'gradle/wrapper/gradle-wrapper.jar'),'org.gradle.wrapper.GradleWrapperMain',
   '-p',project,'-I',join(root,'scripts/gradle-security-inventory.gradle'),'kritadoSecurityInventory','--no-daemon','--console=plain'],

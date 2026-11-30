@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def repo = rootProject.file('../../..')
+def repo = rootProject.file('..')
 def inputsDir = file(providers.gradleProperty('kritadoInputs').getOrElse(new File(repo, '.build/android-inputs').absolutePath))
 if (providers.gradleProperty('kritadoBuildDir').isPresent()) {
     layout.buildDirectory.set(file(providers.gradleProperty('kritadoBuildDir').get()))

@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import {androidSdk} from './android-tools.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,9 +22,7 @@ if (platform === 'windows') {
   app.on('error', error => { console.error(error.message); process.exitCode = 1; });
   app.unref();
 } else if (platform === 'android') {
-  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT ||
-    (windows ? join(homedir(),'AppData','Local','Android','Sdk') : join(homedir(),'Android','Sdk'));
-  const adb = join(sdk,'platform-tools',windows ? 'adb.exe' : 'adb');
+  const adb = join(androidSdk,'platform-tools',windows ? 'adb.exe' : 'adb');
   const devices = run(adb,['devices'],true).split(/\r?\n/).flatMap(line => {
     const [id,state] = line.trim().split(/\s+/);
     return state === 'device' ? [id] : [];
