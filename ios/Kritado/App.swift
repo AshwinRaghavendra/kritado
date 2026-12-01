@@ -160,7 +160,17 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
+            self.updateWebTextSize()
+        }
         loadWorkspacePage()
+    }
+
+    private func updateWebTextSize() {
+        guard web.url == Self.workspaceURL else { return }
+        let points = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+        web.callAsyncJavaScript("document.documentElement.style.setProperty('--ios-body-size', points + 'px')",
+                                arguments: ["points": Double(points)], in: nil, in: .page, completionHandler: nil)
     }
 
     private func loadWorkspacePage() {
@@ -171,6 +181,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         loadFailure?.removeFromSuperview()
         loadFailure = nil
         web.isHidden = false
+        updateWebTextSize()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -11,13 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.KeyStore;
 import javax.crypto.Cipher;
-import javax.crypto.SecretKey;
-import javax.crypto.KeyGenerator;
 import javax.crypto.spec.GCMParameterSpec;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -32,22 +27,11 @@ final class RecoveryPoints {
         for(byte b:MessageDigest.getInstance("SHA-256").digest(bytes))out.append(String.format(Locale.ROOT,"%02x",b&255));
         return out.toString();
     }
-    private static SecretKey key(boolean create) throws Exception {
-        String alias="kritado.recovery.v1";
-        KeyStore keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
-        SecretKey existing=(SecretKey)keys.getKey(alias,null);
-        if(existing!=null)return existing;
-        if(!create)throw new IOException("The recovery key is unavailable on this device.");
-        KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-        return generator.generateKey();
-    }
     private static byte[] read(File file,String id) throws Exception {
         if(!file.isFile()||file.length()<28||file.length()>LIMIT+28)throw new IOException("The recovery point is missing or too large.");
         byte[] sealed=Files.readAllBytes(file.toPath());
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,sealed,0,12));
+        cipher.init(Cipher.DECRYPT_MODE,DeviceKey.aesGcm("kritado.recovery.v1",false),new GCMParameterSpec(128,sealed,0,12));
         byte[] bytes=cipher.doFinal(sealed,12,sealed.length-12);
         if(!hash(bytes).equals(id.substring(14)))throw new IOException("The recovery point failed verification.");
         return bytes;
@@ -109,7 +93,7 @@ final class RecoveryPoints {
         File stage=new File(folder,"pending.tmp");
         try{
             Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE,key(true));
+            cipher.init(Cipher.ENCRYPT_MODE,DeviceKey.aesGcm("kritado.recovery.v1",true));
             if(cipher.getIV().length!=12)throw new IOException("The device could not protect the recovery point.");
             try(FileOutputStream stream=new FileOutputStream(stage)){
                 stream.write(cipher.getIV());stream.write(cipher.doFinal(bytes));stream.getFD().sync();

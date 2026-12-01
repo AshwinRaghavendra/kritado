@@ -17,7 +17,10 @@ await put(actor,1,task({title:'Notes',notes:'Original'}));
 await put(actor,2,{...journal('First',2),fields:{day:'2025-01-01',type:'entry',created:2,createdZone:{name:'Asia/Kathmandu',offsetMinutes:345},deleted:0,body:'First',updated:2}});
 for(let i=3;i<=22;i++)await put(actor,i,task({notes:'Edit '+i}),journal('Revision '+i,i));
 await put(peer,15,task({completed:1000}),journal('Offline fork',15));
-await put(peer,26,task({priority:true}),journal('Later offline fork',26));
+await put(peer,26,task({priority:true}),{key:'journal/j:meeting',bodyAt:26,
+  fields:{body:'Later offline fork',title:'Original title',formatted:false,updated:26}});
+const beforeRename={at:26,body:'Later offline fork',title:'Original title',formatted:false};
+await put(peer,27,{key:'journal/j:meeting',fields:{title:'New title',formatted:true,updated:27,history:[beforeRename]}});
 await put(actor,23,{...task({}),links:[{id:'missing',present:false}]});
 await put(actor,24,{key:'task/deleted',fields:null});
 await put(actor,25,{key:'task/returned',fields:{title:'Recreated'},revive:true});
@@ -48,6 +51,7 @@ const before=await restore();
 assert.equal(before.records['task/meeting'].notes,'Edit 22');
 assert.equal(before.records['task/meeting'].completed,1000);
 assert.equal(before.records['journal/j:meeting'].history.length,6);
+assert.deepEqual(before.records['journal/j:meeting'].history.find(v=>v.title==='Original title'),beforeRename);
 const options={workspace,drive,cipher,call};
 assert.equal((await compactSync(options)).checked,0);
 known.delete(name(actor,4)); // An unacknowledged object is never pruned.

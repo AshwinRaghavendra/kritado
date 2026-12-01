@@ -10,7 +10,7 @@ const welcomeSteps=[
     instructions:'In Journal, select a next step and choose Create task. Journal references in task details takes you back to the original note.'}
 ];
 const journalWelcomeSteps=[
-  {title:'Welcome to Kritado',action:'Try an entry',instructions:'Open Journal and write about the day. Your entry saves as you type.'},
+  {title:'Welcome to Kritado',action:'Try saving an entry',instructions:'Write about your day and choose Save. Open an entry to read it, or choose Edit to make a change.'},
   {title:'Find a day again',action:'Try a search',instructions:'Find entries searches your writing. A tag can help you revisit a related day.'}
 ];
 export function activeWelcomeSteps(welcomeHome){

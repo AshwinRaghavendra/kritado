@@ -83,7 +83,9 @@ export function journalHistory(versions) {
     const at=journalTime(version?.at), body=version?.body;
     if(!at||typeof body!=='string'||body.length>MAX_JOURNAL_BODY)continue;
     if(body.length>remaining)break;
-    history.push({at,body});
+    history.push({at,body,
+      ...(typeof version.title==='string'?{title:text(version.title,160)}:{}),
+      ...(typeof version.formatted==='boolean'?{formatted:version.formatted}:{})});
     remaining-=body.length;
   }
   return history;

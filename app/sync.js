@@ -84,10 +84,12 @@ function shown(key,base){
     return x[0]-y[0]||x[1].localeCompare(y[1],'en')||x[3]-y[3]||(a<b?-1:1);
   });
   if(key.startsWith('journal/')&&base.versions){
-    const seen=new Set([value.body]);
-    const history=[...base.versions,...(Array.isArray(value.history)?value.history:[])].filter(row=>{
-      if(seen.has(row.body))return false;seen.add(row.body);return true;
-    });
+    // Explicit checkpoints can legitimately share a body after a title or formatting edit.
+    // Add distinct bodies retained by sync for concurrent edits and older clients.
+    const history=[...(Array.isArray(value.history)?value.history:[])];
+    const savedBodies=new Set([value.body,...history.map(row=>row.body)]);
+    for(const version of base.versions)if(!savedBodies.has(version.body))history.push(version);
+    history.sort((a,b)=>b.at-a.at);
     value.history=journalHistory(history);
   }
   return value;

@@ -5,37 +5,49 @@ export const MAX_ENTRIES_PER_DAY=20;
 const chronological=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
 export const journalKey=value=>value.normalize('NFKC').toLowerCase();
 export const journalHasContent=entry=>Boolean(entry.body.trim()||entry.title||entry.place||entry.tags?.length||
-  entry.mood||entry.favorite||entry.attachments?.length||entry.trackers?.length||entry.taskIds?.length);
+  entry.mood||entry.favorite||entry.attachments?.length||entry.trackers?.length||entry.taskIds?.length||entry.history?.length);
 const searchIndex=entry=>journalKey([entry.body,entry.title,entry.place,...(entry.tags||[]),
   ...(entry.trackers||[]).flatMap(row=>[row.name,row.value])].join('\n'));
 export const journalKind=entry=>({taskNote:'Task note',daily:'Daily review',weekly:'Weekly review'}[entry.type]||'Journal entry');
 
-// An editor change replaces the span between its common prefix and suffix.
-function removedMajority(previous,body) {
-  const keep=Math.ceil(previous.length/2);
-  if(body.length<keep)return true;
-  let prefix=0;
-  while(prefix<keep&&previous[prefix]===body[prefix])prefix++;
-  let suffix=0;
-  while(prefix+suffix<keep&&previous[previous.length-1-suffix]===body[body.length-1-suffix])suffix++;
-  return prefix+suffix<keep;
+const contentKeys=['body','title','formatted'];
+const contentOf=entry=>({body:entry.body,title:(entry.title||'').trim(),formatted:entry.formatted===true});
+const sameContent=(first,second)=>contentKeys.every(key=>first[key]===second[key]);
+
+// Older checkpoints contain just the body. Keep fields they never recorded.
+export function withJournalRevision(entry,version,stamp=Date.now()) {
+  const previous=contentOf(entry);
+  const next=contentOf({...previous,...version});
+  if(sameContent(previous,next))return entry;
+  const at=entry.updated||entry.created;
+  return {...entry,body:next.body,
+    ...(next.title||Object.hasOwn(entry,'title')?{title:next.title}:{}),
+    ...(next.formatted||Object.hasOwn(entry,'formatted')?{formatted:next.formatted}:{}),
+    updated:Math.max(stamp,at+1),history:journalHistory([{at,...previous},...(entry.history||[])])};
 }
 
-export function withJournalBody(entry,body,stamp=Date.now(),autosave=false) {
-  if(entry.body===body)return entry;
-  const previous=entry.updated||entry.created;
-  const next={...entry,body,updated:Math.max(stamp,previous)};
-  const history=entry.history||[];
-  if(!autosave||(!history.length&&entry.body)||stamp-previous>=10*60*1000||removedMajority(entry.body,body)){
-    if(history[0]?.body!==entry.body)next.history=journalHistory([{at:previous,body:entry.body},...history]);
-  }
-  return next;
+export function withJournalBody(entry,body,stamp){
+  return withJournalRevision(entry,{body},stamp);
 }
+
+function mergeDraft(original,requested,saved,fields=contentKeys) {
+  const base=contentOf(original), next=contentOf(saved);
+  let conflict=false;
+  for(const key of fields){
+    if(requested[key]===base[key])continue;
+    if(next[key]!==base[key]&&next[key]!==requested[key])conflict=true;
+    next[key]=requested[key];
+  }
+  return {next,conflict};
+}
+
+const validInput=(body,title,formatted)=>typeof body==='string'&&body.length<=MAX_JOURNAL_BODY&&
+  typeof title==='string'&&title.length<=160&&typeof formatted==='boolean';
 
 export class Journal {
   constructor(records, save, statusChanged) {
     this.records=records;
-    this.save=save;
+    this.writeEntry=save;
     this.statusChanged=statusChanged;
     this.byDay=new Map();
     this.byTask=new Map();
@@ -81,14 +93,37 @@ export class Journal {
     return operation;
   }
 
+  reconcileDraft(saved) {
+    const draft=this.pending.get(saved.id);
+    if(!draft||draft.promise)return;
+    // The workspace calls recordChanged before installing the new record in its map.
+    queueMicrotask(()=>this.statusChanged(saved.id));
+    if(saved.deleted)return;
+    const old=contentOf(draft.entry), edits=contentOf(draft), latest=contentOf(saved);
+    const baseline={...saved};
+    for(const key of contentKeys){
+      // An independent edit can join the draft immediately. Keep the original
+      // comparison value only for a field the writer actually changed.
+      if(edits[key]===old[key]||edits[key]===latest[key])draft[key]=latest[key];
+      else baseline[key]=old[key];
+    }
+    draft.entry=baseline;
+    draft.wasSaved=true;
+    if(sameContent(contentOf(draft),latest))this.pending.delete(saved.id);
+  }
+
   rebuild() {
     this.byDay.clear();
     this.byTask.clear();
     this.searchText.clear();
     for(const entry of this.records.values()){
       this.discardBlank(entry.id);
+      this.reconcileDraft(entry);
       this.index(entry);
       if(!entry.deleted)this.searchText.set(entry.id,searchIndex(entry));
+    }
+    for(const [id,draft] of this.pending){
+      if(draft.wasSaved&&!this.records.has(id))queueMicrotask(()=>this.statusChanged(id));
     }
   }
 
@@ -110,8 +145,9 @@ export class Journal {
     }
     if(after){
       this.blank.delete(after.id);
+      this.reconcileDraft(after);
       this.index(after);
-    }
+    }else if(before&&this.pending.has(before.id))queueMicrotask(()=>this.statusChanged(before.id));
   }
 
   entries(day) {
@@ -139,77 +175,106 @@ export class Journal {
     return this.pending.get(id)?.title??this.records.get(id)?.title??this.blank.get(id)?.title??'';
   }
 
+  formatted(id) {
+    return this.pending.get(id)?.formatted??this.records.get(id)?.formatted??this.blank.get(id)?.formatted??false;
+  }
+
   status(id) {
-    const pending=this.pending.get(id);
-    if(pending?.failed)return 'failed';
-    if(pending)return 'saving';
-    return this.records.has(id)?'saved':'empty';
+    const draft=this.pending.get(id), saved=this.records.get(id);
+    if(!draft)return saved&&!saved.deleted?'saved':'empty';
+    if(draft.promise)return 'saving';
+    if(saved?.deleted||(!saved&&draft.wasSaved)||saved&&mergeDraft(draft.entry,contentOf(draft),saved).conflict)return 'conflict';
+    return draft.failed?'failed':'dirty';
   }
 
   hasUnsaved(day) {
     return [...this.pending.values()].some(item=>!day||item.entry.day===day);
   }
 
-  input(id,body,title=this.title(id)) {
-    const entry=this.records.get(id)||this.blank.get(id);
-    if(!entry||entry.deleted||body.length>MAX_JOURNAL_BODY)return false;
-    if(!this.records.has(id)&&!this.pending.has(id)&&!body.trim()&&!title.trim()){
-      this.blank.set(id,{...entry,body});
-      return true;
-    }
-    const current=this.pending.get(id)||{entry};
-    clearTimeout(current.timer);
-    current.body=body;
-    current.title=title;
-    current.failed=false;
-    current.timer=setTimeout(()=>void this.flush(id),800);
-    this.pending.set(id,current);
+  input(id,body,title=this.title(id),formatted=this.formatted(id)) {
+    const current=this.pending.get(id), saved=this.records.get(id);
+    const entry=current?.entry||saved||this.blank.get(id);
+    if(!entry||entry.deleted||!validInput(body,title,formatted))return false;
+    const draft=current||{entry,wasSaved:Boolean(saved)};
+    Object.assign(draft,{body,title,formatted,failed:false});
+    const reverted=draft.wasSaved?sameContent(contentOf(draft),contentOf(entry)):!body.trim()&&!title.trim();
+    if(!draft.promise&&reverted)this.pending.delete(id);
+    else this.pending.set(id,draft);
     this.statusChanged(id);
     return true;
   }
 
-  flush(id,retry=false) {
-    const current=this.pending.get(id);
-    if(!current||(current.failed&&!retry))return Promise.resolve(!current);
-    clearTimeout(current.timer);
-    if(current.promise){
-      current.again=true;
-      return current.promise.then(ok=>ok&&this.pending.has(id)?this.flush(id):ok);
-    }
-    current.failed=false;
-    current.again=false;
-    const run=async()=>{
-      const saved=this.records.get(id), body=current.body, promptTitle=current.title, title=promptTitle.trim().slice(0,160);
+  discardDraft(id) {
+    if(this.pending.get(id)?.promise)return false;
+    this.pending.delete(id);
+    this.statusChanged(id);
+    return true;
+  }
+
+  restoreDraft({entry,wasSaved,body,title,formatted}) {
+    if(!entry||typeof wasSaved!=='boolean'||!validInput(body,title,formatted)||this.pending.has(entry.id))return false;
+    const saved=this.records.get(entry.id);
+    if(saved&&!saved.deleted&&sameContent(contentOf(saved),contentOf({body,title,formatted})))return false;
+    if(saved?.deleted||(!saved&&wasSaved)){
+      // Never resurrect a deleted entry or its links when recovering local writing.
+      entry=this.start(entry.day,{type:entry.type,created:entry.created,createdZone:entry.createdZone});
+      wasSaved=false;
+    }else if(!saved)this.blank.set(entry.id,entry);
+    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted});
+    if(saved&&!saved.deleted)this.reconcileDraft(saved);
+    else this.statusChanged(entry.id);
+    return this.pending.has(entry.id)?entry.id:false;
+  }
+
+  saveDraft(id) {
+    const draft=this.pending.get(id);
+    if(!draft)return Promise.resolve(true);
+    // Only the text present when Save was pressed is authorized for this write.
+    const requested=contentOf(draft);
+    if(draft.promise&&sameContent(draft.requested,requested))return draft.promise;
+    const base=contentOf(draft.entry);
+    const changed=contentKeys.filter(key=>requested[key]!==base[key]||draft.promise&&requested[key]!==draft.requested[key]);
+    draft.requested=requested;
+    draft.failed=false;
+    const operation=this.enqueue(async()=>{
       try{
-        if(saved?.deleted)throw new Error('Entry is in Trash.');
-        if(saved?(saved.body!==body||(saved.title||'')!==title):Boolean(body.trim()||title)){
-          const stamp=Math.max(Date.now(),saved?.updated||0);
-          const next=saved?withJournalBody(saved,body,stamp,true):{...current.entry,body};
-          await this.save({...next,...(title||saved?.title?{title}:{}),updated:stamp});
-        }else if(!saved){
-          this.blank.set(id,{...current.entry,body});
-        }
-        if(current.body===body&&current.title===promptTitle){
-          clearTimeout(current.timer);
-          this.pending.delete(id);
-        }
+        const saved=this.records.get(id);
+        if(saved?.deleted||(!saved&&draft.wasSaved))return false;
+        const {next,conflict}=mergeDraft(draft.entry,requested,saved||draft.entry,changed);
+        if(conflict)return false;
+        const value=saved?withJournalRevision(saved,next):{...draft.entry,...next,updated:Date.now()};
+        if(value!==saved)await this.writeEntry(value);
+        // Keep any keystrokes entered during the write as a separate unsaved edit.
+        const live=contentOf(draft);
+        for(const key of contentKeys)if(live[key]===requested[key])draft[key]=next[key];
+        draft.entry=value;
+        draft.wasSaved=true;
+        draft.failed=false;
         return true;
       }catch{
-        current.failed=true;
+        draft.failed=true;
         return false;
       }finally{
-        current.promise=null;
+        if(draft.requested===requested){
+          draft.promise=null;
+          if(!draft.failed&&draft.wasSaved&&sameContent(contentOf(draft),contentOf(draft.entry)))this.pending.delete(id);
+        }
         this.statusChanged(id);
-        if(current.again&&this.pending.has(id)&&!current.failed)void this.flush(id);
       }
-    };
-    current.promise=this.enqueue(run);
+    });
+    draft.promise=operation;
     this.statusChanged(id);
-    return current.promise;
+    return operation;
+  }
+
+  // Lifecycle, export and navigation guards may await an explicit save, never start one.
+  async flush(id) {
+    await this.pending.get(id)?.promise;
+    return !this.pending.has(id);
   }
 
   async flushAll() {
-    await Promise.all([...this.pending.keys()].map(id=>this.flush(id)));
+    await Promise.all([...this.pending.values()].map(draft=>draft.promise));
     return !this.hasUnsaved();
   }
 }

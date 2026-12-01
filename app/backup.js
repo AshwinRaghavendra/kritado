@@ -46,7 +46,7 @@ export function base64Bytes(bytes){
 }
 
 // Device-specific schedule. The hosts keep verified files outside the workspace database.
-export function localRecovery({native,dialog,header,preview,flush,ready}){
+export function localRecovery({native,dialog,header,preview,waitForSaves,ready}){
   const scheduleKey='kritado.recovery.days',checkKey='kritado.recovery.checked';
   const schedules=new Map([[0,'Off'],[1,'Daily'],[7,'Weekly'],[30,'Every 30 days']]);
   let operation=null,retryAfter=0,lastError='';
@@ -56,7 +56,7 @@ export function localRecovery({native,dialog,header,preview,flush,ready}){
   async function capture(){
     if(operation)return operation;
     operation=(async()=>{
-      if(!await flush())throw Error('Save pending journal edits before taking a recovery point.');
+      await waitForSaves();
       const records=await native('all');
       records.sort((a,b)=>a.kind.localeCompare(b.kind)||a.value.id.localeCompare(b.value.id));
       // Identical workspaces produce identical bytes, so an unchanged day does not evict history.

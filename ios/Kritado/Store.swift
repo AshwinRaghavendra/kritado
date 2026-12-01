@@ -311,5 +311,8 @@ final class Store {
         guard status == SQLITE_ROW else { throw HostError(message: "Could not read drafts.") }
         return String(cString: sqlite3_column_text(stmt, 0))
     }
-    func writeDrafts(_ value: String) throws { try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value]) }
+    func writeDrafts(_ value: String) throws {
+        guard value.utf16.count <= 900_000 else { throw HostError(message: "The saved drafts exceed the storage limit.") }
+        try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value])
+    }
 }
