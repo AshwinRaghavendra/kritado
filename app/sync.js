@@ -1,6 +1,6 @@
-import {journalHistory} from './phase1.js';
+import {journalHistory,MAX_JOURNAL_BODY,validBookId,bookEntryRanks} from './phase1.js';
 import {uploadFile,downloadFile,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
-import {readBackup} from './model.js';
+import {readBackup,migrateBookReferences,bookMigrationBatches,sameValue} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
 import {appleBatchCipher} from './sync-crypto.js';
@@ -8,8 +8,9 @@ import {appleBatchCipher} from './sync-crypto.js';
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const batchName=new RegExp('^k[23]-('+uuid+')-([1-9][0-9]{0,14})[.]bin$');
-const recordKey=/^(task|list|journal|attachment|template|settings)\/[a-zA-Z0-9:_-]{1,100}$/;
+const recordKey=/^(task|list|journal|book|attachment|template|settings)\/[a-zA-Z0-9:_-]{1,100}$/;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const pendingBookMigrations=new Set();
 export function bytes64(text){
   if(typeof text!=='string'||!text.length||text.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(text)||
     btoa(atob(text.slice(-4)))!==text.slice(-4))throw Error('Invalid sync encoding.');
@@ -38,31 +39,38 @@ export async function batchCipher(rawKey,workspace){
 }
 
 const localSettings=['welcomeSeen','focus','backupSince','lastBackup','backupDismissed','reminderPrivacy'];
+// Older versions can still send these fields. Keep existing local backup data private.
+const retiredJournalFields=['mood','place','trackers','favorite'];
+function omitRetiredJournalFields(value){
+  for(const field of retiredJournalFields)delete value[field];
+}
 function project(key,value){
   if(!value)return null;
   const [kind,id]=key.split('/');
   const record={kind,value:{...value,id}};
   const clean=readBackup(JSON.stringify({format:'kritado',version:1,records:[record]}),true)[0].value;
   if(kind==='settings')for(const field of localSettings)delete clean[field];
+  if(kind==='journal')omitRetiredJournalFields(clean);
   delete clean.id;
   return clean;
 }
 // Use the same schema as backup restore, including optional fields which may be
 // delivered before the record's initial change. Strip keys from nested objects.
 const skeletons={
-  task:{title:'task'}, list:{name:'list'}, template:{name:'template',list:{},items:[]},
+  task:{title:'task'}, list:{name:'list'}, book:{name:'book'}, template:{name:'template',list:{},items:[]},
   settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
 };
 const optionalFields={
   task:['createdZone','calendarStart'],
-  journal:['createdZone','taskIds','history','title','tags','place','mood','favorite','formatted','trackers'],
+  journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
   template:['list','items']
 };
 function validateFields(key,fields){
   const [kind,id]=key.split('/');
-  if(Object.hasOwn(Object.prototype,id)||kind==='settings'&&id!=='preferences'||
+  if(Object.hasOwn(Object.prototype,id)||kind==='settings'&&id!=='preferences'||kind==='book'&&!validBookId(id)||
     kind==='journal'&&!/^j:[A-Za-z0-9_-]{1,98}$/.test(id))throw Error('Invalid sync record.');
   if(fields===null)return;
+  if(kind==='journal')omitRetiredJournalFields(fields);
   if(kind==='attachment'){
     if(Object.keys(fields).some(k=>!['file','mime','name'].includes(k))||
       Object.hasOwn(fields,'mime')&&(typeof fields.mime!=='string'||fields.mime.length>96)||
@@ -72,13 +80,18 @@ function validateFields(key,fields){
   }
   const clean=project(key,{...skeletons[kind],...fields});
   for(const field of Object.keys(fields)){
-    if(['attachments','id'].includes(field)||Object.hasOwn(Object.prototype,field)||
+    if(['attachments','entries','id'].includes(field)||Object.hasOwn(Object.prototype,field)||
       !(Object.hasOwn(clean,field)||fields[field]===null&&optionalFields[kind]?.includes(field)))throw Error('Unsupported sync field. Check for a Kritado update.');
     if(fields[field]!==null)fields[field]=clean[field];
   }
 }
 function shown(key,base){
   const value={...base.values};
+  if(key.startsWith('book/')){
+    value.entries={};
+    for(const [id,stamp] of Object.entries(base.members||{}))if(stamp[2]!==null)value.entries[id]=stamp[2];
+  }
+  if(key.startsWith('journal/'))omitRetiredJournalFields(value);
   if(base.links)value.attachments=Object.keys(base.links).filter(id=>base.links[id][2]).sort((a,b)=>{
     const x=base.links[a],y=base.links[b];
     return x[0]-y[0]||x[1].localeCompare(y[1],'en')||x[3]-y[3]||(a<b?-1:1);
@@ -103,7 +116,7 @@ function complete(kind,value){
 }
 function shadow(row){return row.shadow?JSON.parse(row.shadow):{values:{},stamps:{}};}
 function applyFields(base,change,clock,actor){
-  const {fields,revive,links,bodyAt}=change;
+  const {fields,revive,links,bodyAt,members}=change;
   // Only an explicit recreation made after observing a tombstone can restore an ID.
   // Field updates can arrive before that recreation, so keep their stamps independently.
   if(fields===null||revive){
@@ -113,6 +126,13 @@ function applyFields(base,change,clock,actor){
     }
   }
   if(fields===null)return;
+  if(members){
+    base.members??={};
+    for(const [id,rank] of Object.entries(members)){
+      const old=base.members[id];
+      if(!old||clock>old[0]||(clock===old[0]&&actor>old[1]))base.members[id]=[clock,actor,rank];
+    }
+  }
   if(links){
     base.links??={};
     for(const [index,link] of links.entries()){
@@ -124,7 +144,7 @@ function applyFields(base,change,clock,actor){
     }
   }
   if(change.key.startsWith('journal/')&&typeof fields.body==='string'){
-    if(fields.body.length>40000||!Number.isSafeInteger(bodyAt)||bodyAt<=0||bodyAt>=253402300799000)throw Error('Invalid journal revision.');
+    if(fields.body.length>MAX_JOURNAL_BODY||!Number.isSafeInteger(bodyAt)||bodyAt<=0||bodyAt>=253402300799000)throw Error('Invalid journal revision.');
     const versions=[...(base.versions||[]),{clock,actor,at:bodyAt,body:fields.body}];
     versions.sort((a,b)=>b.clock-a.clock||(b.actor>a.actor?1:b.actor<a.actor?-1:0));
     let remaining=120000;
@@ -158,21 +178,28 @@ async function prepareLocal(s,transport){
     }
     if(value?.attachments&&row.blockedLinks?.length)value.attachments=value.attachments.filter(id=>!row.blockedLinks.includes(id));
     const previous=kind==='settings'&&!Object.keys(base.values).length?project(row.key,{}):shown(row.key,base);
-    let fields=null,links;
+    let fields=null,links,members;
     if(value){
       const names=new Set([...Object.keys(value),...Object.keys(previous)]);
       fields={};
       for(const field of names){
-        if(field==='attachments'){
+        if(field==='entries'&&kind==='book'){
+          const old=previous.entries||{},next=value.entries||{};
+          const changes={};
+          for(const id of new Set([...Object.keys(old),...Object.keys(next)])){
+            if(old[id]!==next[id])changes[id]=next[id]??null;
+          }
+          if(Object.keys(changes).length||!base.stamps.name)members=changes;
+        }else if(field==='attachments'){
           const old=new Set(previous.attachments||[]),next=new Set(value.attachments||[]);
           links=[...[...next].filter(id=>!old.has(id)).map(id=>({id,present:true})),
             ...[...old].filter(id=>!next.has(id)).map(id=>({id,present:false}))];
         }else if(base.gone||!equal(value[field]??null,previous[field]??null))fields[field]=value[field]??null;
       }
     }
-    if(value?Object.keys(fields).length||links?.length:!base.gone){
+    if(value?Object.keys(fields).length||links?.length||members:!base.gone){
       const change={key:row.key,fields,...(value&&base.gone?{revive:true}:{}),
-        ...(links?.length?{links}:{}),...(kind==='journal'&&typeof fields?.body==='string'?{bodyAt:value.updated||value.created||1}:{})};
+        ...(links?.length?{links}:{}),...(members?{members}:{}),...(kind==='journal'&&typeof fields?.body==='string'?{bodyAt:value.updated||value.created||1}:{})};
       const length=encoder.encode(JSON.stringify(change)).length;
       if(size+length>512000&&changes.length)break;
       if(length>900000)throw Error('A workspace record exceeds the sync limit.');
@@ -190,10 +217,14 @@ export function decodeBatch(name,changes){
   const keys=new Set();
   for(const item of changes){
     if(!item||typeof item.key!=='string'||!recordKey.test(item.key)||keys.has(item.key)||!(item.fields===null||item.fields&&typeof item.fields==='object'&&!Array.isArray(item.fields))||
-      Object.keys(item).some(k=>!['key','fields','revive','links','bodyAt'].includes(k))||
+      Object.keys(item).some(k=>!['key','fields','revive','links','bodyAt','members'].includes(k))||
       Object.hasOwn(item,'revive')&&item.revive!==true)
       throw Error('Invalid sync change.');
     if(item.fields===null&&Object.keys(item).length!==2)throw Error('Invalid sync deletion.');
+    if(Object.hasOwn(item,'members')){
+      if(!item.key.startsWith('book/'))throw Error('Invalid book references.');
+      bookEntryRanks(item.members,true);
+    }
     if(Object.hasOwn(item,'links')&&(!Array.isArray(item.links)||item.links.length>50||!/^(journal|task)\//.test(item.key)))throw Error('Invalid attachment references.');
     if(item.links?.some(link=>typeof link?.id!=='string'||!/^[a-zA-Z0-9:_-]{1,100}$/.test(link.id)||
       Object.hasOwn(Object.prototype,link.id)||typeof link.present!=='boolean'||Object.keys(link).length!==2))throw Error('Invalid attachment reference.');
@@ -233,12 +264,17 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
     const body=await drive.get(item.name);
     if(body===null)continue;
     const changes=await cipher.open(item.name,body);
+    const hasRetiredFields=Array.isArray(changes)&&changes.some(change=>
+      typeof change?.key==='string'&&change.key.startsWith('journal/')&&change.fields&&
+      retiredJournalFields.some(field=>Object.hasOwn(change.fields,field)));
     decodeBatch(item.name,changes);
     checked++;
+    if(hasRetiredFields)continue;
     const simple=changes.every(c=>c.fields!==null&&!c.revive&&!c.links&&!c.key.startsWith('attachment/'));
     const redundant=simple&&changes.every(c=>{
       const newer=coverage.get(c.key);
       return newer&&Object.keys(c.fields).every(f=>newer.fields.has(f))&&
+        Object.keys(c.members||{}).every(id=>newer.members.has(id))&&
         (!c.key.startsWith('journal/')||typeof c.fields.body!=='string'||newer.bodies.size>=7||newer.bodies.has(c.fields.body));
     });
     if(redundant){
@@ -247,8 +283,9 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
     }
     if(!simple)continue;
     for(const c of changes){
-      const newer=coverage.get(c.key)||{fields:new Set(),bodies:new Set()};
+      const newer=coverage.get(c.key)||{fields:new Set(),bodies:new Set(),members:new Set()};
       Object.keys(c.fields).forEach(f=>newer.fields.add(f));
+      Object.keys(c.members||{}).forEach(id=>newer.members.add(id));
       if(c.key.startsWith('journal/')&&typeof c.fields.body==='string'&&newer.bodies.size<7)newer.bodies.add(c.fields.body);
       coverage.set(c.key,newer);
     }
@@ -311,6 +348,8 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
       const rows=new Map(s.rows.map(row=>[row.key,row])),upsert=[],drop=[],shadows=[],received=[];
       for(const change of changes){
         const key=change.key,row=rows.get(key),base=shadow(row),[kind,id]=key.split('/');
+        if(kind==='journal'&&(change.fields?.bookId!=null||change.fields?.chapterOrder!=null)||
+          kind==='book'&&!row.value&&change.fields?.name)pendingBookMigrations.add(workspace);
         const oldManifest=base.values.file;
         applyFields(base,change,clock,actor);
         const value=shown(key,base);
@@ -336,7 +375,8 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
             const normalized=project(key,value);
             if(row.blockedLinks?.length)normalized.attachments=[...new Set([...(normalized.attachments||[]),...row.blockedLinks])];
             if(!equal(project(key,row.value),normalized)){
-              const local=kind==='settings'&&row.value?Object.fromEntries(localSettings.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
+              const privateFields=kind==='settings'?localSettings:kind==='journal'?retiredJournalFields:[];
+              const local=row.value?Object.fromEntries(privateFields.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
               upsert.push({kind,value:{...normalized,...local,id}});
             }
           }
@@ -349,7 +389,33 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
     }
   }
   if(missing||rejected)drive.retryListing?.();
-  const final=await read();
+  let final=await read();
+  if(pendingBookMigrations.has(workspace)&&!missing&&!rejected){
+    const records=await call('load');
+    const ids=[...new Set(records.filter(row=>row.kind==='journal'&&row.value.bookId).map(row=>'book/'+row.value.bookId))];
+    const removed=new Map();
+    for(let start=0;start<ids.length;start+=20){
+      for(const row of (await read(ids.slice(start,start+20))).rows){
+        const members=shadow(row).members;
+        if(members)removed.set(row.key.slice(5),new Set(Object.keys(members).filter(id=>members[id][2]===null)));
+      }
+    }
+    const migrated=migrateBookReferences(records,false,removed);
+    if(migrated.length){
+      const originals=new Map(records.map(row=>[row.kind+'/'+row.value.id,row.value]));
+      for(const batch of bookMigrationBatches(migrated)){
+        const keys=batch.map(row=>row.kind+'/'+row.value.id);
+        const state=await read(keys);
+        for(const key of keys){
+          const current=state.rows.find(row=>row.key===key)?.value;
+          if(!sameValue(current??null,originals.get(key)??null))throw Error('Workspace changed during book migration. Retry sync.');
+        }
+        await save(state,{clock:state.clock},batch);
+      }
+      final=await read();
+    }
+    pendingBookMigrations.delete(workspace);
+  }
   await flush(final);
   if(rejected)throw rejected;
   return (final.dirty.length||final.pending?await read():final).excludedFile||'';

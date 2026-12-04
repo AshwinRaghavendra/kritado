@@ -34,7 +34,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
   }
   function open(){
     const old=localStorage.getItem(legacy);
-    dialog(header('OneDrive sync','WORKSPACE')+'<div id="onedrive-panel"><p>Sync tasks, lists, journal entries, attachments, templates and preferences to your personal OneDrive. Sign in with the same Microsoft account to restore your workspace.</p>'+
+    dialog(header('OneDrive sync','WORKSPACE')+'<div id="onedrive-panel"><p>Sync tasks, lists, journal entries, books, attachments, templates and preferences to your personal OneDrive. Sign in with the same Microsoft account to restore your workspace.</p>'+
       '<p class="hint">Anyone with access to the OneDrive app folder can recover its contents, including private journal text and files.</p>'+
       (config?.bound?'<p>Workspace files · '+(config.bound.textOnly?'UTF-8 text only':'Supported attachments')+'</p>':
         '<label>Files for a new workspace<select id="onedrive-files"><option value="all">Include supported attachments</option>'+

@@ -4,15 +4,19 @@ import {journalHistory, MAX_JOURNAL_BODY} from './phase1.js';
 export const MAX_ENTRIES_PER_DAY=20;
 const chronological=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
 export const journalKey=value=>value.normalize('NFKC').toLowerCase();
-export const journalHasContent=entry=>Boolean(entry.body.trim()||entry.title||entry.place||entry.tags?.length||
-  entry.mood||entry.favorite||entry.attachments?.length||entry.trackers?.length||entry.taskIds?.length||entry.history?.length);
-const searchIndex=entry=>journalKey([entry.body,entry.title,entry.place,...(entry.tags||[]),
-  ...(entry.trackers||[]).flatMap(row=>[row.name,row.value])].join('\n'));
+export const journalHasContent=entry=>Boolean(entry.body.trim()||entry.title||entry.tags?.length||
+  entry.attachments?.length||entry.taskIds?.length||entry.history?.length);
+const searchIndex=entry=>journalKey([entry.body,entry.title,...(entry.tags||[])].join('\n'));
 export const journalKind=entry=>({taskNote:'Task note',daily:'Daily review',weekly:'Weekly review'}[entry.type]||'Journal entry');
 
 const contentKeys=['body','title','formatted'];
 const contentOf=entry=>({body:entry.body,title:(entry.title||'').trim(),formatted:entry.formatted===true});
 const sameContent=(first,second)=>contentKeys.every(key=>first[key]===second[key]);
+const metadataKeys=['tags','taskIds','attachments'];
+const equalList=(a=[],b=[])=>a.length===b.length&&a.every((value,i)=>value===b[i]);
+const sameMetadata=(a,b)=>metadataKeys.every(key=>Object.hasOwn(a,key)===Object.hasOwn(b,key)&&equalList(a[key],b[key]));
+const metadataConflict=(base,patch,saved)=>Object.entries(patch||{}).some(([key,values])=>
+  !equalList(base[key],saved[key])&&!equalList(values,saved[key]));
 
 // Older checkpoints contain just the body. Keep fields they never recorded.
 export function withJournalRevision(entry,version,stamp=Date.now()) {
@@ -58,7 +62,7 @@ export class Journal {
   }
 
   index(entry) {
-    if(entry.deleted)return;
+    if(entry.deleted||!journalHasContent(entry))return;
     if(!this.byDay.has(entry.day))this.byDay.set(entry.day,new Map());
     this.byDay.get(entry.day).set(entry.id,entry);
     for(const id of entry.taskIds||[]){
@@ -107,9 +111,13 @@ export class Journal {
       if(edits[key]===old[key]||edits[key]===latest[key])draft[key]=latest[key];
       else baseline[key]=old[key];
     }
+    for(const [key,values] of Object.entries(draft.metadata||{})){
+      if(equalList(values,saved[key]))delete draft.metadata[key];
+      else baseline[key]=draft.entry[key];
+    }
     draft.entry=baseline;
     draft.wasSaved=true;
-    if(sameContent(contentOf(draft),latest))this.pending.delete(saved.id);
+    if(sameContent(contentOf(draft),latest)&&!Object.keys(draft.metadata||{}).length)this.pending.delete(saved.id);
   }
 
   rebuild() {
@@ -140,7 +148,7 @@ export class Journal {
     }
     if(!after||after.deleted){
       if(before)this.searchText.delete(before.id);
-    }else if(!before||before.deleted||['body','title','place','tags','trackers'].some(key=>before[key]!==after[key])){
+    }else if(!before||before.deleted||['body','title','tags'].some(key=>before[key]!==after[key])){
       this.searchText.set(after.id,searchIndex(after));
     }
     if(after){
@@ -154,6 +162,10 @@ export class Journal {
     const rows=[...(this.byDay.get(day)?.values()||[])];
     for(const entry of this.blank.values())if(entry.day===day)rows.push(entry);
     return rows.sort(chronological);
+  }
+
+  datedCount(day) {
+    return this.byDay.get(day)?.size||0;
   }
 
   start(day,fields={}) {
@@ -179,11 +191,31 @@ export class Journal {
     return this.pending.get(id)?.formatted??this.records.get(id)?.formatted??this.blank.get(id)?.formatted??false;
   }
 
+  editing(id){
+    const draft=this.pending.get(id), entry=this.records.get(id)||this.blank.get(id);
+    return draft?{...draft.entry,...draft.metadata,body:draft.body,title:draft.title,formatted:draft.formatted}:entry;
+  }
+
+  setMetadata(id,key,values,files){
+    if(!metadataKeys.includes(key)||!Array.isArray(values))return false;
+    const entry=this.editing(id);
+    if(!entry||entry.deleted)return false;
+    const draft=this.pending.get(id)||{entry,wasSaved:this.records.has(id),...contentOf(entry)};
+    draft.metadata={...draft.metadata};
+    if(equalList(values,draft.entry[key])&&!(draft.promise&&Object.hasOwn(draft.requested.metadata,key)))delete draft.metadata[key];
+    else draft.metadata[key]=values;
+    if(files)draft.stagedFiles=files;
+    this.pending.set(id,draft);
+    return this.input(id,draft.body,draft.title,draft.formatted);
+  }
+
   status(id) {
     const draft=this.pending.get(id), saved=this.records.get(id);
     if(!draft)return saved&&!saved.deleted?'saved':'empty';
     if(draft.promise)return 'saving';
-    if(saved?.deleted||(!saved&&draft.wasSaved)||saved&&mergeDraft(draft.entry,contentOf(draft),saved).conflict)return 'conflict';
+    if(saved?.deleted||(!saved&&draft.wasSaved)||saved&&(mergeDraft(draft.entry,contentOf(draft),saved).conflict||
+      metadataConflict(draft.entry,draft.metadata,saved)))return 'conflict';
+    if(saved&&!journalHasContent(this.editing(id))&&!saved.body.trim()&&!saved.title)return 'incomplete';
     return draft.failed?'failed':'dirty';
   }
 
@@ -198,7 +230,7 @@ export class Journal {
     const draft=current||{entry,wasSaved:Boolean(saved)};
     Object.assign(draft,{body,title,formatted,failed:false});
     const reverted=draft.wasSaved?sameContent(contentOf(draft),contentOf(entry)):!body.trim()&&!title.trim();
-    if(!draft.promise&&reverted)this.pending.delete(id);
+    if(!draft.promise&&reverted&&!Object.keys(draft.metadata||{}).length)this.pending.delete(id);
     else this.pending.set(id,draft);
     this.statusChanged(id);
     return true;
@@ -211,16 +243,18 @@ export class Journal {
     return true;
   }
 
-  restoreDraft({entry,wasSaved,body,title,formatted}) {
+  restoreDraft({entry,wasSaved,body,title,formatted,metadata={},stagedFiles=[]}) {
     if(!entry||typeof wasSaved!=='boolean'||!validInput(body,title,formatted)||this.pending.has(entry.id))return false;
     const saved=this.records.get(entry.id);
-    if(saved&&!saved.deleted&&sameContent(contentOf(saved),contentOf({body,title,formatted})))return false;
+    if(saved&&!saved.deleted&&sameContent(contentOf(saved),contentOf({body,title,formatted}))&&
+      Object.entries(metadata).every(([key,values])=>equalList(saved[key],values)))return false;
     if(saved?.deleted||(!saved&&wasSaved)){
       // Never resurrect a deleted entry or its links when recovering local writing.
       entry=this.start(entry.day,{type:entry.type,created:entry.created,createdZone:entry.createdZone});
+      metadata={...metadata};delete metadata.taskIds;
       wasSaved=false;
     }else if(!saved)this.blank.set(entry.id,entry);
-    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted});
+    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted,metadata,stagedFiles});
     if(saved&&!saved.deleted)this.reconcileDraft(saved);
     else this.statusChanged(entry.id);
     return this.pending.has(entry.id)?entry.id:false;
@@ -229,9 +263,11 @@ export class Journal {
   saveDraft(id) {
     const draft=this.pending.get(id);
     if(!draft)return Promise.resolve(true);
-    // Only the text present when Save was pressed is authorized for this write.
+    // Save captures exactly the text, metadata and attachments visible at that moment.
     const requested=contentOf(draft);
-    if(draft.promise&&sameContent(draft.requested,requested))return draft.promise;
+    const metadata={...draft.metadata}, files=[...(draft.stagedFiles||[])];
+    if(draft.promise&&sameContent(draft.requested,requested)&&sameMetadata(draft.requested.metadata,metadata))return draft.promise;
+    requested.metadata=metadata;
     const base=contentOf(draft.entry);
     const changed=contentKeys.filter(key=>requested[key]!==base[key]||draft.promise&&requested[key]!==draft.requested[key]);
     draft.requested=requested;
@@ -241,12 +277,18 @@ export class Journal {
         const saved=this.records.get(id);
         if(saved?.deleted||(!saved&&draft.wasSaved))return false;
         const {next,conflict}=mergeDraft(draft.entry,requested,saved||draft.entry,changed);
-        if(conflict)return false;
-        const value=saved?withJournalRevision(saved,next):{...draft.entry,...next,updated:Date.now()};
-        if(value!==saved)await this.writeEntry(value);
+        if(conflict||saved&&metadataConflict(draft.entry,metadata,saved))return false;
+        let value=saved?withJournalRevision(saved,next):{...draft.entry,...next,updated:Date.now()};
+        if(Object.keys(metadata).length)value={...value,...metadata,updated:Math.max((saved?.updated||0)+1,value.updated,Date.now())};
+        if(!journalHasContent(value))return false;
+        if(value!==saved)await this.writeEntry(value,files);
         // Keep any keystrokes entered during the write as a separate unsaved edit.
         const live=contentOf(draft);
         for(const key of contentKeys)if(live[key]===requested[key])draft[key]=next[key];
+        for(const key of Object.keys(draft.metadata||{})){
+          if(equalList(draft.metadata[key],value[key]))delete draft.metadata[key];
+        }
+        if(draft.stagedFiles)draft.stagedFiles=draft.stagedFiles.filter(file=>!value.attachments?.includes(file.id));
         draft.entry=value;
         draft.wasSaved=true;
         draft.failed=false;
@@ -257,7 +299,8 @@ export class Journal {
       }finally{
         if(draft.requested===requested){
           draft.promise=null;
-          if(!draft.failed&&draft.wasSaved&&sameContent(contentOf(draft),contentOf(draft.entry)))this.pending.delete(id);
+          if(!draft.failed&&draft.wasSaved&&sameContent(contentOf(draft),contentOf(draft.entry))&&
+            !Object.keys(draft.metadata||{}).length)this.pending.delete(id);
         }
         this.statusChanged(id);
       }

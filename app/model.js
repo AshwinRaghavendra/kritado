@@ -1,5 +1,5 @@
 import {captureZone,readZone} from './record-time.js';
-import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, JOURNAL_TYPES, MAX_JOURNAL_BODY, MAX_EXPORT_BYTES, boundedText } from './phase1.js';
+import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, legacyJournalMetadata, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, MAX_EXPORT_BYTES, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
@@ -71,7 +71,7 @@ export function makeTask(title, fields = {}) {
   return taskRecord(title,{...taskDetails(fields),...fields,created,createdZone:captureZone(created)});
 }
 
-function sameValue(a,b) {
+export function sameValue(a,b) {
   if(a===b)return true;
   if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
   const keys=Object.keys(a);
@@ -111,6 +111,7 @@ export function localPlan(task){
 
 export function makeJournal(day, fields = {}) {
   if(!validDay(day))throw new Error('Choose a valid journal date.');
+  if(typeof fields.body==='string'&&fields.body.length>MAX_JOURNAL_BODY)throw new Error('Journal writing exceeds the entry length limit.');
   const clock=Date.now();
   return {id:fields.id||'j:'+uid(),...journalDetails({created:clock,updated:clock,
     createdZone:captureZone(fields.created??clock),...fields,day})};
@@ -382,6 +383,60 @@ export function readBackup(raw, individualSyncRecord=false) {
   return validateBackup(JSON.parse(raw),individualSyncRecord);
 }
 
+// Preview builds stored membership on the journal itself. A partial sync can
+// deliver the book after its entries; postpone those conversions until it arrives.
+export function migrateBookReferences(records,fullBackup=false,removed=new Map()) {
+  const legacy=records.filter(row=>row.kind==='journal'&&(row.value.bookId!=null||row.value.chapterOrder!=null));
+  if(!legacy.length)return [];
+  const books=new Map(records.filter(row=>row.kind==='book').map(row=>[row.value.id,row.value]));
+  const groups=new Map(),bookWrites=[],journals=[];
+  for(const {value} of legacy){
+    const {bookId,chapterOrder,...entry}=value;
+    if(!books.has(bookId)&&!fullBackup)continue;
+    if(books.has(bookId)&&!removed.get(bookId)?.has(entry.id)){
+      if(!groups.has(bookId))groups.set(bookId,[]);
+      groups.get(bookId).push([entry.id,chapterOrder??0]);
+    }
+    journals.push({kind:'journal',value:entry});
+  }
+  for(const [bookId,pairs] of groups){
+    const original=books.get(bookId),known=new Set();
+    let volume=1,current=original,entries={...current.entries},count=Object.keys(entries).length,changed=false;
+    for(let existing=original,part=1;existing;existing=books.get(bookId+':part-'+(++part))){
+      for(const id of Object.keys(existing.entries||{}))known.add(id);
+    }
+    // A preview book had no limit on chapter count. Fill deterministic volumes
+    // in its original reading order so all devices recover the same links.
+    pairs.sort(([a,x],[b,y])=>x-y||(a<b?-1:a>b?1:0));
+    for(const [id,rank] of pairs){
+      if(known.has(id))continue;
+      while(count>=MAX_BOOK_ENTRIES){
+        if(changed)bookWrites.push({kind:'book',value:bookRecord({...current,entries})});
+        const nextId=bookId+':part-'+(++volume), suffix=' · Part '+volume;
+        current=books.get(nextId)||{id:nextId,name:original.name.slice(0,160-suffix.length)+suffix};
+        entries={...current.entries}; count=Object.keys(entries).length; changed=false;
+      }
+      entries[id]=rank;count++;changed=true;
+    }
+    if(changed)bookWrites.push({kind:'book',value:bookRecord({...current,entries})});
+  }
+  return [...bookWrites,...journals];
+}
+
+// Reference records are emitted first. After an interrupted migration, the
+// remaining legacy entries can be retried without duplicating a reference.
+export function* bookMigrationBatches(rows) {
+  let batch=[],size=0;
+  for(const row of rows){
+    const bytes=JSON.stringify(row).length*3;
+    if(batch.length&&(batch.length===20||size+bytes>2*1024*1024)){
+      yield batch;batch=[];size=0;
+    }
+    batch.push(row);size+=bytes;
+  }
+  if(batch.length)yield batch;
+}
+
 function validateBackup(data,individualSyncRecord) {
   if (data?.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000 ||
       (data.format !== 'kritado' && !isEarlierBackup(data))) {
@@ -392,7 +447,7 @@ function validateBackup(data,individualSyncRecord) {
   const seen = new Set();
   for (const record of data.records) {
     const { kind, value } = record || {};
-    if (!value || !key(value.id) || !['task','list','template','attachment','settings','journal'].includes(kind) || seen.has(kind + '/' + value.id)) {
+    if (!value || !key(value.id) || !['task','list','template','attachment','settings','journal','book'].includes(kind) || seen.has(kind + '/' + value.id)) {
       throw new Error('The backup has an invalid or duplicate record.');
     }
     seen.add(kind+'/'+value.id);
@@ -422,7 +477,9 @@ function validateBackup(data,individualSyncRecord) {
         ['created','updated','deleted'].some(field=>value[field]!==timestamp(value[field]))) {
         throw new Error('The backup contains an invalid journal entry.');
       }
-      Object.assign(clean,journalDetails(value));
+      Object.assign(clean,journalDetails(value),legacyJournalMetadata(value),legacyChapterFields(value));
+    } else if (kind === 'book') {
+      clean=bookRecord(value);
     } else if (kind === 'list') {
       clean.name=string(value.name,70).trim();
       if (['all','inbox','unscheduled','completed','trash','journal','deadlines'].includes(value.id)) throw new Error('The backup contains a reserved list ID.');
@@ -457,8 +514,20 @@ function validateBackup(data,individualSyncRecord) {
   // References in incremental sync may arrive in a later batch.
   if(individualSyncRecord)return records;
   const lookup = new Map(records.map(({kind,value}) => [kind+'/'+value.id,value]));
+  for(const {kind,value} of migrateBookReferences(records,true)){
+    const original=lookup.get(kind+'/'+value.id);
+    if(!original){
+      records.push({kind,value});
+      lookup.set(kind+'/'+value.id,value);
+      seen.add(kind+'/'+value.id);
+      continue;
+    }
+    delete original.bookId; delete original.chapterOrder;
+    Object.assign(original,value);
+  }
   for (const {kind,value} of records) {
     if (kind==='settings' && value.defaultList && !seen.has('list/'+value.defaultList)) value.defaultList = '';
+    if(kind==='book')for(const id of Object.keys(value.entries))if(!seen.has('journal/'+id))delete value.entries[id];
     if (kind==='journal'&&value.attachments?.some(id=>!seen.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
     if (kind!=='task') continue;
     if (value.parentId && (value.parentId === value.id || !seen.has('task/'+value.parentId))) value.parentId = '';

@@ -360,6 +360,9 @@ namespace Kritado {
                     case "syncDisconnect":await Task.Run(()=>store.SyncDisconnect());value=true;break;
                     case "recovery":value=await Task.Run(()=>RecoveryPoints.Run(workspaceProfile,data));break;
                     case "readDrafts":value=await Task.Run(()=>store.ReadDrafts());break;
+                    case "draftFilePut":await Task.Run(()=>store.PutDraftFile(Store.Read(data,"id"),Store.Read(data,"content")));value=true;break;
+                    case "draftFileRead":value=await Task.Run(()=>store.ReadDraftFile(Store.Read(data,"id")));break;
+                    case "draftFileRemove":await Task.Run(()=>store.RemoveDraftFile(Store.Read(data,"id")));value=true;break;
                     case "writeDrafts":await Task.Run(()=>store.WriteDrafts(Store.Read(data,"drafts")));value=true;break;
                     case "load":value=await Task.Run(()=>store.Load(false));break;
                     case "workspaceRows":

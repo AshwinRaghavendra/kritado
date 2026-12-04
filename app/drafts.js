@@ -34,17 +34,24 @@ export function encodeDrafts(drafts) {
   return contents;
 }
 
+// Drafts of edits to replaced records cannot be applied to a different workspace.
+// Unsubmitted captures and incoming shares still belong to the person using this device.
+export function retainedOnRestore(drafts){
+  return new Map([...drafts].filter(([key])=>!key.startsWith('task:')&&!key.startsWith('journal:')));
+}
+
 export function clearLocalDrafts() {
   localStorage.removeItem(key);
 }
 
 // Keep only the fields needed to recover an edit and detect conflicting changes.
-// Files, linked tasks and version history already belong to the saved workspace.
+// File payloads remain in the platform's protected staging store until Save.
 export function journalDraftSnapshot(pending) {
-  const {id,day,type,created,updated,createdZone,body,title,formatted}=pending.entry;
+  const {id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments}=pending.entry;
   return {
-    entry:{id,day,type,created,updated,createdZone,body,title,formatted},
-    wasSaved:pending.wasSaved,body:pending.body,title:pending.title,formatted:pending.formatted
+    entry:{id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments},
+    wasSaved:pending.wasSaved,body:pending.body,title:pending.title,formatted:pending.formatted,
+    metadata:pending.metadata,stagedFiles:pending.stagedFiles
   };
 }
 
@@ -55,6 +62,15 @@ export function readJournalDraft(key,draft) {
     typeof value.body!=='string'||value.body.length>MAX_JOURNAL_BODY||typeof value.title!=='string'||value.title.length>160||
     typeof value.formatted!=='boolean'||typeof entry.body!=='string'||entry.body.length>MAX_JOURNAL_BODY)return null;
   try {
+    const metadata=value.metadata||{};
+    for(const [key,items] of Object.entries(metadata)){
+      const limits={tags:12,attachments:25,taskIds:50}, max=Object.hasOwn(limits,key)?limits[key]:0;
+      if(!max||!Array.isArray(items)||items.length>max||items.some(item=>typeof item!=='string'||
+        (key==='tags'?item.length>32:!/^[A-Za-z0-9:_-]{1,100}$/.test(item))))return null;
+    }
+    if(value.stagedFiles&&(!Array.isArray(value.stagedFiles)||value.stagedFiles.length>25||
+      value.stagedFiles.some(file=>!file||typeof file.name!=='string'||file.name.length>255||typeof file.mime!=='string'||
+        file.mime.length>255||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(file.id))))return null;
     const snapshot=journalDraftSnapshot(value);
     snapshot.entry=makeJournal(entry.day,{...snapshot.entry,createdZone:entry.createdZone??null});
     return snapshot;

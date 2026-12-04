@@ -285,6 +285,11 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "readDrafts": value = try workspace().readDrafts()
+            case "draftFileRead": value = try workspace().readDraftFile(data["id"] as? String ?? "")
+            case "draftFilePut":
+                try workspace().putDraftFile(data["id"] as? String ?? "", data["content"] as? String ?? ""); value = true
+            case "draftFileRemove":
+                try workspace().removeDraftFile(data["id"] as? String ?? ""); value = true
             case "writeDrafts":
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
                 try workspace().writeDrafts(drafts); value = true

@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-private let recordKey = #"^(task|list|template|attachment|journal|settings)/[A-Za-z0-9:_-]{1,100}\z"#
+private let recordKey = #"^(task|list|template|attachment|journal|book|settings)/[A-Za-z0-9:_-]{1,100}\z"#
 private let chunkFile = #"^file3-[a-f0-9]{64}\.bin\z"#
 private let batchFile = #"^k[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}\.bin\z"#
 private func valid(_ text: String, _ expression: String) -> Bool {

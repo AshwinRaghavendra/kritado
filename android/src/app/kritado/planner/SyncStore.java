@@ -7,7 +7,7 @@ import java.util.Set;
 import org.json.*;
 
 final class SyncStore {
-    private static final String RECORD_KEY="(?:task|list|journal|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}";
+    private static final String RECORD_KEY="(?:task|list|journal|book|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}";
     private static final String BATCH_FILE="k[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}[.]bin";
     private static final String CHUNK_FILE="file3-[a-f0-9]{64}[.]bin";
     static JSONObject read(SQLiteDatabase db,JSONObject request)throws JSONException{

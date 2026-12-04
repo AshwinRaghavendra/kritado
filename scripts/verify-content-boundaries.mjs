@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {joinJournalExport,readCalendarFile,sharedContent,taskNotesMarkdown,taskNotesText} from '../app/handoff.js';
-import {journalBodyHtml} from '../app/journal-format.js';
+import {journalBodyHtml,journalDetailsText} from '../app/journal-format.js';
+import {makeJournal,readBackup} from '../app/model.js';
 
 const calendar=['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:project-review','DTSTART;VALUE=DATE:20261128',
   'X-APP-COLOR:blue','SUMMARY;LANGUAGE=en;X-LABEL="local:time":Project: review',
@@ -13,6 +14,13 @@ assert.equal(records[0].task.notes,'Bring the notebookand pen');
 assert.equal(records[0].task.planned,'2026-11-28');
 assert.equal(sharedContent({text:calendar,mime:'text/calendar'}).calendar,calendar);
 assert.equal(journalBodyHtml('A < B & C',false),'<p class="journal-literal">A &lt; B &amp; C</p>');
+const retired={place:'Old location',mood:3,trackers:[{name:'Pages',value:'15'}],favorite:true};
+const entry=makeJournal('2026-12-03',{body:'Waiting for the train.',...retired});
+for(const key of Object.keys(retired))assert(!Object.hasOwn(entry,key));
+const backup=JSON.stringify({format:'kritado',version:1,records:[{kind:'journal',value:{...entry,...retired}}]});
+const recovered=readBackup(backup)[0].value;
+for(const [key,value] of Object.entries(retired))assert.deepEqual(recovered[key],value);
+assert.deepEqual(journalDetailsText(recovered,()=>''),journalDetailsText(entry,()=>''));
 
 const rows=[{listId:'home',title:'Write',notes:'A&B',steps:[{text:'Outline',done:false}]},
   {listId:'home',title:'Send',completed:123}];

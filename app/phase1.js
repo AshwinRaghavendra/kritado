@@ -28,10 +28,35 @@ export const taskDetails = value => ({
 
 export const MAX_JOURNAL_BODY = 40000;
 export const JOURNAL_TYPES = Object.freeze(['entry','taskNote','daily','weekly']);
+export const validBookId = id => typeof id==='string' && /^b:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?::part-[1-9][0-9]{0,3})?$/.test(id);
+export const MAX_BOOK_ENTRIES=1900;
+export function bookEntryRanks(entries,allowRemoved=false) {
+  if(!entries||typeof entries!=='object'||Array.isArray(entries))throw Error('Invalid book contents.');
+  const pairs=Object.entries(entries);
+  if(pairs.length>(allowRemoved?MAX_BOOK_ENTRIES*2:MAX_BOOK_ENTRIES))throw Error('A book can contain up to '+MAX_BOOK_ENTRIES+' entries.');
+  for(const [id,rank] of pairs){
+    if(!/^j:[A-Za-z0-9_-]{1,98}$/.test(id)||!(allowRemoved&&rank===null)&&(!Number.isSafeInteger(rank)||rank<0))
+      throw Error('Invalid book entry or order.');
+  }
+  return Object.fromEntries(pairs);
+}
+export function bookRecord(value) {
+  if(!validBookId(value.id)||typeof value.name!=='string'||!value.name.trim()||value.name.length>160)
+    throw new Error('Invalid journal book name or ID.');
+  return {id:value.id,name:value.name.trim(),entries:bookEntryRanks(value.entries===undefined?{}:value.entries)};
+}
+export function legacyChapterFields(value) {
+  if(value.bookId!=null&&!validBookId(value.bookId))throw Error('Invalid journal book ID.');
+  if(value.chapterOrder!=null&&(!Number.isSafeInteger(value.chapterOrder)||value.chapterOrder<0))throw Error('Invalid chapter order.');
+  return {
+    ...(value.bookId!=null?{bookId:value.bookId}:{}),
+    ...(value.chapterOrder!=null?{chapterOrder:value.chapterOrder}:{})
+  };
+}
 export const journalDetails = value => ({
   day: dateOnly(value.day),
   type: JOURNAL_TYPES.includes(value.type)?value.type:'entry',
-  body: typeof value.body==='string'?value.body.slice(0,MAX_JOURNAL_BODY):'',
+  body: typeof value.body==='string'?value.body:'',
   created: journalTime(value.created), updated: journalTime(value.updated), deleted: journalTime(value.deleted),
   ...(value.createdZone!=null?{createdZone:readZone(value.createdZone)}:{}),
   ...(Array.isArray(value.taskIds)?{taskIds:[...new Set(value.taskIds.slice(0,MAX_JOURNAL_TASKS).map(id).filter(Boolean))]}:{}),
@@ -45,11 +70,17 @@ export function journalMetadata(value) {
   return {
     ...(typeof value.title==='string'?{title:text(value.title,160)}:{}),
     ...(Array.isArray(value.tags)?{tags:journalTags(value.tags)}:{}),
+    ...(typeof value.formatted==='boolean'?{formatted:value.formatted}:{}),
+    ...(Array.isArray(value.attachments)?{attachments:[...new Set(value.attachments.slice(0,MAX_JOURNAL_FILES).map(id).filter(Boolean))]}:{})
+  };
+}
+
+// Preserve previously authored values when restoring a full workspace backup.
+export function legacyJournalMetadata(value) {
+  return {
     ...(typeof value.place==='string'?{place:text(value.place,100)}:{}),
     ...(Number.isInteger(value.mood)?{mood:integer(value.mood,5)}:{}),
     ...(typeof value.favorite==='boolean'?{favorite:value.favorite}:{}),
-    ...(typeof value.formatted==='boolean'?{formatted:value.formatted}:{}),
-    ...(Array.isArray(value.attachments)?{attachments:[...new Set(value.attachments.slice(0,MAX_JOURNAL_FILES).map(id).filter(Boolean))]}:{}),
     ...(Array.isArray(value.trackers)?{trackers:value.trackers.slice(0,8).map(row=>({
       name:text(row?.name,45), value:text(row?.value,100)
     })).filter(row=>row.name&&row.value)}:{})

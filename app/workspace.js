@@ -1,19 +1,28 @@
-import {limitTaskHistory} from './phase1.js';
+import {bookRecord,limitTaskHistory} from './phase1.js';
 import {native, isAndroid} from './native.js';
 import {checkedAttachment} from './sync-files.js';
+import {migrateBookReferences,bookMigrationBatches} from './model.js';
 
-export const data = { task:new Map(),list:new Map(),template:new Map(),attachment:new Map(),settings:new Map(),journal:new Map() };
+export const data = { task:new Map(),list:new Map(),template:new Map(),attachment:new Map(),settings:new Map(),journal:new Map(),book:new Map() };
 
 export async function loadWorkspace() {
   const records=await native('load');
+  const migrated=migrateBookReferences(records);
+  for(const upsert of bookMigrationBatches(migrated))await native('commit',{upsert,drop:[]});
   for(const map of Object.values(data))map.clear();
   for(const {kind,value} of records)if(Object.hasOwn(data,kind))data[kind].set(value.id,value);
+  for(const {kind,value} of migrated)data[kind].set(value.id,value);
 }
 
 export async function commitWorkspace(updates,drop,journalChanged) {
   const upsert=updates.map(row=>{
     if(row.kind==='task')return {...row,value:limitTaskHistory(row.value)};
-    if(row.kind==='attachment'&&!row.value.incoming)return {...row,value:checkedAttachment(row.value)};
+    if(row.kind==='book')return {...row,value:bookRecord(row.value)};
+    if(row.kind==='attachment'&&Object.hasOwn(row.value,'draftFile')){
+      const {id,draftFile,incoming,content}=row.value;
+      if(draftFile!==id||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||
+        incoming!==undefined||content!==undefined)throw new Error('Invalid staged attachment.');
+    }else if(row.kind==='attachment'&&!row.value.incoming)return {...row,value:checkedAttachment(row.value)};
     return row;
   });
   const affected = new Set([...upsert.filter(r=>r.kind==='task').map(r=>r.value.id),...drop.filter(r=>r.kind==='task').map(r=>r.id)]);
@@ -32,7 +41,7 @@ export function applyWorkspaceChanges(upsert,drop,journalChanged) {
   }
   for (const {kind,value} of upsert) {
     if (kind === 'attachment') {
-      const {content,incoming,...meta} = value;
+      const {content,incoming,draftFile,...meta} = value;
       data.attachment.set(value.id,meta);
     } else {
       if(kind==='journal')journalChanged(data.journal.get(value.id),value);

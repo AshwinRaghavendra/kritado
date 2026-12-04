@@ -394,6 +394,9 @@ public final class MainActivity extends Activity {
                         case "syncDisconnect":SyncStore.disconnect(store.getWritableDatabase());reply(id,true);break;
                         case "load": reply(id,store.load(false));break;
                         case "readDrafts":reply(id,LocalDrafts.read(this));break;
+                        case "draftFilePut":DraftFiles.put(this,d.getString("id"),d.getString("content"));reply(id,true);break;
+                        case "draftFileRead":reply(id,DraftFiles.read(this,d.getString("id")));break;
+                        case "draftFileRemove":DraftFiles.remove(this,d.getString("id"));reply(id,true);break;
                         case "writeDrafts":LocalDrafts.write(this,d.getString("drafts"));reply(id,true);break;
                         case "recovery":reply(id,RecoveryPoints.run(this,d));break;
                         case "all": reply(id,store.load(true));break;

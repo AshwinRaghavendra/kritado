@@ -1,9 +1,103 @@
 import assert from 'node:assert/strict';
 import {Journal,journalHasContent,withJournalRevision} from '../app/journal.js';
-import {encodeDrafts,journalDraftSnapshot,parseDrafts,readJournalDraft} from '../app/drafts.js';
-import {makeTask,makeJournal,nextOccurrence,disposableOccurrence,undoTaskChange,readBackup,writeBackup} from '../app/model.js';
+import {encodeDrafts,journalDraftSnapshot,parseDrafts,readJournalDraft,retainedOnRestore} from '../app/drafts.js';
+import {makeTask,makeJournal,nextOccurrence,disposableOccurrence,undoTaskChange,readBackup,writeBackup,migrateBookReferences,bookMigrationBatches} from '../app/model.js';
+import {MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES} from '../app/phase1.js';
+import {journalArticle,journalBodyHtml,journalEscape,journalHtml} from '../app/journal-format.js';
+import {journalText} from '../app/handoff.js';
 
 const stamp=Date.UTC(2026,10,1), day='2026-11-01';
+const pendingDrafts=new Map(['capture','share:abc','inline:scope:all','task:old','journal:j:old'].map(id=>[id,{label:id}]));
+assert.deepEqual([...parseDrafts(encodeDrafts(retainedOnRestore(pendingDrafts))).keys()],['capture','share:abc','inline:scope:all']);
+assert.equal(pendingDrafts.size,5,'A failed restore can keep the complete original draft map.');
+{
+  const book={kind:'book',value:{id:'b:'+crypto.randomUUID(),name:'Nitya stotra'}};
+  const chapters=Array.from({length:23},(_,i)=>({kind:'journal',value:{
+    ...makeJournal(day,{title:'Prayer '+i,body:'श्री गुरुभ्यो नमः ।\n\nಓಂ ಶಾಂತಿಃ ॥'}),
+    bookId:book.value.id,chapterOrder:i*1024
+  }}));
+  const restored=readBackup(writeBackup([...chapters,book]));
+  const savedBook=restored.at(-1), entries=restored.slice(0,-1);
+  assert.deepEqual(savedBook.value.entries,Object.fromEntries(chapters.map(({value})=>[value.id,value.chapterOrder])));
+  assert.deepEqual(entries.map(row=>row.value),chapters.map(({value:{bookId,chapterOrder,...entry}})=>entry));
+  assert.deepEqual(migrateBookReferences(restored),[]);
+  const second={kind:'book',value:{...savedBook.value,id:'b:'+crypto.randomUUID()}};
+  const shared=[savedBook,second,...entries];
+  assert.deepEqual(readBackup(writeBackup(shared)),shared);
+  const dated=makeJournal(day,{body:'Today I practised the first verse.'});
+  const records=new Map([dated,...entries.map(row=>row.value)].map(entry=>[entry.id,entry]));
+  const library=new Journal(records,async()=>{},()=>{});
+  library.rebuild();
+  assert.equal(library.datedCount(day),24);
+  assert.deepEqual(new Set(library.entries(day).map(entry=>entry.id)),new Set(records.keys()));
+  assert.equal(library.search('गुरुभ्यो').length,chapters.length);
+  const {value:entry}=chapters[0], key='journal:'+entry.id;
+  const draft=journalDraftSnapshot({entry,wasSaved:false,body:entry.body+'\nಓಂ',title:entry.title,formatted:false});
+  const reopened=readJournalDraft(key,{journal:draft});
+  assert(!Object.hasOwn(reopened.entry,'bookId')&&!Object.hasOwn(reopened.entry,'chapterOrder'));
+  assert.equal(reopened.body,draft.body);
+  const recovered=readBackup(writeBackup(chapters))[0].value;
+  assert.equal(recovered.body,entry.body);
+  assert(!Object.hasOwn(recovered,'bookId')&&!Object.hasOwn(recovered,'chapterOrder'));
+  assert.throws(()=>writeBackup([{kind:'journal',value:{...entry,bookId:'not-a-book'}}]),/book ID/);
+  assert.throws(()=>writeBackup([{...book,value:{...book.value,entries:{[entry.id]:-1}}}]),/book entry/);
+  assert.deepEqual(readBackup(writeBackup([savedBook]))[0].value.entries,{});
+  assert.throws(()=>writeBackup([{...book,value:{...book.value,name:' '}}]),/Invalid journal book/);
+  const old=[book,...Array.from({length:MAX_BOOK_ENTRIES+2},(_,i)=>({kind:'journal',value:{
+    ...entry,id:'j:overflow-'+i,chapterOrder:(MAX_BOOK_ENTRIES+1-i)*1024
+  }}))];
+  const volumes=readBackup(writeBackup(old)).filter(row=>row.kind==='book');
+  assert.equal(volumes.length,2);
+  assert.deepEqual(Object.values(volumes[0].value.entries),Array.from({length:MAX_BOOK_ENTRIES},(_,i)=>i*1024));
+  assert.deepEqual(Object.keys(volumes[1].value.entries),['j:overflow-1','j:overflow-0']);
+  const local=new Map(old.map(row=>[row.value.id,row]));
+  const firstBatch=bookMigrationBatches(migrateBookReferences(old)).next().value;
+  for(const row of firstBatch)local.set(row.value.id,row);
+  for(const row of migrateBookReferences([...local.values()]))local.set(row.value.id,row);
+  assert.deepEqual(volumes.map(row=>local.get(row.value.id)),volumes);
+  assert.deepEqual(migrateBookReferences([...local.values()]),[]);
+}
+{
+  const paragraph='I walked back from the market carrying the pears in my coat pockets.\nThere was enough light left to take the long way home.\n\n';
+  const ending='\n\nI left a note by the café window for Zoë.\nÀ demain, ありがとう 🌙';
+  const diary=paragraph.repeat(Math.ceil(MAX_JOURNAL_BODY/paragraph.length)).slice(0,MAX_JOURNAL_BODY-ending.length)+ending;
+  const rows=new Map();
+  const reopen=()=>{
+    const store=new Journal(rows,async record=>{
+      store.recordChanged(rows.get(record.id),record);
+      rows.set(record.id,record);
+    },()=>{});
+    store.rebuild();return store;
+  };
+  const writer=reopen(), {id}=writer.start(day), key='journal:'+id;
+  assert(writer.input(id,diary));
+  assert(!writer.input(id,diary+'!'));
+  assert.throws(()=>makeJournal(day,{body:diary+'!'}),/length limit/);
+  const checkpoint={label:day,journal:journalDraftSnapshot(writer.pending.get(id))};
+  const reopened=parseDrafts(encodeDrafts(new Map([[key,checkpoint]])));
+  const reader=reopen();
+  assert.equal(reader.restoreDraft(readJournalDraft(key,reopened.get(key))),id);
+  assert.equal(reader.text(id),diary);
+  assert.equal(await reader.saveDraft(id),true);
+  const revised=diary.replace('pears','plums');
+  assert(reader.input(id,revised));
+  assert.equal(await reader.saveDraft(id),true);
+  assert.deepEqual(reader.search('ありがとう 🌙').map(entry=>entry.id),[id]);
+  const saved=rows.get(id);
+  const backedUp=readBackup(writeBackup([{kind:'journal',value:saved}]))[0].value;
+  assert.equal(backedUp.body,revised);
+  assert.equal(backedUp.history[0].body,diary);
+  assert.equal(withJournalRevision(backedUp,backedUp.history[0]).body,diary);
+  assert(journalText([saved],false,()=>'Diary').includes(revised));
+  assert(journalText([saved],true,()=>'Diary').includes(revised.replaceAll('\n','  \n')));
+  const literal=journalBodyHtml(revised,false);
+  assert(literal.split('<p class="journal-literal">').length>20);
+  assert.equal(literal.replace(/<\/?p(?: class="journal-literal")?>/g,''),journalEscape(revised));
+  assert(journalArticle(saved,'Diary',()=>'').includes(literal));
+  assert(journalHtml([saved],()=>'Diary',()=>'').includes(literal));
+  assert.equal(journalBodyHtml('one\r\ntwo\r\n\r\n\r\nthree',false),
+    '<p class="journal-literal">one\ntwo\n\n\n</p><p class="journal-literal">three</p>');
+}
 const entry=makeJournal(day,{created:stamp,updated:stamp,title:'Budget',body:'Budget review',formatted:false});
 let edited=entry;
 for(let i=1;i<=12;i++)edited=withJournalRevision(edited,{body:'Revision '+i},stamp+i);
@@ -23,6 +117,10 @@ assert(journalHasContent(cleared),'A saved entry with recoverable versions belon
 const library=new Journal(new Map([[cleared.id,cleared]]),()=>{},()=>{});
 library.rebuild();
 assert.deepEqual(library.search(''),[cleared]);
+const retiredOnly={...makeJournal(day),mood:4,place:'Former place',favorite:true,trackers:[{name:'Km',value:'3'}]};
+library.records.set(retiredOnly.id,retiredOnly);library.rebuild();
+assert.equal(library.byDay.get(day).has(retiredOnly.id),false);
+assert.equal(library.records.has(retiredOnly.id),true);
 
 const records=new Map([[entry.id,entry]]);
 const started=Promise.withResolvers(),release=Promise.withResolvers();
@@ -117,6 +215,67 @@ assert(recoveredId&&recoveredId!==id);
 assert.equal(journal.text(recoveredId),'Recovered writing');
 assert.equal(await journal.saveDraft(recoveredId),true);
 assert.equal(records.has(id),false,'Recovering a draft must not revive its deleted original.');
+
+// A new metadata-only entry remains private until Save; recovery stores descriptors, never file payloads.
+{
+  const rows=new Map(), promotions=[];
+  const build=()=>new Journal(rows,async (value,files)=>{rows.set(value.id,value);promotions.push(files);},()=>{});
+  const editor=build(), empty=editor.start(day), file={id:crypto.randomUUID(),name:'note.txt',mime:'text/plain'};
+  editor.setMetadata(empty.id,'tags',['fieldwork']);
+  editor.setMetadata(empty.id,'taskIds',['visit']);
+  editor.setMetadata(empty.id,'attachments',[file.id],[file]);
+  const key='journal:'+empty.id, draft={label:day,journal:journalDraftSnapshot(editor.pending.get(empty.id))};
+  assert.equal(rows.size,0);
+  assert.equal(editor.search('fieldwork').length,0);
+  const snapshot=readJournalDraft(key,parseDrafts(encodeDrafts(new Map([[key,draft]]))).get(key));
+  const resumed=build();
+  assert.equal(resumed.restoreDraft(snapshot),empty.id);
+  assert.equal(resumed.status(empty.id),'dirty');
+  assert.deepEqual(resumed.editing(empty.id).taskIds,['visit']);
+  assert.equal(await resumed.saveDraft(empty.id),true);
+  assert.deepEqual(promotions,[[file]]);
+  assert.deepEqual(rows.get(empty.id).tags,['fieldwork']);
+  assert.deepEqual(rows.get(empty.id).attachments,[file.id]);
+  const original=rows.get(empty.id);
+  resumed.setMetadata(empty.id,'taskIds',[]);
+  resumed.setMetadata(empty.id,'attachments',[],[]);
+  resumed.discardDraft(empty.id);
+  assert.deepEqual(resumed.editing(empty.id),original);
+  resumed.setMetadata(empty.id,'tags',['local']);
+  const remote={...original,tags:['remote']};
+  rows.set(empty.id,remote);resumed.recordChanged(original,remote);
+  assert.equal(resumed.status(empty.id),'conflict');
+  assert.equal(await resumed.saveDraft(empty.id),false);
+  assert.deepEqual(rows.get(empty.id).tags,['remote']);
+}
+
+{
+  const tagsOnly=makeJournal(day,{tags:['single']}), rows=new Map([[tagsOnly.id,tagsOnly]]);
+  const editor=new Journal(rows,value=>rows.set(value.id,value),()=>{});
+  editor.setMetadata(tagsOnly.id,'tags',[]);
+  assert.equal(editor.status(tagsOnly.id),'incomplete');
+  assert.equal(await editor.saveDraft(tagsOnly.id),false);
+  assert.deepEqual(rows.get(tagsOnly.id).tags,['single']);
+  editor.input(tagsOnly.id,'Now there is a body');
+  assert.equal(await editor.saveDraft(tagsOnly.id),true);
+  assert.deepEqual(rows.get(tagsOnly.id).tags,[]);
+}
+
+// Reverting a field while an earlier Save is in flight stays a separate unsaved edit.
+{
+  const rows=new Map([[entry.id,entry]]), started=Promise.withResolvers(), done=Promise.withResolvers();
+  const editor=new Journal(rows,async value=>{started.resolve();await done.promise;rows.set(value.id,value);},()=>{});
+  editor.setMetadata(entry.id,'tags',['initial']);
+  const write=editor.saveDraft(entry.id);
+  await started.promise;
+  editor.setMetadata(entry.id,'tags',[]);
+  done.resolve();await write;
+  assert.deepEqual(rows.get(entry.id).tags,['initial']);
+  assert.deepEqual(editor.editing(entry.id).tags,[]);
+  assert.equal(editor.status(entry.id),'dirty');
+  assert.equal(await editor.saveDraft(entry.id),true);
+  assert.deepEqual(rows.get(entry.id).tags,[]);
+}
 
 const task=makeTask('Budget',{repeat:'daily',planned:day,notes:'Original note',steps:[{text:'Draft',done:true}]});
 const next=nextOccurrence(task,day);

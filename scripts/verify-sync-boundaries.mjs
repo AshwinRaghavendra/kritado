@@ -62,6 +62,10 @@ for(const change of [
   {key:'attachment/one',fields:{file:{chars:4,parts:['misc.txt']}}}
 ])assert.throws(()=>decodeBatch(name,[change]));
 const changes=[{key:'task/two',fields:{steps:[{text:'Read',done:false,extra:true}]}}];
+const legacy=[{key:'journal/j:one',fields:{mood:3,place:'Home',favorite:true,trackers:[],tags:['garden']}}];
+decodeBatch(name,legacy);
+assert.deepEqual(legacy[0].fields,{tags:['garden']});
+assert.throws(()=>decodeBatch(name,[{key:'journal/j:one',fields:{mood:3,unknown:true}}]));
 decodeBatch(name,changes);
 assert.deepEqual(changes[0].fields.steps,[{text:'Read',done:false}]);
 const key='asset',asset=(name,mime,bytes)=>({id:key,name,mime,content:Buffer.from(bytes).toString('base64')});
