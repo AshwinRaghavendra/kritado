@@ -351,6 +351,7 @@ function syncBackNavigation() {
   void native('handleBack',{enabled}).catch(()=>{});
 }
 function dialog(content, focus) {
+  if($('feature-guide').open)$('feature-guide').close();
   if(state.rail)setListDrawer(false,true);
   importDraft=null;
   flushDrafts();editor=null;stopMedia();
@@ -374,6 +375,7 @@ function sheetHeader(title, eyebrow) {
 }
 function currentSheet(element){return element.isConnected&&$('sheet').open;}
 function closeSheet(){
+  if($('feature-guide').open)$('feature-guide').close();
   if($('sheet').open){flushDrafts();editor=null;$('sheet').close();applyTheme();}
 }
 $('sheet').addEventListener('cancel', event => {
@@ -3057,7 +3059,7 @@ function showWelcome() {
       (welcomeHome==='journal'?'':'<button type="button" class="primary" data-action="welcome-task">'+taskLabel+'</button>')+
       (welcomeHome==='tasks'?'':'<button type="button" class="'+(welcomeHome==='journal'?'primary':'quiet')+
         '" data-action="welcome-journal">'+journalLabel+'</button>')+'</div>'+formError()+
-      '<footer class="welcome-actions"><button type="button" class="quiet welcome-skip" data-action="welcome-next">Try an example</button>'+
+      '<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button><button type="button" class="quiet welcome-skip" data-action="welcome-next">Try an example</button>'+
       '<button type="button" class="quiet" data-action="welcome-finish">Skip guide</button></footer></div>');
     return;
   }
@@ -3069,7 +3071,7 @@ function showWelcome() {
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
     '<button type="button" id="welcome-try" class="outline" data-action="welcome-try">'+
     (welcomeTried.has(welcomeStep)?'Reset example':step.action)+'</button></section>'+
-    formError()+'<footer class="welcome-actions">'+
+    formError()+'<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     (last?'':'<button type="button" class="quiet welcome-skip" data-action="welcome-finish">Skip guide</button>')+
     '<button type="button" class="outline" data-action="welcome-back">Back</button>'+
     '<button type="button" class="primary" data-action="'+(last?'welcome-finish':'welcome-next')+'">'+
@@ -3106,6 +3108,19 @@ function finishWelcome(capture='') {
     flow.removeAttribute('aria-busy');
     for(const control of controls)control.disabled=false;
   });
+}
+
+async function browseFeatureGuide(trigger){
+  const home=trigger.closest('#welcome-flow')?welcomeHome:preferences().home;
+  const platform=isIOS?'ios':isAndroid?'android':isWindows?'windows':'trial';
+  const [{openFeatureGuide},sync,todoImport]=await Promise.all([
+    import('./feature-guide.js'),
+    isIOS?native('oneDriveCapability').catch(()=>false):isAndroid||isWindows,
+    isIOS?native('microsoftTodoCapability').catch(()=>false):isAndroid||isWindows
+  ]);
+  if(trigger.isConnected&&trigger.getClientRects().length&&$('sheet').open){
+    openFeatureGuide(trigger,home,platform,{sync,todoImport});
+  }
 }
 
 function offerWelcome(...launches) {
@@ -3293,7 +3308,7 @@ function openSettings() {
     '<div class="settings-controls"><button type="button" class="outline" data-action="protected-backup">Save protected backup</button><button type="button" class="outline" data-action="backup">Export readable backup</button><button type="button" class="outline" data-action="import">Restore backup</button><button type="button" class="outline" data-action="ms-todo">Microsoft To Do</button><button type="button" class="outline" data-action="import-tasks">Import CSV or text</button><button type="button" class="outline" data-action="import-calendar">Import calendar file</button><button type="button" class="outline" data-action="export-csv">Export task CSV</button></div>'+notesExportOptions()+
     '</div></details>'+settingsSection('help','Help &amp; privacy')+'<div class="settings-fields">'+
     '<details class="settings-reference"><summary>Settings guide</summary><div id="settings-help" class="settings-help"></div></details>'+
-    '<div class="settings-controls"><button type="button" class="outline" data-action="welcome-open">Welcome guide</button>'+
+    '<div class="settings-controls"><button type="button" class="outline" data-action="welcome-open">Welcome guide</button><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     '<button type="button" class="outline privacy-link" data-action="privacy">Privacy policy</button></div></div></details>'+
     formError()+formActions('Save settings')+'</form>','sheet-title');
   $('settings-help').append($('settings-guide').content.cloneNode(true));
@@ -3704,6 +3719,7 @@ function onAction(e){
     case 'add':openCapture();return;
     case 'add-date':openCapture(state.scope === 'all');return;
     case 'close':if(welcomeIsOpen())finishWelcome();else closeSheet();return;
+    case 'feature-guide':void browseFeatureGuide(b).catch(()=>notify('Could not open the feature guide. Try again.'));return;
     case 'welcome-open':openWelcome(true);return;
     case 'welcome-task':finishWelcome('task');return;
     case 'welcome-journal':finishWelcome('journal');return;
@@ -4765,6 +4781,7 @@ function handleLaunch(event){
   if(event.event==='resumed'){checkDay();refreshMissed();return;}
   if(event.event==='flushJournal'){flushDrafts();return;}
   if(event.event==='systemBack'){
+    if($('feature-guide').open){($('guide-back').hidden?$('guide-close'):$('guide-back')).click();return;}
     if($('journal-leave').open)$('journal-leave-keep').click();
     else if(welcomeIsOpen())finishWelcome();
     else if(settingsBack())return;

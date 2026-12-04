@@ -10,4 +10,6 @@ Report suspected vulnerabilities and exposures of private content through the pr
 2. Keep the change focused. Run `npm test` and exercise the changed behavior on each affected platform you can test.
 3. Open a pull request against `AshwinRaghavendra/kritado` on `main`. Describe the change, link any related issue, and list the checks you ran.
 
+When adding or renaming a feature, update its in-app lesson in `app/guide-tasks.js`, `app/guide-journal.js` or `app/guide-platform.js`. Check the named controls in each supported workspace and platform. Run `npm test` to verify tutorial links and visibility.
+
 The maintainer merges accepted changes after the repository checks pass. Contributions to the project are licensed under MPL-2.0. Identify third-party material and preserve its license and attribution notices. [License](LICENSE) · [Brand policy](BRAND.md)

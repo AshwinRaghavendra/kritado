@@ -1,0 +1,255 @@
+export const platformLessons = [
+  {
+    id: 'settings-workspace', title: 'Choose what opens when you start Kritado',
+    steps: [
+      'In Settings, open Home workspace. Choose Tasks to start in Today, Journal to start in the writing timeline, or Tasks + Journal to use both.',
+      'Choose Save settings. You can switch back later to find your existing work.'
+    ]
+  },
+  {
+    id: 'settings-appearance', title: 'Adjust color, type and spacing',
+    steps: [
+      'In Settings → Appearance, try a Color theme. Under Display mode, choose Light, Dark or System to follow the device.',
+      'Choose Font and Density separately. Try Larger text for reading or High contrast for stronger outlines and labels.',
+      'Preview the result, then choose Save settings to keep it or Cancel to return to the previous appearance.'
+    ]
+  },
+  {
+    id: 'settings-planning', title: 'Set defaults for capture and planning', requires: ['tasks'],
+    steps: [
+      'In Settings → Planning, set First day of the week and Default list for Quick Add. Unfinished plans controls whether an earlier plan stays in Missed plans, moves to today or is hidden on Today.',
+      'Use Recognize fields in new task titles to turn words such as “tomorrow” into a date. Keep recognized words in the task title lets you keep the original phrasing too.',
+      'In Appearance, turn List colors on calendar on or off. Choose Save settings.'
+    ]
+  },
+  {
+    id: 'settings-journal-privacy', title: 'Choose how much writing appears in previews', requires: ['journal'],
+    steps: [
+      'Open Settings → Journal. Turn on Show journal previews in Calendar and search to read excerpts while browsing. Leave it off to show titles without excerpts.',
+      'In Settings → Planning, First day of the week sets the calendar week boundary. Choose Save settings and open Calendar to see the result.'
+    ]
+  },
+  {
+    id: 'settings-related-tasks', title: 'Find related task titles offline', requires: ['tasks'],
+    steps: [
+      'In Settings → Planning, enable Use on-device AI for related tasks and choose Save settings.',
+      'Open Overview or Suggestions and use the related-task search to match English task titles by meaning. The choice applies to this device.'
+    ]
+  },
+  {
+    id: 'settings-reminders', title: 'Control when reminders can interrupt', requires: ['tasks', 'native'],
+    steps: [
+      'Open Settings → Reminders → Check reminders to review notification access. Enable Hide task titles in reminder notifications if your lock screen is visible to others.',
+      'Set both quiet-hours times, for example 22:00 to 07:00. For a longer break, choose Pause reminders through and the last date to pause. Choose Save settings.'
+    ]
+  },
+  {
+    id: 'windows-alarms', title: 'Handle alerts when the Windows app is closed', requires: ['tasks', 'windows'],
+    steps: [
+      'In Settings → Reminders, choose Enable reminders after Quit to allow Windows to start this copy of Kritado for a reminder while you are signed in. Keep it in the same folder.',
+      'In the reminder window, choose Open, Snooze 10 min or Complete. In Today → Missed reminders, open a task to review it or choose Dismiss to clear the missed alert.'
+    ]
+  },
+  {
+    id: 'android-alarms', title: 'Act on an Android notification', requires: ['tasks', 'android'],
+    steps: [
+      'Expand a Kritado reminder in the notification shade. Complete the task there or choose Snooze 10 min.',
+      'Open Today → Missed reminders to review an alert you missed. Dismiss clears the alert while leaving the task available.'
+    ]
+  },
+  {
+    id: 'task-calendar-handoff', title: 'Send a task to your device calendar', requires: ['tasks', 'native'],
+    steps: [
+      'In a saved task, open Schedule → Add to Calendar. Choose a starting date, all-day or timed duration, an alert and whether to include the notes.',
+      'Choose Open Calendar, review the event and its alert in your calendar app, then save it there. Choose Save calendar file for an .ics copy instead. Later edits to the event and task are independent.'
+    ]
+  },
+  {
+    id: 'calendar-file-import', title: 'Turn calendar events into tasks', requires: ['tasks', 'native'],
+    steps: [
+      'Export an .ics file from the source calendar. In Kritado, open Settings → Backups and imports → Import calendar file. You can also choose Import events in the task view of Calendar.',
+      'Review the event list and the counts of duplicates or skipped events. Select the events you want and choose Import tasks.'
+    ]
+  },
+  {
+    id: 'task-file-import', title: 'Bring in a text checklist or CSV', requires: ['tasks', 'native'],
+    steps: [
+      'Open Settings → Backups and imports → Import CSV or text and select the file. For a plain-text checklist, put one task on each line.',
+      'Check how many tasks and lists the preview will add. Review any skipped or duplicate rows before confirming the import.'
+    ]
+  },
+  {
+    id: 'todo-file-import', title: 'Import a Microsoft To Do snapshot', requires: ['tasks', 'native'],
+    steps: [
+      'Open Settings → Backups and imports → Microsoft To Do → Open To Do JSON. Choose a source snapshot from Kritado or a JSON export from MS To Do Alternative.',
+      'Expand a list to inspect its tasks. Select the lists to copy, then choose Import selected lists. Reimporting keeps edits you made in Kritado.'
+    ]
+  },
+  {
+    id: 'todo-account-import', title: 'Copy lists directly from Microsoft To Do', requires: ['tasks', 'todoImport'],
+    steps: [
+      'In Settings → Backups and imports → Microsoft To Do, choose Read from Microsoft and grant read access to your personal task lists.',
+      'Review the lists and choose Import selected lists. To keep the original input, choose Save readable source snapshot and store it privately. OneDrive sync uses a separate connection.'
+    ]
+  },
+  {
+    id: 'share-checklist', title: 'Print a list or share it as PDF, image or text', requires: ['tasks', 'native'],
+    steps: [
+      'Open a list and choose List actions → Share tasks. Pick Task list or Completed on this date, select a list or day, and check the preview.',
+      'Use Print / PDF to print, or Share PDF to send the whole checklist. For a picture, choose Save image or Share image. Longer lists let you choose an image page.',
+      'Choose Copy text or Share text for a plain checklist. Use Export tasks with notes when the reader also needs the task notes.'
+    ]
+  },
+  {
+    id: 'task-text-export', title: 'Export tasks with their notes',
+    requires: ['tasks'],
+    steps: [
+      'In Settings → Backups and imports, choose Export task CSV for spreadsheet fields, or Export tasks with notes for a readable document.',
+      'Choose Plain text or Markdown and select Save export. For one item, open the task and choose Files and task actions → Export saved task.'
+    ]
+  },
+  {
+    id: 'phone-share-in', title: 'Save an email, link or file from another app', requires: ['mobile'],
+    steps: [
+      'From your mail app, browser or photo viewer, open the system Share menu and choose Kritado. Open Kritado to review the incoming item.',
+      'Review the title, content and destination under Save shared content, then choose Save. If you were already editing, look in Drafts for the incoming share.'
+    ]
+  },
+  {
+    id: 'windows-share-in', title: 'Capture content from another Windows app', requires: ['windows'],
+    steps: [
+      'In the installed Store app, choose Kritado from the Windows Share dialog. In the portable app, drop text, a link or a supported email or text file onto the window.',
+      'Review the title and content, choose the destination if offered, and select Save. To keep working on an existing edit first, return to the incoming item in Drafts.'
+    ]
+  },
+  {
+    id: 'windows-task-shortcuts', title: 'Capture quickly and reopen tasks on Windows', requires: ['tasks', 'windows'],
+    steps: [
+      'Right-click Kritado on the taskbar and choose Quick Add or Today. Ctrl+Shift+N opens Quick Add when the global shortcut is available.',
+      'In New task → Capture options, choose Dictate offline to enter a title by voice when offline speech recognition is available. You can also paste a link, paste email or content, or open an email or text file.',
+      'In Settings → Tools, choose Enable task links on Windows. In a task, open Files and task actions → Copy task link to keep a shortcut on a device where the task already exists.'
+    ]
+  },
+  {
+    id: 'android-task-shortcuts', title: 'Capture from the Android launcher', requires: ['tasks', 'android'],
+    steps: [
+      'Long-press the Kritado icon for Quick Add, or edit your Quick Settings tiles and add Kritado Quick Add. Enter a task and save it.',
+      'In New task → Capture options, use Dictate offline on a device with offline speech recognition. To capture an email, use Paste email or content or Open email or text file.',
+      'For a Home Screen shortcut, add Kritado’s Add task widget from the widget picker. A saved task also has Files and task actions → Copy task link to reopen it on a device that has the task.'
+    ]
+  },
+  {
+    id: 'ios-task-shortcuts', title: 'Open task capture from the iPhone Home Screen', requires: ['tasks', 'ios'],
+    steps: [
+      'Open the Home Screen widget gallery, choose Kritado and add the Add task widget.',
+      'Tap the widget to start a task. Enter the title, or use dictation on the system keyboard, and choose Add task.'
+    ]
+  },
+  {
+    id: 'windows-task-widget', title: 'Keep a checklist on the Windows desktop', requires: ['tasks', 'windows'],
+    steps: [
+      'Open Settings → Tools → Task widget. Choose Today, a named list or a saved filter in the desktop checklist.',
+      'Use the widget to complete a task or open it in Kritado. Change the source in the widget to follow a different list.'
+    ]
+  },
+  {
+    id: 'android-task-widget', title: 'Keep a live list on the Android Home Screen', requires: ['tasks', 'android'],
+    steps: [
+      'Open Settings → Tools → Task widget, or add the Kritado checklist from your launcher’s widget picker.',
+      'In the widget configuration, choose Today, a list or a saved filter. Complete an item from the widget or open it in Kritado.'
+    ]
+  },
+  {
+    id: 'ios-journal-shortcut', title: 'Start writing from the iPhone Home Screen', requires: ['journal', 'ios'],
+    steps: [
+      'Open the widget gallery on your phone, choose Kritado and add Write journal.',
+      'Tap the widget, write an entry and choose Save. You can reopen it from the journal timeline.'
+    ]
+  },
+  {
+    id: 'android-journal-shortcut', title: 'Start writing from the Android Home Screen', requires: ['journal', 'android'],
+    steps: [
+      'Long-press Kritado and choose Write in journal. To keep a writing button on the Home Screen, add Kritado’s Write journal widget from the widget picker.',
+      'Write and save the entry, then open the timeline to find it again.'
+    ]
+  },
+  {
+    id: 'windows-journal-sticky', title: 'Display an entry as a desktop sticky note', requires: ['journal', 'windows'],
+    steps: [
+      'Open a saved entry and choose Entry options → Sticky note → Show on desktop. Its title and an excerpt will be visible on your desktop.',
+      'Open the note to return to its saved entry.'
+    ]
+  },
+  {
+    id: 'android-journal-sticky', title: 'Pin an entry as a Home Screen sticky note', requires: ['journal', 'android'],
+    steps: [
+      'Open a saved entry and choose Entry options → Sticky note → Add to Home Screen. Review the launcher’s widget prompt.',
+      'The note shows its title and an excerpt. Tap the widget to reopen the saved entry.'
+    ]
+  },
+  {
+    id: 'ios-sticky-choice', title: 'Choose the entry shown on an iPhone sticky note', requires: ['journal', 'ios'],
+    steps: [
+      'Open the entry in Journal and choose Entry options → Sticky note → Make available to widgets.',
+      'In the iPhone widget gallery, add Kritado’s Sticky note. Edit the widget to choose your entry. To withdraw an entry, reopen its Sticky note options and choose Remove from widget choices.'
+    ]
+  },
+  {
+    id: 'journal-tag-widget', title: 'Show recent entries with a shared tag', requires: ['journal', 'native'],
+    steps: [
+      'Tag one or more entries, then choose Journal → More → Tag widget. Select the tag, check the preview and choose Allow this tag.',
+      'Use the desktop widget or add Journal tag from your phone’s widget gallery. Up to three recent dates and titles appear. Return to Tag widget to change the shared tag or remove access.'
+    ]
+  },
+  {
+    id: 'workspace-sync', title: 'Sync your workspace with OneDrive', requires: ['sync'],
+    steps: [
+      'Open Settings → OneDrive sync. For a new workspace, choose supported attachments or UTF-8 text attachments only. Choose Connect OneDrive and use the same personal Microsoft account on each device. Keep its Kritado app folder private because it holds the recovery key alongside your encrypted data.',
+      'Set Sync on this device to automatic, every minute, every five minutes or manual. Automatic sends saved edits and checks every 15 seconds while Kritado is open and online. Choose Sync now to see the current result.',
+      'Clean up sync history removes redundant changes. Disconnect this device stops its connection. Use Books-capable builds across a workspace that contains books.'
+    ]
+  },
+  {
+    id: 'workspace-backup', title: 'Save a protected workspace backup', requires: ['native'],
+    steps: [
+      'Open Settings → Backups and imports → Save protected backup. Enter and confirm a passphrase of at least 12 characters, then choose where to save the file.',
+      'Store the passphrase somewhere you can recover it. You need it to restore the workspace on another device. To save a file someone can read directly, use Export readable backup and choose a private location.'
+    ]
+  },
+  {
+    id: 'workspace-restore', title: 'Restore from a backup', requires: ['native'],
+    steps: [
+      'First save your current work and export a backup of anything you want to keep. If OneDrive is connected, finish syncing and disconnect this device.',
+      'In Settings → Backups and imports → Restore backup, select the file. For a protected backup, enter its export passphrase. Review the counts.',
+      'Replace workspace replaces this device’s current records and clears edits to its old tasks and entries. Confirm only when you want the selected backup to become the local workspace.'
+    ]
+  },
+  {
+    id: 'workspace-recovery', title: 'Keep local recovery points', requires: ['native'],
+    steps: [
+      'In Settings → Backups and imports → Recovery points, choose Capture now, or choose an automatic interval and Save schedule.',
+      'Choose a saved date to preview that workspace. Kritado keeps the three most recent distinct snapshots on this device. Export a separate backup if you also need to recover after losing the device.'
+    ]
+  },
+  {
+    id: 'backup-reminder', title: 'Get a reminder to export a backup', requires: ['tasks', 'native'],
+    steps: [
+      'In Settings → Backups and imports, set Remind me to export to Weekly, Every 30 days or Every 90 days. Choose Save settings.',
+      'When the reminder appears on Today, export a backup and choose a destination, or choose Tomorrow to postpone it.'
+    ]
+  },
+  {
+    id: 'trial-data', title: 'Keep something you tried in the browser', requires: ['trial'],
+    steps: [
+      'Changes in the browser sample last for this session. To keep a copy before you reload or exit, open Settings → Backups and imports → Export readable backup.',
+      'Keep the downloaded JSON somewhere private. The installed app can preview and restore that workspace.'
+    ]
+  },
+  {
+    id: 'settings-help', title: 'Look up a setting or read the privacy policy',
+    steps: [
+      'Open Settings → Help & privacy → Settings guide. Expand a topic to read what an option changes.',
+      'Choose Privacy policy in Help & privacy to read how Kritado handles your data. Both references are bundled with the app.'
+    ]
+  }
+];
