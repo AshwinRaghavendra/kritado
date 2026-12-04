@@ -4,6 +4,10 @@ Kritado is an offline task planner and journal for Windows, Android and iOS. Org
 
 Explore a sample workspace in your browser, or find help for the installed app. [Try Kritado](https://ashwinraghavendra.github.io/kritado/) · [App support](https://github.com/AshwinRaghavendra/kritado-support) · [Privacy policy](https://ashwinraghavendra.github.io/kritado-privacy/)
 
+In Journal, you can arrange saved entries into a book with its own table of contents. For example, put your daily stotras in recitation order. Editing a verse updates it everywhere you read it. [Books in Journal](docs/journal-books.md)
+
+Settings explains each option beside its control. For a walkthrough, open **Browse feature guide** from the welcome screen or **Settings → Help & privacy**. Both work offline.
+
 ## Run from source
 
 Install Git and Node.js 24 with npm. Clone the repository and run the shared tests.
@@ -23,6 +27,8 @@ From the repository root, choose your platform.
 | iOS simulator | macOS, Xcode and a booted iPhone simulator running iOS 17 or later | `npm run ios` |
 
 For Android, set `ANDROID_HOME` and `JAVA_HOME` to your SDK and JDK installations. With multiple Android devices connected, run `npm run android -- <device-id>`. To build without launching, use `npm run build:windows`, `npm run build:android` or `npm run build:ios`.
+
+To test Journal and Books on the Mac, follow the [iPhone simulator walkthrough](docs/ios-journal-books.md).
 
 The shared interface and application logic live in [app](app/). The native hosts integrate device storage, reminders and system sharing. [Windows](windows/) · [Android](android/) · [iOS](ios/)
 

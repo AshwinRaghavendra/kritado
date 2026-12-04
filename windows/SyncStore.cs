@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace Kritado {
     internal sealed partial class Store {
-        private const string SyncRecordKey=@"\A(?:task|list|journal|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}\z";
+        private const string SyncRecordKey=@"\A(?:task|list|journal|book|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}\z";
         private const string SyncBatchFile=@"\Ak[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}[.]bin\z";
         private const string SyncChunkFile=@"\Afile3-[a-f0-9]{64}[.]bin\z";
         internal object SyncRead(Dictionary<string,object> request){

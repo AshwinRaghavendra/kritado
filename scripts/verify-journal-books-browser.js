@@ -1,0 +1,119 @@
+// Run in an isolated trial with playwright-cli run-code --filename=scripts/verify-journal-books-browser.js.
+async page=>{
+  const verses=[
+    ['Ganapati','वक्रतुण्ड महाकाय सूर्यकोटिसमप्रभ ।\nनिर्विघ्नं कुरु मे देव सर्वकार्येषु सर्वदा ॥'],
+    ['Saraswati','ಸರಸ್ವತಿ ನಮಸ್ತುಭ್ಯಂ ವರದೇ ಕಾಮರೂಪಿಣಿ ।\nವಿದ್ಯಾರಂಭಂ ಕರಿಷ್ಯಾಮಿ ಸಿದ್ಧಿರ್ಭವತು ಮೇ ಸದಾ ॥'],
+    ['Śānti','Asato mā sad gamaya ।\nTamaso mā jyotir gamaya ।\nMṛtyor mā amṛtaṃ gamaya ॥']
+  ];
+  const names=verses.map(v=>v[0]),first='Morning prayers',second='Evening prayers';
+  const action=name=>page.locator('[data-book-action="'+name+'"]:visible');
+  const chapter=name=>action('chapter').filter({hasText:name});
+  const toc=async()=>await action('chapter').evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
+  const saved=async()=>await page.evaluate(async names=>(await (await import('./native.js')).native('load'))
+    .filter(row=>row.kind==='journal'&&names.includes(row.value.title)).map(row=>row.value).sort((a,b)=>a.title.localeCompare(b.title)),names);
+  const shelfFromJournal=async()=>{
+    await page.locator('.journal-tools summary:visible').click();
+    await page.locator('[data-action=journal-view][data-id=books]:visible').click();
+  };
+  const createBook=async name=>{
+    await action('create').click();await page.locator('#book-name').fill(name);
+    await page.locator('#book-name-form button[type=submit]').click();
+  };
+  const openBook=async name=>{
+    await action('shelf').click();await action('open').filter({hasText:name}).click();
+  };
+  const addEntries=async selected=>{
+    await action('add-entries').click();
+    const picker=page.locator('#book-entry-picker');
+    for(const entry of selected){
+      await page.locator('#book-entry-search').fill(entry.title);
+      await picker.locator('input[name=entry][value="'+entry.id+'"]').check();
+    }
+    await picker.locator('button[type=submit]').click();
+    await page.locator('#book-entry-picker').waitFor({state:'hidden'});
+  };
+  const arrange=async expected=>{
+    await action('arrange').click();
+    for(let index=0;index<expected.length;index++){
+      let ids=await toc();
+      if(ids.length!==expected.length||!ids.includes(expected[index]))throw Error('Picker lost an entry selection.');
+      while(ids.indexOf(expected[index])>index){
+        const old=ids.indexOf(expected[index]);
+        await action('earlier').and(page.locator('[data-id="'+expected[index]+'"]')).click();
+        ids=await toc();
+        if(ids.indexOf(expected[index])!==old-1)throw Error('Move up did not change the chapter position.');
+      }
+    }
+    await action('arrange').click();
+  };
+  const checkIds=async expected=>{
+    const actual=await toc();
+    if(actual.join('|')!==expected.join('|'))throw Error('Book order or membership changed unexpectedly: '+JSON.stringify(actual));
+  };
+  const back=()=>page.locator('#journal-back:visible').click();
+  const startViewport=page.viewportSize();
+  try{
+    await page.goto(new URL('./sample.html',page.url()).href);
+    await page.setViewportSize({width:1200,height:820});
+    await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Journal',exact:true}).click();
+    for(const [name,text] of verses){
+      await page.locator('.journal-toolbar [data-action=start-writing]:visible').click();
+      await page.locator('.journal-title-field:visible').fill(name);await page.locator('.journal-text:visible').fill(text);
+      await page.locator('[data-action=journal-save]:visible').click();await page.locator('[data-action=journal-edit]:visible').waitFor();
+      await back();
+    }
+    const originals=await saved();
+    const [ganapati,saraswati,shanti]=names.map(name=>originals.find(entry=>entry.title===name));
+    const all=[ganapati,saraswati,shanti];
+    if(originals.length!==3)throw Error('Expected three ordinary journal entries.');
+    await shelfFromJournal();await createBook(first);
+    await page.setViewportSize({width:390,height:844});
+    await addEntries(all);await arrange(all.map(e=>e.id));
+    await action('shelf').click();await createBook(second);
+    await addEntries([saraswati,ganapati]);await arrange([saraswati.id,ganapati.id]);
+    await openBook(first);await checkIds(all.map(e=>e.id));
+    await arrange([shanti.id,ganapati.id,saraswati.id]);
+    await openBook(second);await checkIds([saraswati.id,ganapati.id]);
+    if(JSON.stringify(originals)!==JSON.stringify(await saved()))throw Error('Adding or ordering references changed a journal entry.');
+    await chapter('Ganapati').click();
+    await page.locator('[data-action=journal-entry-menu]:visible').click();
+    await page.locator('[data-action=journal-delete]:visible').click();
+    await page.getByRole('heading',{name:second,exact:true}).waitFor();
+    await checkIds([saraswati.id]);
+    await openBook(first);await checkIds([shanti.id,saraswati.id]);
+    await page.locator('#toast-undo:visible').click();
+    await chapter('Ganapati').waitFor();await checkIds([shanti.id,ganapati.id,saraswati.id]);
+    await openBook(second);await checkIds([saraswati.id,ganapati.id]);
+    await chapter('Saraswati').click();await page.locator('[data-action=journal-edit]:visible').click();
+    const edit=saraswati.body+'\n\nಓಂ ಶಾಂತಿಃ ॥';
+    await page.locator('.journal-text:visible').fill(edit);
+    await page.locator('[data-action=journal-save]:visible').click();await page.locator('[data-action=journal-edit]:visible').waitFor();
+    await back();await openBook(first);
+    await chapter('Saraswati').click();
+    if(await page.locator('.journal-reading:visible').textContent()!==edit)throw Error('Second book edit was absent from the first book.');
+    await back();
+    const edited=await saved();
+    await action('arrange').click();await action('remove').and(page.locator('[data-id="'+saraswati.id+'"]')).click();
+    await action('arrange').click();
+    await checkIds([shanti.id,ganapati.id]);
+    await openBook(second);await checkIds([saraswati.id,ganapati.id]);
+    if(JSON.stringify(edited)!==JSON.stringify(await saved()))throw Error('Removing a book reference changed the original entry, its history or its date.');
+    await page.setViewportSize({width:320,height:740});
+    if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Table of contents overflowed at 320 px.');
+    await action('shelf').click();await back();
+    const dated=id=>page.locator('[data-action=journal-view-entry][data-id="'+id+'"]:visible');
+    for(const entry of all)await dated(entry.id).waitFor();
+    await dated(saraswati.id).click();
+    if(await page.locator('.journal-reading:visible').textContent()!==edit)throw Error('The dated journal lost its edited verse.');
+    await page.locator('[data-action=journal-entry-menu]:visible').click();
+    await page.getByRole('button',{name:'Add to book',exact:true}).click();
+    const form=page.locator('#entry-book-form');await form.locator('select[name=book]').selectOption({label:first});
+    await form.locator('button[type=submit]').click();await form.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Calendar',exact:true}).click();
+    await page.locator('#calendar-layer').selectOption('journal');await page.locator('#calendar [aria-current=date]').click();
+    for(const entry of all)await dated(entry.id).waitFor();
+    if(JSON.stringify(edited)!==JSON.stringify(await saved()))throw Error('Re-adding an entry through its own menu changed its source record.');
+    return 'Verified ordinary entries in Timeline and Calendar, multi-select across searches, two independent book orders, shared Unicode edits, and removal and re-addition without changing any source record.';
+  }finally{if(startViewport)await page.setViewportSize(startViewport);}
+}

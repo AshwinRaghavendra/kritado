@@ -1,0 +1,71 @@
+// Run against sample.html with playwright-cli run-code --filename=scripts/verify-feature-guide-browser.js.
+async page=>{
+  const sample=new URL('./sample.html',page.url()).href;
+  const workspaceRoute='**/trial-workspace.js';
+  const guide=page.locator('#feature-guide');
+  const topic=id=>guide.locator('[data-lesson="'+id+'"]');
+  const back=guide.locator('#guide-back');
+  const search=guide.getByRole('searchbox',{name:'Find a feature'});
+  const browse=page.getByRole('button',{name:'Browse feature guide'});
+  const sheet=page.locator('#sheet');
+  const rows=()=>page.evaluate(async()=>(await import('./native.js')).native('load'));
+  const check=(value,message)=>{if(!value)throw Error(message);};
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route(workspaceRoute,route=>route.fulfill({contentType:'text/javascript',body:'export const trialRecords=()=>[];'}));
+  try{
+    await page.setViewportSize({width:320,height:720});
+    for(const home of ['tasks','journal','both']){
+      await page.goto(sample);
+      const select=page.locator('#welcome-flow [name=home]');
+      await select.selectOption(home);
+      await browse.click();
+      await guide.waitFor({state:'visible'});
+      for(const [group,available] of [['tasks',home!=='journal'],['journal',home!=='tasks'],['platform',true]]){
+        const groupButton=guide.locator('[data-section="'+group+'"]');
+        check(await groupButton.count()===Number(available),'Incorrect '+group+' visibility in '+home);
+        if(!available)continue;
+        await groupButton.click();
+        const topics=await guide.locator('[data-lesson]').evaluateAll(nodes=>nodes.map(node=>node.dataset.lesson));
+        for(const id of topics){
+          await topic(id).click();
+          check(await guide.locator('ol li').count()>0,'Missing instructions for '+id);
+          check(await guide.evaluate(node=>node.scrollWidth<=node.clientWidth),'Horizontal overflow in '+id);
+          await back.click();
+          check(await topic(id).evaluate(node=>node===document.activeElement),'Lost focus returning from '+id);
+        }
+        await back.click();
+      }
+      await search.fill('nitya stotra');
+      check(await topic('journal-books').count()===Number(home!=='tasks'),'Book search visibility');
+      if(home!=='tasks'){
+        await topic('journal-books').click();
+        await page.keyboard.press('Escape');
+        check(await search.inputValue()==='nitya stotra','Lost search on Back');
+      }
+      await search.fill('xxx-no-such-feature');
+      check(await guide.getByText('No matching features.',{exact:false}).isVisible(),'No empty search feedback');
+      await guide.getByRole('button',{name:'Close guide'}).click();
+      check(await select.inputValue()===home&&await browse.evaluate(node=>node===document.activeElement),'Welcome selection or focus lost');
+      check((await rows()).length===0,'Tutorial changed workspace records');
+    }
+    await sheet.locator('[data-action=welcome-finish]').click();
+    await page.setViewportSize({width:1000,height:820});
+    await page.locator('[data-action=settings]:visible').first().click();
+    await sheet.locator('[data-panel=help]>summary').click();
+    const before=await rows();
+    await browse.click();
+    await search.fill('recitation');
+    await topic('journal-books').click();
+    const systemBack=()=>page.evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
+    await systemBack();
+    check(await search.inputValue()==='recitation','System Back lost search');
+    await systemBack();
+    check(!await guide.isVisible()&&await browse.isVisible(),'System Back lost Settings');
+    check(JSON.stringify(await rows())===JSON.stringify(before),'Reading settings tutorial changed data');
+    check(!errors.length,errors.join(', '));
+    return 'Passed first launch in all three workspaces, every browser lesson at 320px, search, focus, Back and Settings replay.';
+  }finally{
+    await page.unroute(workspaceRoute);
+  }
+}

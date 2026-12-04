@@ -9,7 +9,7 @@ struct HostError: LocalizedError {
 
 final class Store {
     private var db: OpaquePointer?
-    private let kinds: Set<String> = ["task", "list", "template", "attachment", "settings", "journal"]
+    private let kinds: Set<String> = ["task", "list", "template", "attachment", "settings", "journal", "book"]
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let activeReminder = """
         kind='task' AND coalesce(json_extract(payload,'$.completed'),0)=0
@@ -32,6 +32,7 @@ final class Store {
         try execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(kind,id))")
         try execute("CREATE INDEX IF NOT EXISTS task_reminders ON records(kind) WHERE " + Self.activeReminder)
         try execute("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS draft_files(id TEXT PRIMARY KEY,content TEXT NOT NULL,size INTEGER NOT NULL,touched INTEGER NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)")
         try execute("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)")
         try prepareSync()
@@ -240,6 +241,8 @@ final class Store {
                 throw HostError(message: "Disconnect OneDrive before replacing this workspace.")
             }
             if replace {
+                try writeDrafts(data["drafts"] as? String ?? "[]")
+                try execute("DELETE FROM draft_files")
                 try execute("DELETE FROM records")
                 if hasSticky {
                     try execute("DELETE FROM sticky.notes")
@@ -260,11 +263,15 @@ final class Store {
             }
             var hasAttachments = false
             for row in upsert {
-                guard let value = row["value"] as? [String: Any] else { throw HostError(message: "Invalid record.") }
+                guard var value = row["value"] as? [String: Any] else { throw HostError(message: "Invalid record.") }
                 let (kind, id) = try identity(row, value)
                 if kind == "attachment" {
-                    guard let base64 = value["content"] as? String, base64.utf8.count <= 6_990_508,
-                          let decoded = Data(base64Encoded: base64), !decoded.isEmpty, decoded.count <= 5 * 1024 * 1024 else {
+                    if value["draftFile"] != nil {
+                        guard !replace, sync == nil, value["content"] == nil, value["draftFile"] as? String == id else { throw HostError(message: "Invalid draft attachment.") }
+                        value["content"] = try readDraftFile(id)
+                        value.removeValue(forKey: "draftFile")
+                    }
+                    guard let base64 = value["content"] as? String, Self.validAttachment(base64) else {
                         throw HostError(message: "Choose a valid attachment under 5 MB.")
                     }
                     hasAttachments = true
@@ -311,5 +318,31 @@ final class Store {
         guard status == SQLITE_ROW else { throw HostError(message: "Could not read drafts.") }
         return String(cString: sqlite3_column_text(stmt, 0))
     }
-    func writeDrafts(_ value: String) throws { try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value]) }
+    func writeDrafts(_ value: String) throws {
+        guard value.utf16.count <= 900_000 else { throw HostError(message: "The saved drafts exceed the storage limit.") }
+        try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value])
+        try execute("DELETE FROM draft_files WHERE touched<strftime('%s','now')-86400 AND instr(?,id)=0", [value])
+    }
+    private static func validAttachment(_ text: String) -> Bool {
+        guard !text.isEmpty, text.utf8.count <= 6_990_508, let decoded = Data(base64Encoded: text) else { return false }
+        return !decoded.isEmpty && decoded.count <= 5 * 1024 * 1024
+    }
+    private func draftFileId(_ id: String) throws -> String {
+        guard UUID(uuidString: id)?.uuidString.lowercased() == id else { throw HostError(message: "Invalid draft attachment.") }
+        return id
+    }
+    func putDraftFile(_ id: String, _ content: String) throws {
+        let key = try draftFileId(id)
+        guard Self.validAttachment(content) else { throw HostError(message: "Choose an attachment under 5 MB.") }
+        let size = String(content.utf8.count)
+        try execute("INSERT OR REPLACE INTO draft_files SELECT ?,?,?,strftime('%s','now') WHERE (SELECT coalesce(sum(size),0)+?<=41943040 AND count(*)<250 FROM draft_files WHERE id<>?)", [key,content,size,size,key])
+        guard sqlite3_changes(db) == 1 else { throw HostError(message: "Saved draft attachments are full.") }
+    }
+    func readDraftFile(_ id: String) throws -> String {
+        guard let text = try syncRows("SELECT content FROM draft_files WHERE id=?", [draftFileId(id)]).first?.first else { throw HostError(message: "Draft attachment is unavailable.") }
+        return text
+    }
+    func removeDraftFile(_ id: String) throws {
+        try execute("DELETE FROM draft_files WHERE id=?", [draftFileId(id)])
+    }
 }

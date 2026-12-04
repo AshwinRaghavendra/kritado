@@ -18,7 +18,19 @@ function inline(text) {
 }
 
 export function journalBodyHtml(body,formatted) {
-  if(!formatted)return '<p class="journal-literal">'+journalEscape(body)+'</p>';
+  if(!formatted){
+    const text=body.replace(/\r\n?/g,'\n'), paragraphs=[];
+    let start=0;
+    // Keep blank lines in the preceding paragraph so authored spacing survives.
+    for(const gap of text.matchAll(/\n(?:[ \t]*\n)+/g)){
+      const end=gap.index+gap[0].length;
+      if(end===text.length||!text.slice(start,gap.index).trim())continue;
+      paragraphs.push(text.slice(start,end));
+      start=end;
+    }
+    paragraphs.push(text.slice(start));
+    return paragraphs.map(part=>'<p class="journal-literal">'+journalEscape(part)+'</p>').join('');
+  }
   const output=[];
   let type='', lines=[];
   function flush() {
@@ -50,10 +62,7 @@ export function journalBodyHtml(body,formatted) {
 export function journalDetailsText(entry,attachmentName) {
   return [
     entry.created&&'Recorded '+recordedAt(entry),
-    entry.place&&'Place '+entry.place,
-    entry.mood&&'Mood '+entry.mood+'/5',
     entry.tags?.length&&'Tags '+entry.tags.join(', '),
-    ...(entry.trackers||[]).map(row=>row.name+' — '+row.value),
     ...(entry.attachments||[]).map(attachmentName).filter(Boolean).map(name=>'Attachment '+name)
   ].filter(Boolean);
 }
@@ -78,7 +87,7 @@ export function journalHtml(entries,kind,attachmentName,photoSource=()=>null) {
   const header='<!doctype html><html lang="en"><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'">'+
     '<title>Kritado journal</title><style>body{margin:3rem auto;padding:0 1.2rem;max-width:44rem;font:1rem/1.6 system-ui;color:#192c40}'+
-    'article+article{border-top:1px solid #ddd;margin-top:2rem;padding-top:2rem}h1{margin:0}.journal-literal{white-space:pre-wrap}'+
+    'article+article{border-top:1px solid #ddd;margin-top:2rem;padding-top:2rem}h1{margin:0}.journal-literal{white-space:pre-wrap;margin:0}'+
     '.journal-meta{color:#536579}blockquote{margin-inline:0;padding-inline:1rem;border-inline-start:2px solid #8096ac}'+
     'img{max-width:100%;height:auto}figure{margin:1rem 0}article{overflow-wrap:anywhere}</style>'+
     '<main>';

@@ -12,6 +12,7 @@ export async function native(command,data={}){
       const next=new Map(data.replace?[]:store);
       for(const {kind,id} of data.drop||[])next.delete(key(kind,id));
       for(const row of data.upsert||[])next.set(key(row.kind,row.value.id),structuredClone(row));
+      if(data.replace)drafts=data.drafts??'[]';
       store=next;return true;
     }
     case 'readDrafts':return drafts;

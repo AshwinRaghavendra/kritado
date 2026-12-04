@@ -12,7 +12,7 @@ namespace Kritado {
         internal const int FileLimit = 5 * 1024 * 1024;
         internal const int BackupLimit = 48 * 1024 * 1024;
         internal const int MessageLimit = 72 * 1024 * 1024;
-        internal static readonly HashSet<string> Kinds = new HashSet<string>(new[]{"task","list","template","attachment","settings","journal"});
+        internal static readonly HashSet<string> Kinds = new HashSet<string>(new[]{"task","list","template","attachment","settings","journal","book"});
         internal static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = MessageLimit, RecursionLimit = 64 }; }
         private readonly IntPtr db;
         private readonly object mutex = new object();
@@ -48,6 +48,7 @@ namespace Kritado {
                 Execute("CREATE TABLE IF NOT EXISTS alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,PRIMARY KEY(taskId,at))");
                 Execute("CREATE INDEX IF NOT EXISTS alarm_time ON alarms(at)");
                 Execute("CREATE TABLE IF NOT EXISTS local_state(name TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL)");
+                Execute("CREATE TABLE IF NOT EXISTS draft_files(id TEXT PRIMARY KEY,content TEXT NOT NULL,size INTEGER NOT NULL,touched INTEGER NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS journal_pins(id TEXT PRIMARY KEY NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY,workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER DEFAULT 0,clock INTEGER DEFAULT 0,pending TEXT)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
@@ -62,6 +63,8 @@ namespace Kritado {
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_recheck_delete AFTER DELETE ON records WHEN OLD.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=OLD.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=OLD.id; END");
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_insert AFTER INSERT ON records WHEN NEW.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_delete AFTER DELETE ON records WHEN OLD.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_book_insert AFTER INSERT ON records WHEN NEW.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
+                Execute("CREATE TRIGGER IF NOT EXISTS sync_book_delete AFTER DELETE ON records WHEN OLD.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
                 version=Int32.Parse(Query("PRAGMA user_version")[0][0]);
                 if(version<0||version>4)throw new IOException("This workspace needs a newer version of Kritado.");
                 if(version==0)
@@ -117,7 +120,34 @@ namespace Kritado {
         }
         internal void WriteDrafts(string value){
             if(value.Length>900000)throw new ArgumentException("The saved drafts exceed the storage limit.");
-            lock(mutex)Execute("INSERT OR REPLACE INTO local_state(name,value) VALUES('drafts',?)",LocalProtection.Encrypt(value));
+            lock(mutex){
+                Execute("INSERT OR REPLACE INTO local_state(name,value) VALUES('drafts',?)",LocalProtection.Encrypt(value));
+                Execute("DELETE FROM draft_files WHERE touched<strftime('%s','now')-86400 AND instr(?,id)=0",value);
+            }
+        }
+        private static string DraftFileId(string id){
+            Guid uuid;
+            if(!Guid.TryParseExact(id,"D",out uuid)||uuid.ToString("D")!=id)throw new ArgumentException("Invalid draft attachment.");
+            return id;
+        }
+        internal void PutDraftFile(string id,string content){
+            DraftFileId(id);
+            if(!ValidAttachment(content))throw new ArgumentException("Choose an attachment under 5 MB.");
+            string size=content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            lock(mutex){
+                Execute("INSERT OR REPLACE INTO draft_files SELECT ?,?,?,strftime('%s','now') WHERE (SELECT coalesce(sum(size),0)+?<=41943040 AND count(*)<250 FROM draft_files WHERE id<>?)",id,LocalProtection.Encrypt(content),size,size,id);
+                if(Query("SELECT changes()")[0][0]!="1")throw new InvalidOperationException("Saved draft attachments are full.");
+            }
+        }
+        internal string ReadDraftFile(string id){
+            lock(mutex){
+                var rows=Query("SELECT content FROM draft_files WHERE id=?",DraftFileId(id));
+                if(rows.Count==0)throw new ArgumentException("Draft attachment is unavailable.");
+                return LocalProtection.Decrypt(rows[0][0]);
+            }
+        }
+        internal void RemoveDraftFile(string id){
+            lock(mutex)Execute("DELETE FROM draft_files WHERE id=?",DraftFileId(id));
         }
         internal static string Read(Dictionary<string,object> d,string key) {
             object value;return d.TryGetValue(key,out value)&&value is string?(string)value:"";
@@ -153,6 +183,8 @@ namespace Kritado {
                         throw new ArgumentException("Sync state changed. Retry.");
                     if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect OneDrive before replacing this workspace.");
                     if(Flag(d,"replace")){
+                        WriteDrafts(d.ContainsKey("drafts")?Read(d,"drafts"):"[]");
+                        Execute("DELETE FROM draft_files");
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
                         Execute("DELETE FROM journal_pins");
                         Execute("DELETE FROM local_state WHERE name='journalWidgetTag'");
@@ -178,7 +210,11 @@ namespace Kritado {
                             string content=null,reminder=null;
                             if(kind=="attachment"){
                                 checkedAttachment=true;
-                                content=Read(val,"content");
+                                if(val.ContainsKey("draftFile")){
+                                    if(txn!=null||Flag(d,"replace")||val.ContainsKey("content")||Read(val,"draftFile")!=id)throw new ArgumentException("Invalid draft attachment.");
+                                    content=ReadDraftFile(id);
+                                    val.Remove("draftFile");
+                                }else content=Read(val,"content");
                                 if(!ValidAttachment(content))throw new ArgumentException("Attachment exceeds 5 MB.");
                                 val.Remove("content");
                             }

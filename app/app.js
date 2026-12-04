@@ -1,23 +1,27 @@
 import {tasksForDay,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,completedRepeats,repeatSeries} from './agenda.js';
-import {createPlanningPanel,planningAiEnabled,setPlanningAi} from './planning-panel.js';
+import {createPlanningPanel} from './planning-panel.js';
+import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
 import {recordClock,recordedAt} from './record-time.js';
+import {calendarStream,activityDays} from './activity.js';
 import {$,escape,fmt,longDate,now,weekDayFormat,formatClock,formError} from './ui.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
+import {setupSettingsHelp,explainSettingsChoice,fillSettingsHints} from './settings-help.js';
 import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} from './backup.js';
 import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
 import { native, isAndroid, isIOS, isWindows } from './native.js';
-import {Journal, journalHasContent, journalKey, journalKind, withJournalBody, MAX_ENTRIES_PER_DAY} from './journal.js';
+import {Journal, journalHasContent, journalKey, journalKind, withJournalRevision, MAX_ENTRIES_PER_DAY} from './journal.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
+import {createJournalBooks} from './books.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
   disposableOccurrence,undoTaskChange
 } from './model.js';
 import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, journalTemplates, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
-import {loadDrafts,writeDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,clearLocalDrafts,readEditor,writeEditor} from './drafts.js';
+import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor} from './drafts.js';
 import {attachmentExport,checkedAttachment} from './sync-files.js';
 
 import {readCalendarFile,httpsLink,taskNotesText,taskNotesMarkdown,journalText,sharedContent} from './handoff.js';
@@ -29,13 +33,17 @@ const calendarWeekStart = date => {
   return weekStart(date,setting==='sun'?0:setting==='mon'?1:localFirstDay);
 };
 const state = { date:now(), day:now(), followToday:true, mode:'day', scope:'all', rail:false, calendarLayer:'tasks', calendarDetail:false, inlineDraft:'', inlineDue:'', inlineList:null, inlineLiteral:false, inlineFields:[], limit:50, busy:false, ready:false };
-const journal=new Journal(data.journal,entry=>{
+const journal=new Journal(data.journal,(entry,staged=[])=>{
   if(!data.journal.has(entry.id))assertJournalRoom(entry.day);
-  return commit([put('journal',entry)]);
-},paintJournalStatus);
+  const upsert=staged.filter(file=>entry.attachments?.includes(file.id)&&!data.attachment.has(file.id))
+    .map(({id,name,mime})=>put('attachment',{id,name,mime,draftFile:id}));
+  const removed=(data.journal.get(entry.id)?.attachments||[])
+    .filter(id=>!entry.attachments?.includes(id)&&!assetUsed(id,'',entry.id)).map(id=>remove('attachment',id));
+  return commit([...upsert,put('journal',entry)],removed);
+},id=>{journalDraftChanged(id);paintJournalStatus(id);});
 let journalReturn=null, journalRollover=false, journalShowAdded=false;
 let reviewMode='', reviewLimit=15;
-let journalEntryId='', journalEntrySource=null;
+let journalEntryId='', journalEditingId='', journalEntrySource=null, journalTagOrigin=null;
 let journalView='timeline', libraryMode='all', libraryTag='', libraryLimit=24;
 const reviewDismissed=new Set();
 let androidBackEnabled=false;
@@ -45,7 +53,9 @@ let draggedTask='';
 let undo = null;
 let toastTimer = 0;
 let sheetReturn = null;
+let settingsOrigin = null;
 let searchTimer = 0;
+let relatedSearchTimer=0, relatedSearchRevision=0;
 let importDraft = null;
 let calendarTask=null;
 let fileDraft = null;
@@ -64,7 +74,10 @@ const preferences = () => {
   return saved;
 };
 const tasks = () => [...data.task.values()];
+const installedApp=isAndroid||isWindows||isIOS;
 const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
+const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,
+  openChapter:entry=>openJournal(entry.day,entry.id)});
 const listName = id => data.list.get(id)?.name || 'Inbox';
 const listColor = id => data.list.has(id)?normalizeListColor(data.list.get(id).color):'';
 const listDot = color => color?'<i class="list-dot '+color+'" aria-hidden="true"></i>':'';
@@ -83,8 +96,11 @@ function overdue(t) {
   return t.due < today || (t.due === today && t.dueTime && t.dueTime < time);
 }
 
-const drafts=isAndroid?loadDrafts():new Map();
-let draftsReady=false;
+const drafts=new Map();
+let draftsReady=false, draftReadFailed=false;
+const editsWhileDraftsLocked=new Set();
+const changedJournalDrafts=new Set();
+let journalDraftTimer=0, draftWriteVersion=0, draftWrites=Promise.resolve(true);
 let inlineKey='', inlineBaseDay='', inlineMode='day', recoveredInlineKey='';
 function restoreInline(saved={}) {
   state.inlineDraft=typeof saved.title==='string'?saved.title.slice(0,500):'';
@@ -117,39 +133,96 @@ let reviewingCalendar=null;
 let dayTimer=0, carryoverDay='', missed=[], missedRefresh=0, missedDirty=true, missedLoading=false, missedRead=0, hostReady=false;
 function draftButton() {
   const button=$('drafts-button');
-  button.hidden=!drafts.size;
+  button.hidden=!drafts.size&&!draftReadFailed&&!storageWarning;
   button.textContent='Drafts'+(drafts.size>1?' ('+drafts.size+')':'');
 }
-async function persistDrafts() {
-  clearTimeout(draftTimer);
+function persistDrafts() {
   draftButton();
-  if(!draftsReady)return;
-  try {
-    if(isAndroid)writeDrafts(drafts);
-    else await native('writeDrafts',{drafts:encodeDrafts(drafts)});
-    storageWarning=false;
-  }catch{
-    if(!storageWarning)notify('Could not save drafts on this device. Save edits before quitting.');
-    storageWarning=true;
-  }
+  if(!draftsReady)return Promise.resolve(false);
+  const version=++draftWriteVersion;
+  draftWrites=draftWrites.then(async()=>{
+    if(version!==draftWriteVersion)return false;
+    try{
+      await native('writeDrafts',{drafts:encodeDrafts(drafts)});
+      storageWarning=false;draftButton();return true;
+    }catch{
+      if(!storageWarning)notify('Could not keep drafts on this device. Save your edits before quitting.');
+      storageWarning=true;draftButton();return false;
+    }
+  });
+  return draftWrites;
 }
 async function openProtectedDrafts() {
-  if(draftsReady)return;
-  if(isAndroid){
+  if(draftsReady)return true;
+  try{
+    const saved=await native('readDrafts');
+    const previous=saved===null?loadDrafts():parseDrafts(saved);
+    const cleaned=removeRetiredTaskFields(previous);
+    for(const [id,draft] of previous)if(!editsWhileDraftsLocked.has(id))drafts.set(id,draft);
     const migrated=migrateInlineDraft();
-    if(removeRetiredTaskFields(drafts)||migrated)writeDrafts(drafts);
-    draftsReady=true;return;
+    if(cleaned||migrated||(saved===null&&previous.size)||editsWhileDraftsLocked.size){
+      await native('writeDrafts',{drafts:encodeDrafts(drafts)});
+    }
+    clearLocalDrafts();
+    draftsReady=true;draftReadFailed=false;
+    if(editsWhileDraftsLocked.size){editsWhileDraftsLocked.clear();await persistDrafts();}
+    return true;
+  }catch{
+    // A locked or damaged draft store must not prevent ordinary workspace saves.
+    // Keep the original until a retry can read and merge it.
+    draftReadFailed=true;draftButton();return false;
   }
-  const saved=await native('readDrafts');
-  const previous=saved===null?loadDrafts():parseDrafts(saved);
-  const cleaned=removeRetiredTaskFields(previous);
-  if(cleaned||(saved===null&&previous.size))await native('writeDrafts',{drafts:encodeDrafts(previous)});
-  clearLocalDrafts();
-  for(const [id,draft] of previous)drafts.set(id,draft);
-  draftsReady=true;
-  if(migrateInlineDraft())await persistDrafts();
+}
+function journalDraftChanged(id) {
+  if(draftReadFailed)editsWhileDraftsLocked.add('journal:'+id);
+  changedJournalDrafts.add(id);
+  if(!journal.pending.has(id)){
+    // Save and Discard must also remove a previously checkpointed edit.
+    checkpointJournalDrafts();
+  }else if(!journalDraftTimer){
+    journalDraftTimer=setTimeout(checkpointJournalDrafts,300);
+  }
+}
+function checkpointJournalDrafts() {
+  clearTimeout(journalDraftTimer);journalDraftTimer=0;
+  let changed=false;
+  const retired=new Set();
+  for(const id of changedJournalDrafts){
+    const key='journal:'+id,current=journal.pending.get(id);
+    for(const file of drafts.get(key)?.journal?.stagedFiles||[]){
+      if(!current?.stagedFiles?.some(active=>active.id===file.id))retired.add(file.id);
+    }
+    if(current){
+      const label=current.title.trim().slice(0,90)||'Journal · '+current.entry.day;
+      drafts.set(key,{label,journal:journalDraftSnapshot(current),at:Date.now()});
+      changed=true;
+    }else if(drafts.delete(key))changed=true;
+  }
+  changedJournalDrafts.clear();
+  if(!changed)return draftWrites;
+  const write=persistDrafts();
+  if(retired.size)void write.then(async ok=>{
+    if(!ok)return;
+    // The conflict-copy path can transfer a staged file to a different draft.
+    for(const item of drafts.values())for(const file of item.journal?.stagedFiles||[])retired.delete(file.id);
+    for(const item of journal.pending.values())for(const file of item.stagedFiles||[])retired.delete(file.id);
+    for(const id of retired)await native('draftFileRemove',{id}).catch(()=>{});
+  });
+  return write;
+}
+function recoverJournalDrafts() {
+  let changed=false;
+  for(const [key,draft] of [...drafts]){
+    if(!key.startsWith('journal:')||journal.pending.has(key.slice(8)))continue;
+    const saved=readJournalDraft(key,draft);
+    const restored=saved&&journal.restoreDraft(saved);
+    if(!restored||key!=='journal:'+restored){drafts.delete(key);changed=true;}
+  }
+  if(changed)persistDrafts();
+  checkpointJournalDrafts();
 }
 function storeDraft(id, draft) {
+  if(draftReadFailed)editsWhileDraftsLocked.add(id);
   const previous=drafts.get(id);
   if(draft)drafts.set(id,draft);
   else drafts.delete(id);
@@ -198,21 +271,28 @@ function stashInline() {
 function flushDrafts() {
   clearTimeout(draftTimer);
   stashEditor();stashInline();
+  return checkpointJournalDrafts();
 }
 function scheduleDraftSave() {
   clearTimeout(draftTimer);draftTimer=setTimeout(flushDrafts,200);
 }
 function openDrafts() {
   flushDrafts();
-  dialog(sheetHeader('Drafts')+'<ul class="detail-list">'+[...drafts].sort((a,b)=>b[1].at-a[1].at).map(([id,draft])=>
+  const warning=draftReadFailed?'Could not open drafts on this device. Unlock the device and retry. Save current edits before closing Kritado.':
+    storageWarning?'Draft recovery is full or unavailable. Save or discard a draft, then retry.':'';
+  dialog(sheetHeader('Drafts')+(warning?'<p role="alert">'+warning+'</p><button class="outline" data-action="retry-drafts">Retry draft recovery</button>':'')+
+    '<ul class="detail-list">'+[...drafts].sort((a,b)=>b[1].at-a[1].at).map(([id,draft])=>
     '<li><span><strong>'+escape(draft.label)+'</strong></span><div class="settings-controls">'+
     '<button type="button" class="outline" data-action="open-draft" data-id="'+escape(id)+'">Open</button>'+
     '<button type="button" class="quiet danger" data-action="discard-draft" data-id="'+escape(id)+'">Discard</button></div></li>').join('')+
-    '</ul>'+(drafts.size?'':'<p class="hint">No drafts.</p>'),'sheet-title');
+    '</ul>'+(drafts.size||warning?'':'<p class="hint">No drafts.</p>'),'sheet-title');
 }
 function openDraft(key) {
   if(!drafts.has(key))return;
-  if(drafts.get(key).inline) {
+  if(key.startsWith('journal:')){
+    const id=key.slice(8), entry=journal.pending.get(id)?.entry;
+    if(entry)openJournal((data.journal.get(id)||entry).day,id,true);
+  }else if(drafts.get(key).inline) {
     const saved=drafts.get(key).inline;
     const date=key.startsWith('inline:day:')?key.slice(11):now();
     let scope=key.startsWith('inline:scope:')?key.slice(13):'all';
@@ -238,7 +318,8 @@ function openDraft(key) {
 const systemDark=matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const saved=preferences();
-  const fields=$('sheet').open?$('settings-form')?.elements:null;
+  const form=$('sheet').open?($('settings-form')||settingsOrigin?.form):null;
+  const fields=form?.elements;
   const mode=fields?.theme.value||saved.theme;
   const appearance=document.documentElement.dataset;
   const palette=fields?.palette.value||saved.palette;
@@ -249,8 +330,8 @@ function applyTheme() {
   appearance.font=normalizeFont(fields?.fontFamily.value||saved.fontFamily);
   appearance.text=(fields?.largeText.checked??saved.largeText)?'large':'normal';
   if(fields){
-    $('settings-palette-name').textContent=APP_PALETTES[appearance.palette];
-    $('settings-appearance-value').textContent=APP_PALETTES[appearance.palette]+' · '+UI_FONTS[appearance.font];
+    form.querySelector('#settings-palette-name').textContent=APP_PALETTES[appearance.palette];
+    form.querySelector('#settings-appearance-value').textContent=APP_PALETTES[appearance.palette]+' · '+UI_FONTS[appearance.font];
   }
   if(isIOS)void native('appearance',{
     background:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
@@ -269,20 +350,27 @@ function notify(message, callback) {
 }
 function syncBackNavigation() {
   if(!isAndroid)return;
-  const enabled=$('sheet').open||state.rail||(inCalendar()&&state.calendarDetail)||(state.scope==='journal'&&(preferences().home!=='journal'||Boolean(journalReturn)||Boolean(journalEntryId)));
+  const enabled=$('sheet').open||state.rail||(inCalendar()&&state.calendarDetail)||(state.scope==='journal'&&(preferences().home!=='journal'||journalView==='books'||Boolean(journalReturn||journalEntryId||journalTagOrigin)));
   if(enabled===androidBackEnabled)return;
   androidBackEnabled=enabled;
   void native('handleBack',{enabled}).catch(()=>{});
 }
-function dialog(content, focus) {
+function dialog(content, focus, settingsRoute, nested=false) {
+  if($('feature-guide').open)$('feature-guide').close();
   if(state.rail)setListDrawer(false,true);
   importDraft=null;
-  void journal.flushAll();
   flushDrafts();editor=null;stopMedia();
   const sheet = $('sheet');
+  settingsOrigin=settingsRoute&&sheet.open?settingsRouteOrigin(settingsRoute,nested):null;
   if (!sheet.open) sheetReturn = document.activeElement;
   for(const photo of $('sheet-content').querySelectorAll('[data-photo]'))journalMediaObserver?.unobserve(photo);
   $('sheet-content').innerHTML = content;
+  fillSettingsHints($('sheet-content'));
+  if(settingsOrigin){
+    $('sheet-content').insertAdjacentHTML('afterbegin',settingsTrail);
+    showSettingsTrail(settingsOrigin.parent?[...settingsOrigin.names,settingsOrigin.parent.title]:settingsOrigin.names);
+    sheet.scrollTop=0;
+  }
   sheet.classList.toggle('task-editor', Boolean($('task-form')));
   sheet.classList.toggle('welcome-sheet', Boolean($('welcome-flow')));
   if (!sheet.open) sheet.showModal();
@@ -299,6 +387,8 @@ function sheetHeader(title, eyebrow) {
 }
 function currentSheet(element){return element.isConnected&&$('sheet').open;}
 function closeSheet(){
+  if($('feature-guide').open)$('feature-guide').close();
+  settingsOrigin=null;
   if($('sheet').open){flushDrafts();editor=null;$('sheet').close();applyTheme();}
 }
 $('sheet').addEventListener('cancel', event => {
@@ -308,6 +398,8 @@ $('sheet').addEventListener('cancel', event => {
 });
 $('sheet').addEventListener('close', () => {
   if(!$('sheet').open){
+    settingsOrigin=null;
+    libraryCapture=null;
     importDraft=null;
     if($('backup-password'))$('sheet-content').replaceChildren();
   }
@@ -476,9 +568,14 @@ function rangeLabel() {
 function inCalendar() {
   return state.scope==='all' && state.mode!=='day';
 }
+function calendarContent(layer=localStorage.getItem('kritado.calendar.content')) {
+  const home=preferences().home;
+  if(home!=='both')return home==='journal'?'journal':'tasks';
+  return ['tasks','journal'].includes(layer)?layer:'both';
+}
 function showCalendar(layer) {
   closeSheet();
-  Object.assign(state,{scope:'all',mode:'month',calendarLayer:layer,calendarDetail:false,rail:false,followToday:false,limit:50});
+  Object.assign(state,{scope:'all',mode:'month',calendarLayer:calendarContent(layer),calendarDetail:false,rail:false,followToday:false,limit:50});
   render();
 }
 function showCalendarGrid() {
@@ -493,6 +590,7 @@ function calendarPaging(unit,withToday=false) {
 }
 function renderHeading() {
   const today = state.date === now();
+  $('calendar-heading').hidden=state.scope==='journal'&&journalView==='books';
   if(state.scope==='journal'){
     $('calendar-heading').innerHTML='<div class="heading-main"><h1 id="journal-heading" tabindex="-1">'+(journalEntryId?'Journal entry':journalView==='gallery'?'Gallery':'Journal')+'</h1><p class="heading-date">'+escape(longDate(state.date))+'</p></div>'+
       '<details class="action-disclosure date-picker"><summary>Change date</summary><div class="calendar-tools journal-date-tools"><div class="date-controls">'+
@@ -519,11 +617,11 @@ function renderHeading() {
 }
 const calendarMarkers=[['plan','Planned or selected'],['due','Due'],['done','Completed'],['reminder-marker','Reminder'],['repeat-marker','Repeat preview'],['journal-marker','Journal entry']];
 function dateButton(key,cells,forecast,month,useColors,visibleMarkers,outside=false) {
-  const showJournal=state.calendarLayer==='journal';
-  const c=showJournal?null:cells.get(key);
+  const showJournal=state.calendarLayer!=='tasks';
+  const c=cells.get(key);
   const p=c?.plan.length||0, d=c?.due.length||0, done=c?.done.length||0;
-  const selectedDay=key===state.date, current=key===now(), projected=showJournal?[]:forecast.get(key)||[];
-  const entries=showJournal?[...(journal.byDay.get(key)?.values()||[])].filter(journalHasContent).length:0;
+  const selectedDay=key===state.date, current=key===now(), projected=forecast.get(key)||[];
+  const entries=showJournal?journal.datedCount(key):0;
   const planMarks=new Set();
   if(p){
     if(useColors){
@@ -762,10 +860,13 @@ function renderAgenda(visible,forecast) {
     '<div id="inline-date-preview" class="inline-date-preview" hidden><span id="inline-date-label" aria-live="polite"></span>'+
     '<button type="button" class="quiet" id="inline-smart-toggle" data-action="inline-smart">Keep text</button></div><div class="capture-chips" id="inline-chips"></div></form>' : '';
   const hasOverview=state.scope==='all'&&!inCalendar();
+  const todayMenu=hasOverview&&date===now();
   const moreActions=[
     state.scope==='completed' ? '<button data-action="repeat-cleanup">Clean up completed repeats</button>' : '',
-    state.scope==='all'&&!inCalendar()&&date===now() ? '<button data-action="suggest-today">Suggestions</button><button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list</button>' : '',
-    isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button>' : '',
+    todayMenu ? '<button data-action="suggest-today">Suggestions</button><button data-action="focus">Focus and review</button><button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list</button>' : '',
+    (todayMenu||isList||state.scope==='inbox')&&(isAndroid||isWindows)?'<button data-action="widget">Task list widget</button>':'',
+    todayMenu&&(isAndroid||isIOS)?'<button data-action="pin-capture-widget" data-id="task">Add task widget</button>':'',
+    isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
     state.scope!=='trash' ? '<button data-action="share">Share tasks</button>' : '',
     activeView ? '<button data-action="add-date">Add a task with details</button>' : ''
@@ -860,15 +961,24 @@ function renderAgenda(visible,forecast) {
 function render() {
   applyTheme();
   const inJournal=state.scope==='journal';
+  if(inCalendar()&&preferences().home!=='both')state.calendarLayer=calendarContent();
   const calendar=inCalendar(), journalLayer=calendar&&state.calendarLayer==='journal';
   const journalHome=(inJournal||calendar)&&preferences().home==='journal';
   document.documentElement.classList.toggle('focused-list',data.list.has(state.scope)||state.scope==='inbox');
   $('calendar-switch').hidden=!calendar;
-  $('calendar-import').hidden=journalLayer;
+  const combined=calendar&&state.calendarLayer==='both';
+  $('calendar-layer').value=state.calendarLayer;
+  $('calendar-layer').parentElement.hidden=preferences().home!=='both';
+  $('calendar-task-actions').hidden=journalLayer;
+  $('calendar-add').hidden=state.calendarDetail;
+  const mobileCapture=document.querySelector('.mobile-nav .nav-add');
+  mobileCapture.dataset.action=journalLayer?'start-writing':'add';
+  mobileCapture.lastElementChild.textContent=journalLayer?'Write entry':'Add task';
   document.documentElement.classList.toggle('journal-surface',inJournal||journalLayer);
   $('calendar-range').hidden=state.calendarDetail;
   for(const button of $('calendar-switch').querySelectorAll('button[data-id]'))button.setAttribute('aria-pressed',String(button.dataset.id===state.calendarLayer||button.dataset.id===state.mode));
   $('calendar-journal').hidden=!(journalLayer&&state.calendarDetail);
+  $('calendar-day-stream').hidden=!(combined&&state.calendarDetail);
   document.documentElement.dataset.home=preferences().home;
   document.documentElement.classList.toggle('journal-home',journalHome);
   const search=document.querySelector('.search-open');
@@ -876,12 +986,12 @@ function render() {
   search.querySelector('span:not(.ui-icon)').textContent=(inJournal||journalLayer)?'Find entries':'Search tasks';
   const all=journalHome&&(inJournal||journalLayer)?[]:tasks().map(localPlan);
   $('journal-pane').hidden=!inJournal;
-  $('agenda').hidden=inJournal||(calendar&&(!state.calendarDetail||journalLayer));
-  if(!inJournal&&(journalReturn||journalEntryId)){
-    journalReturn=null;journalEntryId='';journalEntrySource=null;
-    void journal.flushAll();
+  $('agenda').hidden=inJournal||(calendar&&(!state.calendarDetail||state.calendarLayer!=='tasks'));
+  if(!inJournal&&(journalReturn||journalEntryId||journalTagOrigin)){
+    journalReturn=null;journalEntryId='';journalEntrySource=null;journalTagOrigin=null;
+    journalEditingId='';
   }
-  const focus=document.activeElement?.closest('#rail, #calendar-heading, #calendar, #agenda, #journal-pane');
+  const focus=document.activeElement?.closest('#rail, #calendar-heading, #calendar, #calendar-day-stream, #calendar-journal, #agenda, #journal-pane');
   const inputFocused = document.activeElement === $('inline-title');
   const anchor=focus?document.activeElement.dataset:null;
 
@@ -898,12 +1008,14 @@ function render() {
     if(gridVisible)renderCalendar(journalLayer?new Map():calendarIndex(visible,true),forecast,range);
     if(!$('agenda').hidden){renderAgenda(visible,forecast);renderBackupDue();}
     if(!$('calendar-journal').hidden)renderCalendarJournal();
+    if(!$('calendar-day-stream').hidden)renderCalendarStream(visible,forecast.get(state.date)||[]);
   }
   if (inputFocused&&!$('agenda').hidden) $('inline-title')?.focus({preventScroll:true});
   if (anchor?.action) {
     const equivalent=[...focus.querySelectorAll('[data-action="'+CSS.escape(anchor.action)+'"]')].find(el=>el.dataset.id===anchor.id&&el.dataset.inlineParent===anchor.inlineParent&&el.getClientRects().length);
     if(equivalent?.getClientRects().length) equivalent.focus({preventScroll:true});
     else if (focus?.id==='agenda') $('agenda').querySelector('.task-body, #inline-title')?.focus({preventScroll:true});
+    else if(focus?.id==='calendar-day-stream')focus.querySelector('.stream-title, [data-action=add-date]')?.focus({preventScroll:true});
   }
   if($('search-results')) renderSearch(searchQuery);
   if($('journal-search-form'))renderJournalSearch();
@@ -912,10 +1024,10 @@ function render() {
 }
 
 function renderJournalDayTimeline(host,action) {
-  const entries=journal.entries(state.date).filter(entry=>journalHasContent(entry)||journal.pending.has(entry.id));
+  const entries=journal.entries(state.date).filter(entry=>data.journal.has(entry.id)&&journalHasContent(entry));
   const previews=preferences().journalPreviews;
   const rows=entries.map(entry=>{
-    const title=journal.title(entry.id)||journalKind(entry), body=journal.text(entry.id);
+    const title=entry.title||journalKind(entry), body=entry.body;
     return '<article class="journal-timeline-row"><time title="'+escape(recordedAt(entry))+'">'+escape(recordClock(entry))+'</time>'+
       '<button class="journal-timeline-entry" data-action="journal-view-entry" data-id="'+escape(entry.id)+'"><strong>'+escape(title)+'</strong>'+
       (previews&&body?'<span class="journal-preview">'+escape(journalExcerpt(body,''))+'</span>':'')+'</button></article>';
@@ -926,6 +1038,38 @@ function renderJournalDayTimeline(host,action) {
 }
 function renderCalendarJournal() {
   renderJournalDayTimeline($('calendar-journal'),'calendar-write');
+}
+
+function renderCalendarStream(visible,forecast) {
+  const entries=journal.entries(state.date).filter(entry=>data.journal.has(entry.id)&&journalHasContent(entry));
+  const items=calendarStream(state.date,visible,entries), previews=preferences().journalPreviews;
+  function linkedButton(record,kind){
+    const task=kind==='task', action=task?'task':'journal-view-entry';
+    return '<button class="quiet stream-link" data-action="'+action+'" data-id="'+escape(record.id)+'">'+
+      escape((task?'Linked task · ':'Linked entry · ')+(record.title||(task?'Task':journalKind(record))))+'</button>';
+  }
+  function streamRow({kind,record,clock}){
+    const task=kind==='task', title=task?record.title:record.title||journalKind(record);
+    const related=task?journal.references(record.id):(record.taskIds||[]).map(id=>data.task.get(id)).filter(t=>t&&!t.deleted);
+    const relatedButtons=related.slice(0,3).map(link=>linkedButton(link,task?'journal':'task')).join('');
+    const moreLinks=related.length>3?'<button class="quiet stream-link" data-action="'+(task?'task':'journal-view-entry')+'" data-links="true" data-id="'+escape(record.id)+'">View all '+related.length+' links</button>':'';
+    return '<article class="stream-row'+(task&&record.completed?' completed':'')+'"><div class="stream-meta">'+(clock?'<time class="stream-time" title="'+escape(task?formatClock(state.date,clock):recordedAt(record))+'">'+
+      escape(task?formatClock(state.date,clock):recordClock(record))+'</time>':'')+
+      '<span class="stream-kind">'+escape(task?(record.completed?'Completed':'Task')+' · '+listName(record.listId):'Journal')+'</span></div><div class="stream-item">'+
+      '<button class="stream-title" data-action="'+(task?'task':'journal-view-entry')+'" data-id="'+escape(record.id)+'">'+escape(title)+'</button>'+
+      (!task&&previews&&record.body?'<span class="journal-preview">'+escape(journalExcerpt(record.body,''))+'</span>':'')+
+      relatedButtons+moreLinks+'</div>'+(task?'<button class="check" data-action="complete" data-id="'+escape(record.id)+'" aria-label="'+
+      escape((record.completed?'Reopen ':'Complete ')+title)+'"><span aria-hidden="true">'+(record.completed?'✓':'')+'</span></button>':'')+'</article>';
+  }
+  const group=(title,rows)=>rows.length?'<section class="stream-group"><h3>'+title+'</h3>'+rows.slice(0,state.limit).map(streamRow).join('')+
+    (rows.length>state.limit?'<button class="quiet" data-action="more">Show more '+title.toLowerCase()+'</button>':'')+'</section>':'';
+  const create='<div class="stream-actions"><button class="quiet" data-action="add-date">Add task</button>'+
+    (entries.length<MAX_ENTRIES_PER_DAY?'<button class="quiet" data-action="calendar-write">Write entry</button>':'')+'</div>';
+  refreshJournalMarkup($('calendar-day-stream'),create+group('Tasks',items.filter(item=>item.kind==='task'))+
+    (forecast.length?'<section class="stream-group"><h3>Repeat previews</h3>'+forecast.slice(0,state.limit).map(t=>'<button class="stream-title" data-action="task" data-id="'+
+      escape(t.id)+'">'+escape(t.title)+(t.tentative?' · estimated':'')+'</button>').join('')+(forecast.length>state.limit?'<button class="quiet" data-action="more">Show more repeat previews</button>':'')+'</section>':'')+
+    group('Journal',items.filter(item=>item.kind==='journal'))+
+    (!items.length&&!forecast.length?'<p class="group-empty">No tasks or journal entries on this day.</p>':''));
 }
 
 function journalTrash(limit=state.limit,standalone=false) {
@@ -948,8 +1092,52 @@ function renderJournalTrashSheet(){
   }
 }
 
-function openJournal(day,entryId='') {
+function focusJournalEntry(id) {
+  const field=$('journal-field-'+id);
+  if(!field)return;
+  const card=field.closest('.journal-card');
+  const target=field.hidden?card.querySelector('.journal-read-title:not(:empty)')||card.querySelector('.journal-page-scroll'):field;
+  target.focus({preventScroll:true});
+}
+
+// Anchor the plain-text caret to the line in view when a reader picks Edit.
+function diaryCaret(field,page) {
+  if(!page.scrollTop&&!window.scrollY)return 0;
+  const reading=page.querySelector('.journal-reading');
+  const box=reading.getBoundingClientRect(), bar=field.closest('.journal-card').querySelector('.journal-save-bar').getBoundingClientRect();
+  const y=Math.max(box.top,page.getBoundingClientRect().top,bar.bottom,0)+parseFloat(getComputedStyle(reading).lineHeight)/2;
+  if(y>=box.bottom)return field.value.length;
+  const x=box.left+2, position=document.caretPositionFromPoint?.(x,y);
+  const legacy=!position&&document.caretRangeFromPoint?.(x,y);
+  const node=position?.offsetNode||legacy?.startContainer, offset=position?.offset??legacy?.startOffset;
+  if(!node||node.nodeType!==Node.TEXT_NODE||!reading.contains(node))return null;
+  if(journal.editing(field.dataset.journalId)?.formatted){
+    const start=field.value.indexOf(node.data);
+    return start<0||start!==field.value.lastIndexOf(node.data)?null:start+offset;
+  }
+  const range=document.createRange();
+  range.selectNodeContents(reading);range.setEnd(node,offset);
+  return range.toString().length;
+}
+
+function switchJournalEditor(id,editing){
+  const field=$('journal-field-'+id);
+  if(!field)return;
+  const page=field.closest('.journal-page-scroll'), top=page.scrollTop, windowTop=window.scrollY;
+  const atEnd=top>0&&page.scrollHeight-page.clientHeight-top<2;
+  const caret=editing?diaryCaret(field,page):null;
+  journalEditingId=editing?id:'';
+  render();
+  if(caret!==null)field.setSelectionRange(caret,caret);
+  focusJournalEntry(id);
+  page.scrollTop=atEnd?page.scrollHeight:top;
+  if(window.scrollY!==windowTop)window.scrollTo(0,windowTop);
+}
+
+function openJournal(day,entryId='',edit=false) {
   if(!state.ready)return;
+  if(journalEntryId!==entryId&&guardJournalEdits(()=>openJournal(day,entryId,edit)))return;
+  if(!day)journalTagOrigin=null;
   const origin=$('sheet').open?sheetReturn:document.activeElement;
   if(state.scope!=='journal'){
     journalEntrySource=null;
@@ -962,6 +1150,7 @@ function openJournal(day,entryId='') {
   }
   if(!entryId)journalEntrySource=null;
   journalEntryId=entryId;
+  journalEditingId=entryId&&(edit||!data.journal.has(entryId))?entryId:'';
   journalView=day?'day':'timeline';
   if(!day){day=now();libraryMode='all';libraryTag='';libraryLimit=24;}
   if(entryId)sheetReturn=null;
@@ -970,21 +1159,25 @@ function openJournal(day,entryId='') {
   setDate(day,day===now()&&!entryId);
   const field=entryId&&$('journal-field-'+entryId);
   if(field){
-    if(field.hidden)toggleJournalReading(entryId);
-    field.focus({preventScroll:true});
-    field.closest('.journal-card').scrollIntoView({block:'nearest'});
+    focusJournalEntry(entryId);
+    field.closest('.journal-card').scrollIntoView({block:'start'});
   }
   else{window.scrollTo(0,0);$('journal-heading').focus({preventScroll:true});}
 }
 
 function startWriting(day=state.scope==='journal'&&journalView!=='day'?now():state.date){
   const entries=journal.entries(day);
-  let entry=entries.find(row=>row.type==='entry'&&!data.journal.has(row.id)&&!journal.text(row.id).trim()&&!journal.title(row.id));
+  let entry=entries.find(row=>row.type==='entry'&&!data.journal.has(row.id)&&!journal.pending.has(row.id)&&!journalHasContent(row));
   if(!entry){
     if(entries.length>=MAX_ENTRIES_PER_DAY){notify('This day already has '+MAX_ENTRIES_PER_DAY+' entries. Choose an existing entry to continue.');return;}
     entry=journal.start(day);
   }
   openJournal(day,entry.id);
+}
+
+function showBook(bookId) {
+  journalEntryId='';journalEditingId='';journalEntrySource=null;journalTagOrigin=null;
+  journalView='books';books.open(bookId);
 }
 
 function captureJournalToday(){
@@ -997,20 +1190,34 @@ function captureJournalToday(){
   if(isAndroid&&editing())void native('showKeyboard').catch(()=>{});
 }
 async function leaveJournal() {
+  if(guardJournalEdits(leaveJournal))return;
+  if(journalView==='books'){
+    if(!books.back()){
+      journalView='timeline';render();window.scrollTo(0,0);
+      document.querySelector('.journal-tools summary').focus({preventScroll:true});
+    }
+    return;
+  }
+  if(journalTagOrigin&&!journalEntryId){
+    const origin=journalTagOrigin;
+    journalTagOrigin=null;
+    libraryMode=origin.mode;libraryTag=origin.tag;libraryLimit=origin.limit;
+    journalEntrySource=origin.source;journalEntryId=origin.id;journalView='day';
+    setDate(origin.day,false);
+    document.querySelector('.journal-entry-metadata [data-action="journal-tag"][data-id="'+CSS.escape(origin.selected)+'"]')?.focus({preventScroll:true});
+    return;
+  }
   if(reviewMode&&journalView==='day'&&!journalEntryId){
     resetJournalReview();renderJournalReview();
     document.querySelector('.journal-tools summary').focus({preventScroll:true});
     return;
   }
-  if(journalEntryId){
-    const id=journalEntryId;
-    if(!await journal.flush(id)){notify('Retry saving this entry before leaving.');return;}
-    if(journalEntryId!==id||state.scope!=='journal')return;
-  }
   const entrySource=journalEntrySource;
   if(journalEntryId){
+    const previousId=journalEntryId;
     journal.discardBlank(journalEntryId);
     journalEntryId='';
+    journalEditingId='';
     journalEntrySource=null;
     if(entrySource||!journalReturn){
       journalView=entrySource?.view||'timeline';
@@ -1018,6 +1225,11 @@ async function leaveJournal() {
       requestAnimationFrame(()=>{
         if(state.scope!=='journal'||journalEntryId)return;
         window.scrollTo(0,entrySource?.scroll||0);
+        if(entrySource?.view==='books'){
+          const chapter=$('journal-books').querySelector('[data-book-action="chapter"][data-id="'+CSS.escape(previousId)+'"]');
+          (chapter||$('journal-books-heading'))?.focus({preventScroll:true});
+          return;
+        }
         const origin=[...$('journal-pane').querySelectorAll('[data-action]')].find(node=>
           node.dataset.action===entrySource?.action&&node.dataset.id===entrySource?.id&&node.getClientRects().length);
         (origin||$('journal-heading'))?.focus({preventScroll:true});
@@ -1036,7 +1248,7 @@ async function leaveJournal() {
     requestAnimationFrame(()=>{
       window.scrollTo(0,scroll);
       const origin=[...document.querySelectorAll('[data-action]')].find(el=>el.dataset.action===focusAction&&el.dataset.id===focusId&&el.getClientRects().length);
-      (origin||(focusAction==='scope'?document.querySelector('.mobile-nav [data-action=toggle-rail]'):null))?.focus({preventScroll:true});
+      origin?.focus({preventScroll:true});
     });
   }else{
     state.scope='all';state.mode='day';
@@ -1055,12 +1267,12 @@ function renderJournal(all) {
     lastJournalField='';
   }
   const entries=journal.entries(date);
-  const selected=entries.find(entry=>entry.id===journalEntryId);
-  if(!selected){journalEntryId='';journalEntrySource=null;}
+  const record=data.journal.get(journalEntryId)||journal.blank.get(journalEntryId);
+  const selected=record&&!record.deleted&&record.day===date?record:journal.pending.get(journalEntryId)?.entry;
+  if(!selected){journalEntryId='';journalEditingId='';journalEntrySource=null;}
   const dayTimeline=$('journal-day-timeline'), writing=Boolean(selected);
   dayTimeline.hidden=writing;
   if(!writing)renderJournalDayTimeline(dayTimeline,'start-writing');
-  $('journal-writing-actions').hidden=!writing;
   host.hidden=!writing;
   $('journal-day-limit').hidden=writing||entries.length<MAX_ENTRIES_PER_DAY;
   $('journal-rollover').hidden=!journalRollover;
@@ -1070,45 +1282,54 @@ function renderJournal(all) {
     previous.remove();
   }
   if(selected){
-    const entry=selected, id=entry.id, time=' · '+recordClock(entry,true);
+    const entry=selected, id=entry.id;
     let card=host.firstElementChild;
     if(!card){
       card=document.createElement('article');
       card.className='journal-card';
       card.dataset.id=id;
       const fieldId='journal-field-'+escape(id);
-      card.innerHTML='<header class="journal-entry-heading"><label class="journal-label" for="'+fieldId+'"></label>'+
-        '<input class="journal-title-field" aria-label="Entry title" placeholder="Entry title" data-journal-title="'+escape(id)+'" maxlength="160" type="text">'+
-        '<h2 class="journal-read-title"></h2></header>'+
-        '<div class="journal-reading journal-rich" hidden></div><textarea class="journal-text" id="'+fieldId+'" data-journal-id="'+escape(id)+'" maxlength="'+MAX_JOURNAL_BODY+
-        '" rows="7" enterkeyhint="enter" autocapitalize="sentences" aria-describedby="'+fieldId+'-status"></textarea>'+
+      card.innerHTML='<div class="journal-save-bar"><div class="journal-save-actions">'+
+        '<button type="button" class="quiet" data-action="journal-cancel" data-id="'+escape(id)+'">Cancel</button>'+
+        '<button type="button" class="primary" data-action="journal-save" data-id="'+escape(id)+'">Save</button>'+
+        '<button type="button" class="outline" data-action="journal-edit" data-id="'+escape(id)+'">Edit</button></div>'+
+        '<span id="'+fieldId+'-status" class="journal-status" role="status" aria-atomic="true"></span></div>'+
+        '<div class="journal-page-scroll" tabindex="0" role="region" aria-label="Journal entry"><header class="journal-entry-heading"><p class="journal-label"></p>'+
+        '<input class="journal-title-field" aria-label="Entry title" placeholder="Title (optional)" data-journal-title="'+escape(id)+'" maxlength="160" type="text">'+
+        '<h2 class="journal-read-title" tabindex="-1"></h2></header>'+
+        '<div class="journal-reading journal-rich" hidden></div><div class="journal-writing-field"><textarea class="journal-text" id="'+fieldId+'" data-journal-id="'+escape(id)+'" maxlength="'+MAX_JOURNAL_BODY+
+        '" rows="7" enterkeyhint="enter" autocapitalize="sentences" aria-label="Entry body" aria-describedby="'+fieldId+'-status"></textarea></div>'+
+        '<div class="journal-entry-metadata" hidden></div><div class="journal-linked" hidden></div>'+
+        '<div class="journal-entry-media" hidden></div><p class="hint journal-limit" hidden>Journal entries can hold up to 40,000 characters.</p></div>'+
+        '<div class="journal-actions journal-card-footer">'+
+        '<details class="action-disclosure journal-writing-tools" id="journal-writing-actions"><summary>Writing tools</summary><div class="journal-tool-palette">'+
         '<div class="journal-editor-tools" aria-label="Text styling"><details class="editor-disclosure"><summary>Format</summary><div>'+journalFormatButtons(id)+'</div></details>'+
-        '<button type="button" class="quiet journal-preview-toggle" data-action="journal-reading" data-id="'+escape(id)+'" aria-pressed="false" hidden>Read</button></div>'+
-        '<div class="journal-actions journal-card-footer"><span id="'+fieldId+'-status" class="hint journal-status" role="status"></span>'+
-        '<button type="button" class="quiet" data-action="journal-retry" data-id="'+escape(id)+'" hidden>Retry</button>'+
-        '<details class="editor-disclosure"><summary>Entry tools</summary><div>'+
-        '<button type="button" class="quiet" data-action="journal-details" data-id="'+escape(id)+'">Details</button>'+
-        '<button type="button" class="quiet" data-action="journal-add-file" data-id="'+escape(id)+'">Attach</button>'+
-        '<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'" hidden>Sticky note</button>'+
-        '<button type="button" class="quiet journal-follow-up" data-action="journal-create-task" data-id="'+escape(id)+'" hidden>Create task</button>'+
-        '<button type="button" class="quiet" data-action="journal-entry-menu" data-id="'+escape(id)+'" hidden>Date and history</button></div></details></div>'+
-        '<div class="journal-entry-metadata" hidden></div><div class="journal-entry-media" hidden></div><div class="journal-linked" hidden></div>'+
-        '<p class="hint journal-limit" hidden>Journal entries can hold up to 40,000 characters.</p>';
+        '<button type="button" class="quiet" data-action="journal-preview" data-id="'+escape(id)+'">Preview</button></div>'+
+        '<div class="journal-compose-tools journal-actions"><button type="button" class="quiet" data-action="journal-details" data-id="'+escape(id)+'">Tags</button>'+
+        '<button type="button" class="quiet" data-action="journal-link-task" data-id="'+escape(id)+'">Link task</button>'+
+        (installedApp?'<button type="button" class="quiet" data-action="journal-add-file" data-id="'+escape(id)+'">Attach</button>':'')+
+        '<button type="button" class="quiet" data-action="journal-template">Use a template</button>'+
+        '<button type="button" class="quiet" data-action="journal-insert" hidden>Insert completed tasks</button></div></div></details>'+
+        '<button type="button" class="quiet" data-action="journal-history" data-id="'+escape(id)+'">Version history</button>'+
+        '<button type="button" class="quiet" data-action="journal-entry-menu" data-id="'+escape(id)+'" hidden>Entry options</button></div>';
       card.querySelector('textarea').value=journal.text(id);
     }
-    card.querySelector('label').textContent=longDate(date)+' · '+journalKind(entry)+time;
+    refreshJournalMarkup(card.querySelector('.journal-label'),escape(longDate(entry.day)+' · '+journalKind(entry))+
+      ' · <time>'+escape(recordClock(entry,true))+'</time>');
     const title=card.querySelector('.journal-title-field');
-    if(title!==document.activeElement&&title.value!==journal.title(id))title.value=journal.title(id);
+    if(title.value!==journal.title(id))title.value=journal.title(id);
     const field=card.querySelector('textarea');
     field.placeholder=entry.type==='daily'?'What happened today? What needs a follow-up?':
       entry.type==='weekly'?'What moved forward this week? What needs attention?':'Write about this day…';
-    if(field!==document.activeElement&&field.value!==journal.text(id))field.value=journal.text(id);
+    if(field.value!==journal.text(id))field.value=journal.text(id);
     updateJournalCard(card,entry);
     card.querySelector('.journal-limit').hidden=field.value.length<MAX_JOURNAL_BODY;
     if(!card.isConnected)host.append(card);
     paintJournalStatus(id);
   }
   journalCompleted=[];
+  const insertCompleted=host.querySelector('[data-action=journal-insert]');
+  if(insertCompleted)insertCompleted.hidden=true;
   if(preferences().home==='journal'){
     $('journal-context').replaceChildren();
     $('journal-review').hidden=true;
@@ -1121,6 +1342,7 @@ function renderJournal(all) {
     if(task.completed&&dayKey(new Date(task.completed))===date)journalCompleted.push(task);
     if(task.created&&dayKey(new Date(task.created))===date)added.push(task);
   }
+  if(insertCompleted)insertCompleted.hidden=!journalCompleted.length;
   journalCompleted.sort((a,b)=>b.completed-a.completed);
   added.sort((a,b)=>b.created-a.created);
   renderJournalReview(all);
@@ -1139,12 +1361,118 @@ function renderJournal(all) {
 }
 
 function paintJournalStatus(id) {
-  const status=journal.status(id), field=$('journal-field-'+id);
+  const field=$('journal-field-'+id);
   if(!field||$('journal-pane').hidden)return;
   const card=field.closest('.journal-card'), label=card.querySelector('.journal-status');
-  const message={failed:'Not saved. Your text is still here.',saving:'Saving…',saved:'Saved on this device',empty:''}[status];
+  const entry=data.journal.get(id), editing=journalEditingId===id;
+  const status=editing||!entry?journal.status(id):'saved';
+  const stamp=entry?.updated||entry?.created;
+  let saved=isWindows||isAndroid||isIOS?'Saved on this device':'Saved in this demo';
+  if(status==='saved'&&stamp){
+    const at=new Date(stamp), today=dayKey(at)===now();
+    saved+=' · '+at.toLocaleString(undefined,{...(today?{}:{year:'numeric',month:'short',day:'numeric'}),hour:'numeric',minute:'2-digit'});
+    label.title=at.toLocaleString(undefined,{dateStyle:'full',timeStyle:'long'});
+  }else label.removeAttribute('title');
+  const message={empty:'New entry',dirty:'Unsaved changes',saving:'Saving…',failed:'Save failed. Your edits are still here.',
+    incomplete:'Add content to keep this entry, or cancel and move it to Trash.',
+    conflict:'The saved entry changed. You can keep your edits as a new entry.',
+    saved}[status];
+  label.dataset.state=status;
   if(label.textContent!==message)label.textContent=message;
-  card.querySelector('[data-action=journal-retry]').hidden=status!=='failed';
+  const save=card.querySelector('[data-action=journal-save]');
+  save.hidden=!editing;
+  save.disabled=!['dirty','failed','conflict'].includes(status);
+  save.textContent=status==='failed'?'Retry save':status==='conflict'?'Save as new entry':'Save';
+  const cancel=card.querySelector('[data-action=journal-cancel]');
+  cancel.hidden=!editing;
+  cancel.textContent=status==='saved'?'Done':'Cancel';
+  const edit=card.querySelector('[data-action=journal-edit]');
+  edit.hidden=editing;
+  edit.textContent=journal.pending.has(id)?'Resume draft':'Edit';
+  // Older WebViews size a textarea from its rows. The mirror lets the page
+  // scroll as one document and reflows with the selected font and rotation.
+  if(editing&&!CSS.supports('field-sizing','content')){
+    field.parentElement.dataset.text=journal.text(id);
+  }
+  card.querySelector('[data-action=journal-preview]').hidden=!journal.text(id).trim();
+}
+
+async function saveJournalEditor(id,keepWriting=false) {
+  if(id!==journalEntryId||journalEditingId!==id)return false;
+  if(journal.status(id)==='conflict'){
+    const draft=journal.pending.get(id);
+    if(!draft)return false;
+    const day=draft.entry.day;
+    assertJournalRoom(day);
+    const copy=journal.start(day);
+    const {body,title,formatted}=draft, metadata=journal.editing(id);
+    journal.input(copy.id,body,title,formatted);
+    for(const key of ['tags','attachments','taskIds'])if(metadata[key]?.length)
+      journal.setMetadata(copy.id,key,metadata[key],key==='attachments'?draft.stagedFiles:undefined);
+    if(!await journal.saveDraft(copy.id)||!data.journal.has(copy.id)){
+      journal.discardDraft(copy.id);journal.discardBlank(copy.id);
+      notify('Could not save the copy. Your edits are still here.');return false;
+    }
+    const current=journal.editing(id);
+    if(draft.body!==body||draft.title!==title||draft.formatted!==formatted||
+      ['tags','taskIds','attachments'].some(key=>current[key]!==metadata[key])){
+      notify('Copy saved. Your newer edits are still open.');return false;
+    }
+    journal.discardDraft(id);
+    openJournal(day,copy.id,keepWriting);
+    notify('Saved as a new entry');
+    return true;
+  }
+  if(!await journal.saveDraft(id)||journal.pending.has(id)||!data.journal.has(id))return false;
+  if(journalEntryId===id&&!keepWriting){
+    switchJournalEditor(id,false);
+  }
+  return true;
+}
+
+// A navigation request carries on only after the writer chooses what to do.
+function guardJournalEdits(continueAction) {
+  const id=journalEntryId;
+  if(!id||journalEditingId!==id||!journal.pending.has(id))return false;
+  const prompt=$('journal-leave');
+  if(prompt.open)return true;
+  const save=$('journal-leave-save'), discard=$('journal-leave-discard');
+  const conflict=journal.status(id)==='conflict';
+  save.textContent=conflict?'Save as new entry':'Save changes';
+  discard.disabled=journal.status(id)==='saving';
+  save.disabled=discard.disabled||journal.status(id)==='incomplete';
+  if(discard.disabled){
+    void journal.flush(id).then(()=>{if(prompt.open)save.disabled=discard.disabled=false;});
+  }
+  $('journal-leave-error').textContent='';
+  prompt.showModal();
+  $('journal-leave-keep').focus();
+  const keepEditing=()=>{
+    prompt.close();
+    if(!$('sheet').open&&journalEditingId===id)focusJournalEntry(id);
+  };
+  $('journal-leave-keep').onclick=keepEditing;
+  prompt.oncancel=event=>{event.preventDefault();keepEditing();};
+  discard.onclick=()=>{
+    if(!journal.discardDraft(id))return;
+    prompt.close();render();continueAction();
+  };
+  save.onclick=async()=>{
+    save.disabled=discard.disabled=true;
+    try{
+      const ok=await cloudSync.afterCommit(()=>saveJournalEditor(id));
+      if(ok){prompt.close();continueAction();}
+      else $('journal-leave-error').textContent='Your edits are still here. Keep editing or try again.';
+    }catch(error){$('journal-leave-error').textContent=error.message;}
+    finally{save.disabled=discard.disabled=false;}
+  };
+  return true;
+}
+
+function cancelJournalEdit(id){
+  if(guardJournalEdits(()=>cancelJournalEdit(id)))return;
+  if(!data.journal.has(id)){void leaveJournal();return;}
+  switchJournalEditor(id,false);
 }
 
 function journalInput(field) {
@@ -1162,10 +1490,15 @@ function journalInput(field) {
 
 function stopOversizeJournalInput(event, text) {
   const field=event.target;
-  if(field.matches('.journal-text')&&text&&field.value.length-(field.selectionEnd-field.selectionStart)+text.length>MAX_JOURNAL_BODY){
-    event.preventDefault();
-    field.closest('.journal-card').querySelector('.journal-limit').hidden=false;
-  }
+  if(!field.matches('.journal-text')||!text)return;
+  // Textareas normalize clipboard line endings before applying maxlength.
+  const length=text.includes('\r')?text.replace(/\r\n?/g,'\n').length:text.length;
+  const available=MAX_JOURNAL_BODY-field.value.length+field.selectionEnd-field.selectionStart;
+  if(length<=available)return;
+  event.preventDefault();
+  field.closest('.journal-card').querySelector('.journal-limit').hidden=false;
+  if(event.type==='paste'||event.inputType==='insertFromDrop')
+    notify('This text exceeds the entry limit by '+(length-available).toLocaleString()+' characters. Your writing is still here.');
 }
 
 function insertCompletedTasks() {
@@ -1189,21 +1522,27 @@ function insertCompletedTasks() {
 
 async function changeJournalTrash(id,action) {
   if(action==='journal-delete'){
-    if(!await journal.flush(id))return;
+    if(!await journal.flush(id))throw new Error('Save or discard this entry’s draft before moving it to Trash.');
   }
   const saved=data.journal.get(id);
   if(!saved)return;
   if(action==='journal-purge'){
     if(saved.deleted&&confirm('Permanently delete this journal entry? This cannot be undone.')){
       const files=(saved.attachments||[]).filter(file=>!assetUsed(file,'',id));
-      await commit([], [remove('journal',id),...files.map(file=>remove('attachment',file))]);
+      const booksToUpdate=[];
+      for(const book of data.book.values())if(Object.hasOwn(book.entries||{},id)){
+        const entries={...book.entries};
+        delete entries[id];
+        booksToUpdate.push(put('book',{...book,entries}));
+      }
+      await commit(booksToUpdate,[remove('journal',id),...files.map(file=>remove('attachment',file))]);
       notify('Journal entry permanently deleted');
     }
     return;
   }
   const deleting=action==='journal-delete';
   if(Boolean(saved.deleted)===deleting)return;
-  if(!deleting&&(journal.byDay.get(saved.day)?.size||0)>=MAX_ENTRIES_PER_DAY)throw new Error('That date already has 20 journal entries.');
+  if(!deleting)assertJournalRoom(saved.day);
   const stamp=Date.now();
   const updated={...saved,updated:stamp,deleted:deleting?stamp:0};
   await commit([put('journal',updated)]);
@@ -1215,7 +1554,6 @@ async function changeJournalTrash(id,action) {
   });
 }
 
-const moodLabels=['','Very low','Low','Okay','Good','Great'];
 const imageTypes=new Set(['image/png','image/jpeg','image/webp']);
 const attachmentLabel=id=>data.attachment.get(id)?.name;
 const previewImage=asset=>asset&&imageTypes.has(asset.mime)&&canPreviewImage(asset.mime,asset.content)
@@ -1229,7 +1567,7 @@ const journalMediaObserver=typeof IntersectionObserver==='function'?new Intersec
     if(!isIntersecting)continue;
     journalMediaObserver.unobserve(target);
     target.dataset.attempted='true';
-    void native('asset',{id:target.dataset.photo}).then(asset=>{
+    void journalReadAsset(target.dataset.photo).then(asset=>{
       const src=previewImage(asset);
       const photo=target.querySelector('img');
       if(src&&target.isConnected&&photo){photo.src=src;photo.hidden=false;}
@@ -1246,23 +1584,45 @@ function refreshJournalMarkup(node,markup) {
   for(const photo of node.querySelectorAll('[data-photo]:not([data-attempted])'))journalMediaObserver?.observe(photo);
 }
 
+function alignJournalToolbar() {
+  if(!journalEditingId||!window.visualViewport)return;
+  const viewport=window.visualViewport;
+  // A software keyboard can pan the visible area inside the layout viewport.
+  // Leave pinch zoom under the reader's control.
+  const offset=viewport.scale===1?Math.max(0,viewport.offsetTop):0;
+  $('journal-pane').style.setProperty('--journal-visible-top',offset+'px');
+  if(viewport.scale===1)$('workspace').style.setProperty('--journal-visible-height',Math.round(viewport.height)+'px');
+  else $('workspace').style.removeProperty('--journal-visible-height');
+}
+window.visualViewport?.addEventListener('resize',alignJournalToolbar);
+window.visualViewport?.addEventListener('scroll',alignJournalToolbar);
+
 function renderJournalView(all) {
-  document.querySelector('[data-action=journal-tag-widget]').hidden=!(isWindows||isIOS||isAndroid);
-  if(journalView==='day')$('journal-filters').hidden=true;
+  $('journal-capture-widget').hidden=!(isAndroid||isIOS);
+  document.querySelector('[data-action=journal-tag-widget]').hidden=!installedApp;
+  document.querySelector('[data-action=journal-view][data-id=gallery]').hidden=!installedApp&&!data.attachment.size;
+  const inBooks=journalView==='books';
+  if(journalView==='day'||inBooks)$('journal-filters').hidden=true;
+  $('journal-pane').querySelector('.journal-toolbar').hidden=inBooks;
+  $('journal-pane').setAttribute('aria-labelledby',inBooks?'journal-books-heading':'journal-heading');
+  $('journal-books').hidden=!inBooks;
   $('journal-day').hidden=journalView!=='day';
-  $('journal-library').hidden=journalView==='day';
-  document.querySelector('[data-action=journal-review]').hidden=journalView!=='day';
+  $('journal-library').hidden=journalView==='day'||inBooks;
+  document.querySelector('[data-action=journal-review]').hidden=journalView!=='day'||preferences().home==='journal';
   for(const button of document.querySelectorAll('.journal-toolbar [data-action=journal-view]')){
     button.setAttribute('aria-pressed',String(button.dataset.id===journalView));
   }
-  if(journalView==='day')renderJournal(all);
+  if(inBooks)books.render();
+  else if(journalView==='day')renderJournal(all);
   else renderJournalLibrary();
-  const writing=journalView==='day'&&Boolean(journalEntryId);
-  $('journal-pane').classList.toggle('editing-entry',writing);
+  const entryOpen=journalView==='day'&&Boolean(journalEntryId), writing=entryOpen&&journalEditingId===journalEntryId;
+  $('journal-pane').classList.toggle('editing-entry',entryOpen);
+  $('journal-pane').classList.toggle('writing-entry',writing);
+  if(writing)alignJournalToolbar();
   $('journal-pane').classList.toggle('browsing-library',journalView!=='day');
   const back=$('journal-back');
-  back.hidden=!writing&&(journalView!=='day'||!journalReturn);
-  back.textContent=writing&&journalEntrySource?'Back to '+({day:'day',gallery:'gallery',timeline:'timeline'}[journalEntrySource.view]):
+  back.hidden=inBooks?Boolean(books.bookId):writing||(!entryOpen&&!journalTagOrigin&&(journalView!=='day'||!journalReturn));
+  back.textContent=inBooks?'Back to Journal':!entryOpen&&journalTagOrigin?'Back to entry':entryOpen&&journalEntrySource?'Back to '+({day:'day',gallery:'gallery',timeline:'timeline',books:'contents'}[journalEntrySource.view]):
     journalReturn&&journalReturn.scope==='all'&&journalReturn.mode!=='day'?'Back to calendar':'Back';
   syncBackNavigation();
 }
@@ -1275,18 +1635,17 @@ function renderJournalLibrary() {
   const tagOptions=[...tags].sort((a,b)=>a[1].localeCompare(b[1])).map(([key,label])=>
     '<option value="'+escape(key)+'"'+selected(libraryTag,key)+'>'+escape(label)+'</option>').join('');
   refreshJournalMarkup($('journal-filters'),'<div class="journal-library-tools"><div class="segmented" aria-label="Filter entries">'+
-    [['all','All'],['favorites','Favorites'],['memories','On this day']].map(([id,label])=>'<button type="button" data-action="journal-filter" data-id="'+
+    [['all','All'],['memories','On this day']].map(([id,label])=>'<button type="button" data-action="journal-filter" data-id="'+
       id+'" aria-pressed="'+(libraryMode===id)+'">'+label+'</button>').join('')+'</div>'+
     (tags.size?'<label class="journal-tag-filter"><span class="sr-only">Filter journal by tag</span><select id="journal-tag-filter">'+
     '<option value="">All tags</option>'+tagOptions+'</select></label>':'')+'</div>');
-  const activeFilters=[libraryMode==='favorites'?'Favorites':libraryMode==='memories'?'On this day':'',tags.get(libraryTag)||''].filter(Boolean);
+  const activeFilters=[libraryMode==='memories'?'On this day':'',tags.get(libraryTag)||''].filter(Boolean);
   const active=$('journal-active-filters');
   active.hidden=!activeFilters.length;
   if(activeFilters.length)refreshJournalMarkup(active,'<span>'+escape(activeFilters.join(' · '))+'</span><button class="quiet" data-action="journal-clear-filters">Clear filters</button>');
   const rows=[];
   let seen=0;
   const matched=entries.filter(entry=>
-    (libraryMode!=='favorites'||entry.favorite)&&
     (libraryMode!=='memories'||(entry.day.slice(0,4)<onDay.slice(0,4)&&entry.day.slice(5)===onDay.slice(5)))&&
     (!libraryTag||entry.tags?.some(tag=>journalKey(tag)===libraryTag)));
   if(gallery){
@@ -1313,8 +1672,8 @@ function renderJournalLibrary() {
         '<button type="button" class="journal-timeline-entry" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
         '<strong>'+escape(entry.title||journalKind(entry))+'</strong>'+
         (entry.body?'<span class="journal-preview">'+escape(journalExcerpt(entry.body,''))+'</span>':'')+
-        (entry.tags?.length||entry.favorite||entry.attachments?.length?'<span class="journal-timeline-meta">'+
-        escape([entry.favorite?'Favorite':'',...(entry.tags||[]),entry.attachments?.length?entry.attachments.length+' attached':''].filter(Boolean).join(' · '))+'</span>':'')+
+        (entry.tags?.length||entry.attachments?.length?'<span class="journal-timeline-meta">'+
+        escape([...(entry.tags||[]),entry.attachments?.length?entry.attachments.length+' attached':''].filter(Boolean).join(' · '))+'</span>':'')+
         '</button></article>');
     }
     seen=matched.length;
@@ -1327,6 +1686,7 @@ function renderJournalLibrary() {
 
 function journalFileTile(file,entry) {
   const photo=imageTypes.has(file.mime), type=photo?'Photo':file.mime==='audio/webm'?'Voice note':'File';
+  if(!installedApp)return '<span class="journal-file-name">'+escape(file.name)+'</span>';
   return '<button type="button" class="journal-file-tile" data-action="journal-file" data-id="'+escape(file.id)+'" data-entry="'+escape(entry.id)+'">'+
     (photo?'<div class="journal-photo" data-photo="'+escape(file.id)+'"><span aria-hidden="true">Photo</span><img alt="" hidden decoding="async"></div>':
       '<span class="journal-file-type">'+type+'</span>')+
@@ -1335,20 +1695,22 @@ function journalFileTile(file,entry) {
 
 function updateJournalDetails(card,entry) {
   const field=card.querySelector('.journal-text'), output=card.querySelector('.journal-reading');
-  const read=card.querySelector('[data-action=journal-reading]');
-  read.hidden=!field.value.trim();
-  if(read.hidden){output.hidden=true;field.hidden=false;read.textContent='Read';read.setAttribute('aria-pressed','false');}
+  const editing=journalEditingId===entry.id;
+  output.hidden=editing;field.hidden=!editing;
+  card.querySelector('.journal-title-field').hidden=!editing;
+  card.querySelector('.journal-editor-tools').hidden=!editing;
+  card.querySelector('[data-action=journal-history]').hidden=!data.journal.has(entry.id);
   if(!output.hidden){
-    card.querySelector('.journal-read-title').textContent=journal.title(entry.id);
-    refreshJournalMarkup(output,journalBodyHtml(field.value,entry.formatted));
+    card.querySelector('.journal-read-title').textContent=entry.title||'';
+    refreshJournalMarkup(output,journalBodyHtml(entry.body,entry.formatted));
   }
   const metadata=card.querySelector('.journal-entry-metadata');
-  const labels=[entry.favorite?'★ Favorite':'',entry.mood?moodLabels[entry.mood]:'',entry.place,...(entry.tags||[]),
-    ...(entry.trackers||[]).map(row=>row.name+' · '+row.value)].filter(Boolean);
-  metadata.hidden=!labels.length;
-  refreshJournalMarkup(metadata,labels.map(label=>'<span>'+escape(label)+'</span>').join(''));
+  const tags=entry.tags||[];
+  metadata.hidden=!tags.length;
+  refreshJournalMarkup(metadata,tags.length?'<div class="journal-entry-tags"><span>Tags</span>'+tags.map(tag=>editing?
+    '<span>#'+escape(tag)+'</span>':'<button class="quiet" data-action="journal-tag" data-id="'+escape(tag)+'" aria-label="Show entries tagged '+escape(tag)+'">#'+escape(tag)+'</button>').join('')+'</div>':'');
   const media=card.querySelector('.journal-entry-media');
-  const tiles=(entry.attachments||[]).map(id=>data.attachment.get(id)).filter(Boolean);
+  const tiles=(entry.attachments||[]).map(key=>journalFileInfo(key,entry.id)).filter(Boolean);
   media.hidden=!tiles.length;
   refreshJournalMarkup(media,tiles.map(file=>journalFileTile(file,entry)).join(''));
 }
@@ -1375,73 +1737,44 @@ function formatSelection(field,style) {
   return {body,caret:marker&&!selection?offset+marker.length:offset+inserted.length};
 }
 
-async function applyJournalFormat(id,style) {
+function applyJournalFormat(id,style) {
   const field=$('journal-field-'+id), card=field?.closest('.journal-card');
-  if(!card||!journalFormats.some(item=>item[0]===style))return;
+  if(!card||journalEditingId!==id||!journalFormats.some(item=>item[0]===style))return;
   const {body,caret}=formatSelection(field,style);
-  field.readOnly=true;
-  try{
-    await updateAnyJournalEntry(id,entry=>commit([put('journal',{...withJournalBody(entry,body),formatted:true})]));
-    field.value=body;
-    card.querySelector('.journal-reading').hidden=true;
-    field.hidden=false;
-    const toggle=card.querySelector('[data-action=journal-reading]');
-    toggle.textContent='Read';toggle.setAttribute('aria-pressed','false');
-    field.focus();
-    field.setSelectionRange(caret,caret);
-  }finally{field.readOnly=false;}
-}
-
-function toggleJournalReading(id) {
-  const field=$('journal-field-'+id), card=field?.closest('.journal-card');
-  if(!card||!field.value.trim())return;
-  const output=card.querySelector('.journal-reading'), read=output.hidden;
-  const button=card.querySelector('[data-action=journal-reading]');
-  output.hidden=!read;field.hidden=read;
-  button.textContent=read?'Write':'Read';
-  button.setAttribute('aria-pressed',String(read));
-  if(read){
-    card.querySelector('.journal-read-title').textContent=journal.title(id);
-    refreshJournalMarkup(output,journalBodyHtml(field.value,data.journal.get(id)?.formatted));
-  }
-  else field.focus({preventScroll:true});
+  if(!journal.input(id,body,journal.title(id),true))return;
+  field.value=body;field.focus();field.setSelectionRange(caret,caret);
+  card.querySelector('.journal-limit').hidden=body.length<MAX_JOURNAL_BODY;
 }
 
 function openJournalDetails(id) {
-  const entry=data.journal.get(id)||journal.blank.get(id);
-  if(!entry||entry.deleted)return;
-  const names=new Set();
-  for(const prior of data.journal.values())if(!prior.deleted)for(const row of prior.trackers||[])names.add(row.name);
-  const trackers=Array.from({length:8},(_,i)=>entry.trackers?.[i]||{});
-  dialog(sheetHeader('Entry details')+'<form id="journal-details-form" data-id="'+escape(id)+'">'+
-    '<label>Tags<input name="tags" maxlength="420" placeholder="Separate tags with commas" value="'+escape(entry.tags?.join(', '))+'"></label>'+
-    '<label>Place<input name="place" maxlength="100" value="'+escape(entry.place)+'" placeholder="Optional place name"></label>'+
-    '<label>Mood<select name="mood"><option value="0">Unspecified</option>'+moodLabels.slice(1).map((label,i)=>
-    '<option value="'+(i+1)+'"'+selected(i+1,entry.mood)+'>'+label+'</option>').join('')+'</select></label>'+
-    '<label class="check-label"><input type="checkbox" name="favorite"'+checked(entry.favorite)+'> Favorite</label>'+
-    '<details class="detail-extra"'+(entry.trackers?.length?' open':'')+'><summary>Trackers</summary>'+
-    '<p class="hint">Record a value such as pages read or distance walked.</p>'+
-    '<datalist id="journal-tracker-names">'+[...names].sort().slice(0,150).map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
-    trackers.map((row,i)=>'<div class="form-grid journal-tracker-row"'+(i>(entry.trackers?.length||0)?' hidden':'')+'><label>Tracker '+(i+1)+'<input name="tracker" list="journal-tracker-names" maxlength="45" value="'+
-      escape(row.name)+'"></label><label>Value<input name="value" maxlength="100" value="'+escape(row.value)+'"></label></div>').join('')+
-    '<button type="button" class="quiet" data-action="journal-add-tracker"'+(entry.trackers?.length>=trackers.length-1?' hidden':'')+'>Add tracker</button></details>'+
-    formError()+formActions('Save details')+'</form>','sheet-title');
+  const entry=journal.editing(id);
+  if(!entry||entry.deleted||journalEditingId!==id)return;
+  dialog(sheetHeader('Entry tags')+'<form id="journal-details-form" data-id="'+escape(id)+'">'+
+    '<label>Tags<input id="journal-tags" name="tags" maxlength="420" placeholder="Work, travel" value="'+escape((entry.tags||[]).join(', '))+'"></label>'+
+    '<p class="hint">Separate tags with commas. Select a tag on a saved entry to see other entries with that tag.</p>'+
+    formError()+formActions('Apply tags')+'</form>','journal-tags');
 }
 
-async function updateAnyJournalEntry(id,write) {
-  if(!await journal.flush(id))throw new Error('Retry the journal save before continuing.');
-  return journal.enqueue(()=>{
-    const saved=data.journal.get(id), entry=saved||journal.blank.get(id);
-    if(!entry||entry.deleted)throw new Error('This journal entry is unavailable.');
-    if(saved)return write(entry);
-    assertJournalRoom(entry.day);
-    const stamp=Date.now();
-    return write({...entry,created:stamp,updated:stamp});
-  });
+function journalFileInfo(id,entryId) {
+  return data.attachment.get(id)||journal.pending.get(entryId)?.stagedFiles?.find(file=>file.id===id);
+}
+
+async function journalReadAsset(id,entryId=journalEntryId) {
+  if(data.attachment.has(id))return native('asset',{id});
+  const file=journalFileInfo(id,entryId);
+  if(!file)return null;
+  const content=await native('draftFileRead',{id});
+  return content?{...file,content}:null;
+}
+
+function changeJournalMetadata(id,key,values,files) {
+  if(journalEditingId!==id||!journal.setMetadata(id,key,values,files))throw new Error('Reopen the entry to edit it.');
+  render();
 }
 
 function journalFileSheet(id) {
-  const entry=data.journal.get(id)||journal.blank.get(id);
+  if(!installedApp||journalEditingId!==id)return;
+  const entry=journal.editing(id);
   if(!entry||entry.deleted)return;
   dialog(sheetHeader('Entry attachments')+'<section id="journal-file-controls" data-entry="'+escape(id)+'">'+
     '<div class="journal-actions"><button type="button" class="outline" data-action="journal-pick-file" data-id="'+escape(id)+'">Choose file</button>'+
@@ -1449,18 +1782,27 @@ function journalFileSheet(id) {
     (!isIOS?'<button type="button" class="quiet" data-action="journal-capture-photo" data-id="'+escape(id)+'">Take photo</button>'+
     '<button type="button" class="quiet" data-action="journal-record-audio" data-id="'+escape(id)+'">Record audio</button>':'')+'</div>'+
     '<p class="hint">Up to 5 MB per file.</p>'+formError()+
-    ((entry.attachments||[]).length?'<div class="journal-entry-media">'+entry.attachments.map(key=>data.attachment.get(key))
+    ((entry.attachments||[]).length?'<div class="journal-entry-media">'+entry.attachments.map(key=>journalFileInfo(key,id))
       .filter(Boolean).map(file=>journalFileTile(file,entry)).join('')+'</div>':'')+'</section>','sheet-title');
   for(const photo of $('journal-file-controls').querySelectorAll('[data-photo]'))journalMediaObserver?.observe(photo);
 }
 
-async function addJournalAsset(id,asset) {
-  await updateAnyJournalEntry(id,entry=>{
-    const files=entry.attachments||[];
-    if(files.length>=MAX_JOURNAL_FILES)throw new Error('This entry already has 25 attachments.');
-    return commit([put('attachment',asset),put('journal',{...entry,attachments:[...files,asset.id],updated:Date.now()})]);
-  });
-  notify('File attached');
+async function addJournalAsset(id,asset,isCurrent) {
+  if(!isCurrent())return;
+  const file=checkedAttachment(asset), entry=journal.editing(id);
+  if(!entry||journalEditingId!==id)throw new Error('Reopen the entry to attach a file.');
+  if((entry.attachments||[]).length>=MAX_JOURNAL_FILES)throw new Error('This entry already has 25 attachments.');
+  await native('draftFilePut',{id:file.id,content:file.content});
+  const current=journal.editing(id), ids=current?.attachments||[];
+  if(!current||journalEditingId!==id||!isCurrent()||ids.length>=MAX_JOURNAL_FILES){
+    await native('draftFileRemove',{id:file.id});
+    if(!isCurrent())return;
+    throw new Error('Reopen the entry and check its attachments.');
+  }
+  const descriptor={id:file.id,name:file.name,mime:file.mime};
+  changeJournalMetadata(id,'attachments',[...ids,file.id],[...(journal.pending.get(id)?.stagedFiles||[]),descriptor]);
+  const recoverable=await checkpointJournalDrafts()||await draftWrites;
+  if(isCurrent())notify(recoverable?'File added to draft':'Draft recovery is unavailable. Save this entry before closing Kritado.');
 }
 
 function assetUsed(id, skipTask='', skipEntry='') {
@@ -1469,15 +1811,15 @@ function assetUsed(id, skipTask='', skipEntry='') {
 }
 
 async function openJournalAsset(id,entryId) {
-  const asset=await native('asset',{id});
+  const asset=await journalReadAsset(id,entryId);
   if(!asset)throw new Error('The file could not be found.');
   const photo=previewImage(asset), audio=previewAudio(asset);
   dialog(sheetHeader(asset.name)+
     (photo?'<img class="attachment-preview" alt="'+escape(asset.name)+'" src="'+photo+'">':
       audio?'<audio class="capture-media" id="journal-voice" controls></audio>':'')+
-    '<div class="form-actions"><button type="button" class="quiet danger" data-action="journal-remove-file" data-id="'+escape(id)+
-    '" data-entry="'+escape(entryId)+'">Remove attachment</button><button type="button" class="primary" data-action="attachment-save" data-id="'+
-    escape(id)+'">Save file</button></div>','sheet-title');
+    '<div class="form-actions">'+(journalEditingId===entryId?'<button type="button" class="quiet danger" data-action="journal-remove-file" data-id="'+escape(id)+
+    '" data-entry="'+escape(entryId)+'">Remove attachment</button>':'')+(data.attachment.has(id)?'<button type="button" class="primary" data-action="attachment-save" data-id="'+
+    escape(id)+'">Save file</button>':'')+'</div>','sheet-title');
   if(audio){
     previewUrl=URL.createObjectURL(new Blob([decode64(asset.content)],{type:'audio/webm'}));
     $('journal-voice').src=previewUrl;
@@ -1485,23 +1827,28 @@ async function openJournalAsset(id,entryId) {
 }
 
 function updateJournalCard(card,entry) {
-  const saved=data.journal.has(entry.id);
-  card.querySelector('[data-action=journal-entry-menu]').hidden=!saved;
-  card.querySelector('[data-action=journal-sticky]').hidden=!saved||!(isWindows||isAndroid||isIOS);
-  card.querySelector('[data-action=journal-create-task]').hidden=!saved&&!journal.text(entry.id).trim();
+  const editing=journalEditingId===entry.id;
+  if(editing)entry=journal.editing(entry.id)||entry;
+  const combined=preferences().home==='both';
+  const writingTools=card.querySelector('.journal-writing-tools');
+  writingTools.hidden=!editing;
+  if(!editing)writingTools.open=false;
+  card.querySelector('.journal-compose-tools').hidden=!editing;
+  card.querySelector('[data-action=journal-link-task]').hidden=!combined;
+  card.querySelector('[data-action=journal-entry-menu]').hidden=editing||!data.journal.has(entry.id);
   const links=card.querySelector('.journal-linked');
   updateJournalDetails(card,entry);
-  const ids=entry.taskIds||[];
+  const ids=combined?entry.taskIds||[]:[];
   const markup=ids.length?'<span class="journal-linked-label">Linked tasks</span>'+ids.map(id=>{
     const task=data.task.get(id), label=task&&!task.deleted?task.title:task?'Task in Trash':'Task unavailable';
-    return '<div class="journal-link-row">'+(task?
+    return '<div class="journal-link-row">'+(!editing&&task&&!task.deleted?
       '<button type="button" class="quiet journal-link-title" data-action="task" data-id="'+escape(id)+'">'+escape(label)+'</button>':
-      '<span class="hint">'+label+'</span>')+
+      '<span>'+escape(label)+'</span>')+(editing?
       '<button type="button" class="icon" data-action="journal-unlink" data-id="'+escape(entry.id)+'" data-task="'+escape(id)+
-      '" aria-label="Unlink '+escape(label)+'">×</button></div>';
+      '" aria-label="Unlink '+escape(label)+'">×</button>':'')+'</div>';
   }).join(''):'';
   links.hidden=!markup;
-  if(links.dataset.markup!==markup){links.dataset.markup=markup;links.innerHTML=markup;}
+  refreshJournalMarkup(links,markup);
 }
 
 function taskJournal(t, open=false) {
@@ -1561,23 +1908,21 @@ function showStickyNote(id,enabled) {
 }
 
 async function updateJournalEntry(id, write) {
-  if(!await journal.flush(id))throw new Error('Retry the journal save before continuing.');
+  if(journalEditingId===id&&!await journal.flush(id))throw new Error('Save your journal changes before continuing.');
   await journal.enqueue(()=>write(journalSource(id)));
 }
 
-function openJournalSearch() {
-  dialog(sheetHeader('Find journal entries')+
-    '<form id="journal-search-form" role="search"><label>Search text<input type="search" id="journal-query" name="query" maxlength="200" autocomplete="off"></label>'+
+function journalSearchFields() {
+  const mediaChoices=installedApp||data.attachment.size?'<option value="photo">Photo</option><option value="recording">Voice recording</option>':'';
+  return '<form id="journal-search-form" role="search"><label>Search journal entries<input type="search" id="journal-query" name="query" maxlength="200" autocomplete="off"></label>'+
     '<div class="form-grid"><label>From<input type="date" name="from"></label><label>Through<input type="date" name="to"></label></div>'+
-    '<label>Contains<select name="content"><option value="">Any content</option><option value="photo">Photo</option>'+
-    '<option value="recording">Voice recording</option><option value="link">Web link</option></select></label>'+
-    '</form><p class="hint" id="journal-search-count" role="status"></p><div id="journal-search-results" class="journal-results"></div>','sheet-title');
-  renderJournalSearch();
+    '<label>Contains<select name="content"><option value="">Any content</option>'+mediaChoices+'<option value="link">Web link</option></select></label>'+
+    '</form><p class="hint" id="journal-search-count" role="status"></p><div id="journal-search-results" class="journal-results"></div>';
 }
 
 function renderJournalSearch() {
   const form=$('journal-search-form');
-  if(!form)return;
+  if(!form||!$('sheet').open||form.parentElement.hidden)return;
   const {query,from,to,content}=form.elements;
   const invalid=from.value&&to.value&&from.value>to.value;
   const hits=invalid?[]:journal.search(query.value,from.value,to.value,61,entry=>{
@@ -1594,7 +1939,7 @@ function renderJournalSearch() {
   $('journal-search-results').innerHTML=hits.slice(0,60).map(entry=>{
     const excerpt=previews?journalExcerpt(entry.body,query.value):'';
     return '<button type="button" class="journal-result" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
-      '<strong>'+escape(previews&&entry.title?entry.title:longDate(entry.day))+'</strong><small>'+escape(journalKind(entry)+' · '+recordClock(entry,true))+
+      '<strong>'+escape(entry.title||longDate(entry.day))+'</strong><small>'+escape((entry.title?showDate(entry.day)+' · ':'')+journalKind(entry)+' · '+recordClock(entry,true))+
       '</small>'+(excerpt?'<span class="journal-preview">'+escape(excerpt)+'</span>':'')+'</button>';
   }).join('');
 }
@@ -1621,7 +1966,7 @@ async function exportJournal(form) {
   if(!validDay(from.value)||!validDay(to.value)||from.value>to.value)throw new Error('Choose a valid date range.');
   const start=from.value, end=to.value, ext=['md','html'].includes(format.value)?format.value:'txt';
   const includeNotes=logNotes.checked, includePhotos=ext==='html'&&photos.checked;
-  if(!await journal.flushAll())throw new Error('Retry your unsaved journal entries before exporting.');
+  await journal.queue;
   const entries=journal.search('',start,end,Infinity,entry=>includeNotes||entry.type!=='taskNote').reverse();
   if(!entries.length)throw new Error('No entries in this date range.');
   const sources=new Map();
@@ -1641,7 +1986,7 @@ async function exportJournal(form) {
 }
 
 async function printJournal(id) {
-  if(!await journal.flush(id))throw new Error('Retry the unsaved entry before printing.');
+  await journal.queue;
   const entry=journalSource(id);
   $('print-document').classList.add('journal-print');
   $('print-document').innerHTML=journalArticle(entry,journalKind(entry),attachmentLabel);
@@ -1649,22 +1994,90 @@ async function printJournal(id) {
   await native('printChecklist',{journal:true});
 }
 
-async function openJournalEntryMenu(id) {
-  if(!await journal.flush(id))return;
-  const entry=journalSource(id), history=entry.history||[];
+async function openJournalEntryMenu(id,selection) {
+  await journal.queue;
+  const entry=journalSource(id);
   dialog(sheetHeader('Entry options',journalKind(entry))+'<form id="journal-date-form" data-id="'+escape(id)+'">'+
     '<label>Entry date<input type="date" name="day" required value="'+escape(entry.day)+'"></label>'+
     (entry.created?'<p class="hint record-stamp">Recorded '+escape(recordedAt(entry))+'</p>':'')+
     '<div class="journal-actions"><button type="submit" class="outline">Change date</button>'+
-    '<button type="button" class="quiet" data-action="journal-link-task" data-id="'+escape(id)+'">Link existing task</button>'+
+    '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">Add to book</button>'+
+    (preferences().home==='both'?'<button type="button" class="quiet" data-action="journal-create-task" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create follow-up task</button>':'')+
+    (installedApp?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">Sticky note</button>':'')+
     '<button type="button" class="quiet" data-action="journal-print" data-id="'+escape(id)+'">Print / PDF</button>'+
     '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">Save as template</button>'+
     '<button type="button" class="quiet danger" data-action="journal-delete" data-id="'+escape(id)+'">Move to Trash</button></div>'+
-    formError()+'</form>'+
-    (history.length?'<details class="journal-history"><summary>Earlier versions ('+history.length+')</summary>'+
-      history.map(({at,body},i)=>'<details><summary>'+escape(new Date(at).toLocaleString())+'</summary><p class="journal-history-text">'+
-        escape(body||'Empty entry')+'</p><button type="button" class="outline" data-action="journal-restore-text" data-id="'+escape(id)+
-        '" data-version="'+i+'">Restore this version</button></details>').join('')+'</details>':''),'sheet-title');
+    formError()+'</form>','sheet-title');
+}
+
+function openJournalHistory(id) {
+  const entry=journalSource(id), versions=[entry,...(entry.history||[])];
+  const snippet=document.createElement('div');
+  const rows=versions.map((version,index)=>{
+    const date=new Date(version.at||entry.updated||entry.created), title=version.title??entry.title;
+    // A late edit to a diary page can leave every revision with the same opening.
+    // Show the earlier wording near its first difference from the following save.
+    const body=version.body, newer=index?versions[index-1].body:body;
+    let difference=0;
+    if(body!==newer)while(difference<Math.min(body.length,newer.length)&&body[difference]===newer[difference])difference++;
+    let start=difference>85?difference-40:0;
+    if(start){
+      const boundary=body.lastIndexOf(' ',start);
+      if(boundary>=start-18&&boundary>=0)start=boundary+1;
+      else if(body.charCodeAt(start)>=0xdc00&&body.charCodeAt(start)<=0xdfff)start--;
+    }
+    const section=body.slice(start,start+250).trim();
+    snippet.innerHTML=journalBodyHtml(section,version.formatted??entry.formatted);
+    const excerpt=(start?'…':'')+journalExcerpt([...snippet.children].map(block=>block.textContent).join(' '),'');
+    const description=index?(title?excerpt:''):[title,excerpt].filter(Boolean).join(' · ');
+    return '<details data-version="'+index+'"><summary><strong>'+escape(index?(title||excerpt||'Empty entry'):'Current saved version')+'</strong>'+
+      '<time datetime="'+escape(date.toISOString())+'">'+escape(date.toLocaleString())+'</time>'+
+      (description?'<span>'+escape(description)+'</span>':'')+'</summary>'+
+      (index?'<button type="button" class="outline" data-restore-version="'+index+'">Restore this version</button>':'')+
+      '<div class="journal-history-body journal-rich"></div></details>';
+  });
+  dialog(sheetHeader('Version history')+'<div class="journal-history">'+rows[0]+
+    (rows.length>1?'<h3>Earlier versions</h3>'+rows.slice(1).join(''):
+      '<p class="hint">No earlier versions yet. Saving a change keeps the previous version here.</p>')+'</div>'+formError());
+  const host=$('sheet-content').querySelector('.journal-history');
+  host.addEventListener('toggle',event=>{
+    const row=event.target, preview=row.querySelector('.journal-history-body');
+    if(!row.open||!preview||preview.hasChildNodes())return;
+    const version=versions[Number(row.dataset.version)], title=version.title??entry.title;
+    preview.innerHTML=(title?'<h4>'+escape(title)+'</h4>':'')+
+      (version.body?journalBodyHtml(version.body,version.formatted??entry.formatted):'<p class="hint">Empty body</p>');
+  },true);
+  host.onclick=event=>{
+    const button=event.target.closest('button[data-restore-version]');
+    if(!button)return;
+    const version=versions[Number(button.dataset.restoreVersion)], draft=journal.pending.get(id);
+    if(!draft){restore(button,version);return;}
+    dialog(sheetHeader('Restore this version?')+
+      '<p>Restoring will discard your unsaved edits. The current saved version will stay in history.</p>'+formError()+
+      '<div class="form-actions"><button type="button" class="outline" id="keep-journal-edit">Keep editing</button>'+
+      '<button type="button" class="primary" id="confirm-journal-restore">Discard edits and restore</button></div>','keep-journal-edit');
+    $('keep-journal-edit').onclick=()=>{
+      journalEditingId=id;render();sheetReturn=$('journal-field-'+id);closeSheet();focusJournalEntry(id);
+    };
+    $('confirm-journal-restore').onclick=event=>restore(event.currentTarget,version,draft);
+  };
+  function restore(button,version,discard){
+    void work(async()=>{
+      await journal.enqueue(async()=>{
+        if(!currentSheet(button))return;
+        const current=journalSource(id);
+        if(current!==entry||journal.pending.get(id)!==discard)
+          throw new Error('This entry changed. Reopen version history to review the latest writing.');
+        const next=withJournalRevision(current,version);
+        if(next!==current)await commit([put('journal',next)]);
+        if(!currentSheet(button))return;
+        if(discard)journal.discardDraft(id);
+        journalEditingId='';render();
+        sheetReturn=$('journal-entries').querySelector('[data-action=journal-history]');
+        closeSheet();notify('Version restored. Your previous text is in history.');
+      });
+    });
+  }
 }
 
 function openTaskNote(id) {
@@ -1715,7 +2128,7 @@ async function createJournalTask(form) {
 }
 
 function openJournalTaskPicker(id) {
-  journalSource(id);
+  if(preferences().home!=='both'||journalEditingId!==id||!journal.editing(id))return;
   dialog(sheetHeader('Link existing task')+'<form id="journal-link-form" data-id="'+escape(id)+'">'+
     '<label>Find task<input id="journal-task-query" type="search" name="query" autocomplete="off" maxlength="200"></label>'+
     '<p id="journal-task-picker-count" class="hint" role="status"></p><div id="journal-task-picker" class="journal-results"></div>'+
@@ -1726,7 +2139,7 @@ function openJournalTaskPicker(id) {
 function renderJournalTaskPicker() {
   const form=$('journal-link-form');
   if(!form)return;
-  const linked=new Set(data.journal.get(form.dataset.id)?.taskIds||[]);
+  const linked=new Set(journal.editing(form.dataset.id)?.taskIds||[]);
   const query=form.elements.query.value.trim().toLowerCase();
   const hits=tasks().filter(t=>!t.deleted&&!linked.has(t.id)&&t.title.toLowerCase().includes(query))
     .sort((a,b)=>b.created-a.created||nameSort(a,b)).slice(0,41);
@@ -1744,7 +2157,7 @@ function addJournalTask(entry,id) {
 }
 
 function assertJournalRoom(day) {
-  if((journal.byDay.get(day)?.size||0)>=MAX_ENTRIES_PER_DAY)throw new Error('That date already has 20 journal entries.');
+  if(journal.datedCount(day)>=MAX_ENTRIES_PER_DAY)throw new Error('That date already has 20 journal entries.');
 }
 
 function resetJournalReview() {
@@ -1808,51 +2221,59 @@ const taskStarters=[
   {id:'@starter/review',name:'Review a document',title:'Review the document',notes:'Document link:\n\nFeedback:',steps:['Read the draft','Check outstanding questions','Return feedback']}
 ].map(template=>({...template,tags:[],steps:template.steps.map(text=>({text,done:false}))}));
 function taskTemplate(id){return taskStarters.find(template=>template.id===id)||data.template.get(id);}
+let libraryCapture=null;
+function templateRow(t,summary,use,edit,personal=false){
+  const id=' data-id="'+escape(t.id)+'"';
+  const action=(name,label,own=false)=>'<button type="button" class="quiet" data-action="'+name+'"'+id+
+    (own?' data-personal="true"':'')+' aria-label="'+escape(label+' '+t.name)+'">'+label+'</button>';
+  return '<div class="journal-template-row template-row"><div><strong>'+escape(t.name)+'</strong><p class="hint">'+escape(summary)+'</p></div>'+
+    '<div class="template-actions">'+action(use,'Use',personal)+action(edit,personal?'Edit':'Customize')+'</div></div>';
+}
 function templateNavigation(current){
-  return '<div class="template-navigation" role="group" aria-label="Template category">'+
-    [['tasks','task-templates','Tasks'],['journal','journal-template','Journal'],['lists','list-templates','Lists']].map(([key,action,label])=>
+  const home=preferences().home;
+  if(home==='journal')return '';
+  return (libraryCapture?'<button type="button" class="quiet calendar-back" data-action="template-back-task">Back to task</button>':'')+'<div class="template-navigation" role="group" aria-label="Template category">'+
+    [['tasks','task-templates','Tasks'],['journal','journal-template','Journal'],['lists','list-templates','Lists']].filter(([key])=>key!=='journal'||home==='both').map(([key,action,label])=>
       '<button type="button" class="quiet" data-action="'+action+'" aria-pressed="'+(key===current)+'">'+label+'</button>').join('')+'</div>';
 }
 function openTaskTemplates(){
-  const row=t=>'<div class="journal-template-row"><button type="button" class="journal-result" data-action="task-use-template" data-id="'+escape(t.id)+'"><strong>'+escape(t.name)+'</strong></button>'+
-    (data.template.has(t.id)?'<button type="button" class="quiet" data-action="task-template-edit" data-id="'+escape(t.id)+'">Edit</button>':'')+'</div>';
+  const row=t=>templateRow(t,t.steps?.length?t.steps.length+' checklist '+(t.steps.length===1?'step':'steps'):t.title,'task-use-template','task-template-edit',data.template.has(t.id));
   const saved=[...data.template.values()].filter(t=>!t.list);
   dialog(sheetHeader('Task templates')+templateNavigation('tasks')+'<div class="journal-results">'+taskStarters.map(row).join('')+
     (saved.length?'<h3>My templates</h3>'+saved.map(row).join(''):'')+
-    '</div><div class="form-actions"><button type="button" class="primary" data-action="task-template-edit">New template</button></div>');
+    '</div><div class="form-actions"><button type="button" class="primary" data-action="task-template-edit">New template</button></div>','sheet-title');
 }
-function editTaskTemplate(id=''){
-  const t=data.template.get(id);
+function editTaskTemplate(id='',seed=null){
+  const t=seed||taskTemplate(id), personal=data.template.has(id);
   if(id&&(!t||t.list))return;
-  dialog(sheetHeader(t?'Edit task template':'New task template')+'<form id="task-template-form" data-id="'+escape(id)+'">'+
+  dialog(sheetHeader(personal?'Edit task template':id?'Customize a copy':'New task template')+'<form id="task-template-form" class="task-fields" data-id="'+escape(personal?id:'')+'">'+
     '<label>Template name<input id="task-template-name" name="name" required maxlength="70" value="'+escape(t?.name)+'"></label>'+
     '<label>Task title<input name="title" required maxlength="500" value="'+escape(t?.title)+'"></label>'+
     '<label>Notes<textarea name="notes" maxlength="40000" rows="3">'+escape(t?.notes)+'</textarea></label>'+
     '<label>Checklist (one step per line)<textarea name="steps" rows="3">'+escape((t?.steps||[]).map(step=>step.text).join('\n'))+'</textarea></label>'+
     '<label>Tags<input name="tags" placeholder="Comma separated" value="'+escape((t?.tags||[]).join(', '))+'"></label>'+
-    formError()+'<div class="form-actions">'+(t?'<button type="button" class="quiet danger" data-action="remove-template" data-id="'+escape(id)+'">Delete template</button>':'')+
+    formError()+'<div class="form-actions">'+(personal?'<button type="button" class="quiet danger" data-action="remove-template" data-id="'+escape(id)+'">Delete template</button>':'')+
     '<button type="button" class="quiet" data-action="task-templates">Cancel</button><button type="submit" class="primary">Save template</button></div></form>','task-template-name');
 }
 function openJournalTemplates() {
   const builtIns=Object.entries(builtInJournalTemplates).map(([id,[name,body]])=>({id,name,body}));
   const templates=preferences().journalTemplates;
-  const use=({id,name},personal=false)=>'<button type="button" class="journal-result" data-action="journal-use-template"'+(personal?' data-personal="true"':'')+' data-id="'+escape(id)+'"><strong>'+
-    escape(name)+'</strong></button>';
-  dialog(sheetHeader('Journal templates')+templateNavigation('journal')+'<div class="journal-results">'+builtIns.map(template=>use(template)).join('')+
-    (templates.length?'<h3>My templates</h3>'+templates.map(template=>'<div class="journal-template-row">'+use(template,true)+
-      '<button type="button" class="quiet" data-action="journal-template-edit" data-id="'+escape(template.id)+'">Edit</button></div>').join(''):'')+
+  const row=(t,personal=false)=>templateRow(t,t.body.split('\n')[0],'journal-use-template',personal?'journal-template-edit':'journal-template-copy',personal);
+  dialog(sheetHeader('Journal templates')+templateNavigation('journal')+'<div class="journal-results">'+builtIns.map(t=>row(t)).join('')+
+    (templates.length?'<h3>My templates</h3>'+templates.map(t=>row(t,true)).join(''):'')+
     '</div><div class="form-actions"><button type="button" class="primary" data-action="journal-template-edit">New template</button></div>','sheet-title');
 }
 
 function editJournalTemplate(id,seed) {
   const value=id?preferences().journalTemplates.find(template=>template.id===id):seed;
   if(id&&!value)return;
-  dialog(sheetHeader(id?'Edit template':'New template')+'<form id="journal-template-form" data-id="'+escape(id)+'">'+
+  dialog(sheetHeader(id?'Edit journal template':seed?'Customize a copy':'New journal template')+'<form id="journal-template-form" class="task-fields" data-id="'+escape(id)+'">'+
     '<label>Template name<input id="journal-template-name" name="name" required maxlength="60" value="'+escape(value?.name?.slice(0,60))+'"></label>'+
     '<label>Writing prompts<textarea name="body" required maxlength="1500" rows="6">'+escape(value?.body)+'</textarea></label>'+
     ((value?.body?.length||0)>1500?'<p class="hint">Shorten these prompts to 1,500 characters before saving.</p>':'')+
-    formError()+formActions('Save template',id?'<button type="button" class="quiet danger" data-action="journal-template-delete" data-id="'+
-    escape(id)+'">Delete template</button>':'')+'</form>','journal-template-name');
+    formError()+'<div class="form-actions">'+(id?'<button type="button" class="quiet danger" data-action="journal-template-delete" data-id="'+
+    escape(id)+'">Delete template</button>':'')+'<button type="button" class="quiet" data-action="journal-template">Cancel</button>'+
+    '<button type="submit" class="primary">Save template</button></div></form>','journal-template-name');
 }
 
 function options(id='') {
@@ -1870,10 +2291,16 @@ function captureFieldKeys() {
   catch {return [];}
 }
 function captureFields(title) {
-  if(!$('capture-smart').checked)return {title:title.trim(),fields:[],tags:[]};
-  const fields=quickCapture(title,[...data.list.values()],captureFieldKeys());
-  if(preferences().keepCaptureText)fields.title=title.trim();
-  return fields;
+  const parsed=$('capture-smart').checked?quickCapture(title,[...data.list.values()],captureFieldKeys()):{title:title.trim(),fields:[],tags:[]};
+  if(preferences().keepCaptureText)parsed.title=title.trim();
+  const picker=$('capture-plan'), manual=$('capture-plan-override').value==='yes';
+  // A date picked by the user takes precedence. The calendar day is a fallback for undated titles.
+  parsed.planned=(manual?picker.value:'')||parsed.planned||(manual?'':picker.defaultValue)||(parsed.repeat?now():'');
+  if(parsed.reminder&&parsed.planned)parsed.reminder=parsed.planned+parsed.reminder.slice(10);
+  for(const field of parsed.fields){
+    if(!field.literal&&(field.kind==='planned'||field.kind==='reminder'))field.value=parsed[field.kind];
+  }
+  return parsed;
 }
 function capturePreview() {
   const title=$('capture-title').value, parsed=captureFields(title);
@@ -1882,8 +2309,8 @@ function capturePreview() {
   templateInfo.hidden=!template;
   if(template)templateInfo.textContent=title.trim().includes('\n')?'Templates apply to a single task.':
     'Template · '+[template.name,template.steps?.length?template.steps.length+' checklist steps':'',template.notes?'includes notes':''].filter(Boolean).join(' · ');
-  const chosen=$('capture-plan').value;
-  const planned=chosen||parsed.planned||(parsed.repeat?now():'');
+  const planned=parsed.planned;
+  if($('capture-plan-override').value!=='yes')$('capture-plan').value=planned;
   const selected=$('capture-list').value;
   const destination=(!$('capture-list-override').value&&parsed.list)||selected;
   $('capture-destination').textContent=[listName(destination),planned?showDate(planned):''].filter(Boolean).join(' · ');
@@ -2012,25 +2439,31 @@ function discardCaptureDraft() {
   finishEditor();
 }
 
-function openCapture(onDate=false,draft,key='capture') {
+function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,key=onDate&&inCalendar()?'capture:calendar:'+state.date:'capture') {
+  libraryCapture=null;
   const list=data.list.has(state.scope)?state.scope:state.scope==='inbox'?'':preferences().defaultList;
+  const calendarDay=key.startsWith('capture:calendar:')?key.slice('capture:calendar:'.length):'';
+  const defaultDay=validDay(calendarDay)?calendarDay:onDate?state.date:'';
   const templates=[...taskStarters,...[...data.template.values()].filter(t=>!t.list)];
   dialog(sheetHeader('New task')+'<form id="capture-form" class="task-fields">'+
     '<label class="sr-only" for="capture-title">Task title, one task per line</label><textarea autofocus id="capture-title" name="title" rows="2" maxlength="15000" placeholder="What needs doing?" required>'+escape(draft?.title||'')+'</textarea>'+
     '<input type="hidden" id="capture-shared" name="sharedFile" value="'+escape(draft?.file?JSON.stringify(draft.file):'')+'"><div id="capture-file" class="capture-file" hidden></div>'+
     '<p id="capture-preview" class="hint" hidden aria-live="polite"></p><div class="capture-chips" id="capture-chips"></div>'+
     '<p id="capture-template-info" class="hint" hidden></p><button type="button" id="suggest-list" class="quiet suggestion" data-action="suggest-list" hidden></button>'+
+    '<button type="button" class="quiet" data-action="task-templates">Templates</button>'+
     '<details class="task-disclosure"><summary>Capture options <small id="capture-destination"></small></summary><div class="detail-extra-fields">'+
     '<div class="form-grid"><label>List<select id="capture-list" name="list">'+options(list)+'</select></label>'+
-    '<label>Plan for<input type="date" id="capture-plan" name="plan" value="'+(onDate?state.date:'')+'"></label></div>'+
+    '<label>Plan for<input type="date" id="capture-plan" name="plan" value="'+defaultDay+'"></label></div>'+
     '<label class="check-label"><input type="checkbox" id="capture-smart"'+checked(preferences().smartCapture)+'> Recognize dates, repeats, lists, and tags</label>'+
-    '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value="">'+
+    '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value=""><input type="hidden" id="capture-plan-override" value="">'+
     '<label>Template<select id="capture-template"><option value="">Choose a template</option>'+templates.map(t=>'<option value="'+escape(t.id)+'"'+selected(draft?.template,t.id)+'>'+escape(t.name)+'</option>').join('')+'</select></label>'+
     '<p class="hint">Add one task per line. For a single task, try “Call tomorrow at 9am @Work #errands”.</p>'+
     '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
     '<button type="button" class="quiet" data-action="capture-link">Paste link</button><button type="button" class="quiet" data-action="capture-content">Paste email or content</button><button type="button" class="quiet" data-action="import-content-file">Open email or text file</button></div></div></details>'+
     formError()+formActions('Add task')+'</form>','capture-title');
   mountEditor($('capture-form'),key,'New task',Boolean(draft?.title||draft?.file));
+  const previous=drafts.get(key)?.snapshot?.values;
+  if(previous?.plan?.[0]&&!Object.hasOwn(previous,'capture-plan-override'))$('capture-plan-override').value='yes';
   refreshSharedDraft();capturePreview();
 }
 function updateSections(form, section='') {
@@ -2078,20 +2511,19 @@ function moveRank(t, direction) {
   const items=tasks().filter(other=>scopedActive(other)&&other.listId===t.listId&&groupOf(other)===groupOf(t)).sort(manualSort);
   return reorderTask(items,t.id,direction);
 }
-function openFilter(filter=null,status='all') {
+function taskSearchFields(filter,status) {
   const scopedList=filter?.listId??(state.scope==='inbox'||data.list.has(state.scope)?state.scope:'');
-  activeFilter=filter;
-  searchLimit=60;
-  searchQuery=filter?.query || '';
-  dialog(sheetHeader('Find tasks')+'<form id="filter-form"><label>Search<input id="search-field" name="query" type="search" placeholder="Search names, notes, tags, or steps" maxlength="120" value="'+escape(searchQuery)+'"></label>'+
+  return '<form id="filter-form" role="search"><label>Search tasks<input id="search-field" name="query" type="search" placeholder="Search names, notes, tags, or steps" maxlength="'+(preferences().home==='both'?200:120)+'" autocomplete="off" value="'+escape(filter?.query)+'"></label>'+
     '<details id="search-filters"'+(filter||status!=='all'?' open':'')+'><summary>Filters<span id="search-filter-count"></span></summary><div class="search-filter-fields"><div class="form-grid"><label>List<select name="filterList"><option value="">All lists</option><option value="inbox"'+selected(scopedList,'inbox')+'>Inbox</option>'+
     [...data.list.values()].map(l=>'<option value="'+escape(l.id)+'"'+selected(scopedList,l.id)+'>'+escape(l.name)+'</option>').join('')+'</select></label>'+
     '<label>Status<select name="filterStatus">'+[['all','All tasks'],['open','Open'],['planned','Planned or due'],['suggested','Suggested for Today'],['done','Completed']].map(([id,name])=>'<option value="'+id+'"'+selected(filter?.status||status,id)+'>'+name+'</option>').join('')+
     '</select></label></div><label class="check-label"><input type="checkbox" name="important"'+checked(filter?.important)+'> Important only</label>'+
     '<label>Saved filter name<input name="filterName" maxlength="60" value="'+escape(filter?.name)+'" placeholder="Name this filter"></label>'+
     '<div class="form-actions">'+(filter?'<button type="button" class="quiet danger" data-action="remove-filter" data-id="'+escape(filter.id)+'">Remove filter</button>':'')+
-    '<button type="submit" class="outline">Save filter</button></div></div></details>'+formError()+'<div id="search-results" class="search-results"></div></form>','search-field');
-  renderSearch(searchQuery);
+    '<button type="submit" class="outline">Save filter</button></div></div></details>'+formError()+'</form>'+
+    '<div id="search-results" class="search-results"></div><section id="search-related" class="search-results" aria-labelledby="search-related-title" hidden>'+
+    '<div class="group-head"><h3 id="search-related-title">Related tasks</h3></div><div id="search-related-rows"></div></section>'+
+    '<p id="search-status" class="group-empty" role="status" hidden></p>';
 }
 function openListTemplate() {
   const list=data.list.get(state.scope);
@@ -2114,9 +2546,9 @@ async function createFromTemplate(name, saved, weekly=false) {
   await commit([put('list',list),...created.map(t=>put('task',t))]);
   state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List created');
 }
-async function previewTaskFile() {
+async function previewTaskFile(isCurrent=()=>true) {
   const file=await native('pick',{purpose:'tasks'});
-  if (!file) return;
+  if (!file||!isCurrent()) return;
   const records=readTaskFile(from64(file.content),/\.csv$/i.test(file.name) || file.mime==='text/csv');
   if (records.length>2000) throw new Error('Import at most 2,000 tasks at a time.');
   const known=new Set(tasks().map(taskFingerprint)), names=new Map([...data.list.values()].map(l=>[l.name.toLowerCase(),l])), lists=new Map();
@@ -2150,10 +2582,10 @@ async function previewTaskFile() {
     '<ul class="detail-list">'+imported.slice(0,15).map(t=>'<li>'+escape(t.title)+'</li>').join('')+'</ul>'+
     (imported.length>15?'<p class="hint">Showing the first 15 tasks.</p>':'')+
     formError()+'<div class="form-actions"><button class="outline" data-action="close">Cancel</button>'+
-    (imported.length?'<button class="primary" data-action="confirm-tasks">Import tasks</button>':'')+'</div>','sheet-title');
+    (imported.length?'<button class="primary" data-action="confirm-tasks">Import tasks</button>':'')+'</div>','sheet-title','import-tasks');
 }
 
-async function previewCalendarImport(incoming){
+async function previewCalendarImport(incoming,isCurrent=()=>true){
   const file=incoming||await native('pick',{purpose:'calendar'});
   if(!file)return;
   const {records,skipped}=readCalendarFile(file.text??from64(file.content));
@@ -2167,6 +2599,7 @@ async function previewCalendarImport(incoming){
     ids.add(key);partial+=Number(record.unsupported);
     entries.push(makeTask(record.task.title,{...record.task,calendarSource:key}));
   }
+  if(!isCurrent())return;
   fileDraft={tasks:entries,lists:[],receipt:file.receipt,selected:new Set(entries.map(t=>t.id))};
   dialog(sheetHeader('Review calendar import')+'<p><strong>'+escape(file.name)+'</strong></p>'+
     '<p>'+entries.length+' new tasks · '+duplicates+' duplicates · '+skipped+' skipped entries</p>'+
@@ -2176,7 +2609,7 @@ async function previewCalendarImport(incoming){
       '<div class="bulk-items" id="calendar-import-options" role="group" aria-label="Events to import"></div>'+
       (entries.length>50?'<button class="quiet" id="calendar-more-events">Show more events</button>':''):'')+
     formError()+'<div class="form-actions"><button class="outline" data-action="close">Cancel</button>'+
-    (entries.length?'<button class="primary" data-action="confirm-tasks">Import tasks</button>':'')+'</div>','sheet-title');
+    (entries.length?'<button class="primary" data-action="confirm-tasks">Import tasks</button>':'')+'</div>','sheet-title',incoming?undefined:'import-calendar');
   if(!entries.length)return;
   const {selected}=fileDraft,options=$('calendar-import-options'),all=$('calendar-select-every'),more=$('calendar-more-events');
   const confirm=document.querySelector('#sheet [data-action="confirm-tasks"]');
@@ -2346,6 +2779,7 @@ function openTask(id, showJournal=false) {
     (preferences().home==='tasks'&&!showJournal?'':taskJournal(t,showJournal))+notesExportOptions(id)+taskHistory(t)+
     (t.created?'<p class="hint record-stamp">Created '+escape(recordedAt(t))+'</p>':'')+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
+      (isWindows?'<button type="button" class="quiet" data-action="enable-task-links">Enable task links on Windows</button>':'')+
       (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="plan-today">Plan for today</button><button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
     '</div></details>'+formError()+formActions('Save changes')+'</form>','sheet-title');
   const form=$('task-form');
@@ -2422,6 +2856,7 @@ function repeatPreview(){
 function openList(id) {
   const l=data.list.get(id);
   dialog(sheetHeader(l?'Edit list':'New list')+'<form id="list-form" class="task-fields" data-id="'+escape(id||'')+'"><label>Name<input name="name" id="list-name" maxlength="70" required value="'+escape(l?.name||'')+'" placeholder="e.g. Groceries"></label>'+
+    (!l?'<button type="button" class="quiet" data-action="list-templates">Browse list templates</button>':'')+
     '<fieldset class="color-field"><legend>List color</legend><div class="list-colors">'+Object.entries(COLORS).map(([color,label])=>
       '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===normalizeListColor(l?.color))+'>'+
       listDot(color)+'<span>'+label+'</span></label>').join('')+'</div></fieldset>'+
@@ -2432,12 +2867,55 @@ function openList(id) {
     '<label class="check-label"><input name="favorite" type="checkbox"'+checked(l?.favorite)+'> Pin to the top of Lists</label>'+formError()+
     formActions(l?'Save list':'Create list',l?'<button type="button" class="quiet" data-action="duplicate-list" data-id="'+escape(id)+'" title="Copy saved open tasks without reminders">Duplicate saved list</button><button type="button" class="quiet danger" data-action="list-delete" data-id="'+escape(id)+'">Remove list</button>':'')+'</form>','list-name');
 }
-function openSearch() {
-  if(state.scope==='journal'||(inCalendar()&&state.calendarLayer==='journal'))openJournalSearch();
-  else openFilter();
+function openSearch(scope,filter=null,status='all') {
+  clearTimeout(searchTimer);
+  scope??=state.scope==='journal'||(inCalendar()&&state.calendarLayer==='journal')?'journal':'tasks';
+  const combined=preferences().home==='both', journalFirst=scope==='journal';
+  const scopes=combined?'<div class="search-scopes" role="group" aria-label="Search in">'+
+    [['tasks','Tasks'],['journal','Journal']].map(([id,label])=>'<button type="button" data-action="search-scope" data-id="'+id+'" aria-controls="search-in-'+id+
+      '" aria-pressed="'+(scope===id)+'">'+label+'</button>').join('')+'</div>':'';
+  activeFilter=filter;
+  searchQuery=filter?.query||'';
+  searchLimit=60;
+  dialog(sheetHeader(combined?'Search':journalFirst?'Find journal entries':'Find tasks')+scopes+
+    (combined||!journalFirst?'<div id="search-in-tasks"'+(journalFirst?' hidden':'')+'>'+taskSearchFields(filter,status)+'</div>':'')+
+    (combined||journalFirst?'<div id="search-in-journal"'+(!journalFirst?' hidden':'')+'>'+journalSearchFields()+'</div>':''),journalFirst?'journal-query':'search-field');
+  if(journalFirst)renderJournalSearch();else renderSearch(searchQuery);
+}
+function switchSearchScope(button) {
+  if(button.getAttribute('aria-pressed')==='true')return;
+  const panel=$(button.getAttribute('aria-controls')), group=button.parentElement;
+  const previous=group.querySelector('[aria-pressed=true]'), oldPanel=$(previous.getAttribute('aria-controls'));
+  const oldInput=oldPanel.querySelector('[type=search]'), input=panel.querySelector('[type=search]');
+  input.value=oldInput.value;
+  const {selectionStart,selectionEnd}=oldInput;
+  previous.setAttribute('aria-pressed','false');
+  button.setAttribute('aria-pressed','true');
+  oldPanel.hidden=true;panel.hidden=false;
+  clearTimeout(searchTimer);
+  resetRelatedSearch();
+  if(button.dataset.id==='journal')renderJournalSearch();
+  else{searchQuery=input.value;searchLimit=60;renderSearch(searchQuery);}
+  input.focus({preventScroll:true});
+  input.setSelectionRange(selectionStart,selectionEnd);
+}
+function resetRelatedSearch(){
+  clearTimeout(relatedSearchTimer);
+  relatedSearchRevision++;
+  const section=$('search-related');
+  if(section){
+    section.hidden=true;
+    $('search-related-rows').replaceChildren();
+    const message=$('search-status');
+    message.hidden=true;
+    message.className='group-empty';
+  }
 }
 function renderSearch(query) {
-  const result=$('search-results');if(!result)return;
+  const panel=$('search-in-tasks');
+  if(!panel||!currentSheet(panel)||panel.hidden)return;
+  clearTimeout(searchTimer);
+  resetRelatedSearch();
   const fields=$('filter-form').elements, list=fields.filterList.value, status=fields.filterStatus.value, important=fields.important.checked;
   const count=Number(Boolean(list))+Number(status!=='all')+Number(important);
   $('search-filter-count').textContent=count?' · '+count+' active':'';
@@ -2451,11 +2929,44 @@ function renderSearch(query) {
       (t.priority || (t.due && t.due<=nextWeek) || (!t.due&&!t.planned) || !!t.planned);
     return true;
   };
-  const found=tasks().filter(t=>!t.deleted&&!t.skipped&&(!list||(list==='inbox'?!t.listId:t.listId===list))&&
-    accepts(t)&&(!important||t.priority)&&(!query.trim()||matches(t,query,listName(t.listId))))
-    .sort((a,b)=>Number(!!a.completed)-Number(!!b.completed)||sortTasks(a,b));
-  result.innerHTML=found.length?found.slice(0,searchLimit).map(t=>row(t,'search')).join('')+
-    (found.length>searchLimit?'<button type="button" class="quiet" data-action="more-results">Show more ('+searchLimit+' of '+found.length+')</button>':''):'<p class="group-empty">No matching tasks.</p>';
+  const term=query.trim();
+  // Typed references such as INV-2042 should only return text matches.
+  const hasReference=term.split(/\s+/).some(word=>
+    /^\d{3,}$|^[a-z]+\d+$/i.test(word)||(/[-_]/.test(word)&&/\d/.test(word)));
+  const findRelated=status!=='done'&&/[a-z]{3}/i.test(term)&&!hasReference;
+  const found=[], candidates=[];
+  for(const task of data.task.values()){
+    if(task.deleted||task.skipped||!accepts(task)||(important&&!task.priority))continue;
+    if(list&&(list==='inbox'?Boolean(task.listId):task.listId!==list))continue;
+    if(!term||matches(task,term,listName(task.listId)))found.push(task);
+    else if(findRelated&&!task.completed)candidates.push(task);
+  }
+  found.sort((a,b)=>Number(!!a.completed)-Number(!!b.completed)||sortTasks(a,b));
+  $('search-results').innerHTML=found.slice(0,searchLimit).map(t=>row(t,'search')).join('')+
+    (found.length>searchLimit?'<button type="button" class="quiet" data-action="more-results">Show more ('+searchLimit+' of '+found.length+')</button>':'');
+  const message=$('search-status');
+  if(!found.length){
+    message.textContent=candidates.length?'Finding related tasks…':'No matching tasks.';
+    message.hidden=false;
+  }
+  if(!candidates.length)return;
+  const revision=relatedSearchRevision;
+  const live=()=>revision===relatedSearchRevision&&currentSheet(panel)&&!panel.hidden;
+  relatedSearchTimer=setTimeout(async()=>{
+    try{
+      const hits=await relatedTasks(term,candidates,live);
+      if(!live())return;
+      if(hits.length){
+        $('search-related-rows').innerHTML=hits.map(({task})=>row(task,'search')).join('');
+        $('search-related').hidden=false;
+        message.className='sr-only';
+        message.textContent=hits.length+(hits.length===1?' related task':' related tasks');
+        message.hidden=false;
+      }else if(!found.length)message.textContent='No matching tasks.';
+    }catch{
+      if(live()&&!found.length)message.textContent='No text matches. Related search is unavailable.';
+    }
+  },160);
 }
 function stopMedia() {
   if (mediaSession?.recorder?.state==='recording') mediaSession.recorder.stop();
@@ -2474,8 +2985,9 @@ async function saveMedia(blob, name, mime, session) {
     reader.readAsDataURL(blob);
   });
   const attach={id:crypto.randomUUID(),name,mime,content};
+  if(mediaSession!==session)return;
   if(session.entryId){
-    await addJournalAsset(session.entryId,attach);
+    await addJournalAsset(session.entryId,attach,()=>mediaSession===session);
     if(mediaSession===session)journalFileSheet(session.entryId);
     return;
   }
@@ -2488,7 +3000,7 @@ async function startMedia(kind,entryId='') {
   if(!form)return;
   const task=entryId?null:fieldsFromForm(form,data.task.get(form.dataset.id));
   if(task&&!task.title)throw new Error('Enter a task title first.');
-  if((task?.attachments?.length||data.journal.get(entryId)?.attachments?.length||0)>=MAX_JOURNAL_FILES)throw new Error('This item already has 25 attachments.');
+  if((task?.attachments?.length||journal.editing(entryId)?.attachments?.length||0)>=MAX_JOURNAL_FILES)throw new Error('This item already has 25 attachments.');
   const cancelAction=entryId?'journal-add-file':'task', cancelId=entryId||task.id;
   const audio=kind==='audio';
   if(!navigator.mediaDevices?.getUserMedia||(audio&&!globalThis.MediaRecorder?.isTypeSupported('audio/webm')))throw new Error('This device cannot capture that media here.');
@@ -2617,6 +3129,18 @@ const welcomeTried=new Set();
 const welcomeIsOpen=()=>$('sheet').open&&Boolean($('welcome-flow'));
 
 function showWelcome() {
+  if(welcomeStep<0){
+    const taskLabel=data.task.size?'Add a task':'Add my first task';
+    const journalLabel=data.journal.size?'Write an entry':'Write my first entry';
+    dialog(sheetHeader('Welcome to Kritado')+'<div id="welcome-flow">'+homeField(welcomeHome)+
+      '<div class="welcome-start">'+
+      (welcomeHome==='journal'?'':'<button type="button" class="primary" data-action="welcome-task">'+taskLabel+'</button>')+
+      (welcomeHome==='tasks'?'':'<button type="button" class="'+(welcomeHome==='journal'?'primary':'quiet')+
+        '" data-action="welcome-journal">'+journalLabel+'</button>')+'</div>'+formError()+
+      '<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button><button type="button" class="quiet welcome-skip" data-action="welcome-next">Try an example</button>'+
+      '<button type="button" class="quiet" data-action="welcome-finish">Skip guide</button></footer></div>',undefined,'welcome-open');
+    return;
+  }
   const steps=activeWelcomeSteps(welcomeHome),step=steps[welcomeStep], last=welcomeStep===steps.length-1;
   dialog(sheetHeader(step.title,'Step '+(welcomeStep+1)+' of '+steps.length)+
     '<div id="welcome-flow">'+(welcomeStep===0?homeField(welcomeHome):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
@@ -2625,30 +3149,57 @@ function showWelcome() {
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
     '<button type="button" id="welcome-try" class="outline" data-action="welcome-try">'+
     (welcomeTried.has(welcomeStep)?'Reset example':step.action)+'</button></section>'+
-    formError()+'<footer class="welcome-actions">'+
+    formError()+'<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     (last?'':'<button type="button" class="quiet welcome-skip" data-action="welcome-finish">Skip guide</button>')+
-    (welcomeStep?'<button type="button" class="outline" data-action="welcome-back">Back</button>':'')+
+    '<button type="button" class="outline" data-action="welcome-back">Back</button>'+
     '<button type="button" class="primary" data-action="'+(last?'welcome-finish':'welcome-next')+'">'+
-    (last?'Start using Kritado':'Next')+'</button></footer></div>','sheet-title');
+    (last?'Start using Kritado':'Next')+'</button></footer></div>','sheet-title','welcome-open');
 }
 
-function openWelcome() {
-  welcomeStep=0;welcomeHome=preferences().home;
+function openWelcome(practice=false) {
+  welcomeStep=practice?0:-1;welcomeHome=preferences().home;
   welcomeDate=now();
   welcomeTried.clear();
   showWelcome();
 }
 
-function finishWelcome() {
-  if(!welcomeIsOpen())return;
+function finishWelcome(capture='') {
+  if(!welcomeIsOpen()||state.busy)return;
   const changed=welcomeHome!==preferences().home;
-  if(preferences().welcomeSeen&&!changed){closeSheet();return;}
+  const flow=$('welcome-flow');
+  const leave=()=>{
+    if(!currentSheet(flow))return;
+    if(changed||capture){applyHome();render();}
+    if(capture==='journal'){startWriting(now());return;}
+    if(settingsOrigin&&!capture){settingsBack();return;}
+    if(capture==='task')sheetReturn=$('inline-title');
+    closeSheet();
+    if(capture==='task')sheetReturn.focus();
+  };
+  if(preferences().welcomeSeen&&!changed){leave();return;}
+  const controls=flow.closest('dialog').querySelectorAll('button,select');
+  for(const control of controls)control.disabled=true;
+  flow.setAttribute('aria-busy','true');
   void work(async()=>{
-    const flow=$('welcome-flow');
     await commit([put('settings',{...preferences(),home:welcomeHome,welcomeSeen:true})]);
-    if(changed){applyHome();render();}
-    if(currentSheet(flow))closeSheet();
+    leave();
+  }).finally(()=>{
+    flow.removeAttribute('aria-busy');
+    for(const control of controls)control.disabled=false;
   });
+}
+
+async function browseFeatureGuide(trigger){
+  const home=trigger.closest('#welcome-flow')?welcomeHome:preferences().home;
+  const platform=isIOS?'ios':isAndroid?'android':isWindows?'windows':'trial';
+  const [{openFeatureGuide},sync,todoImport]=await Promise.all([
+    import('./feature-guide.js'),
+    isIOS?native('oneDriveCapability').catch(()=>false):isAndroid||isWindows,
+    isIOS?native('microsoftTodoCapability').catch(()=>false):isAndroid||isWindows
+  ]);
+  if(trigger.isConnected&&trigger.getClientRects().length&&$('sheet').open){
+    openFeatureGuide(trigger,home,platform,{sync,todoImport});
+  }
 }
 
 function offerWelcome(...launches) {
@@ -2657,7 +3208,7 @@ function offerWelcome(...launches) {
 }
 
 function applyHome(){
-  journalReturn=null;journalEntrySource=null;journalEntryId='';resetJournalReview();journalView='timeline';
+  journalReturn=null;journalEntrySource=null;journalEntryId='';journalEditingId='';resetJournalReview();journalView='timeline';
   Object.assign(state,{scope:preferences().home==='journal'?'journal':'all',mode:'day',date:now(),followToday:true,rail:false});
 }
 function homeField(value){
@@ -2665,34 +3216,152 @@ function homeField(value){
     '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+'</select></label>';
 }
 let syncRenderFrame=0;
-const cloudSync=oneDriveSettings({dialog,header:sheetHeader,escape,onApplied:(upsert,drop)=>{
+const cloudSync=oneDriveSettings({dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
   applyWorkspaceChanges(upsert,drop,(previous,next)=>journal.recordChanged(previous,next));
   if(undo)notify('Workspace refreshed');
   missedDirty=true;
   if(!syncRenderFrame)syncRenderFrame=requestAnimationFrame(()=>{syncRenderFrame=0;render();refreshMissed();});
 },
-  canApply:()=>state.ready&&!state.busy&&!editor&&!journal.hasUnsaved()&&(!$('sheet').open||Boolean($('onedrive-panel')))});
+  canApply:()=>state.ready&&!state.busy&&!editor&&journal.status(journalEntryId)!=='saving'&&!$('journal-leave').open&&(!$('sheet').open||Boolean($('onedrive-panel')))});
 function settingsSection(key,title){
   return '<details class="settings-section" data-panel="'+key+'"><summary data-action="settings-panel"><span>'+title+'</span>'+
     (key==='appearance'?'<small id="settings-appearance-value"></small>':'')+'</summary>';
 }
-function settingsBack(){
+const settingsTrail='<nav id="settings-path" aria-label="Settings location" hidden></nav>';
+function settingsNames(form){
+  const section=form.querySelector('.settings-section[open]>summary>span');
+  const detail=form.querySelector('.settings-detail-current>summary');
+  return ['Settings',section?.textContent,detail?.textContent.trim()].filter(Boolean);
+}
+function showSettingsTrail(ancestors){
+  const path=$('settings-path');
+  path.hidden=!ancestors.length;
+  path.innerHTML=ancestors.map((name,level)=>'<button type="button" class="quiet" data-action="settings-back" data-level="'+level+'"'+
+    (level===ancestors.length-1?' id="settings-back"':'')+' aria-label="Back to '+escape(name)+'">'+escape(name)+'</button>').join('');
+}
+function keepSettingsPage(trigger){
+  const title=$('sheet-title').textContent, scroll=$('sheet').scrollTop;
+  const content=document.createDocumentFragment();
+  content.append(...$('sheet-content').childNodes);
+  return {title,scroll,content,trigger};
+}
+function settingsRouteOrigin(route,nested){
+  const form=$('settings-form'), trigger=form?.querySelector('[data-action="'+route+'"]');
+  // Keep the live form, including uncommitted choices and its change listeners, until Back.
+  if(trigger?.getClientRects().length)return {route,form,names:settingsNames(form),...keepSettingsPage(trigger)};
+  if(settingsOrigin?.route!==route)return null;
+  if(nested&&!settingsOrigin.parent)settingsOrigin.parent=keepSettingsPage(
+    $('sheet-content').contains(document.activeElement)?document.activeElement:$('sheet-title'));
+  if(!nested)settingsOrigin.parent=null;
+  return settingsOrigin;
+}
+function settingsDialog(route){
+  return (content,focus,nested)=>dialog(content,focus,route,nested);
+}
+
+function openActivity(){
+  const home=preferences().home, showTasks=home!=='journal', showJournal=home!=='tasks';
+  const today=now();
+  const days=activityDays(today,showTasks?data.task.values():[],showJournal?journal.search('',shiftDay(today,-27),today,Infinity):[]);
+  const dates=[...days.keys()], weeks=[0,7,14,21].map(i=>dates.slice(i,i+7));
+  const counts=weeks.map(week=>week.reduce((total,day)=>{
+    total.created+=days.get(day).created.length;total.completed+=days.get(day).completed.length;return total;
+  },{created:0,completed:0}));
+  const max=Math.max(1,...counts.flatMap(week=>[week.created,week.completed]));
+  const journalDays=dates.filter(day=>days.get(day).entries.length);
+  const interval=week=>showDate(week[0])+' – '+showDate(week[6]);
+  const linked=showTasks&&showJournal?journalDays.flatMap(day=>days.get(day).entries).filter(entry=>
+    entry.taskIds?.some(id=>{const task=data.task.get(id);return task&&!task.deleted;})):[];
+  const charts=(showTasks?'<section><h3>Tasks</h3><div class="activity-legend"><span>Created</span><span>Completed</span></div>'+
+    weeks.map((week,i)=>'<button class="activity-week" data-week="'+i+'" aria-label="'+escape(interval(week)+', '+counts[i].created+' created, '+counts[i].completed+' completed')+'">'+
+      '<span>'+escape(interval(week))+'</span><span class="activity-bars">'+['created','completed'].map(key=>
+        '<span><meter class="'+key+'" min="0" max="'+max+'" value="'+counts[i][key]+'"></meter><b>'+counts[i][key]+'</b></span>').join('')+'</span></button>').join('')+'</section>':'')+
+    (showJournal?'<section><h3>Journal</h3><p class="hint">'+journalDays.length+' of 28 days with entries</p><div class="activity-days">'+
+      dates.slice(0,7).map(day=>'<span aria-hidden="true">'+escape(fmt(day,{weekday:'short'}))+'</span>').join('')+dates.map(day=>{
+      const n=days.get(day).entries.length;
+      return '<button data-day="'+day+'" class="'+(n?'has-entries':'')+'" aria-label="'+escape(longDate(day)+', '+n+(n===1?' entry':' entries'))+'"'+(n?'':' disabled')+'>'+Number(day.slice(-2))+'</button>';
+    }).join('')+'</div></section>':'')+(linked.length?'<button class="quiet activity-linked">Entries with linked tasks · '+linked.length+'</button>':'');
+  const draw=settingsDialog('activity');
+  const hasActivity=journalDays.length||counts.some(week=>week.created||week.completed);
+  const empty=home==='journal'?'Saving an entry adds its date here.':home==='tasks'?'Creating or completing a task adds it here.':
+    'Create a task or save a journal entry to see it here.';
+  draw(sheetHeader('Activity')+'<div id="activity-report"><p class="hint">Last four weeks · '+escape(showDate(dates[0])+' – '+showDate(dates[27]))+'</p>'+
+    (hasActivity?charts:'<p>No activity in this period. '+empty+'</p>')+'</div>');
+  $('activity-report').onclick=event=>{
+    const button=event.target.closest('button');
+    if(!button)return;
+    const week=weeks[button.dataset.week], day=button.dataset.day;
+    const groups=[];
+    if(week){
+      for(const [key,title] of [['created','Created'],['completed','Completed']]){
+        groups.push({title,rows:week.flatMap(d=>days.get(d)[key]).sort((a,b)=>b[key]-a[key]).map(t=>({kind:'task',id:t.id,label:t.title,detail:listName(t.listId)}))});
+      }
+    }else{
+      const entries=day?days.get(day).entries:linked;
+      for(const entry of [...entries].sort((a,b)=>b.day.localeCompare(a.day)||b.created-a.created)){
+        const detail=showTasks?(entry.taskIds||[]).map(id=>data.task.get(id)).filter(t=>t&&!t.deleted):[];
+        groups.push({title:longDate(entry.day)+' · '+recordClock(entry),rows:[{kind:'journal-view-entry',id:entry.id,label:entry.title||journalKind(entry)},
+          ...detail.map(t=>({kind:'task',id:t.id,label:t.title,detail:'Linked task'}))]});
+      }
+    }
+    const title=week?interval(week):day?longDate(day):'Entries with linked tasks';
+    draw(sheetHeader(title)+'<div id="activity-details"></div>',null,true);
+    let limit=50;
+    function renderRows(){
+      let remaining=limit;
+      const markup=[];
+      for(const group of groups){
+        if(!remaining)break;
+        const shown=group.rows.slice(0,remaining);
+        markup.push('<section><h3>'+escape(group.title)+'</h3>'+(shown.length?shown.map(row=>'<button class="activity-record" data-action="'+row.kind+'" data-id="'+escape(row.id)+'">'+
+          '<strong>'+escape(row.label)+'</strong>'+(row.detail?'<span>'+escape(row.detail)+'</span>':'')+'</button>').join(''):'<p class="hint">No tasks in this week.</p>')+'</section>');
+        remaining-=shown.length;
+      }
+      const more=groups.reduce((n,group)=>n+group.rows.length,0)>limit;
+      $('activity-details').innerHTML=markup.join('')+(more?'<button class="quiet activity-more">Show more</button>':'');
+      if(more)$('activity-details').querySelector('.activity-more').onclick=()=>{limit+=50;renderRows();};
+    }
+    renderRows();
+  };
+}
+function restoreSettingsPage(){
+  const page=settingsOrigin.parent||settingsOrigin;
+  if(settingsOrigin.parent)settingsOrigin.parent=null;else settingsOrigin=null;
+  importDraft=null;
+  clearInterval(focusInterval);focusInterval=0;
+  $('sheet-content').replaceChildren(page.content);
+  $('sheet').classList.remove('welcome-sheet');
+  $('sheet').scrollTop=page.scroll;
+  applyTheme();
+  page.trigger.focus({preventScroll:true});
+}
+function settingsBack(level){
   if(!$('sheet').open)return false;
+  if(level!==undefined){
+    // A breadcrumb can skip intermediate pages. Restore each live page through its own Back action.
+    let depth=$('settings-path')?.children.length||0;
+    while(depth>level){
+      if(!settingsBack())break;
+      const next=$('settings-path')?.children.length||0;
+      if(next>=depth)break;
+      depth=next;
+    }
+    return true;
+  }
+  if(settingsOrigin){restoreSettingsPage();return true;}
   const choices=$('settings-choices');
   if(choices){
     const trigger=$(choices.dataset.trigger), form=$('settings-form');
-    const section=form.querySelector('.settings-section[open]');
     choices.remove();
     form.hidden=false;
-    $('sheet-title').textContent=section?.querySelector('summary>span').textContent||'Settings';
-    const back=$('settings-back');
-    back.lastElementChild.textContent='Settings';
-    back.setAttribute('aria-label','Back to settings');
-    back.hidden=!section;
+    const names=settingsNames(form);
+    $('sheet-title').textContent=names.pop();
+    showSettingsTrail(names);
     $('sheet').scrollTop=Number(trigger.dataset.scroll)||0;
     trigger.focus({preventScroll:true});
     return true;
   }
+  if($('settings-form')?.hasAttribute('data-detail')){showSettingsDetail(null);return true;}
   if($('settings-form')?.dataset.panel){showSettingsPanel(null);return true;}
   return false;
 }
@@ -2713,11 +3382,12 @@ function setupSettingsChoices(form){
     select.hidden=true;
     select.setAttribute('aria-label',title);
     trigger.onclick=()=>{
-      const sheet=$('sheet'), choices=document.createElement('div'), back=$('settings-back');
+      const sheet=$('sheet'), choices=document.createElement('div');
       choices.id='settings-choices';
       choices.dataset.trigger=trigger.id;
       choices.setAttribute('role','group');
       choices.setAttribute('aria-labelledby','sheet-title');
+      explainSettingsChoice(choices,trigger);
       for(const option of select.options){
         const button=document.createElement('button');
         button.type='button';
@@ -2728,10 +3398,7 @@ function setupSettingsChoices(form){
         button.setAttribute('aria-pressed',String(option.selected));
         choices.append(button);
       }
-      const parentTitle=$('sheet-title').textContent;
-      back.lastElementChild.textContent=parentTitle;
-      back.setAttribute('aria-label','Back to '+parentTitle);
-      back.hidden=false;
+      showSettingsTrail(settingsNames(form));
       trigger.dataset.scroll=sheet.scrollTop;
       form.hidden=true;
       form.after(choices);
@@ -2770,6 +3437,8 @@ function setupSettingsChoices(form){
 }
 function showSettingsPanel(section){
   const form=$('settings-form'), previous=form.querySelector('.settings-section[open]');
+  if(form.hasAttribute('data-detail'))showSettingsDetail(null);
+  if(!previous)form.dataset.indexScroll=$('sheet').scrollTop;
   if(previous)previous.open=false;
   if(section){
     section.open=true;
@@ -2779,14 +3448,33 @@ function showSettingsPanel(section){
     delete form.dataset.panel;
     $('sheet-title').textContent='Settings';
   }
-  $('settings-back').hidden=!section;
-  $('sheet').scrollTop=0;
+  showSettingsTrail(section?['Settings']:[]);
+  $('sheet').scrollTop=section?0:Number(form.dataset.indexScroll)||0;
   (section?$('sheet-title'):previous?.querySelector('summary'))?.focus({preventScroll:true});
+}
+function showSettingsDetail(detail){
+  const form=$('settings-form'), previous=form.querySelector('.settings-detail-current');
+  if(previous){
+    previous.open=false;
+    previous.classList.remove('settings-detail-current');
+    for(const el of form.querySelectorAll('.settings-detail-path'))el.classList.remove('settings-detail-path');
+  }
+  form.toggleAttribute('data-detail',!!detail);
+  if(detail){
+    detail.dataset.scroll=$('sheet').scrollTop;
+    detail.open=true;
+    detail.classList.add('settings-detail-current');
+    for(let el=detail.parentElement;el&&!el.classList.contains('settings-section');el=el.parentElement)el.classList.add('settings-detail-path');
+  }
+  const names=settingsNames(form);
+  $('sheet-title').textContent=names.pop();
+  showSettingsTrail(names);
+  $('sheet').scrollTop=detail?0:Number(previous?.dataset.scroll)||0;
+  (detail?$('sheet-title'):previous?.querySelector('summary'))?.focus({preventScroll:true});
 }
 function openSettings() {
   const pref=preferences();
-  dialog('<button type="button" class="quiet" id="settings-back" data-action="settings-back" aria-label="Back to settings" hidden><span class="ui-icon icon-prev" aria-hidden="true"></span><span>Settings</span></button>'+
-    sheetHeader('Settings')+'<form id="settings-form"><div class="settings-home">'+homeField(pref.home)+'</div>'+
+  dialog(settingsTrail+sheetHeader('Settings')+'<form id="settings-form"><div class="settings-home">'+homeField(pref.home)+'</div>'+
     settingsSection('appearance','Appearance')+'<div class="settings-fields"><fieldset class="color-field"><legend>Color theme <span id="settings-palette-name"></span></legend><div class="palettes">'+
     Object.entries(APP_PALETTES).map(([key,name])=>'<label class="palette-choice" data-palette="'+key+'" title="'+escape(name)+'">'+
       '<input type="radio" name="palette" value="'+key+'"'+checked(key===pref.palette)+'>'+
@@ -2797,53 +3485,51 @@ function openSettings() {
     '<label>Density<select name="density"><option value="comfortable"'+selected(pref.density,'comfortable')+'>Comfortable</option><option value="compact"'+selected(pref.density,'compact')+'>Compact</option></select></label>'+
     '<div class="settings-toggles"><label class="check-label"><input name="highContrast" type="checkbox"'+checked(pref.highContrast)+'> High contrast</label>'+
     '<label class="check-label"><input name="largeText" type="checkbox"'+checked(pref.largeText)+'> Larger text</label>'+
-    '<label class="check-label"><input name="calendarListColors" type="checkbox"'+checked(pref.calendarListColors!==false)+'> List colors on calendar</label></div></div></details>'+
+    '<label class="check-label" data-task-settings><input name="calendarListColors" type="checkbox"'+checked(pref.calendarListColors!==false)+'> List colors on calendar</label></div></div></details>'+
     settingsSection('planning','Planning')+'<div class="settings-fields">'+
-    '<label class="check-label"><input name="planningAI" type="checkbox"'+checked(planningAiEnabled())+'> Use on-device AI for related tasks</label>'+
-    '<small>Find related English task titles in Overview and Suggestions. This setting applies to this device.</small>'+
     '<label>First day of the week<select name="firstDay">'+[['locale','System region'],['mon','Monday'],['sun','Sunday']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.firstDay,k)+'>'+v+'</option>').join('')+'</select></label>'+
-    '<label class="check-label"><input name="smartCapture" type="checkbox"'+checked(pref.smartCapture)+'> Recognize fields in new task titles</label>'+
+    '<div class="settings-fields" data-task-settings><label class="check-label"><input name="smartCapture" type="checkbox"'+checked(pref.smartCapture)+'> Recognize fields in new task titles</label>'+
     '<label class="check-label"><input name="keepCaptureText" type="checkbox"'+checked(pref.keepCaptureText)+'> Keep recognized words in the task title</label>'+
     '<label>Default list for Quick Add<select name="defaultList">'+options(pref.defaultList)+'</select></label>'+
 
     '<label>Unfinished plans<select name="carry">'+[['show','Show in Missed plans'],['hide','Hide on Today'],['move','Move to today automatically']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.carry,k)+'>'+v+'</option>').join('')+'</select></label>'+
-    '</div></details>'+settingsSection('reminders','Reminders')+'<div class="settings-fields">'+
+    '</div></div></details>'+settingsSection('reminders','Reminders')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="private" type="checkbox"'+checked(pref.reminderPrivacy)+'> Hide task titles in reminder notifications</label>'+
-    '<div class="form-grid"><label>Quiet hours start<input type="time" name="quietStart" value="'+escape(pref.quietStart)+'"></label>'+
-    '<label>Quiet hours end<input type="time" name="quietEnd" value="'+escape(pref.quietEnd)+'"></label></div>'+
+    '<div class="form-grid"><div><label>Quiet hours start<input type="time" name="quietStart" value="'+escape(pref.quietStart)+'"></label></div>'+
+    '<div><label>Quiet hours end<input type="time" name="quietEnd" value="'+escape(pref.quietEnd)+'"></label></div></div>'+
     '<label>Pause reminders through<input type="date" name="vacationUntil" value="'+escape(pref.vacationUntil)+'"></label>'+    '<p id="notification-status" class="hint" aria-live="polite"></p><button type="button" class="outline" data-action="notifications">Check reminders</button>'+
     (isIOS?'<p class="hint">Kritado schedules upcoming reminders. Missed reminders and notification actions are unavailable on iOS.</p>':'')+
-    (isWindows?'<p class="hint">Allow Windows Task Scheduler to start this copy of Kritado at your next reminder while you are signed in. The scheduled task stores the time and app path.</p><button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
+    (isWindows?'<button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
-    '</div></details>'+settingsSection('tools','Tools')+'<div class="settings-fields">'+
-    '<div class="settings-controls"><button type="button" class="outline" data-action="focus">Focus and review</button>'+
-    (!isIOS?'<button type="button" class="outline" data-action="widget">Task widget</button>':'')+
-    (isAndroid||isIOS?'<details class="settings-reference"><summary>Capture widgets</summary>'+
-      (isIOS?'<p class="hint">Open the Home Screen widget gallery, choose Kritado, then add Add task or Write journal.</p>':
-      '<div class="settings-controls"><button type="button" class="outline" data-action="pin-capture-widget" data-id="task">Add task widget</button><button type="button" class="outline" data-action="pin-capture-widget" data-id="journal">Write journal widget</button></div>')+'</details>':'')+
-    (isWindows?'<button type="button" class="outline" data-action="enable-task-links">Enable task links on Windows</button>':'')+
-    '</div><p id="widget-status" class="hint" role="status" hidden></p>'+
-    '</div></details><button type="button" class="settings-route" data-action="templates">Templates</button><button type="button" class="settings-route" data-action="sync-open">OneDrive sync</button>'+
+    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">OneDrive sync</button>'+
     settingsSection('backups','Backups and imports')+'<div class="settings-fields">'+
       '<button type="button" class="quiet" data-action="recovery-open">Recovery points</button>'+
     '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
-    '<p class="hint">Both workspace backups can restore tasks, journals and attached files. A protected backup requires its export passphrase. Anyone with a readable backup can read its contents. Choose a task export to share tasks and notes.</p>'+
     '<label>Remind me to export<select name="backupInterval">'+[[0,'Off'],[7,'Weekly'],[30,'Every 30 days'],[90,'Every 90 days']].map(([n,label])=>
       '<option value="'+n+'"'+selected(pref.backupInterval,n)+'>'+label+'</option>').join('')+'</select></label>'+
-    '<div class="settings-controls"><button type="button" class="outline" data-action="protected-backup">Save protected backup</button><button type="button" class="outline" data-action="backup">Export readable backup</button><button type="button" class="outline" data-action="import">Restore backup</button><button type="button" class="outline" data-action="ms-todo">Microsoft To Do</button><button type="button" class="outline" data-action="import-tasks">Import CSV or text</button><button type="button" class="outline" data-action="import-calendar">Import calendar file</button><button type="button" class="outline" data-action="export-csv">Export task CSV</button></div>'+notesExportOptions()+
+    '<div class="settings-controls"><button type="button" class="outline" data-action="protected-backup">Save protected backup</button><button type="button" class="outline" data-action="backup">Export readable backup</button><button type="button" class="outline" data-action="import">Restore backup</button></div><div class="settings-fields" data-task-settings><div class="settings-controls"><button type="button" class="outline" data-action="ms-todo">Microsoft To Do</button><button type="button" class="outline" data-action="import-tasks">Import CSV or text</button><button type="button" class="outline" data-action="import-calendar">Import calendar file</button><button type="button" class="outline" data-action="export-csv">Export task CSV</button></div>'+notesExportOptions()+'</div>'+
     '</div></details>'+settingsSection('help','Help &amp; privacy')+'<div class="settings-fields">'+
-    '<details class="settings-reference"><summary>Settings guide</summary><div id="settings-help" class="settings-help"></div></details>'+
-    '<div class="settings-controls"><button type="button" class="outline" data-action="welcome-open">Welcome guide</button>'+
+    '<div class="settings-controls"><button type="button" class="outline" data-action="welcome-open">Getting started</button><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     '<button type="button" class="outline privacy-link" data-action="privacy">Privacy policy</button></div></div></details>'+
     formError()+formActions('Save settings')+'</form>','sheet-title');
-  $('settings-help').append($('settings-guide').content.cloneNode(true));
   const form=$('settings-form');
+  for(const detail of form.querySelectorAll('.notes-export'))detail.querySelector('summary').dataset.action='settings-detail';
   setupSettingsChoices(form);
+  setupSettingsHelp(form);
+  function updateWorkspaceControls(){
+    const home=form.elements.home.value;
+    for(const element of form.querySelectorAll('[data-task-settings],[data-panel=reminders],#preference-backupInterval'))element.hidden=home==='journal';
+    form.querySelector('[data-panel=journal]').hidden=home==='tasks';
+    form.querySelector('[data-panel=planning]>summary>span').textContent=home==='journal'?'Calendar':'Planning';
+  }
+  updateWorkspaceControls();
+  form.elements.home.addEventListener('change',updateWorkspaceControls);
   const snapshot=()=>new URLSearchParams(new FormData(form)).toString();
   const initial=snapshot();
+  form.dataset.initialValues=initial;
   const showPendingChanges=()=>form.toggleAttribute('data-edited',snapshot()!==initial);
   form.addEventListener('input',showPendingChanges);
   form.addEventListener('change',showPendingChanges);
@@ -2857,7 +3543,7 @@ function showWakeSetting(button,enabled){
 function openPrivacy() {
   const content=$('privacy-policy').content.cloneNode(true);
   content.querySelector('h1')?.remove();
-  dialog(sheetHeader('Privacy policy')+'<article class="privacy-policy" id="policy-content"></article>','sheet-title');
+  dialog(sheetHeader('Privacy policy')+'<article class="privacy-policy" id="policy-content"></article>','sheet-title','privacy');
   $('policy-content').append(content);
 }
 function shareSelection(form) {
@@ -2951,7 +3637,8 @@ async function share(asImage,local=false) {
     const result=await native(local?'copyText':isWindows?'shareChecklist':'shareText',{text});if(result)notify(result);
   }
 }
-const recovery=localRecovery({native,dialog,header:sheetHeader,preview:previewRestore,flush:()=>journal.flushAll(),ready:()=>state.ready&&!state.busy});
+const recovery=localRecovery({native,dialog:settingsDialog('recovery-open'),header:sheetHeader,
+  preview:(name,rows)=>previewRestore(name,rows,'recovery-open',true),waitForSaves:()=>journal.queue,ready:()=>state.ready&&!state.busy});
 function renderBackupDue(){
   const slot=$('backup-slot');
   if(!slot)return;
@@ -2963,7 +3650,7 @@ function renderBackupDue(){
 }
 function notesExportOptions(id=''){
   return '<details class="notes-export"><summary>'+(id?'Export saved task':'Export tasks with notes')+'</summary>'+
-    '<div class="settings-controls"><label>File format<select><option value="txt">Plain text (.txt)</option>'+
+    '<div class="settings-controls"><label>File format<select'+(id?'':' id="notes-export-format"')+'><option value="txt">Plain text (.txt)</option>'+
     '<option value="md">Markdown (.md)</option></select></label>'+
     '<button type="button" class="outline" data-action="export-notes"'+(id?' data-id="'+escape(id)+'"':'')+'>Save export</button></div></details>';
 }
@@ -2974,12 +3661,12 @@ function backupPassword(unlock=false){
   dialog(sheetHeader(unlock?'Unlock backup':'Protect workspace backup')+
     '<form id="backup-password"><label>Passphrase<input name="password" id="backup-passphrase" type="password" maxlength="1024" required autocomplete="'+(unlock?'current-password':'new-password')+'"'+(unlock?'':' minlength="12"')+'></label>'+
     (unlock?'':'<label>Confirm passphrase<input name="repeat" type="password" required maxlength="1024" autocomplete="new-password"></label><p class="hint">Keep this passphrase somewhere safe. You need it to restore on any device. Kritado cannot recover it.</p>')+
-    formError()+formActions(unlock?'Preview restore':'Choose where to save')+'</form>','backup-passphrase');
+    formError()+formActions(unlock?'Preview restore':'Choose where to save')+'</form>','backup-passphrase',unlock?'import':'protected-backup');
   return $('backup-password');
 }
 async function backup(password=''){
   const originForm=password?$('backup-password'):null;
-  if(!await journal.flushAll())throw new Error('Retry your unsaved journal entries before exporting a backup.');
+  await journal.queue;
   const records=await native('all');
   const value=writeBackup(records);
   const file=password?{name:'kritado-'+now()+'.kritado',base64:base64Bytes(await protectBackup(value,password))}:
@@ -3000,9 +3687,9 @@ function decode64(value){
   return bytes;
 }
 const from64 = value => new TextDecoder('utf-8',{fatal:true}).decode(decode64(value));
-async function importBackup(){
+async function importBackup(isCurrent){
   const file=await native('pick',{purpose:'backup'});
-  if(!file)return;
+  if(!file||!isCurrent())return;
   const bytes=decode64(file.content);
   if(protectedBackup(bytes)){
     const form=backupPassword(true);
@@ -3017,14 +3704,16 @@ async function importBackup(){
   }
   previewRestore(file.name,readBackup(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
 }
-function previewRestore(name,parsed){
+function previewRestore(name,parsed,route='import',nested=false){
   const tasks=parsed.filter(r=>r.kind==='task').length,lists=parsed.filter(r=>r.kind==='list').length;
-  dialog(sheetHeader('Restore backup','REVIEW')+'<p class="restore-notice">This replaces the current workspace on this device and discards task editor drafts.</p><p>'+tasks+
+  const bookCount=parsed.filter(row=>row.kind==='book').length;
+  dialog(sheetHeader('Restore backup','REVIEW')+'<p class="restore-notice">This replaces the current workspace on this device and discards task and journal editor drafts.</p><p>'+tasks+
     (tasks===1?' task and ':' tasks and ')+lists+(lists===1?' list':' lists')+' from <strong>'+escape(name)+'</strong>.</p>'+
     '<p>Journal entries: '+parsed.filter(r=>r.kind==='journal').length+'</p>'+
+    (bookCount?'<p>Books: '+bookCount+'</p>':'')+
     '<p class="hint">Export your current workspace first if you may need it again.</p>'+
     '<p class="hint">If OneDrive is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
-    '<div class="form-actions"><button type="button" class="outline" data-action="backup">Export current backup</button><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div>','sheet-title');
+    '<div class="form-actions"><button type="button" class="outline" data-action="backup">Export current backup</button><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div>','sheet-title',route,nested);
   importDraft=parsed;
 }
 async function reload(fromHome=false){
@@ -3215,7 +3904,6 @@ function setDate(key,followToday=false){
   if(!validDay(key))return;
   if(key!==state.date){
     resetJournalReview();
-    void journal.flushAll();
     journalShowAdded=false;
     journalRollover=false;
   }
@@ -3231,23 +3919,31 @@ function onAction(e){
   }
   const b=e.target.closest('[data-action]');if(!b)return;
   const {action,id}=b.dataset;
+  const stillHere=()=>b.isConnected&&b.getClientRects().length>0&&(!b.closest('dialog')||b.closest('dialog').open);
   if(!state.ready){if(action==='retry') boot();return;}
+  if(journalEntryId&&journal.pending.has(journalEntryId)&&!$('sheet').open&&
+    !['journal-save','journal-cancel','journal-format','journal-preview','journal-history','journal-insert','journal-back','journal-template','journal-add-file','journal-file',
+      'journal-details','journal-link-task','journal-unlink','toggle-rail'].includes(action)&&
+    guardJournalEdits(()=>onAction(e)))return;
   const disclosure=b.closest('.action-disclosure');
   if(disclosure){
     disclosure.open=false;
     disclosure.querySelector('summary').focus({preventScroll:true});
   }
-  if(action.startsWith('sync-')){void cloudSync.action(action);return;}
+  if(action.startsWith('sync-')){void cloudSync.action(action,stillHere);return;}
   switch(action){
     case 'add':openCapture();return;
     case 'add-date':openCapture(state.scope === 'all');return;
-    case 'close':if(welcomeIsOpen())finishWelcome();else closeSheet();return;
-    case 'welcome-open':openWelcome();return;
+    case 'close':if(settingsOrigin&&b.closest('.form-actions'))settingsBack();else if(welcomeIsOpen())finishWelcome();else closeSheet();return;
+    case 'feature-guide':void browseFeatureGuide(b).catch(()=>notify('Could not open the feature guide. Try again.'));return;
+    case 'welcome-open':openWelcome(true);return;
+    case 'welcome-task':finishWelcome('task');return;
+    case 'welcome-journal':finishWelcome('journal');return;
     case 'welcome-finish':finishWelcome();return;
     case 'welcome-back':case 'welcome-next':
       if(welcomeIsOpen()&&!state.busy){
         const next=welcomeStep+(action==='welcome-next'?1:-1);
-        if(activeWelcomeSteps(welcomeHome)[next]){welcomeStep=next;showWelcome();}
+        if(next>=-1&&next<activeWelcomeSteps(welcomeHome).length){welcomeStep=next;showWelcome();}
       }
       return;
     case 'welcome-try':
@@ -3257,7 +3953,8 @@ function onAction(e){
         $('welcome-try').textContent=welcomeTried.has(welcomeStep)?'Reset example':activeWelcomeSteps(welcomeHome)[welcomeStep].action;
       }
       return;
-    case 'cancel':discardCaptureDraft();closeSheet();return;
+    case 'activity':openActivity();return;
+    case 'cancel':if(settingsOrigin){settingsBack();return;}discardCaptureDraft();closeSheet();return;
     case 'capture-content':openSharedContent();return;
     case 'import-content-file':
       void work(async()=>{
@@ -3270,10 +3967,16 @@ function onAction(e){
     case 'remove-capture-file':
       discardSharedFile(sharedDraftFile($('capture-shared').value));$('capture-shared').value='';refreshSharedDraft();flushDrafts();return;
     case 'drafts':openDrafts();return;
+    case 'retry-drafts':void work(async()=>{
+      if(!draftsReady){if(await openProtectedDrafts())recoverJournalDrafts();}
+      else await persistDrafts();
+      draftButton();openDrafts();
+    });return;
     case 'open-draft':openDraft(id);return;
     case 'discard-draft':
       if(!confirm('Discard this draft?'))return;
-      if(id===inlineKey)resetInline();else {
+      if(id.startsWith('journal:'))journal.discardDraft(id.slice(8));
+      else if(id===inlineKey)resetInline();else {
         releaseShare(id);
         discardSharedFile(sharedDraftFile(drafts.get(id)?.snapshot?.values?.sharedFile?.[0]));
         storeDraft(id,null);
@@ -3281,8 +3984,7 @@ function onAction(e){
       openDrafts();return;
     case 'mode':if(inCalendar()&&id==='day'){state.calendarDetail=true;render();$('calendar-day-heading').focus();return;}state.calendarDetail=false;state.mode=id;if(id!=='day')state.followToday=false;state.limit=50;render();return;
     case 'workspace-today':state.mode='day';state.scope='all';state.rail=false;setDate(now(),true);return;
-    case 'open-calendar':showCalendar(state.scope==='journal'||preferences().home==='journal'?'journal':state.calendarLayer);return;
-    case 'calendar-layer':state.calendarLayer=id;render();return;
+    case 'open-calendar':showCalendar();return;
     case 'calendar-grid':showCalendarGrid();return;
     case 'calendar-write':startWriting();return;
     case 'date':if(inCalendar())state.calendarDetail=true;setDate(id);$('calendar-day-heading')?.focus();return;
@@ -3303,13 +4005,27 @@ function onAction(e){
     }
     case 'start-writing':startWriting();return;
     case 'journal-open':openJournal();return;
+    case 'journal-tag': {
+      const open=()=>{
+        const origin={id:journalEntryId,day:state.date,source:journalEntrySource,mode:libraryMode,tag:libraryTag,limit:libraryLimit,selected:id};
+        journalEntryId='';journalEditingId='';journalEntrySource=null;journalView='timeline';
+        journalTagOrigin=origin;libraryTag=journalKey(id);libraryMode='all';libraryLimit=24;
+        render();window.scrollTo(0,0);$('journal-heading').focus({preventScroll:true});
+      };
+      if(!guardJournalEdits(open))open();
+      return;
+    }
     case 'journal-view-entry':{
       const entry=data.journal.get(id)||journal.blank.get(id);
-      if(entry&&!entry.deleted)openJournal(entry.day,id);
+      if(entry&&!entry.deleted){
+        openJournal(entry.day,id);
+        if(b.dataset.links&&journalEntryId===id)document.querySelector('.journal-linked')?.scrollIntoView({block:'nearest'});
+      }
       else notify('This journal entry is unavailable');
       return;
     }
-    case 'journal-search':openJournalSearch();return;
+    case 'journal-search':openSearch('journal');return;
+    case 'journal-add-to-book':books.addEntryToBook(id);return;
     case 'journal-trash':
       dialog(sheetHeader('Journal trash')+'<div id="journal-trash-rows" data-limit="50"></div>'+formError());
       renderJournalTrashSheet();return;
@@ -3319,8 +4035,9 @@ function onAction(e){
     case 'journal-month':showCalendar('journal');return;
     case 'journal-view':
       if(journalView!==id)void work(async()=>{
-        if(!await journal.flushAll())throw new Error('Retry the unsaved entry before switching views.');
-        journalView=id;libraryLimit=24;render();
+        journalView=id;libraryLimit=24;
+        if(id==='books'){showBook();return;}
+        render();
       });
       return;
     case 'journal-clear-filters':libraryMode='all';libraryTag='';libraryLimit=24;renderJournalLibrary();document.querySelector('.journal-tools summary').focus();return;
@@ -3328,27 +4045,51 @@ function onAction(e){
       document.querySelector('.journal-tools summary').focus({preventScroll:true});return;
     case 'journal-library-more':libraryLimit+=24;renderJournalLibrary();return;
     case 'journal-details':openJournalDetails(id);return;
-    case 'journal-add-tracker':{
-      const remaining=b.form.querySelectorAll('.journal-tracker-row[hidden]');
-      if(remaining.length){remaining[0].hidden=false;remaining[0].querySelector('input').focus();}
-      b.hidden=remaining.length<=1;return;
-    }
-    case 'journal-reading':toggleJournalReading(id);return;
+    case 'journal-edit':
+      switchJournalEditor(id,true);return;
+    case 'journal-save':void work(()=>saveJournalEditor(id));return;
+    case 'journal-cancel':cancelJournalEdit(id);return;
+    case 'journal-history':openJournalHistory(id);return;
+    case 'journal-preview':
+      dialog(sheetHeader('Preview')+'<div class="journal-rich">'+
+        (journal.title(id)?'<h3>'+escape(journal.title(id))+'</h3>':'')+journalBodyHtml(journal.text(id),journal.formatted(id))+'</div>');return;
     case 'journal-add-file':journalFileSheet(id);return;
     case 'journal-template-edit':editJournalTemplate(id);return;
-    case 'journal-save-template':editJournalTemplate('',{name:journal.title(id),body:journal.text(id)});return;
+    case 'journal-template-copy':{
+      if(Object.hasOwn(builtInJournalTemplates,id)){
+        const [name,body]=builtInJournalTemplates[id];editJournalTemplate('',{name,body});
+      }
+      return;
+    }
+    case 'journal-save-template':{
+      const entry=journalSource(id);
+      editJournalTemplate('',{name:entry.title,body:entry.body});return;
+    }
     case 'journal-export':openJournalExport();return;
     case 'journal-template':openJournalTemplates();return;
     case 'journal-use-template':{
       const template=b.dataset.personal?preferences().journalTemplates.find(row=>row.id===id)?.body:
         (Object.hasOwn(builtInJournalTemplates,id)?builtInJournalTemplates[id][1]:null);
       if(!template)return;
+      const target=journalEditingId;
+      if(target&&journal.editing(target)){
+        const insert=()=>{
+          if(journalEditingId!==target)return;
+          const body=journal.text(target), next=body?body+'\n\n'+template:template;
+          if(next.length>MAX_JOURNAL_BODY){notify('This template would exceed 40,000 characters.');return;}
+          journal.input(target,next);closeSheet();render();$('journal-field-'+target)?.focus();
+        };
+        if(!journal.text(target).trim()){insert();return;}
+        dialog(sheetHeader('Insert template?')+'<p>Add the template after your current writing.</p>'+
+          '<div class="form-actions"><button class="quiet" data-action="close">Keep writing</button>'+
+          '<button class="primary" id="insert-journal-template">Insert into this entry</button></div>','insert-journal-template');
+        $('insert-journal-template').onclick=insert;
+        return;
+      }
       const rows=journal.entries(state.date);
-      const empty=rows.find(entry=>entry.type==='entry'&&!data.journal.has(entry.id)&&!journal.text(entry.id).trim()&&!journal.title(entry.id));
-      if(!empty&&rows.length>=MAX_ENTRIES_PER_DAY){notify('That date already has 20 journal entries');return;}
-      const entry=empty||journal.start(state.date);
-      journal.input(entry.id,template);
-      openJournal(state.date,entry.id);return;
+      if(rows.length>=MAX_ENTRIES_PER_DAY){notify('That date already has 20 journal entries');return;}
+      const entry=journal.start(state.date);
+      journal.input(entry.id,template);openJournal(state.date,entry.id,true);return;
     }
     case 'journal-task-note':openTaskNote(id);return;
     case 'journal-create-task':{
@@ -3371,18 +4112,17 @@ function onAction(e){
       const day=reviewPeriod().first;
       const existing=reviewEntry(day,reviewMode);
       if(!existing&&journal.entries(day).length>=MAX_ENTRIES_PER_DAY){notify('That date already has 20 journal entries');return;}
-      openJournal(day,(existing||journal.start(day,{type:reviewMode})).id);
+      openJournal(day,(existing||journal.start(day,{type:reviewMode})).id,true);
       return;
     }
     case 'journal-review-follow-up':openJournalTaskComposer('', '', id);return;
     case 'journal-back':leaveJournal();return;
     case 'journal-added':journalShowAdded=!journalShowAdded;render();return;
     case 'journal-insert':insertCompletedTasks();return;
-    case 'journal-retry':void journal.flush(id,true);return;
     case 'toggle-rail':setListDrawer(!state.rail,state.rail);return;
     case 'repeat-cleanup':openRepeatCleanup();return;
     case 'more':state.limit+=50;render();return;
-    case 'task':openTask(id);return;
+    case 'task':openTask(id,Boolean(b.dataset.links));return;
     case 'capture-link':openLinkCapture();return;
     case 'plan-task':openPlanTask(id);return;
     case 'reschedule-repeat':
@@ -3398,21 +4138,34 @@ function onAction(e){
     case 'list-new':case 'list-edit':openList(id);return;
     case 'settings':openSettings();return;
     case 'settings-panel':e.preventDefault();showSettingsPanel(b.closest('.settings-section'));return;
-    case 'settings-back':settingsBack();return;
+    case 'settings-detail':e.preventDefault();showSettingsDetail(b.parentElement);return;
+    case 'settings-back':settingsBack(Number(b.dataset.level));return;
     case 'privacy':openPrivacy();return;
     case 'search':openSearch();return;
+    case 'search-scope':switchSearchScope(b);return;
     case 'overview':planner.open('overview',state.scope);return;
     case 'suggest-today':planner.open('suggestions',state.scope);return;
-    case 'all-suggestions':openFilter(null,'suggested');return;
+    case 'all-suggestions':openSearch('tasks',null,'suggested');return;
     case 'more-results':searchLimit+=60;renderSearch(searchQuery);return;
-    case 'apply-filter':openFilter(preferences().filters.find(f=>f.id===id));return;
+    case 'apply-filter':openSearch('tasks',preferences().filters.find(f=>f.id===id));return;
     case 'list-templates':openListTemplate();return;
-    case 'templates':if(preferences().home==='journal')openJournalTemplates();else openTaskTemplates();return;
-    case 'task-templates':openTaskTemplates();return;
+    case 'task-templates':
+      if(editor?.form.id==='capture-form')libraryCapture={key:editor.key,onDate:Boolean($('capture-plan').defaultValue)};
+      openTaskTemplates();return;
+    case 'template-back-task':
+      if(libraryCapture)openCapture(libraryCapture.onDate,undefined,libraryCapture.key);
+      return;
     case 'task-template-edit':editTaskTemplate(id);return;
     case 'task-use-template':{
       const template=taskTemplate(id);
-      if(template&&!template.list)openCapture(false,{title:template.title,template:id},'capture:'+crypto.randomUUID());
+      if(!template||template.list)return;
+      if(!libraryCapture){openCapture(false,{title:template.title,template:id},'capture:'+crypto.randomUUID());return;}
+      const {key,onDate}=libraryCapture, values=drafts.get(key)?.snapshot?.values;
+      const previousTitle=values?.title?.[0], previousTemplate=taskTemplate(values?.['capture-template']?.[0]);
+      if(previousTitle&&previousTitle!==previousTemplate?.title&&!confirm('Replace the title in your draft with this template?'))return;
+      openCapture(onDate,undefined,key);
+      $('capture-template').value=id;
+      $('capture-title').value=template.title;capturePreview();scheduleDraftSave();
       return;
     }
     case 'focus':openFocus(id);return;
@@ -3604,8 +4357,9 @@ function onAction(e){
         await createFromTemplate(grocery?'Groceries':'Weekly chores',starter,!grocery);break;
       }
       case 'widget':case 'pin-capture-widget':{
-        const message=await native('widget',action==='pin-capture-widget'?{kind:id}:{}), status=$('widget-status');
-        if(status&&message){status.textContent=message;status.hidden=false;}
+        if(isIOS){dialog(sheetHeader('Add a widget')+'<p>Press and hold the Home Screen, open the widget gallery, and choose Kritado. Add the '+(id==='journal'?'Write journal':'Add task')+' widget.</p>');break;}
+        const message=await native('widget',action==='pin-capture-widget'?{kind:id}:{});
+        if(message)notify(message);
         break;
       }
       case 'enable-task-links':
@@ -3677,7 +4431,8 @@ function onAction(e){
       case 'share-image':await share(true);break;
       case 'copy-checklist':await share(false,true);break;
       case 'save-checklist-image':await share(true,true);break;
-      case 'journal-entry-menu':await openJournalEntryMenu(id);break;
+      case 'journal-entry-menu':
+        await openJournalEntryMenu(id,b.dataset.selection??journalSelection(id));delete b.dataset.selection;break;
       case 'journal-tag-widget':
         showJournalTagWidget(await native('journalWidgetTag'));break;
       case 'journal-tag-enable':
@@ -3689,7 +4444,7 @@ function onAction(e){
       }
       case 'journal-tag-add':notify(await native('widget',{kind:'tag'}));break;
       case 'journal-sticky':{
-        if(!await journal.flush(id))throw new Error('Retry saving the entry before pinning it.');
+        await journal.queue;
         const enabled=isIOS&&await native('stickyNoteStatus',{id});
         showStickyNote(id,enabled);break;
       }
@@ -3717,9 +4472,9 @@ function onAction(e){
       case 'journal-pick-file':case 'journal-pick-photo':{
         const source=$('journal-file-controls'), photo=action==='journal-pick-photo';
         const file=await native('pick',{purpose:photo?'photo':'attachment'});
-        if(!file)break;
+        if(!file||!source||!currentSheet(source))break;
         if(photo&&!previewImage(file))throw new Error('Choose a PNG, JPEG, or WebP photo under 5 MB.');
-        await addJournalAsset(id,{id:crypto.randomUUID(),...file});
+        await addJournalAsset(id,{...file,id:crypto.randomUUID()},()=>currentSheet(source));
         if(source&&currentSheet(source))journalFileSheet(id);
         break;
       }
@@ -3728,12 +4483,12 @@ function onAction(e){
       case 'journal-file':await openJournalAsset(id,b.dataset.entry);break;
       case 'journal-remove-file':{
         const entryId=b.dataset.entry;
-        if(!confirm('Remove this attachment from the journal entry?'))break;
-        await updateAnyJournalEntry(entryId,entry=>commit([put('journal',{...entry,
-          attachments:(entry.attachments||[]).filter(file=>file!==id),updated:Date.now()})],
-          assetUsed(id,'',entryId)?[]:[remove('attachment',id)]));
+        const ids=journal.editing(entryId)?.attachments||[];
+        changeJournalMetadata(entryId,'attachments',ids.filter(file=>file!==id),
+          (journal.pending.get(entryId)?.stagedFiles||[]).filter(file=>file.id!==id));
+        await checkpointJournalDrafts();
         if(currentSheet(b))journalFileSheet(entryId);
-        notify('Attachment removed');break;
+        break;
       }
       case 'journal-template-delete':
         if(confirm('Delete this template? Existing entries keep their text.')){
@@ -3744,31 +4499,24 @@ function onAction(e){
       case 'journal-print':await printJournal(id);break;
       case 'journal-link-task':openJournalTaskPicker(id);break;
       case 'journal-unlink':
-        await updateJournalEntry(id,entry=>commit([put('journal',{...entry,taskIds:(entry.taskIds||[]).filter(task=>task!==b.dataset.task),updated:Date.now()})]));
-        $('journal-field-'+id)?.focus({preventScroll:true});notify('Task unlinked');break;
-      case 'journal-restore-text':{
-        await updateJournalEntry(id,entry=>{
-          const version=entry.history?.[Number(b.dataset.version)];
-          if(!version)throw new Error('This earlier version is unavailable.');
-          return commit([put('journal',withJournalBody(entry,version.body))]);
-        });
-        if(currentSheet(b)){sheetReturn=$('journal-field-'+id);closeSheet();}
-        notify('Earlier version restored');break;
-      }
-      case 'journal-delete':case 'journal-restore':case 'journal-purge':
+        changeJournalMetadata(id,'taskIds',(journal.editing(id)?.taskIds||[]).filter(task=>task!==b.dataset.task));
+        $('journal-field-'+id)?.focus({preventScroll:true});break;
+      case 'journal-delete':case 'journal-restore':case 'journal-purge':{
+        const originBook=journalEntrySource?.view==='books'?books.bookId:'';
         await changeJournalTrash(id,action);
         if(action==='journal-delete'&&currentSheet(b)&&data.journal.get(id)?.deleted){
           sheetReturn=$('journal-entries').querySelector('textarea');closeSheet();
+          if(originBook)showBook(originBook);
         }
-        break;
+        break;}
       case 'backup':await backup();break;
       case 'protected-backup':backupPassword();break;
-      case 'recovery-open':await recovery.show();break;
-      case 'recovery-schedule':await recovery.schedule($('recovery-cadence').value);break;
-      case 'recovery-save':await recovery.capture();await recovery.show();notify('Recovery point verified');break;
-      case 'recovery-review':await recovery.review(id);break;
-      case 'recovery-remove':await recovery.confirmRemoval();break;
-      case 'recovery-erase':await recovery.erase(id);break;
+      case 'recovery-open':await recovery.show(stillHere);break;
+      case 'recovery-schedule':await recovery.schedule($('recovery-cadence').value,stillHere);break;
+      case 'recovery-save':await recovery.capture();if(stillHere())await recovery.show(stillHere);notify('Recovery point verified');break;
+      case 'recovery-review':await recovery.review(id,stillHere);break;
+      case 'recovery-remove':await recovery.confirmRemoval(stillHere);break;
+      case 'recovery-erase':await recovery.erase(id,stillHere);break;
       case 'export-notes':{
         const task=id?data.task.get(id):null;
         const rows=id?(task?[task]:[]):tasks().filter(t=>!t.deleted);
@@ -3786,10 +4534,10 @@ function onAction(e){
         if(await native('export',{name:'kritado-tasks-'+now()+'.csv',text:writeTaskCsv(rows)}))notify('Task CSV saved');
         break;
       }
-      case 'import':await importBackup();break;
-      case 'ms-todo':await openMicrosoftImport({dialog,sheetHeader,work,currentSheet,from64,data,commit,closeSheet,notify});break;
-      case 'import-tasks':await previewTaskFile();break;
-      case 'import-calendar':await previewCalendarImport();break;
+      case 'import':await importBackup(stillHere);break;
+      case 'ms-todo':await openMicrosoftImport({dialog:settingsDialog('ms-todo'),sheetHeader,work,currentSheet,isCurrent:stillHere,from64,data,commit,closeSheet,notify});break;
+      case 'import-tasks':await previewTaskFile(stillHere);break;
+      case 'import-calendar':await previewCalendarImport(null,stillHere);break;
       case 'dismiss-backup':
         await commit([put('settings',{...preferences(),backupDismissed:now()})]);break;
       case 'confirm-tasks':{
@@ -3803,12 +4551,21 @@ function onAction(e){
       case 'import-confirm':{
         const records=importDraft;
         if(!records)break;
-        if(!await journal.flushAll())throw new Error('Retry your unsaved journal entries before replacing this workspace.');
+        await journal.queue;
+        if(!draftsReady&&!await openProtectedDrafts())throw new Error('Could not read this device’s drafts. Reopen Kritado and retry the restore.');
         if(!currentSheet(b)||importDraft!==records)break;
-        await native('commit',{replace:true,upsert:records,drop:[]});importDraft=null;
-        journal.blank.clear();
-        for(const key of drafts.keys())if(key.startsWith('task:'))drafts.delete(key);
-        await persistDrafts();
+        // Serialize replacement with draft checkpoints. A share arriving during the
+        // native transaction is checkpointed after the retired edits have been removed.
+        const restore=draftWrites.then(async()=>{
+          const kept=retainedOnRestore(drafts);
+          await native('commit',{replace:true,upsert:records,drop:[],drafts:encodeDrafts(kept)});
+          journal.blank.clear();journal.pending.clear();changedJournalDrafts.clear();
+          clearTimeout(journalDraftTimer);journalDraftTimer=0;
+          for(const key of drafts.keys())if(key.startsWith('task:')||key.startsWith('journal:'))drafts.delete(key);
+          storageWarning=false;draftButton();
+        });
+        draftWrites=restore.then(()=>true,()=>false);
+        await restore;importDraft=null;
         state.scope='all';await reload(true);missedDirty=true;closeSheet();notify('Backup restored');break;
       }
       case 'reminder-wake':{
@@ -3882,17 +4639,17 @@ document.addEventListener('beforeinput',e=>stopOversizeJournalInput(e,e.data));
 document.addEventListener('paste',e=>stopOversizeJournalInput(e,e.clipboardData?.getData('text/plain')));
 function journalSelection(id) {
   const field=$('journal-field-'+id);
-  return field?.value.slice(field.selectionStart,field.selectionEnd).trim().replace(/\s+/g,' ').slice(0,500)||'';
+  if(!field)return '';
+  const selection=window.getSelection(), reading=field.closest('.journal-card').querySelector('.journal-reading');
+  const excerpt=!field.hidden?field.value.slice(field.selectionStart,field.selectionEnd):
+    selection&&reading.contains(selection.anchorNode)&&reading.contains(selection.focusNode)?selection.toString():'';
+  return excerpt.trim().replace(/\s+/g,' ').slice(0,500);
 }
 document.addEventListener('pointerdown',e=>{
-  const b=e.target.closest('[data-action=journal-create-task]');
+  const b=e.target.closest('[data-action=journal-entry-menu]');
   if(b)b.dataset.selection=journalSelection(b.dataset.id);
 });
 document.addEventListener('focusin',e=>{if(e.target.dataset.journalId)lastJournalField=e.target.dataset.journalId;});
-document.addEventListener('focusout',e=>{
-  const id=e.target.dataset.journalId||e.target.dataset.journalTitle;
-  if(id)void journal.flush(id);
-});
 function previewTaskNotes(){
   if($('task-note-format')?.open)
     $('note-preview').innerHTML=journalBodyHtml($('task-form').elements.notes.value,true);
@@ -3909,20 +4666,33 @@ document.addEventListener('input',e=>{
     state.inlineDraft=e.target.value;if(!state.inlineDraft.trim()){state.inlineLiteral=false;state.inlineFields=[];}
     syncInline();scheduleDraftSave();
   }
+  if(e.target.id==='capture-plan')$('capture-plan-override').value='yes';
   if(e.target.id==='capture-title'||e.target.id==='capture-plan')capturePreview();
-  if(e.target.id==='search-field'){searchQuery=e.target.value;searchLimit=60;clearTimeout(searchTimer);searchTimer=setTimeout(()=>renderSearch(searchQuery),110);}
+  if(e.target.id==='search-field'){
+    searchQuery=e.target.value;searchLimit=60;
+    resetRelatedSearch();clearTimeout(searchTimer);
+    searchTimer=setTimeout(()=>renderSearch(searchQuery),110);
+  }
   if(e.target.form?.id==='task-form'&&/^(repeat|interval|due|planned|reminder|missed)/.test(e.target.name))repeatPreview();
 });
 document.addEventListener('change',e=>{
   if(e.target.form?.id==='repeat-cleanup-form'){updateRepeatPreview(e.target.name==='list');return;}
   if(e.target.matches('#welcome-flow [name=home]')){welcomeHome=e.target.value;welcomeTried.clear();showWelcome();document.querySelector('#welcome-flow [name=home]').focus();return;}
-  if(e.target.id==='journal-date'){setDate(e.target.value,e.target.value===now());return;}
+  if(e.target.id==='journal-date'){
+    const day=e.target.value, change=()=>setDate(day,day===now());
+    if(guardJournalEdits(change))e.target.value=state.date;else change();
+    return;
+  }
   if(e.target.id==='journal-tag-filter'){libraryTag=e.target.value;libraryLimit=24;renderJournalLibrary();return;}
+  if(e.target.id==='calendar-layer'){
+    state.calendarLayer=calendarContent(e.target.value);localStorage.setItem('kritado.calendar.content',state.calendarLayer);
+    state.limit=50;render();return;
+  }
   if(e.target.form?.id==='journal-export-form'){
     const photos=e.target.form.elements.photos;
     photos.closest('label').hidden=e.target.form.elements.format.value!=='html';
   }
-  if(e.target.form?.id==='journal-search-form')renderJournalSearch();
+  if(e.target.form?.id==='journal-search-form'&&e.target.name!=='query')renderJournalSearch();
   if(e.target.form?.id==='settings-form')applyTheme();
   if(e.target.form?.id==='plan-form')previewPlan();
   if(e.target.form?.id==='event-form'){
@@ -3933,6 +4703,7 @@ document.addEventListener('change',e=>{
   if(e.target.id==='inline-due'){state.inlineDue=e.target.value;syncInline();scheduleDraftSave();}
   if(e.target.id==='inline-list'){state.inlineList=e.target.value;syncInline();scheduleDraftSave();}
   if(e.target.id==='capture-list')$('capture-list-override').value='yes';
+  if(e.target.id==='capture-plan')$('capture-plan-override').value='yes';
   if(['capture-smart','capture-list','capture-plan'].includes(e.target.id))capturePreview();
   if(e.target.id==='capture-template'){
     const template=taskTemplate(e.target.value);
@@ -3943,15 +4714,27 @@ document.addEventListener('change',e=>{
     if(e.target.name==='list')updateSections(e.target.form);
     if(/^(repeat|interval|due|planned|reminder|missed)/.test(e.target.name))repeatPreview();
   }
-  if(e.target.form?.id==='filter-form'){searchLimit=60;renderSearch($('search-field').value);}
+  if(e.target.form?.id==='filter-form'&&['filterList','filterStatus','important'].includes(e.target.name)){searchLimit=60;renderSearch($('search-field').value);}
   if(e.target.form?.id==='share-form'&&e.target.id!=='share-image-page')renderShare();
   if(e.target.id==='batch-operation'){$('batch-date').hidden=e.target.value!=='plan';$('batch-list').hidden=e.target.value!=='move';}
 });
 const calendarKeySteps={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
 document.addEventListener('keydown',e=>{
+  if($('journal-leave').open)return;
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'&&journalEditingId&&!$('sheet').open){
+    e.preventDefault();
+    if(!e.repeat&&journal.pending.has(journalEditingId))void work(()=>saveJournalEditor(journalEditingId,true));
+    return;
+  }
   const menu=e.target.closest('.action-disclosure[open]');
   if(e.key==='Escape'&&menu){
     menu.open=false;menu.querySelector('summary').focus();e.preventDefault();return;
+  }
+  // Handle Settings Back before the browser's dialog cancel, which can be non-cancelable.
+  if(e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&e.target.closest('dialog')===$('sheet')&&
+      $('sheet').contains(document.activeElement)&&$('settings-path')&&
+      !e.target.matches('select,input[type=date],input[type=time],input[type=datetime-local]')){
+    if(e.repeat||settingsBack()){e.preventDefault();return;}
   }
   if(state.rail&&!$('sheet').open){
     if(e.key==='Escape'){setListDrawer(false,true);e.preventDefault();}
@@ -3972,8 +4755,8 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&inCalendar()&&state.calendarDetail&&!$('sheet').open){e.preventDefault();showCalendarGrid();return;}
   if(e.key==='Escape'&&state.scope==='journal'&&!$('sheet').open){
     e.preventDefault();
-    if(e.target.matches('.journal-text'))$('journal-back').focus({preventScroll:true});
-    else if(journalEntryId||journalReturn||preferences().home!=='journal')leaveJournal();
+    if(journalEditingId)cancelJournalEdit(journalEditingId);
+    else if(journalEntryId||journalReturn||journalTagOrigin||journalView==='books'||preferences().home!=='journal')leaveJournal();
     return;
   }
   const cell=e.target.closest('#calendar .date-cell');
@@ -3990,11 +4773,15 @@ document.addEventListener('keydown',e=>{
       $('calendar').querySelector('.date-cell.chosen')?.focus({preventScroll:true});return;
     }
   }
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!e.altKey&&state.ready&&!$('sheet').open){e.preventDefault();openSearch();return;}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!e.altKey&&state.ready&&!$('sheet').open){e.preventDefault();if(!guardJournalEdits(openSearch))openSearch();return;}
   if(e.target.id==='capture-title'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('capture-form').requestSubmit();return;}
   if(e.target.id==='search-field'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();renderSearch(e.target.value);return;}
   if(e.key.toLowerCase()==='n'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!$('sheet').open&&!e.target.matches('textarea,input,[contenteditable]')&&state.ready){
     e.preventDefault();
+    if(state.scope==='journal'&&journalView==='books'){
+      $('journal-books').querySelector('[data-book-action="'+(books.bookId?'add-entries':'create')+'"]')?.click();return;
+    }
+    if(guardJournalEdits(()=>startWriting()))return;
     if(inCalendar()&&state.calendarLayer==='journal')startWriting();
     else if(state.scope==='journal')startWriting();else openCapture();
   }
@@ -4042,12 +4829,8 @@ document.addEventListener('submit',e=>{
     }
     if(form.id==='journal-export-form'){await exportJournal(form);return;}
     if(form.id==='journal-details-form'){
-      const values=new FormData(form), id=form.dataset.id;
-      const names=values.getAll('tracker'), trackerValues=values.getAll('value');
-      if(names.some((name,i)=>Boolean(name.trim())!==Boolean(trackerValues[i].trim())))throw new Error('Enter both a tracker name and its value.');
-      const details=journalMetadata({tags:values.get('tags').split(','),place:values.get('place'),
-        mood:Number(values.get('mood')),favorite:values.has('favorite'),trackers:names.map((name,i)=>({name,value:trackerValues[i]}))});
-      await updateAnyJournalEntry(id,entry=>commit([put('journal',{...entry,...details,updated:Date.now()})]));
+      const tags=journalMetadata({tags:form.elements.tags.value.split(',')}).tags||[];
+      changeJournalMetadata(form.dataset.id,'tags',tags);
       if(currentSheet(form))closeSheet();
       return;
     }
@@ -4101,13 +4884,11 @@ document.addEventListener('submit',e=>{
     if(form.id==='journal-link-form'){
       if(!submitTarget)return;
       const id=form.dataset.id;
-      await updateJournalEntry(id,entry=>{
-        const task=data.task.get(submitTarget);
-        if(!task||task.deleted)throw new Error('This task is unavailable.');
-        return commit([put('journal',addJournalTask(entry,task.id))]);
-      });
+      const task=data.task.get(submitTarget), entry=journal.editing(id);
+      if(!task||task.deleted||!entry||preferences().home!=='both')throw new Error('This task is unavailable.');
+      changeJournalMetadata(id,'taskIds',addJournalTask(entry,task.id).taskIds);
       if(currentSheet(form)){sheetReturn=$('journal-field-'+id);closeSheet();}
-      notify('Task linked');return;
+      return;
     }
     if(form.id==='journal-task-form'){await createJournalTask(form);return;}
     if(form.id==='event-form'){
@@ -4123,9 +4904,10 @@ document.addEventListener('submit',e=>{
     if(form.id==='filter-form'){
       const f=new FormData(form), pref=preferences(), name=f.get('filterName').trim(), filters=pref.filters;
       if(!name)throw new Error('Name the filter first.');
+      if(f.get('query').length>120)throw new Error('Shorten the search to 120 characters to save this filter.');
       if(!activeFilter&&filters.length>=20)throw new Error('Remove an existing saved filter first.');
       const next={id:activeFilter?.id||crypto.randomUUID(),name,query:f.get('query'),listId:f.get('filterList'),status:f.get('filterStatus'),important:f.has('important')};
-      await commit([put('settings',{...pref,filters:[...filters.filter(x=>x.id!==next.id),next]})]);openFilter(next);notify('Filter saved');return;
+      await commit([put('settings',{...pref,filters:[...filters.filter(x=>x.id!==next.id),next]})]);openSearch('tasks',next);notify('Filter saved');return;
     }
     if(form.id==='intake-form'){await saveSharedContent(form);return;}
     if(form.id==='capture-form'){
@@ -4136,12 +4918,11 @@ document.addEventListener('submit',e=>{
       const incoming=sharedDraftFile(values.get('sharedFile'));
       if(incoming&&titles.length!==1)throw new Error('Use one title for a task with a shared file.');
       const template=titles.length===1?taskTemplate($('capture-template').value):null;
+      const parsed=captureFields(values.get('title'));
       const created=titles.map(title=>{
-        const parsed=titles.length===1?captureFields(values.get('title')):null;
-        const explicitPlan=values.get('plan'), listId=$('capture-list-override').value?values.get('list'):parsed?.list||values.get('list');
-        const reminder=parsed?.reminder?(explicitPlan||parsed.reminder.slice(0,10))+parsed.reminder.slice(10):'';
-        return makeTask(parsed?.title||title,{listId,planned:explicitPlan||parsed?.planned||(parsed?.repeat?now():''),repeat:parsed?.repeat||'none',reminder,
-          attachments:incoming?[incoming.id]:[],notes:template?.notes||'',steps:template?.steps||[],tags:[...new Set([...(template?.tags||[]),...(parsed?.tags||[])])].slice(0,30)});
+        const listId=$('capture-list-override').value?values.get('list'):parsed.list||values.get('list');
+        return makeTask(titles.length===1?parsed.title||title:title,{listId,planned:parsed.planned,repeat:parsed.repeat||'none',reminder:parsed.reminder||'',
+          attachments:incoming?[incoming.id]:[],notes:template?.notes||'',steps:template?.steps||[],tags:[...new Set([...(template?.tags||[]),...parsed.tags])].slice(0,30)});
       });
       await commit([...created.map(t=>put('task',t)),...(incoming?[put('attachment',{...incoming,incoming:true})]:[])]);
       const stillEditing=editor?.form===form;
@@ -4170,27 +4951,33 @@ document.addEventListener('submit',e=>{
       await commit([put('list',{id,name,color,favorite:values.has('favorite'),...details}),...detached]);
       state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List saved');
     }else if(form.id==='settings-form'){
-      const f=new FormData(form), pref=preferences(), quietStart=f.get('quietStart'),quietEnd=f.get('quietEnd');
+      const f=new FormData(form), initial=new URLSearchParams(form.dataset.initialValues), pref=preferences(), changes={};
+      for(const control of form.elements){
+        const name=control.name;
+        if(!name||f.get(name)===initial.get(name))continue;
+        const key=name==='private'?'reminderPrivacy':name;
+        changes[key]=control.type==='checkbox'?f.has(name):name==='backupInterval'?Number(f.get(name)):f.get(name);
+      }
+      // Quiet hours form one interval. Other unedited fields may have changed during OneDrive sync.
+      if('quietStart' in changes||'quietEnd' in changes){changes.quietStart=f.get('quietStart');changes.quietEnd=f.get('quietEnd');}
+      const {quietStart,quietEnd}={...pref,...changes};
       if(Boolean(quietStart)!==Boolean(quietEnd)){
         showSettingsPanel(form.elements.quietStart.closest('.settings-section'));
         form.elements.quietStart.focus();
         throw new Error('Set both quiet hours times or clear both.');
       }
-      if(pref.carry!==f.get('carry'))carryoverDay='';
-      const backupInterval=Number(f.get('backupInterval'));
-      await commit([put('settings',{...pref,home:f.get('home'),smartCapture:f.has('smartCapture'),keepCaptureText:f.has('keepCaptureText'),backupInterval,backupSince:pref.backupSince||(backupInterval?now():''),
-        theme:f.get('theme'),density:f.get('density'),defaultList:f.get('defaultList'),
-        palette:normalizePalette(f.get('palette')),calendarListColors:f.has('calendarListColors'),
-        reminderPrivacy:f.has('private'),journalPreviews:f.has('journalPreviews'),quietStart,quietEnd,carry:f.get('carry'),vacationUntil:f.get('vacationUntil'),
-        fontFamily:normalizeFont(f.get('fontFamily')),highContrast:f.has('highContrast'),largeText:f.has('largeText'),firstDay:f.get('firstDay')})]);
+      if('carry' in changes)carryoverDay='';
+      if(changes.backupInterval&&!pref.backupSince)changes.backupSince=now();
+      if(Object.keys(changes).length)await commit([put('settings',{...pref,...changes})]);
       if(pref.home!==preferences().home){applyHome();render();}
-      setPlanningAi(f.has('planningAI'));
       closeSheet();notify('Settings saved');
     }
   });
 });
 function handleLaunch(event){
   if(!state.ready){state.launch=event;return;}
+  if(['today','writeJournal','quickAdd','showTask','showJournalEntry','showJournalTag','sharedFile','sharedContent','openWidget','openFocus'].includes(event.event)&&
+    guardJournalEdits(()=>handleLaunch(event)))return;
   if(event.event==='sharedInbox'&&isWindows){
     void native('sharedInbox').then(rows=>rows.forEach(handleLaunch)).catch(announceError);return;
   }
@@ -4223,7 +5010,7 @@ function handleLaunch(event){
       state.scope=type==='list'&&data.list.has(id)?id:'all';state.mode='day';state.rail=false;setDate(now(),true);
       if(type==='filter'){
         const filter=preferences().filters.find(item=>item.id===id);
-        if(filter)openFilter(filter);
+        if(filter)openSearch('tasks',filter);
       }
       return;
     }
@@ -4235,9 +5022,11 @@ function handleLaunch(event){
     return;
   }
   if(event.event==='resumed'){checkDay();refreshMissed();return;}
-  if(event.event==='flushJournal'){void journal.flushAll();return;}
+  if(event.event==='flushJournal'){flushDrafts();return;}
   if(event.event==='systemBack'){
-    if(welcomeIsOpen())finishWelcome();
+    if($('feature-guide').open){($('guide-back').hidden?$('guide-close'):$('guide-back')).click();return;}
+    if($('journal-leave').open)$('journal-leave-keep').click();
+    else if(welcomeIsOpen())finishWelcome();
     else if(settingsBack())return;
     else if($('sheet').open)closeSheet();
     else if(state.rail)setListDrawer(false,true);
@@ -4257,7 +5046,6 @@ async function applyNativeChange(event) {
 }
 addEventListener('kritado-native',e=>cloudSync.afterCommit(()=>handleLaunch(e.detail)));
 function flushLocalEditing(){
-  void journal.flushAll();
   flushDrafts();
 }
 addEventListener('pagehide',flushLocalEditing);
@@ -4271,7 +5059,9 @@ async function boot(){
   try{
     await openProtectedDrafts();
     await reload(true);
+    recoverJournalDrafts();
     draftButton();
+    if(draftReadFailed)notify('Draft recovery is unavailable. Open Drafts to retry.');
     const launch=await native('ready'), queued=state.launch;
     hostReady=true;state.launch=null;
     if(launch?.event)handleLaunch(launch);

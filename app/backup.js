@@ -46,7 +46,7 @@ export function base64Bytes(bytes){
 }
 
 // Device-specific schedule. The hosts keep verified files outside the workspace database.
-export function localRecovery({native,dialog,header,preview,flush,ready}){
+export function localRecovery({native,dialog,header,preview,waitForSaves,ready}){
   const scheduleKey='kritado.recovery.days',checkKey='kritado.recovery.checked';
   const schedules=new Map([[0,'Off'],[1,'Daily'],[7,'Weekly'],[30,'Every 30 days']]);
   let operation=null,retryAfter=0,lastError='';
@@ -56,7 +56,7 @@ export function localRecovery({native,dialog,header,preview,flush,ready}){
   async function capture(){
     if(operation)return operation;
     operation=(async()=>{
-      if(!await flush())throw Error('Save pending journal edits before taking a recovery point.');
+      await waitForSaves();
       const records=await native('all');
       records.sort((a,b)=>a.kind.localeCompare(b.kind)||a.value.id.localeCompare(b.value.id));
       // Identical workspaces produce identical bytes, so an unchanged day does not evict history.
@@ -74,11 +74,12 @@ export function localRecovery({native,dialog,header,preview,flush,ready}){
     if(last<=time&&time-last<cadence*86400000)return;
     void capture().catch(()=>{});
   }
-  async function show(){
+  async function show(isCurrent){
     const ids=await invoke('list');
-    dialog(header('Recovery points')+'<p>The three most recent distinct workspaces are kept on this device. Each includes saved tasks, journals and files.</p>'+
-      '<label>Automatic recovery points<select id="recovery-cadence">'+[...schedules].map(([n,text])=>'<option value="'+n+'"'+(days()===n?' selected':'')+'>'+text+'</option>').join('')+
-      '</select></label><p class="hint">A missed capture runs when you next open Kritado. Export a backup to recover after device loss.</p>'+
+    if(!isCurrent())return;
+    dialog(header('Recovery points')+'<p>The three most recent distinct workspaces are kept on this device. Each includes saved tasks, journal entries, books and files.</p>'+
+      '<label>Automatic recovery points<select id="recovery-cadence" aria-describedby="recovery-cadence-help">'+[...schedules].map(([n,text])=>'<option value="'+n+'"'+(days()===n?' selected':'')+'>'+text+'</option>').join('')+
+      '</select></label><p class="hint" id="recovery-cadence-help" data-setting-hint="recovery-cadence"></p>'+
       '<div class="journal-actions"><button type="button" class="quiet" data-action="recovery-schedule">Save schedule</button>'+
       '<button type="button" class="quiet" data-action="recovery-save">Capture now</button></div>'+
       (ids.length?'<h3>Review a recovery point</h3>'+ids.map(id=>'<button type="button" class="quiet" data-action="recovery-review" data-id="'+escape(id)+'">'+escape(label(id))+'</button>').join(' '):
@@ -86,31 +87,32 @@ export function localRecovery({native,dialog,header,preview,flush,ready}){
       (ids.length?'<p><button type="button" class="quiet danger" data-action="recovery-remove">Remove recovery points…</button></p>':'')+
       (lastError?'<p role="status">'+escape(lastError)+'</p>':'')+formError(),'sheet-title');
   }
-  async function schedule(value){
+  async function schedule(value,isCurrent){
     const count=Number(value);
     if(!schedules.has(count))throw Error('Choose a recovery schedule.');
     const previous=days();
     localStorage.setItem(scheduleKey,String(count));
     if(count&&count!==previous)await capture();
-    return show();
+    return show(isCurrent);
   }
-  async function review(id){
+  async function review(id,isCurrent){
     const rows=readBackup(await invoke('read',{id}));
-    preview('Recovery point · '+label(id),rows);
+    if(isCurrent())preview('Recovery point · '+label(id),rows);
   }
-  async function confirmRemoval(){
+  async function confirmRemoval(isCurrent){
     const ids=await invoke('list');
-    if(!ids.length)return show();
+    if(!isCurrent())return;
+    if(!ids.length)return show(isCurrent);
     dialog(header('Remove recovery points?')+'<p>This permanently removes all '+ids.length+' saved recovery '+(ids.length===1?'point':'points')+
       ' on this device and turns automatic capture off. Your current workspace stays available.</p>'+
       '<div class="form-actions"><button type="button" class="quiet" data-action="recovery-open">Cancel</button>'+
-      '<button type="button" class="danger" data-action="recovery-erase" data-id="'+escape(ids.join('|'))+'">Turn off and remove</button></div>'+formError(),'sheet-title');
+      '<button type="button" class="danger" data-action="recovery-erase" data-id="'+escape(ids.join('|'))+'">Turn off and remove</button></div>'+formError(),'sheet-title',true);
   }
-  async function erase(expected){
+  async function erase(expected,isCurrent){
     if(operation)await operation;
     await invoke('erase',{expected});
     localStorage.setItem(scheduleKey,'0');localStorage.removeItem(checkKey);lastError='';retryAfter=0;
-    return show();
+    return show(isCurrent);
   }
   return {tick,show,schedule,review,capture,confirmRemoval,erase};
 }

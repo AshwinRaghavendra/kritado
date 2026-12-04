@@ -1,9 +1,13 @@
-// This WebView cache is used by Android and by older Windows builds. Drafts stay out of workspace exports.
+import {makeJournal,validDay} from './model.js';
+import {MAX_JOURNAL_BODY} from './phase1.js';
+
+// Older builds kept drafts in the WebView. It is only read for one-time migration.
 const key='kritado.drafts.v1', limit=900000;
 export function parseDrafts(raw) {
-  if(!raw||raw.length>limit)return new Map();
+  if(raw===null)return new Map();
+  if(typeof raw!=='string'||raw.length>limit)throw new Error('Invalid draft storage.');
   const entries=JSON.parse(raw);
-  if(!Array.isArray(entries))return new Map();
+  if(!Array.isArray(entries))throw new Error('Invalid draft storage.');
   return new Map(entries.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&
     entry[0].length<=120&&entry[1]&&typeof entry[1].label==='string'));
 }
@@ -21,7 +25,7 @@ export function removeRetiredTaskFields(drafts) {
 }
 
 export function loadDrafts() {
-  try{return parseDrafts(localStorage.getItem(key));}catch{return new Map();}
+  return parseDrafts(localStorage.getItem(key));
 }
 
 export function encodeDrafts(drafts) {
@@ -30,13 +34,47 @@ export function encodeDrafts(drafts) {
   return contents;
 }
 
-export function writeDrafts(drafts) {
-  if(drafts.size)localStorage.setItem(key,encodeDrafts(drafts));
-  else clearLocalDrafts();
+// Drafts of edits to replaced records cannot be applied to a different workspace.
+// Unsubmitted captures and incoming shares still belong to the person using this device.
+export function retainedOnRestore(drafts){
+  return new Map([...drafts].filter(([key])=>!key.startsWith('task:')&&!key.startsWith('journal:')));
 }
 
 export function clearLocalDrafts() {
   localStorage.removeItem(key);
+}
+
+// Keep only the fields needed to recover an edit and detect conflicting changes.
+// File payloads remain in the platform's protected staging store until Save.
+export function journalDraftSnapshot(pending) {
+  const {id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments}=pending.entry;
+  return {
+    entry:{id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments},
+    wasSaved:pending.wasSaved,body:pending.body,title:pending.title,formatted:pending.formatted,
+    metadata:pending.metadata,stagedFiles:pending.stagedFiles
+  };
+}
+
+export function readJournalDraft(key,draft) {
+  const value=draft?.journal,entry=value?.entry;
+  if(!entry||typeof entry.id!=='string'||!/^j:[A-Za-z0-9_-]{1,98}$/.test(entry.id)||
+    key!=='journal:'+entry.id||!validDay(entry.day)||typeof value.wasSaved!=='boolean'||
+    typeof value.body!=='string'||value.body.length>MAX_JOURNAL_BODY||typeof value.title!=='string'||value.title.length>160||
+    typeof value.formatted!=='boolean'||typeof entry.body!=='string'||entry.body.length>MAX_JOURNAL_BODY)return null;
+  try {
+    const metadata=value.metadata||{};
+    for(const [key,items] of Object.entries(metadata)){
+      const limits={tags:12,attachments:25,taskIds:50}, max=Object.hasOwn(limits,key)?limits[key]:0;
+      if(!max||!Array.isArray(items)||items.length>max||items.some(item=>typeof item!=='string'||
+        (key==='tags'?item.length>32:!/^[A-Za-z0-9:_-]{1,100}$/.test(item))))return null;
+    }
+    if(value.stagedFiles&&(!Array.isArray(value.stagedFiles)||value.stagedFiles.length>25||
+      value.stagedFiles.some(file=>!file||typeof file.name!=='string'||file.name.length>255||typeof file.mime!=='string'||
+        file.mime.length>255||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(file.id))))return null;
+    const snapshot=journalDraftSnapshot(value);
+    snapshot.entry=makeJournal(entry.day,{...snapshot.entry,createdZone:entry.createdZone??null});
+    return snapshot;
+  } catch {return null;}
 }
 
 export function readEditor(form) {

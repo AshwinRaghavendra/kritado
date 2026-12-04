@@ -13,13 +13,25 @@ async function put(a,clock,...changes){
 }
 const task=fields=>({key:'task/meeting',fields});
 const journal=(body,clock)=>({key:'journal/j:meeting',fields:{body,updated:clock},bodyAt:clock});
-await put(actor,1,task({title:'Notes',notes:'Original'}));
-await put(actor,2,{...journal('First',2),fields:{day:'2025-01-01',type:'entry',created:2,createdZone:{name:'Asia/Kathmandu',offsetMinutes:345},deleted:0,body:'First',updated:2}});
-for(let i=3;i<=22;i++)await put(actor,i,task({notes:'Edit '+i}),journal('Revision '+i,i));
-await put(peer,15,task({completed:1000}),journal('Offline fork',15));
-await put(peer,26,task({priority:true}),journal('Later offline fork',26));
-await put(actor,23,{...task({}),links:[{id:'missing',present:false}]});
-await put(actor,24,{key:'task/deleted',fields:null});
+const bookId='b:'+crypto.randomUUID();
+const book=members=>({key:'book/'+bookId,fields:{},members});
+await put(actor,1,task({title:'Notes',notes:'Original'}),book({'j:intro':100,'j:outro':500,'j:removed':750}));
+await put(actor,2,{...journal('First',2),fields:{day:'2025-01-01',type:'entry',created:2,createdZone:{name:'Asia/Kathmandu',offsetMinutes:345},deleted:0,body:'First',updated:2,bookId,chapterOrder:1024}});
+for(let i=3;i<=22;i++){
+  const revision=journal('Revision '+i,i);
+  if(i===5)revision.fields.mood=4; // An older client still owns this history.
+  const extra=i===3?[{...journal('Kept writing',3),key:'journal/j:removed',
+    fields:{day:'2025-01-01',type:'entry',created:3,deleted:0,body:'Kept writing',updated:3,bookId,chapterOrder:750}}]:[];
+  await put(actor,i,task({notes:'Edit '+i}),revision,...extra);
+}
+await put(peer,15,task({completed:1000}),journal('Offline fork',15),{key:'book/'+bookId,fields:{name:'Recitation'}});
+const longBody='Near the end of the walk, we sat beside the stream and listened to the rain.\n\n'.repeat(500)+'The last ferry reached the café at dusk. 晚安 🌙';
+await put(peer,26,task({priority:true}),{key:'journal/j:meeting',bodyAt:26,
+  fields:{body:longBody,title:'Original title',formatted:false,updated:26}});
+const beforeRename={at:26,body:longBody,title:'Original title',formatted:false};
+await put(peer,27,{key:'journal/j:meeting',fields:{title:'New title',formatted:true,updated:27,history:[beforeRename]}},book({'j:removed':null,'j:intro':200}));
+await put(actor,23,{...task({}),links:[{id:'missing',present:false}]},{key:'journal/j:meeting',fields:{chapterOrder:2048}});
+await put(actor,24,{key:'task/deleted',fields:null},book({'j:outro':400,'j:added':750}));
 await put(actor,25,{key:'task/returned',fields:{title:'Recreated'},revive:true});
 files.set('kritado-workspace-v2.bin','recovery');files.set('foreign.txt','data');
 const call=async(cmd,{names})=>{assert.equal(cmd,'syncRead');return {actor,seen:names.filter(n=>known.has(n))};};
@@ -31,9 +43,10 @@ const drive={
   async get(n){return files.get(n)??null;},
   async removeBatch(n,etag){assert.equal(etag,'"version"');assert(n.startsWith('k3-'+actor));removedNames.push(n);return files.delete(n);}
 };
-async function restore(){
+async function restore(reverse=false){
   const values=new Map(),shadows=new Map(),seen=new Set();let clock=0;
   const native=async(cmd,d)=>{
+    if(cmd==='load')return [...values].map(([key,value])=>({kind:key.split('/')[0],value}));
     if(cmd==='syncRead')return {actor:peer,clock,rev:0,dirty:[],pending:'',seen:d.names.filter(n=>seen.has(n)),
       rows:d.keys.map(key=>({key,shadow:shadows.get(key),value:values.get(key)}))};
     assert.equal(cmd,'commit');clock=d.syncTxn.clock;seen.add(d.syncTxn.seen);
@@ -41,19 +54,30 @@ async function restore(){
     for(const row of d.upsert)values.set(row.kind+'/'+row.value.id,row.value);
     for(const row of d.drop)values.delete(row.kind+'/'+row.id);
   };
-  await syncTasks({workspace,drive,cipher,call:native});
+  const source=reverse?{...drive,async *pages(){yield [...files.keys()].reverse();}}:drive;
+  await syncTasks({workspace,drive:source,cipher,call:native});
   return {records:Object.fromEntries(values),existence:Object.fromEntries([...shadows].map(([k,v])=>[k,JSON.parse(v).existence??null]))};
 }
 const before=await restore();
+assert.equal(before.records['journal/j:meeting'].body,longBody);
+const contents={'j:intro':200,'j:outro':400,'j:added':750,'j:meeting':2048};
+assert.deepEqual(before.records['book/'+bookId],{id:bookId,name:'Recitation',entries:contents});
+assert.equal(before.records['journal/j:removed'].body,'Kept writing');
+assert.deepEqual((await restore(true)).records['book/'+bookId].entries,contents);
+assert(!Object.hasOwn(before.records['journal/j:meeting'],'bookId'));
+assert(!Object.hasOwn(before.records['journal/j:meeting'],'chapterOrder'));
 assert.equal(before.records['task/meeting'].notes,'Edit 22');
 assert.equal(before.records['task/meeting'].completed,1000);
 assert.equal(before.records['journal/j:meeting'].history.length,6);
+assert(!Object.hasOwn(before.records['journal/j:meeting'],'mood'));
+assert.deepEqual(before.records['journal/j:meeting'].history.find(v=>v.title==='Original title'),beforeRename);
 const options={workspace,drive,cipher,call};
 assert.equal((await compactSync(options)).checked,0);
 known.delete(name(actor,4)); // An unacknowledged object is never pruned.
 const compacted=await compactSync(options,Infinity,true);
 assert(compacted.removed>=10);
 assert.equal(files.has(name(actor,4)),true);
+assert(files.has(name(actor,5)),'Retain legacy fields for older devices during compaction.');
 assert.deepEqual(await restore(),before);
 for(const n of [name(actor,1),name(actor,2),name(actor,23),name(actor,24),name(actor,25),name(peer,15),'foreign.txt','kritado-workspace-v2.bin'])assert(files.has(n));
 assert.equal((await compactSync(options,Infinity,true)).removed,0);

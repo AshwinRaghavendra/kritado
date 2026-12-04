@@ -15,7 +15,7 @@ final class Store extends SQLiteOpenHelper {
     static final int FILE_LIMIT = 5 * 1024 * 1024;
     static final int BACKUP_LIMIT = 48 * 1024 * 1024;
     static final int MESSAGE_LIMIT = 72 * 1024 * 1024;
-    private static final Set<String> KINDS = new HashSet<>(Arrays.asList("task","list","template","attachment","settings","journal"));
+    private static final Set<String> KINDS = new HashSet<>(Arrays.asList("task","list","template","attachment","settings","journal","book"));
     private static Store instance;
 
     static synchronized Store get(Context context) {
@@ -35,6 +35,7 @@ final class Store extends SQLiteOpenHelper {
     }
     @Override public void onOpen(SQLiteDatabase db){
         super.onOpen(db);
+        db.execSQL("CREATE TABLE IF NOT EXISTS editing_drafts(part INTEGER PRIMARY KEY,payload BLOB NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget(tag TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)");
@@ -52,6 +53,8 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_recheck_delete AFTER DELETE ON records WHEN OLD.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=OLD.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=OLD.id; END");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_workspace_insert AFTER INSERT ON records WHEN NEW.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_workspace_delete AFTER DELETE ON records WHEN OLD.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_book_insert AFTER INSERT ON records WHEN NEW.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS sync_book_delete AFTER DELETE ON records WHEN OLD.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
     }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, content TEXT, reminder TEXT, PRIMARY KEY(kind,id))");
@@ -112,6 +115,7 @@ final class Store extends SQLiteOpenHelper {
         if (inserts.length() > 100000 || deletes.length() > 100000) throw new IllegalArgumentException("Too many records.");
         SQLiteDatabase db = getWritableDatabase();
         boolean replacing=input.optBoolean("replace");
+        String keptDrafts=replacing?input.optString("drafts","[]"):null;
         Set<String> changed=replacing?new HashSet<>(KINDS):new HashSet<>();
         Set<String> indexedIds=replacing?new HashSet<>():null;
         db.beginTransactionNonExclusive();
@@ -121,6 +125,7 @@ final class Store extends SQLiteOpenHelper {
                 throw new IllegalArgumentException("Sync state changed. Retry.");
             if(replacing&&SyncStore.scalar(db,"SELECT workspace FROM sync_control")!=null)throw new IllegalArgumentException("Disconnect OneDrive before replacing this workspace.");
             if (replacing) {
+                LocalDrafts.replace(db,keptDrafts);
                 db.delete("tag_widget",null,null);db.delete("tag_widget_entries",null,null);
                 db.delete("sticky_widgets",null,null);
                 db.delete("records", null, null);db.delete("alarms",null,null);db.delete("delivered",null,null);
@@ -152,7 +157,11 @@ final class Store extends SQLiteOpenHelper {
                 String content=null;
                 if (kind.equals("attachment")) {
                     checkedAttachment = true;
-                    content = value.getString("content");
+                    if(value.has("draftFile")){
+                        if(txn!=null||replacing||value.has("content")||!id.equals(value.getString("draftFile")))throw new IllegalArgumentException("Invalid draft attachment.");
+                        content=DraftFiles.read(app,id);
+                        value.remove("draftFile");
+                    }else content=value.getString("content");
                     if (!validAttachment(content)) throw new IllegalArgumentException("Attachment exceeds 5 MB.");
                     value.remove("content");
                 }
@@ -177,6 +186,7 @@ final class Store extends SQLiteOpenHelper {
             if (checkedAttachment && attachmentSize() > 40 * 1024 * 1024) throw new IllegalArgumentException("Workspace attachments exceed the size limit.");
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+        if(replacing)LocalDrafts.afterCommit(app,keptDrafts,true);
         return changed;
     }
     static String tag(SQLiteDatabase db){
@@ -217,7 +227,7 @@ final class Store extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
-    private static boolean validAttachment(String content){
+    static boolean validAttachment(String content){
         int n=content.length();
         if(n==0||n%4!=0||n>((FILE_LIMIT+2)/3)*4)return false;
         int padding=content.endsWith("==")?2:content.endsWith("=")?1:0;

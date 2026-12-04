@@ -160,7 +160,17 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
+            self.updateWebTextSize()
+        }
         loadWorkspacePage()
+    }
+
+    private func updateWebTextSize() {
+        guard web.url == Self.workspaceURL else { return }
+        let points = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+        web.callAsyncJavaScript("document.documentElement.style.setProperty('--ios-body-size', points + 'px')",
+                                arguments: ["points": Double(points)], in: nil, in: .page, completionHandler: nil)
     }
 
     private func loadWorkspacePage() {
@@ -171,6 +181,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         loadFailure?.removeFromSuperview()
         loadFailure = nil
         web.isHidden = false
+        updateWebTextSize()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -274,6 +285,11 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "readDrafts": value = try workspace().readDrafts()
+            case "draftFileRead": value = try workspace().readDraftFile(data["id"] as? String ?? "")
+            case "draftFilePut":
+                try workspace().putDraftFile(data["id"] as? String ?? "", data["content"] as? String ?? ""); value = true
+            case "draftFileRemove":
+                try workspace().removeDraftFile(data["id"] as? String ?? ""); value = true
             case "writeDrafts":
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
                 try workspace().writeDrafts(drafts); value = true
