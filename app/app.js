@@ -3145,9 +3145,9 @@ function showWelcome() {
   dialog(sheetHeader(step.title,'Step '+(welcomeStep+1)+' of '+steps.length)+
     '<div id="welcome-flow">'+(welcomeStep===0?homeField(welcomeHome):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
     '<section class="welcome-example" aria-label="Practice example"><div class="welcome-example-label">'+
-    '<span class="ui-icon '+(welcomeHome==='journal'||welcomeHome==='both'&&last?'icon-journal':'icon-calendar')+'" aria-hidden="true"></span><span>Practice example</span></div>'+
+    '<span class="ui-icon '+(welcomeHome==='journal'||welcomeHome==='both'&&last?'icon-journal':'icon-calendar')+'" aria-hidden="true"></span><span id="welcome-practice-note">Practice only. This example won’t change your workspace.</span></div>'+
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
-    '<button type="button" id="welcome-try" class="outline" data-action="welcome-try">'+
+    '<button type="button" id="welcome-try" class="outline" data-action="welcome-try" aria-describedby="welcome-practice-note">'+
     (welcomeTried.has(welcomeStep)?'Reset example':step.action)+'</button></section>'+
     formError()+'<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     (last?'':'<button type="button" class="quiet welcome-skip" data-action="welcome-finish">Skip guide</button>')+

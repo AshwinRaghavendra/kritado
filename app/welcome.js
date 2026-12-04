@@ -10,7 +10,7 @@ const welcomeSteps=[
     instructions:'In Journal, select a next step and choose Create task. Journal references in task details takes you back to the original note.'}
 ];
 const journalWelcomeSteps=[
-  {title:'Welcome to Kritado',action:'Try saving an entry',instructions:'Write about your day and choose Save. Open an entry to read it, or choose Edit to make a change.'},
+  {title:'Welcome to Kritado',action:'Preview timeline entry',instructions:'In Journal, write about your day and choose Save. Your entry appears in the timeline, where you can open it to read or edit.'},
   {title:'Find a day again',action:'Try a search',instructions:'Find entries searches your writing. A tag can help you revisit a related day.'}
 ];
 export function activeWelcomeSteps(welcomeHome){
@@ -21,9 +21,11 @@ export function activeWelcomeSteps(welcomeHome){
 export function welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried) {
   if(welcomeHome==='journal'){
     const tried=welcomeTried.has(welcomeStep);
-    return welcomeStep===0?'<div class="welcome-entry"><strong>A walk by the lake</strong><p>The heron was back at the same spot.</p></div>'+
-      (tried?'<div class="welcome-result"><strong>Journal entry</strong><span>Saved on this device · practice</span></div>':''):
-      '<p class="welcome-typed">heron</p>'+(tried?'<div class="welcome-result"><strong>A walk by the lake</strong><span>The heron was back at the same spot.</span></div>':'');
+    if(welcomeStep===0){
+      if(tried)return '<div class="welcome-result"><span>Timeline preview</span><strong>A walk by the lake</strong><span>The heron was back at the same spot.</span></div>';
+      return '<div class="welcome-entry"><strong>A walk by the lake</strong><p>The heron was back at the same spot.</p></div>';
+    }
+    return '<p class="welcome-typed">heron</p>'+(tried?'<div class="welcome-result"><strong>A walk by the lake</strong><span>The heron was back at the same spot.</span></div>':'');
   }
   const tried=welcomeTried.has(welcomeStep), tomorrow=shiftDay(welcomeDate,1);
   const planLabel=day=>day===welcomeDate?'Today':day===tomorrow?'Tomorrow':showDate(day);
