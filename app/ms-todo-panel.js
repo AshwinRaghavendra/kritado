@@ -5,16 +5,24 @@ import {oneDriveClientId} from './sync-config.js';
 import {syncDigest} from './sync-crypto.js';
 import {parseMicrosoftSnapshot,planMicrosoftImport,readMicrosoftTodos} from './ms-todo.js';
 
-export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,from64,data,commit,closeSheet,notify}){
+export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,isCurrent,from64,data,commit,closeSheet,notify}){
   const live=isWindows||isAndroid||(isIOS&&await native('microsoftTodoCapability').catch(()=>false));
+  const trial=!isWindows&&!isAndroid&&!isIOS;
+  if(!isCurrent())return;
   dialog(sheetHeader('Import Microsoft To Do')+
     '<p>Copy personal lists and tasks into Kritado. You can review them before importing.</p>'+
     (live?'<button class="primary" id="ms-todo-account">Read from Microsoft</button><p class="hint">Microsoft will ask for permission to read your tasks. OneDrive sync has its own sign-in.</p>':'')+
-    '<button class="outline" id="ms-todo-file">Open To Do JSON</button><p class="hint">Choose a snapshot saved by Kritado or a JSON export from MS To Do Alternative.</p>'+
+    (trial?'<button class="primary" id="ms-todo-example">Preview a sample import</button><p class="hint">Try selecting and importing a sample list in this tab. Install Kritado to open your own JSON export or use Microsoft sign-in on supported devices.</p>':
+      '<button class="outline" id="ms-todo-file">Open To Do JSON</button><p class="hint">Choose a snapshot saved by Kritado or a JSON export from MS To Do Alternative.</p>')+
     '<p id="ms-todo-status" role="status"></p>'+formError(),'sheet-title');
   const status=$('ms-todo-status');
   function checkActive(){if(!currentSheet(status))throw Error('Import cancelled.');}
-  $('ms-todo-file').onclick=()=>work(async()=>{
+  if(trial)$('ms-todo-example').onclick=()=>work(()=>review({format:'kritado-microsoft-todo-1',lists:[{
+    id:'sample-weekend',displayName:'Weekend plans',tasks:[
+      {id:'sample-market',title:'Visit the farmers market',status:'notStarted',checklistItems:[{displayName:'Bring a shopping bag',isChecked:false}]},
+      {id:'sample-route',title:'Choose a walking route',status:'completed',completedDateTime:{dateTime:'2026-11-28T12:00:00',timeZone:'UTC'}}
+    ]}]},false));
+  else $('ms-todo-file').onclick=()=>work(async()=>{
     const file=await native('pick',{purpose:'microsoftTodo'});
     if(!file||!currentSheet(status))return;
     status.textContent='Reading snapshot…';
@@ -43,7 +51,7 @@ export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,
       (source.format==='ms-todo-alternative-1'?'<p class="hint">This export has no source IDs, original timestamps, reminders or repeat rules. New copies get their creation time on this device.</p>':'')+
       '<div id="ms-todo-lists"></div><p id="ms-todo-count" role="status"></p>'+
       (downloaded?'<button class="quiet" id="ms-todo-save">Save readable source snapshot</button><p class="hint">Anyone with this JSON file can read the task data.</p>':'')+
-      formError()+'<div class="form-actions"><button class="quiet" data-action="close">Cancel</button><button class="primary" id="ms-todo-apply">Import selected lists</button></div>','sheet-title');
+      formError()+'<div class="form-actions"><button class="quiet" data-action="close">Cancel</button><button class="primary" id="ms-todo-apply">Import selected lists</button></div>','sheet-title',true);
     const listArea=$('ms-todo-lists'),apply=$('ms-todo-apply');
     const chosen=new Set(groups),allowedCopies=new Set();
     for(const group of groups){

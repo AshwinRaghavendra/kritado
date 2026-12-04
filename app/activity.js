@@ -1,4 +1,4 @@
-import {calendarIndex} from './model.js';
+import {calendarIndex,dayKey,shiftDay} from './model.js';
 
 function localClock(timestamp){
   const date=new Date(timestamp);
@@ -30,4 +30,20 @@ export function calendarStream(day,tasks,entries){
     Number(!a.clock)-Number(!b.clock)||a.clock.localeCompare(b.clock)||
     (a.kind==='journal'?(a.record.created%60000)-(b.record.created%60000):0)||
     (a.record.title||'').localeCompare(b.record.title||'')||a.record.id.localeCompare(b.record.id));
+}
+
+// The last 28 local calendar dates, including today. A task can be created
+// and completed on different days. Journal totals use the writer's entry day.
+export function activityDays(today,tasks,entries){
+  const days=new Map();
+  for(let i=-27;i<=0;i++)days.set(shiftDay(today,i),{created:[],completed:[],entries:[]});
+  for(const task of tasks){
+    if(task.deleted||task.skipped)continue;
+    if(task.created)days.get(dayKey(new Date(task.created)))?.created.push(task);
+    if(task.completed)days.get(dayKey(new Date(task.completed)))?.completed.push(task);
+  }
+  for(const entry of entries){
+    if(!entry.deleted)days.get(entry.day)?.entries.push(entry);
+  }
+  return days;
 }

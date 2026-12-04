@@ -147,8 +147,9 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
       show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming OneDrive sync…'):'Review the expanded workspace before resuming sync.');schedule(0);
     }
   })().catch(()=>{unreadable=true;show('The saved Microsoft connection could not be opened. Sign in again.');});
-  async function action(name){
+  async function action(name,isCurrent=()=>true){
     await initialized;
+    if(name==='sync-open'&&!isCurrent())return;
     if(!available){
       if(name==='sync-open')dialog(header('OneDrive sync','WORKSPACE')+
         '<p>OneDrive sync is unavailable in this iOS build. To move your workspace, export or restore a backup in Settings → Backups and imports.</p>');
@@ -167,7 +168,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
         busy=true;
         try{
           if(!disconnecting)await save({disconnecting:true});
-          await finishDisconnect();open();
+          await finishDisconnect();if(visible())open();
         }finally{busy=false;}
       }
     }catch(error){show(error.message);}

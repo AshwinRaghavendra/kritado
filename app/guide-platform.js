@@ -26,14 +26,14 @@ export const platformLessons = [
     id: 'settings-journal-privacy', title: 'Choose how much writing appears in previews', requires: ['journal'],
     steps: [
       'Open Settings → Journal. Turn on Show journal previews in Calendar and search to read excerpts while browsing. Leave it off to show titles without excerpts.',
-      'In Settings → Planning, First day of the week sets the calendar week boundary. Choose Save settings and open Calendar to see the result.'
+      'In a Journal-only workspace, Settings → Calendar → First day of the week sets the week boundary. Choose Save settings and open Calendar to see the result.'
     ]
   },
   {
-    id: 'settings-related-tasks', title: 'Find related task titles offline', requires: ['tasks'],
+    id: 'settings-activity', title: 'Explore your last four weeks',
     steps: [
-      'In Settings → Planning, enable Use on-device AI for related tasks and choose Save settings.',
-      'Open Overview or Suggestions and use the related-task search to match English task titles by meaning. The choice applies to this device.'
+      'Open Settings → Activity. The charts use records from the areas in your home workspace.',
+      'Select a week of task activity or a highlighted journal date to see which records contributed. Select an item to open it.'
     ]
   },
   {
@@ -93,6 +93,13 @@ export const platformLessons = [
     ]
   },
   {
+    id: 'todo-trial-import', title: 'Try importing a sample To Do list', requires: ['tasks', 'trial'],
+    steps: [
+      'In Settings → Backups and imports → Microsoft To Do, choose Preview a sample import.',
+      'Expand a list, inspect the tasks and choose Import selected lists to try the result in this tab.'
+    ]
+  },
+  {
     id: 'share-checklist', title: 'Print a list or share it as PDF, image or text', requires: ['tasks', 'native'],
     steps: [
       'Open a list and choose List actions → Share tasks. Pick Task list or Completed on this date, select a list or day, and check the preview.',
@@ -127,7 +134,7 @@ export const platformLessons = [
     steps: [
       'Right-click Kritado on the taskbar and choose Quick Add or Today. Ctrl+Shift+N opens Quick Add when the global shortcut is available.',
       'In New task → Capture options, choose Dictate offline to enter a title by voice when offline speech recognition is available. You can also paste a link, paste email or content, or open an email or text file.',
-      'In Settings → Tools, choose Enable task links on Windows. In a task, open Files and task actions → Copy task link to keep a shortcut on a device where the task already exists.'
+      'In a task, open Files and task actions → Enable task links on Windows. Choose Copy task link to keep a shortcut to the task on a device where it already exists.'
     ]
   },
   {
@@ -148,14 +155,14 @@ export const platformLessons = [
   {
     id: 'windows-task-widget', title: 'Keep a checklist on the Windows desktop', requires: ['tasks', 'windows'],
     steps: [
-      'Open Settings → Tools → Task widget. Choose Today, a named list or a saved filter in the desktop checklist.',
+      'Open Today → List actions → Task list widget. Choose Today, a named list or a saved filter in the desktop checklist.',
       'Use the widget to complete a task or open it in Kritado. Change the source in the widget to follow a different list.'
     ]
   },
   {
     id: 'android-task-widget', title: 'Keep a live list on the Android Home Screen', requires: ['tasks', 'android'],
     steps: [
-      'Open Settings → Tools → Task widget, or add the Kritado checklist from your launcher’s widget picker.',
+      'Open Today → List actions → Task list widget, or add the Kritado checklist from your launcher’s widget picker.',
       'In the widget configuration, choose Today, a list or a saved filter. Complete an item from the widget or open it in Kritado.'
     ]
   },
@@ -248,7 +255,7 @@ export const platformLessons = [
   {
     id: 'settings-help', title: 'Look up a setting or read the privacy policy',
     steps: [
-      'Open a section in Settings and choose Show explanations. For example, in Appearance you can read what Density changes beside its control while you compare the options.',
+      'Open Settings → Appearance. The text beside Density explains how Compact fits more tasks on screen at the same text size.',
       'Open Settings → Help & privacy → Privacy policy to read how Kritado handles your data. The explanations and policy are available offline.'
     ]
   }

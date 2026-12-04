@@ -1,4 +1,4 @@
-# Test Journal and Books on iOS
+# Test Settings and Journal Books on iOS
 
 On a Mac with Node.js 24 and Xcode, boot an iPhone simulator running iOS 17 or later. From the repository root, run:
 
@@ -8,6 +8,12 @@ npm run ios
 ```
 
 `npm run ios` packages the current shared interface, builds the native iOS host and launches Kritado on the booted iPhone. To select a specific booted simulator, pass its UDID with `npm run ios -- --device <UDID>`. To compile without launching, use `npm run build:ios`.
+
+## Verify Settings
+
+1. Open **Settings → Appearance**. Check that Display mode, Font and Density each show a short explanation as soon as the page opens.
+2. Open **Font** and read its explanation above the choices. Go back and check that your current font is still selected.
+3. For the book checks, choose **Tasks + Journal** or **Journal** under **Home workspace** and save the change.
 
 ## Verify a recitation book
 

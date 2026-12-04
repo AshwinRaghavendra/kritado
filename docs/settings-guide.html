@@ -13,65 +13,67 @@
 </head>
 <body><main>
   <h1>Settings guide</h1>
-  <p>In Settings, choose <strong>Show explanations</strong> to read what each control changes. Preview appearance changes in Settings, then choose <strong>Save settings</strong> to keep them or <strong>Cancel</strong> to discard them. Save pending changes before opening a separate tool.</p>
+  <p>In Kritado, each setting shows what it changes beside its control. Use the path above a settings page to return to its category. Choose <strong>Save settings</strong> to keep pending changes or <strong>Cancel</strong> to discard them.</p>
   <details><summary>Workspace and appearance</summary><dl>
-    <dt data-for="home">Home workspace</dt><dd>Tasks opens Today. Journal opens your writing timeline. Tasks + Journal gives you both. Switching workspaces keeps your existing tasks and entries.</dd>
-    <dt data-for="palette">Color theme</dt><dd>Choose the colors used for the workspace, selected items and buttons. Individual list colors and overdue markers keep their own colors.</dd>
-    <dt data-for="theme">Display mode</dt><dd>System follows the device as it switches between light and dark. Choose Light or Dark to keep one appearance throughout the day.</dd>
-    <dt data-for="fontFamily">Font</dt><dd>Ubuntu Sans is the default. Try Atkinson Hyperlegible Next for more distinct letter shapes, or Noto Serif for a serif face. All three work offline.<span data-choice-detail> Ubuntu Sans uses the Ubuntu Font Licence 1.0. Atkinson Hyperlegible Next and Noto Serif use the SIL Open Font License 1.1.</span></dd>
-    <dt data-for="density">Density</dt><dd>Comfortable leaves more space between task rows. Compact fits more tasks on screen at the same text size.</dd>
-    <dt data-for="highContrast">High contrast</dt><dd>Makes secondary text and dividers more distinct. Works with any theme and text size.</dd>
-    <dt data-for="largeText">Larger text</dt><dd>Increases text size throughout the interface. Labels wrap to fit smaller screens.</dd>
-    <dt data-for="calendarListColors">List colors on calendar</dt><dd>Shows a task’s list color on Calendar. Turning this off preserves the colors assigned to your lists.</dd>
+    <dt data-for="home">Home workspace</dt><dd>Work with tasks, Journal or both. Switching keeps your tasks and entries.</dd>
+    <dt data-for="palette">Color theme</dt><dd>Changes app colors. Lists and overdue tasks keep their own colors.</dd>
+    <dt data-for="theme">Display mode</dt><dd>System follows your device. Light and Dark stay fixed.</dd>
+    <dt data-for="fontFamily">Font</dt><dd>All fonts work offline. Try Atkinson Hyperlegible Next if similar letters are hard to tell apart.<span data-choice-detail> Ubuntu Sans uses the Ubuntu Font Licence 1.0. Atkinson Hyperlegible Next and Noto Serif use the SIL Open Font License 1.1.</span></dd>
+    <dt data-for="density">Density</dt><dd>Compact fits more tasks on screen. Comfortable gives each row more space.</dd>
+    <dt data-for="highContrast">High contrast</dt><dd>Makes secondary text and dividers easier to see.</dd>
+    <dt data-for="largeText">Larger text</dt><dd>Enlarges text throughout Kritado.</dd>
+    <dt data-for="calendarListColors">List colors on calendar</dt><dd>Marks calendar tasks with their list colors.</dd>
+  </dl></details>
+  <details><summary>Search</summary><dl>
+    <dt>Related tasks</dt><dd>Search “vehicle maintenance” to find tasks like “Book the car service.” Related English titles appear below direct matches and follow your filters, even offline.</dd>
   </dl></details>
   <details><summary>Planning and task capture</summary><dl>
-    <dt data-for="planningAI">Use on-device AI for related tasks</dt><dd>Adds Find related tasks to Overview and Suggestions on this device. The bundled model matches English titles by meaning and works offline.</dd>
-    <dt data-for="firstDay">First day of the week</dt><dd>Sets where Calendar and weekly planning start the week. System region uses your device’s regional convention.</dd>
-    <dt data-for="smartCapture">Recognize fields in new task titles</dt><dd>Recognizes dates, repeats, lists and tags as you type. For example, “Buy milk tomorrow” suggests tomorrow as the planned day. Review the fields before adding the task.</dd>
-    <dt data-for="keepCaptureText">Keep recognized words in the task title</dt><dd>When recognition is on, this keeps words such as “tomorrow” in the title after Kritado sets the corresponding field.</dd>
-    <dt data-for="defaultList">Default list for Quick Add</dt><dd>General captures start in this list. When you add a task inside a named list, that list is already selected.</dd>
-    <dt data-for="carry">Unfinished plans</dt><dd>Show in Missed plans keeps the original date. Hide on Today hides earlier plans from Today. Move to today automatically reschedules eligible open plans, except while reminders are paused.</dd>
-    <dt>Group by list</dt><dd>This switch is in Today’s actions. Use it to group Today’s work by its list. Kritado remembers the choice. It changes presentation and leaves list membership intact.</dd>
+    <dt data-for="firstDay">First day of the week</dt><dd>Sets the start of each week in Calendar. System region follows your device.</dd>
+    <dt data-for="smartCapture">Recognize fields in new task titles</dt><dd>Turns dates, repeats, lists and tags in a title into task details. Try “Buy milk tomorrow.”</dd>
+    <dt data-for="keepCaptureText">Keep recognized words in the task title</dt><dd>Keeps words like “tomorrow” in the title after filling in the date.</dd>
+    <dt data-for="defaultList">Default list for Quick Add</dt><dd>Quick Add uses this list unless you start inside another list.</dd>
+    <dt data-for="carry">Unfinished plans</dt><dd>Keep missed plans on their original dates, hide them from Today, or move them to today. Automatic moves pause while reminders are paused.</dd>
+    <dt>Group by list</dt><dd>On Today, open <strong>List actions → Group by list</strong> to see tasks under their list names. Kritado remembers your choice.</dd>
   </dl></details>
   <details><summary>Reminders and privacy</summary><dl>
-    <dt data-for="private">Hide task titles in reminder notifications</dt><dd>Uses a generic notification title on this device. Open the task to see the full title. This preference stays local when using OneDrive sync.</dd>
-    <dt data-for="quietStart">Quiet hours start</dt><dd>Set the time reminders begin waiting. For an overnight interval, choose a later start than end, such as 22:00 to 07:00.</dd>
-    <dt data-for="quietEnd">Quiet hours end</dt><dd>Reminders due during quiet hours wait until this time. Set or clear both times together. Matching times turn quiet hours off.</dd>
-    <dt data-for="vacationUntil">Pause reminders through</dt><dd>Pauses reminders through the selected date. Alerts can resume the following day. Clear the date to end the pause early.</dd>
-    <dt data-for-action="notifications">Check reminders</dt><dd>Checks notification access or reports how reminders are delivered on this device. Your system may ask for permission.</dd>
-    <dt data-for-action="reminder-wake">Reminders after Quit · Windows</dt><dd>Allows Windows Task Scheduler to launch this copy of Kritado for a reminder while you are signed in. Keep the app in the same folder. This action takes effect immediately.</dd>
-    <dt data-for="journalPreviews">Show journal previews in Calendar and search</dt><dd>Shows an excerpt alongside an entry’s title in Calendar and search. Turn it off to keep the writing out of those previews.</dd>
+    <dt data-for="private">Hide task titles in reminder notifications</dt><dd>Shows a generic title on this device. Open the task to read its name.</dd>
+    <dt data-for="quietStart">Quiet hours start</dt><dd>Delay reminders from this time, even overnight.</dd>
+    <dt data-for="quietEnd">Quiet hours end</dt><dd>Deliver delayed reminders at this time. Set or clear both times together. Matching times turn quiet hours off.</dd>
+    <dt data-for="vacationUntil">Pause reminders through</dt><dd>Reminders resume the next day. Clear the date to resume sooner.</dd>
+    <dt data-for-action="notifications">Check reminders</dt><dd>Checks reminder access on this device. Your system may ask for notification permission.</dd>
+    <dt data-for-action="reminder-wake">Reminders after Quit · Windows</dt><dd>Windows can start Kritado for reminders while you’re signed in. Task Scheduler stores the time and app path, so keep Kritado in this folder. Changes take effect immediately.</dd>
+    <dt data-for="journalPreviews">Show journal previews in Calendar and search</dt><dd>Shows an excerpt with each entry’s title. Turn off for more privacy.</dd>
   </dl></details>
   <details><summary>Tools, shortcuts and sync</summary><dl>
-    <dt>Editing a journal entry</dt><dd>Open an entry to read the saved text. Choose <strong>Edit</strong> to write or <strong>Resume draft</strong> to continue an unfinished edit on this device. <strong>Save</strong> returns to reading. Press Ctrl+S or ⌘S to save and keep typing at the cursor. A check mark and local time confirm the save. If you leave with changes, you can save, discard, or keep editing.</dd>
-    <dt>Books</dt><dd>Open <strong>Journal → More → Books</strong> to arrange saved entries in reading order. Choose <strong>Add entries</strong> to select them, then <strong>Edit contents</strong> to move a title up or down. A saved edit appears everywhere you read that entry. Removing a title from a book keeps the original in Journal.</dd>
-    <dt>Version history</dt><dd>You can open <strong>Version history</strong> while writing to compare saved versions and keep your draft open. Restoring an earlier version keeps the text it replaces in history. If restoring would discard an unfinished edit, Kritado asks you first. The entry keeps up to six previous versions within an 80,000-character history budget. Older versions recorded by previous releases may contain only the body.</dd>
-    <dt data-for-action="focus">Focus and review</dt><dd>Start a focus or break timer. Choose a task to record focus minutes against it and review your activity.</dd>
-    <dt data-for-action="templates">Templates</dt><dd>Choose a starter or save a personal template for tasks, journal prompts or lists. Editing a template changes what future items start with.</dd>
-    <dt data-for-action="widget">Task widget</dt><dd>Shows Today, a list or a saved filter on the Windows desktop or Android Home Screen.</dd>
-    <dt data-for-action="pin-capture-widget">Capture widgets</dt><dd>Adds a Home Screen shortcut that opens the task or journal editor. On Android, your launcher handles the pin request.</dd>
-    <dt>Sticky note</dt><dd>Open a saved journal entry and choose <strong>Entry options → Sticky note</strong> to show its title and an excerpt on the desktop or Home Screen. On iOS, make the entry available here and select it when editing the widget. Tap the note to reopen the entry.</dd>
-    <dt data-for-action="enable-task-links">Enable task links on Windows</dt><dd>Registers this copy of Kritado with Windows so a task link can reopen a task in this workspace. Registration takes effect immediately.</dd>
-    <dt data-for-action="sync-open">OneDrive sync</dt><dd>Connect your personal OneDrive to sync tasks, journal entries, book order and supported files. Anyone with access to the app folder can recover the workspace using the key stored there.</dd>
-    <dt data-for-id="onedrive-files">Files for a new workspace</dt><dd>Include supported attachments to sync files such as PDFs and photos. UTF-8 text attachments only keeps other files on the device where you added them. The choice applies to all devices in the new workspace.</dd>
-    <dt data-for-id="onedrive-cadence">Sync on this device</dt><dd>Automatic sends after changes and checks every 15 seconds while Kritado is open and online. Choose every minute, every five minutes or manual. <strong>Sync now</strong> runs a check immediately.</dd>
-    <dt data-for-action="welcome-open">Welcome guide</dt><dd>Replay the guided examples for your workspace. Trying the examples leaves your workspace data intact.</dd>
-    <dt data-for-action="feature-guide">Browse feature guide</dt><dd>Search the offline lessons for a feature, or browse instructions for your workspace and device.</dd>
-    <dt data-for-action="privacy">Privacy policy</dt><dd>Read how Kritado handles locally stored content, optional sync and files you choose to export. The policy is available offline.</dd>
+    <dt>Editing a journal entry</dt><dd>Choose <strong>Edit</strong> or <strong>Resume draft</strong> to write. <strong>Save</strong> returns to reading. Ctrl+S or ⌘S saves and keeps your place. A check mark and local time confirm the save. Leaving with changes prompts you to save, discard or keep editing.</dd>
+    <dt>Version history</dt><dd>Compare or restore saved versions while writing. Restoring keeps the version it replaces and asks before discarding a draft. History holds up to six previous versions within 80,000 characters. Older versions may contain only the body.</dd>
+    <dt>Focus and review</dt><dd>Open <strong>Today → List actions → Focus and review</strong> to start a timer. Link the session to a task to record focus minutes.</dd>
+    <dt data-for-action="activity">Activity</dt><dd>Shows four weeks of activity. Open a week or journal date to see its records.</dd>
+    <dt>Templates</dt><dd>Find templates in <strong>New task</strong>, <strong>Journal</strong> or <strong>New list</strong>. Choose <strong>Customize</strong> to keep your own version. To reuse up to 50 open tasks, open the list’s actions and choose <strong>List templates → Save current list as template</strong>.</dd>
+    <dt>Task widget</dt><dd>Show Today, a list or a saved filter on your Windows desktop or Android home screen. On Android, your launcher manages widget pinning.</dd>
+    <dt>Capture widgets</dt><dd>Add <strong>Add task</strong> or <strong>Write journal</strong> from your Android or iOS widget gallery.</dd>
+    <dt>Sticky note</dt><dd>Open a saved entry and choose <strong>Entry options → Sticky note</strong> to display its title and an excerpt. On iOS, select the entry when editing the widget. Tap the note to open it.</dd>
+    <dt>Enable task links on Windows</dt><dd>Registers this copy of Kritado immediately. A link can open any task already in this workspace.</dd>
+    <dt data-for-action="sync-open">OneDrive sync</dt><dd>Sync tasks, journals, book order and supported files with your personal OneDrive. Anyone with access to the app folder can use its key to recover your workspace.</dd>
+    <dt data-for-id="onedrive-files">Files for a new workspace</dt><dd>Applies to every device in this workspace. With UTF-8 text only, other attachments stay on the device where you added them.</dd>
+    <dt data-for-id="onedrive-cadence">Sync on this device</dt><dd>Automatic sends changes and checks every 15 seconds while the app is open and online. Choose <strong>Sync now</strong> for an immediate check.</dd>
+    <dt data-for-action="welcome-open">Getting started</dt><dd>Try the walkthrough with your own task or journal entry, or follow a practice example.</dd>
+    <dt data-for-action="feature-guide">Browse feature guide</dt><dd>Find offline instructions for your workspace and device.</dd>
+    <dt data-for-action="privacy">Privacy policy</dt><dd>Read offline about local storage, optional sync and exported files.</dd>
   </dl></details>
   <details><summary>Backups, imports and exports</summary><dl>
-    <dt data-for="backupInterval">Remind me to export</dt><dd>Adds a reminder to Today when a backup is due. You choose the destination each time you export.</dd>
-    <dt data-for-action="recovery-open">Recovery points</dt><dd>Keeps the three most recent distinct snapshots on this device. Open a snapshot to preview it. Export a separate backup for recovery after device loss.</dd>
-    <dt data-for-id="recovery-cadence">Automatic recovery points</dt><dd>Choose how often to capture a local snapshot, then select <strong>Save schedule</strong>. A missed capture runs the next time Kritado is open. Export a separate backup to recover after device loss.</dd>
-    <dt data-for-action="protected-backup">Save protected backup</dt><dd>Saves an encrypted copy of tasks, journal entries, books, settings and attachments. Keep the export passphrase somewhere safe. You will need it to restore the file.</dd>
-    <dt data-for-action="backup">Export readable backup</dt><dd>Saves a restorable JSON copy of the workspace, including journal text and attachments. Anyone with access to the file can read it. Choose a private destination.</dd>
-    <dt data-for-action="import">Restore backup</dt><dd>Save anything you want to keep first. If you use OneDrive, finish syncing and disconnect this device. Review the backup before confirming Replace workspace. Replacing it also clears drafts of edits to its tasks and journal entries.</dd>
-    <dt data-for-action="import-tasks">Import CSV or text</dt><dd>Preview a checklist from a CSV or text file, select the items you want and review any duplicates before importing.</dd>
-    <dt data-for-action="ms-todo">Microsoft To Do</dt><dd>Copy Microsoft To Do lists and tasks into Kritado. Review the list selection and preview before importing.</dd>
-    <dt data-for-action="import-calendar">Import calendar file</dt><dd>Preview events in an iCalendar (.ics) file and select the ones to copy as tasks. The preview identifies duplicates and simplified details.</dd>
-    <dt data-for-action="export-csv">Export task CSV</dt><dd>Exports task fields as a spreadsheet-friendly CSV. Use a workspace backup to preserve attachments and journal entries.</dd>
-    <dt data-for-action="export-notes">Export tasks with notes</dt><dd>Saves tasks outside Trash with their notes to a readable file. To export one task, open that task’s Files and task actions.</dd>
-    <dt data-for-id="notes-export-format">Task notes file format</dt><dd>Plain text opens in any text editor. Markdown preserves structure such as headings and checklists in compatible readers.</dd>
+    <dt data-for="backupInterval">Remind me to export</dt><dd>Shows a reminder in Today when it’s time to export a backup.</dd>
+    <dt data-for-action="recovery-open">Recovery points</dt><dd>Preview the three most recent distinct snapshots on this device. Export a separate backup in case you lose the device.</dd>
+    <dt data-for-id="recovery-cadence">Automatic recovery points</dt><dd>Choose <strong>Save schedule</strong> to apply the interval. If a snapshot is due, Kritado takes it when you next open the app.</dd>
+    <dt data-for-action="protected-backup">Save protected backup</dt><dd>Saves an encrypted copy of your workspace and attachments. Keep the passphrase safe. You’ll need it to restore the file.</dd>
+    <dt data-for-action="backup">Export readable backup</dt><dd>Saves your workspace and attachments as readable JSON. Anyone with the file can read it. Store it somewhere private.</dd>
+    <dt data-for-action="import">Restore backup</dt><dd>Back up your current work first. If OneDrive is connected, sync and disconnect. Preview the backup before choosing <strong>Replace workspace</strong>, which also clears task and journal edit drafts.</dd>
+    <dt data-for-action="import-tasks">Import CSV or text</dt><dd>Preview the checklist, review duplicates and choose which tasks to add.</dd>
+    <dt data-for-action="ms-todo">Microsoft To Do</dt><dd>Choose lists and preview their tasks before copying them into Kritado.</dd>
+    <dt data-for-action="import-calendar">Import calendar file</dt><dd>Choose calendar events to copy as tasks. The .ics preview flags duplicates and details that will be simplified.</dd>
+    <dt data-for-action="export-csv">Export task CSV</dt><dd>Saves task fields for a spreadsheet. Use a workspace backup for journals and attachments.</dd>
+    <dt data-for-action="export-notes">Export tasks with notes</dt><dd>Saves tasks and their notes, except those in Trash. To export a single task, open its Files and task actions.</dd>
+    <dt data-for-id="notes-export-format">Task notes file format</dt><dd>Plain text opens in any text editor. Markdown displays headings and checklists in compatible readers.</dd>
   </dl></details>
   <details><summary>Font licenses</summary><dl>
     <dt>Ubuntu Sans</dt><dd>Copyright 2011, 2022, 2023 Canonical Ltd. Distributed under the Ubuntu Font Licence 1.0.</dd>

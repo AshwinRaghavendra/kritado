@@ -1,15 +1,6 @@
 import {$,escape,now} from './ui.js';
 import {showDate} from './model.js';
 import {overview,suggestions,undatedChoices} from './planning.js';
-import {relatedTasks} from './semantic.js';
-
-const preferenceKey='kritado.planning.ai';
-export const planningAiEnabled=()=>localStorage.getItem(preferenceKey)==='1';
-export function setPlanningAi(enabled){
-  if(enabled)localStorage.setItem(preferenceKey,'1');
-  else localStorage.removeItem(preferenceKey);
-}
-
 function taskRow(task,reason='',actions=false){
   const id=escape(task.id);
   return '<div class="planning-row"><button type="button" class="planning-title" data-action="task" data-id="'+id+'">'+
@@ -22,7 +13,7 @@ function dueLabel(task,today){
   return date+(task.dueTime?' · '+task.dueTime:'');
 }
 export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,dialog,sheetHeader}){
-  let mode,scope,facts,revision=0,undo=null;
+  let mode,scope,facts,undo=null;
   const limits=new Map();
   const expanded=new Set();
   const active=()=>$('sheet').open&&!!$('planning-facts');
@@ -35,8 +26,6 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
   }
   function refresh(){
     if(!active())return;
-    revision++;
-    if($('planning-results'))$('planning-results').replaceChildren();
     const today=now(),all=tasks().filter(t=>scope==='all'||(scope==='inbox'?!t.listId:t.listId===scope));
     facts=overview(all,today,calendarWeekStart(today));
     const target=$('planning-facts');
@@ -74,15 +63,12 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
     if(undo){const b=document.createElement('button');b.type='button';b.className='quiet';b.dataset.action='planner-undo';b.textContent='Undo';$('planning-status').append(b);}
   }
   function open(which,initial){
-    mode=which;scope=initial;revision++;undo=null;limits.clear();expanded.clear();
+    mode=which;scope=initial;undo=null;limits.clear();expanded.clear();
     const options=[['all','All lists'],['inbox','Inbox'],...lists().map(l=>[l.id,l.name])];
     dialog(sheetHeader(mode==='overview'?'Overview':'Suggestions',showDate(now()))+
       '<div class="planning-panel"><label>List<select id="planning-scope">'+options.map(([id,name])=>
         '<option value="'+escape(id)+'"'+(id===scope?' selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>'+
-      '<div id="planning-status" role="status"></div><div id="planning-facts"></div>'+
-      (planningAiEnabled()?'<form id="planning-match"><label for="planning-query">Find related tasks</label>'+
-        '<div class="planning-search"><input id="planning-query" type="search" maxlength="200" required placeholder="e.g. vehicle maintenance"><button class="outline">Find</button></div>'+
-        '<small>Matches English task titles on this device.</small><div id="planning-results" role="status"></div></form>':'')+'</div>');
+      '<div id="planning-status" role="status"></div><div id="planning-facts"></div></div>');
     refresh();
     $('planning-scope').onchange=e=>open(mode,e.target.value);
     $('planning-facts').onclick=e=>{
@@ -90,21 +76,6 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
       if(more){const key=more.dataset.more;limits.set(key,(limits.get(key)||10)+25);refresh();$('planning-facts').querySelector('[data-group="'+key+'"] summary')?.focus();}
       if(e.target.closest('[data-switch-plan]'))open('suggestions',scope);
     };
-    const form=$('planning-match');
-    if(form){
-      form.oninput=()=>{revision++;$('planning-results').replaceChildren();};
-      form.onsubmit=async e=>{
-        e.preventDefault();e.stopPropagation();
-        const output=$('planning-results'),query=$('planning-query').value.trim();
-        const ticket=++revision,live=()=>ticket===revision&&active()&&output.isConnected&&planningAiEnabled();
-        if(!query){output.replaceChildren();return;}
-        output.textContent='Finding related tasks…';
-        try{
-          const rows=await relatedTasks(query,facts.open,live);
-          if(live())output.innerHTML=rows.length?rows.map(({task})=>taskRow(task,'Related title',task.dailySelection!==now()&&task.dismissedDay!==now())).join(''):'No close matches in this list.';
-        }catch{if(live())output.textContent='On-device matching is unavailable. You can still plan with the sections above.';}
-      };
-    }
   }
   return {open,refresh,feedback,async undo(){const action=undo;undo=null;if(active()&&action)await action();}};
 }

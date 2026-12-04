@@ -35,6 +35,10 @@ export function createEncoder(tokens, values) {
   };
 }
 
+// Workspace updates replace task objects. Weak keys let removed tasks and their
+// vectors go away together, without storing search data on disk.
+const titleVectors=new WeakMap();
+
 export async function relatedTasks(query,rows,isCurrent) {
   if(!isCurrent())return [];
   const {encode}=await import('./potion.js');
@@ -48,7 +52,12 @@ export async function relatedTasks(query,rows,isCurrent) {
       if(!isCurrent())return [];
       deadline=performance.now()+8;
     }
-    const vector=encode(task.title);
+    let cached=titleVectors.get(task);
+    if(!cached||cached.title!==task.title){
+      cached={title:task.title,vector:encode(task.title)};
+      titleVectors.set(task,cached);
+    }
+    const vector=cached.vector;
     if(!vector)continue;
     let score=0;
     for(let i=0;i<needle.length;i++)score+=needle[i]*vector[i];

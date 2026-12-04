@@ -129,7 +129,7 @@ export const taskLessons = [
     steps: [
       "Use Search tasks to find a title, note, tag, list name or checklist step. Open Filters to choose a list, Important only or a status such as Open, Completed, Planned or due, or Suggested for Today.",
       "Enter a Saved filter name and choose Save filter. Reopen it under Saved filters in navigation. Change the criteria and save again, or choose Remove filter.",
-      "For an offline search by meaning, open Settings → Planning, enable Use on-device AI for related tasks and save. In Overview or Suggestions, enter “vehicle maintenance” in Find related tasks and choose Find to look for titles such as “Book the car service”."
+      "Try “vehicle maintenance” when your task is called “Book the car service”. Related tasks can show other matching English titles below direct matches, even offline."
     ]
   },
   {
@@ -137,9 +137,9 @@ export const taskLessons = [
     title: "Reuse a task or a whole list",
     requires: ['tasks'],
     steps: [
-      "Open New task → Capture options → Template and choose a starter. Review the task title before choosing Add task. In Settings → Templates → Tasks, choose New template to save a reusable title, notes, checklist and tags.",
+      "From New task, open Templates. Use fills in a starter, Customize makes a personal copy, and New template saves a reusable title, notes, checklist and tags.",
       "To reuse a saved task, choose Files and task actions → Save as template. Editing a personal template changes the starting point for future tasks.",
-      "From a named list, open Settings → Templates → Lists → Save current list as template to reuse its sections and open tasks. Choose Grocery checklist or Weekly chores there to start a fresh list. You can rename or delete personal list templates."
+      "Open New list → Browse list templates for a grocery or weekly chores starter. From a named list’s actions, choose List templates → Save current list as template to reuse its sections and open tasks."
     ]
   },
   {
@@ -156,7 +156,7 @@ export const taskLessons = [
     title: "Run a focus session and track a habit",
     requires: ['tasks'],
     steps: [
-      "Open Settings → Tools → Focus and review. Choose a task and the number of minutes, then Start focus. Finish session records elapsed whole minutes. Start 5-minute break starts a separate break timer.",
+      "Open Today → List actions → Focus and review. Choose a task and the number of minutes, then Start focus. Choose Finish session to record elapsed whole minutes. Start 5-minute break starts a separate break timer.",
       "To track a daily habit, enable Track as a habit under Organize on the task and save. Open This week and habits in Focus and review to see completion streaks and focus minutes on tasks completed this week."
     ]
   },
