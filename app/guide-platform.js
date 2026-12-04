@@ -217,6 +217,14 @@ export const platformLessons = [
     ]
   },
   {
+    id: 'ios-device-backup', title: 'Back up your iPhone or iPad workspace', requires: ['ios'],
+    steps: [
+      'Open Kritado once after updating so iOS can include your existing workspace in future device backups.',
+      'If you use iCloud Backup, check that Kritado is enabled in the backup settings for this device. A computer backup can also include the workspace. Restore the whole device from a backup that contains Kritado to recover your saved tasks, journal entries and books.',
+      'For a copy you can restore directly in Kritado, choose Settings → Backups and imports → Save protected backup. Local recovery points stay on this device.'
+    ]
+  },
+  {
     id: 'workspace-backup', title: 'Save a protected workspace backup', requires: ['native'],
     steps: [
       'Open Settings → Backups and imports → Save protected backup. Enter and confirm a passphrase of at least 12 characters, then choose where to save the file.',

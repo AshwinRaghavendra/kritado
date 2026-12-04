@@ -21,7 +21,8 @@ final class Store {
         var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Kritado", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues()
-        values.isExcludedFromBackup = true
+        // Clear the exclusion on existing workspaces as well as new installations.
+        values.isExcludedFromBackup = false
         try folder.setResourceValues(values)
         guard sqlite3_open(folder.appendingPathComponent("kritado.sqlite3").path, &db) == SQLITE_OK else { throw HostError(message: "Could not open the workspace.") }
         sqlite3_busy_timeout(db, 1500)
@@ -36,6 +37,7 @@ final class Store {
         try execute("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)")
         try execute("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)")
         try prepareSync()
+        try prepareLocalSyncIdentity(beside: folder)
     }
     deinit { sqlite3_close(db) }
 

@@ -9,6 +9,21 @@ private func valid(_ text: String, _ expression: String) -> Bool {
 }
 
 extension Store {
+    // A restored database may coexist with the original device. Give future
+    // OneDrive batches a new author without discarding queued edits or receipts.
+    func prepareLocalSyncIdentity(beside workspace: URL) throws {
+        var folder = workspace.deletingLastPathComponent().appendingPathComponent("KritadoSyncLocal", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        let marker = folder.appendingPathComponent("installation")
+        guard !fm.fileExists(atPath: marker.path) else { return }
+        try execute("UPDATE sync_control SET actor=?,rev=rev+1", [UUID().uuidString.lowercased()])
+        try Data().write(to: marker, options: .atomic)
+    }
+
     func prepareSync() throws {
         try execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1),workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER NOT NULL DEFAULT 0,clock INTEGER NOT NULL DEFAULT 0,pending TEXT NOT NULL DEFAULT '')")
         try execute("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)")
