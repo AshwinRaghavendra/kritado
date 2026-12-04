@@ -37,13 +37,13 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
     dialog(header('OneDrive sync','WORKSPACE')+'<div id="onedrive-panel"><p>Sync tasks, lists, journal entries, books, attachments, templates and preferences to your personal OneDrive. Sign in with the same Microsoft account to restore your workspace.</p>'+
       '<p class="hint">Anyone with access to the OneDrive app folder can recover its contents, including private journal text and files.</p>'+
       (config?.bound?'<p>Workspace files · '+(config.bound.textOnly?'UTF-8 text only':'Supported attachments')+'</p>':
-        '<label>Files for a new workspace<select id="onedrive-files"><option value="all">Include supported attachments</option>'+
+        '<label>Files for a new workspace<select id="onedrive-files" aria-describedby="onedrive-files-help"><option value="all">Include supported attachments</option>'+
         '<option value="text"'+(requestTextOnly?' selected':'')+'>UTF-8 text attachments only</option></select></label>'+
-        '<p class="hint">Text-only keeps photos, PDFs and recordings on the capture device. This choice applies to every device in a new workspace.</p>')+
-      '<label>Sync on this device<select id="onedrive-cadence">'+
+        '<p class="hint" id="onedrive-files-help" data-setting-hint="onedrive-files"></p>')+
+      '<label>Sync on this device<select id="onedrive-cadence" aria-describedby="onedrive-cadence-help">'+
       [['automatic','After changes · check every 15 seconds'],['minute','Every minute'],['five','Every 5 minutes'],['manual','Only when I choose Sync now']]
         .map(([value,label])=>'<option value="'+value+'"'+(value===cadence?' selected':'')+'>'+label+'</option>').join('')+
-      '</select></label><p class="hint">Automatic checks run while Kritado is open and online. Local edits wait safely when offline.</p>'+
+      '</select></label><p class="hint" id="onedrive-cadence-help" data-setting-hint="onedrive-cadence"></p>'+
       '<p id="onedrive-status" class="hint" role="status">'+escape(status)+'</p><div class="settings-controls">'+
       (disconnecting?'<button class="primary" data-action="sync-disconnect">Finish disconnecting</button>':signingIn&&mobileAuth?'<button class="outline" data-action="sync-cancel">Cancel sign-in</button>':old&&!config?'<button class="outline" data-action="sync-disconnect">Disconnect preview workspace</button>':
       config&&!config.fullWorkspace?'<button class="primary" data-action="sync-expand">Enable full workspace sync</button><button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':

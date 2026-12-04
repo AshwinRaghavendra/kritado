@@ -789,17 +789,16 @@ dialog:has(#settings-choices) { width:min(376px,calc(100% - 24px)); }
 #settings-form .form-actions { position:sticky; bottom:0; z-index:1; margin-top:14px; padding:10px 0 0; background:var(--bg); border:0; }
 #settings-form .form-actions .outline { padding-inline:12px; color:var(--muted); }
 #settings-form .form-actions .primary { min-height:44px; }
-.settings-help { padding-block:0 12px; }
+#settings-explain { display:block; min-height:44px; padding-inline:0; margin-block:-.5rem .45rem; color:var(--accent); font-weight:500; }
+.setting-explanation { max-width:65ch; margin:0 0 .85rem; color:var(--muted); font-size:.88rem; line-height:1.5; overflow-wrap:anywhere; }
+.setting-explanation [data-choice-detail] { display:none; }
+#settings-choices .setting-explanation [data-choice-detail] { display:block; margin-top:.4rem; }
+#settings-choices .setting-explanation { margin:.35rem 0 .65rem; }
+#settings-form[data-panel]>.setting-explanation,#settings-form [hidden]+.setting-explanation { display:none; }
+#settings-explain[aria-pressed=true]~#settings-form .form-grid { grid-template-columns:minmax(0,1fr); }
 .template-navigation { display:flex; gap:14px; margin-bottom:16px; }
 .template-navigation button { min-height:44px; padding-inline:0; }
 .template-navigation button[aria-pressed=true] { color:var(--accent); text-decoration:underline; text-underline-offset:5px; }
-.settings-help h1 { display:none; }
-.settings-help p { margin-block:0 10px; }
-.settings-help details { border:0; }
-.settings-help summary { padding:8px 0; cursor:pointer; font-weight:600; }
-.settings-help dl { margin:0 0 12px; }
-.settings-help dt { margin-top:10px; font-weight:600; }
-.settings-help dd { margin:2px 0 0; color:var(--muted); }
 @media(forced-colors:active) {
   dialog,dialog:has(#settings-form),.palette-swatch { border:1px solid CanvasText; }
   .sheet-body :is(input:not([hidden]),select,textarea):focus-visible,#settings-choices button:focus-visible { outline:2px solid Highlight; }

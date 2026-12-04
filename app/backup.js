@@ -77,8 +77,8 @@ export function localRecovery({native,dialog,header,preview,waitForSaves,ready})
   async function show(){
     const ids=await invoke('list');
     dialog(header('Recovery points')+'<p>The three most recent distinct workspaces are kept on this device. Each includes saved tasks, journal entries, books and files.</p>'+
-      '<label>Automatic recovery points<select id="recovery-cadence">'+[...schedules].map(([n,text])=>'<option value="'+n+'"'+(days()===n?' selected':'')+'>'+text+'</option>').join('')+
-      '</select></label><p class="hint">A missed capture runs when you next open Kritado. Export a backup to recover after device loss.</p>'+
+      '<label>Automatic recovery points<select id="recovery-cadence" aria-describedby="recovery-cadence-help">'+[...schedules].map(([n,text])=>'<option value="'+n+'"'+(days()===n?' selected':'')+'>'+text+'</option>').join('')+
+      '</select></label><p class="hint" id="recovery-cadence-help" data-setting-hint="recovery-cadence"></p>'+
       '<div class="journal-actions"><button type="button" class="quiet" data-action="recovery-schedule">Save schedule</button>'+
       '<button type="button" class="quiet" data-action="recovery-save">Capture now</button></div>'+
       (ids.length?'<h3>Review a recovery point</h3>'+ids.map(id=>'<button type="button" class="quiet" data-action="recovery-review" data-id="'+escape(id)+'">'+escape(label(id))+'</button>').join(' '):

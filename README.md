@@ -6,7 +6,7 @@ Explore a sample workspace in your browser, or find help for the installed app. 
 
 In Journal, you can arrange saved entries into a book with its own table of contents. For example, put your daily stotras in recitation order. Editing a verse updates it everywhere you read it. [Books in Journal](docs/journal-books.md)
 
-Choose **Browse feature guide** on the welcome screen or in **Settings → Help & privacy**. Search for a feature or open its topic for step-by-step instructions. The guide works offline and shows the lessons for your workspace and device.
+In Settings, choose **Show explanations** to read what each visible control changes. For a step-by-step walkthrough, choose **Browse feature guide** on the welcome screen or in **Settings → Help & privacy**. Both work offline.
 
 ## Run from source
 

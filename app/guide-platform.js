@@ -248,8 +248,8 @@ export const platformLessons = [
   {
     id: 'settings-help', title: 'Look up a setting or read the privacy policy',
     steps: [
-      'Open Settings → Help & privacy → Settings guide. Expand a topic to read what an option changes.',
-      'Choose Privacy policy in Help & privacy to read how Kritado handles your data. Both references are bundled with the app.'
+      'Open a section in Settings and choose Show explanations. For example, in Appearance you can read what Density changes beside its control while you compare the options.',
+      'Open Settings → Help & privacy → Privacy policy to read how Kritado handles your data. The explanations and policy are available offline.'
     ]
   }
 ];

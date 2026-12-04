@@ -6,6 +6,7 @@ import {recordClock,recordedAt} from './record-time.js';
 import {calendarStream} from './activity.js';
 import {$,escape,fmt,longDate,now,weekDayFormat,formatClock,formError} from './ui.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
+import {setupSettingsHelp,explainSettingsChoice,fillSettingsHints} from './settings-help.js';
 import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} from './backup.js';
 import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
@@ -359,6 +360,7 @@ function dialog(content, focus) {
   if (!sheet.open) sheetReturn = document.activeElement;
   for(const photo of $('sheet-content').querySelectorAll('[data-photo]'))journalMediaObserver?.unobserve(photo);
   $('sheet-content').innerHTML = content;
+  fillSettingsHints($('sheet-content'));
   sheet.classList.toggle('task-editor', Boolean($('task-form')));
   sheet.classList.toggle('welcome-sheet', Boolean($('welcome-flow')));
   if (!sheet.open) sheet.showModal();
@@ -3190,6 +3192,7 @@ function setupSettingsChoices(form){
       choices.dataset.trigger=trigger.id;
       choices.setAttribute('role','group');
       choices.setAttribute('aria-labelledby','sheet-title');
+      explainSettingsChoice(choices,trigger);
       for(const option of select.options){
         const button=document.createElement('button');
         button.type='button';
@@ -3272,7 +3275,6 @@ function openSettings() {
     '<label class="check-label"><input name="calendarListColors" type="checkbox"'+checked(pref.calendarListColors!==false)+'> List colors on calendar</label></div></div></details>'+
     settingsSection('planning','Planning')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="planningAI" type="checkbox"'+checked(planningAiEnabled())+'> Use on-device AI for related tasks</label>'+
-    '<small>Find related English task titles in Overview and Suggestions. This setting applies to this device.</small>'+
     '<label>First day of the week<select name="firstDay">'+[['locale','System region'],['mon','Monday'],['sun','Sunday']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.firstDay,k)+'>'+v+'</option>').join('')+'</select></label>'+
     '<label class="check-label"><input name="smartCapture" type="checkbox"'+checked(pref.smartCapture)+'> Recognize fields in new task titles</label>'+
@@ -3307,13 +3309,12 @@ function openSettings() {
       '<option value="'+n+'"'+selected(pref.backupInterval,n)+'>'+label+'</option>').join('')+'</select></label>'+
     '<div class="settings-controls"><button type="button" class="outline" data-action="protected-backup">Save protected backup</button><button type="button" class="outline" data-action="backup">Export readable backup</button><button type="button" class="outline" data-action="import">Restore backup</button><button type="button" class="outline" data-action="ms-todo">Microsoft To Do</button><button type="button" class="outline" data-action="import-tasks">Import CSV or text</button><button type="button" class="outline" data-action="import-calendar">Import calendar file</button><button type="button" class="outline" data-action="export-csv">Export task CSV</button></div>'+notesExportOptions()+
     '</div></details>'+settingsSection('help','Help &amp; privacy')+'<div class="settings-fields">'+
-    '<details class="settings-reference"><summary>Settings guide</summary><div id="settings-help" class="settings-help"></div></details>'+
     '<div class="settings-controls"><button type="button" class="outline" data-action="welcome-open">Welcome guide</button><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     '<button type="button" class="outline privacy-link" data-action="privacy">Privacy policy</button></div></div></details>'+
     formError()+formActions('Save settings')+'</form>','sheet-title');
-  $('settings-help').append($('settings-guide').content.cloneNode(true));
   const form=$('settings-form');
   setupSettingsChoices(form);
+  setupSettingsHelp(form);
   const snapshot=()=>new URLSearchParams(new FormData(form)).toString();
   const initial=snapshot();
   const showPendingChanges=()=>form.toggleAttribute('data-edited',snapshot()!==initial);
@@ -3435,7 +3436,7 @@ function renderBackupDue(){
 }
 function notesExportOptions(id=''){
   return '<details class="notes-export"><summary>'+(id?'Export saved task':'Export tasks with notes')+'</summary>'+
-    '<div class="settings-controls"><label>File format<select><option value="txt">Plain text (.txt)</option>'+
+    '<div class="settings-controls"><label>File format<select'+(id?'':' id="notes-export-format"')+'><option value="txt">Plain text (.txt)</option>'+
     '<option value="md">Markdown (.md)</option></select></label>'+
     '<button type="button" class="outline" data-action="export-notes"'+(id?' data-id="'+escape(id)+'"':'')+'>Save export</button></div></details>';
 }

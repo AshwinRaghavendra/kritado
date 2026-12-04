@@ -12,4 +12,6 @@ Report suspected vulnerabilities and exposures of private content through the pr
 
 When adding or renaming a feature, update its in-app lesson in `app/guide-tasks.js`, `app/guide-journal.js` or `app/guide-platform.js`. Check the named controls in each supported workspace and platform. Run `npm test` to verify tutorial links and visibility.
 
+For a new or changed setting, update its explanation in `docs/settings-guide.html`. Open the section in Kritado and choose **Show explanations** to verify the text appears beside the control it describes.
+
 The maintainer merges accepted changes after the repository checks pass. Contributions to the project are licensed under MPL-2.0. Identify third-party material and preserve its license and attribution notices. [License](LICENSE) · [Brand policy](BRAND.md)
