@@ -2,6 +2,11 @@ import {dateOf,dayKey} from './model.js';
 
 export const $ = id => document.getElementById(id);
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+// Names are selected by the UI. All symbols are bundled in the local document.
+export function icon(name) {
+  const id=escape(name);
+  return '<svg class="ui-icon icon-'+id+'" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-'+id+'"></use></svg>';
+}
 export const fmt = (date, options) => dateOf(date).toLocaleDateString(undefined, options);
 export const longDate = date => fmt(date, { weekday:'long',month:'long',day:'numeric',year:'numeric' });
 export const now = () => dayKey();

@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {installAppAssets} from './app-assets.mjs';
+import {installIOSWidgetIcons} from './widget-icons.mjs';
 import {version, buildNumber} from './version.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -25,6 +26,7 @@ if (archive && !unsigned && !/^[A-Z0-9]{10}$/.test(team || '')) {
   throw new Error('Set KRITADO_IOS_TEAM to the distribution team ID, or pass --unsigned for a local archive.');
 }
 installAppAssets(root, join(root, '.build/ios-assets/app'));
+installIOSWidgetIcons(root, join(root, '.build/ios-assets/WidgetIcons.xcassets'));
 writeFileSync(join(root, '.build/ios-assets/KritadoVersion.xcconfig'),
   `MARKETING_VERSION = ${version}\nCURRENT_PROJECT_VERSION = ${buildNumber}\n`);
 if (args.includes('--prepare')) process.exit(0);

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {androidSdk, javaHome} from './android-tools.mjs';
 import { createHash } from 'node:crypto';
 import { installAndroidBrand } from './brand.mjs';
+import { installAndroidWidgetIcons } from './widget-icons.mjs';
 import { installAppAssets } from './app-assets.mjs';
 import { version, buildNumber, webView2Version } from './version.mjs';
 
@@ -153,6 +154,7 @@ function androidInputs(destination) {
   const res=join(destination,'res');
   cpSync(join(root,'android','res'),res,{recursive:true});
   installAndroidBrand(brand,res);
+  installAndroidWidgetIcons(root,res);
   ensure(join(res,'font'));
   copyFileSync(join(root,'app','fonts','UbuntuSans.ttf'),join(res,'font','ubuntu_sans.ttf'));
   // RemoteViews fontFamily is resolved at inflation; derive layout variants from one source.

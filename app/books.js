@@ -1,4 +1,4 @@
-import {$,escape,fmt,formError} from './ui.js';
+import {$,escape,fmt,formError,icon} from './ui.js';
 import {MAX_BOOK_ENTRIES} from './phase1.js';
 
 const rankStep=1024;
@@ -22,7 +22,6 @@ function movedEntries(entries,id,neighbour,later){
   return {...entries,[id]:before+(to===ids.length-1?Math.min(rankStep,after-before-1):Math.floor((after-before)/2))};
 }
 
-const icon=name=>'<span class="ui-icon icon-'+name+'" aria-hidden="true"></span>';
 function action(name,label,css='',id=''){
   return '<button type="button" class="'+css+'" data-book-action="'+name+'"'+(id?' data-id="'+escape(id)+'"':'')+'>'+label+'</button>';
 }
@@ -52,8 +51,8 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
   function shelf(){
     const rows=sortedBooks(data.book).map(book=>{
       const count=Object.keys(book.entries||{}).filter(id=>data.journal.has(id)&&!data.journal.get(id).deleted).length;
-      return '<li>'+action('open','<span class="book-title">'+escape(book.name)+'</span><span class="book-count">'+count+
-        (count===1?' entry':' entries')+'</span>'+icon('next'),'book-shelf-row',book.id)+'</li>';
+      return '<li>'+action('open','<span class="book-title">'+icon('book-open')+'<span>'+escape(book.name)+'</span></span><span class="book-count">'+count+
+        (count===1?' entry':' entries')+'</span>'+icon('chevron-right'),'book-shelf-row',book.id)+'</li>';
     });
     return '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">Books</h1>'+
       action('create',icon('plus')+'New book','quiet book-action')+'</header>'+
@@ -63,7 +62,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
   function moveButton(entry,name,disabled){
     const earlier=name==='earlier',label='Move '+chapterTitle(entry)+(earlier?' up':' down');
     return '<button type="button" class="icon book-move" data-book-action="'+name+'" data-id="'+escape(entry.id)+'"'+
-      (disabled?' disabled':'')+' aria-label="'+escape(label)+'" title="'+(earlier?'Move up':'Move down')+'">'+icon(earlier?'prev':'next')+'</button>';
+      (disabled?' disabled':'')+' aria-label="'+escape(label)+'" title="'+(earlier?'Move up':'Move down')+'">'+icon(earlier?'chevron-up':'chevron-down')+'</button>';
   }
   function contents(book){
     const chapters=chaptersInBook(data.journal,book);
@@ -73,7 +72,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+'</time></span>','book-chapter',entry.id)+(arranging?'<div class="book-moves">'+
         (chapters.length>1?moveButton(entry,'earlier',index===0)+moveButton(entry,'later',index===chapters.length-1):'')+
         action('remove','Remove from book','quiet book-remove',entry.id)+'</div>':'')+'</li>');
-    return action('shelf',icon('prev')+'Books','quiet book-back')+
+    return action('shelf',icon('chevron-left')+'Books','quiet book-back')+
       '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">'+escape(book.name)+'</h1>'+
         action('rename','Rename','quiet book-secondary')+'</header>'+
       '<section aria-labelledby="book-contents-heading"><div class="books-contents-toolbar"><h2 id="book-contents-heading">Table of contents</h2>'+

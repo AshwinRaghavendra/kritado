@@ -50,6 +50,17 @@ async page=>{
       check((await rows()).length===0,'Tutorial changed workspace records');
     }
     await sheet.locator('[data-action=welcome-finish]').click();
+    const nav=page.locator('.mobile-nav button:visible');
+    await nav.first().waitFor();
+    for(const button of await nav.all()){
+      const label=await button.locator('span').innerText();
+      check(label.trim()&&await button.getAttribute('aria-hidden')!=='true','Missing navigation label');
+      const rendered=await button.locator('svg use').evaluate(shape=>{
+        const bounds=shape.getBBox();
+        return bounds.width>0&&bounds.height>0;
+      });
+      check(rendered,'Missing navigation icon for '+label);
+    }
     await page.setViewportSize({width:1000,height:820});
     await page.locator('[data-action=settings]:visible').first().click();
     await sheet.locator('[data-panel=help]>summary').click();

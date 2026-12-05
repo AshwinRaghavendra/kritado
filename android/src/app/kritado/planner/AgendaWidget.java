@@ -78,7 +78,8 @@ public final class AgendaWidget extends AppWidgetProvider {
                     int row=R.id.widget_row;
                     String title=task.optString("title").replaceAll("\\s+"," ");
                     boolean done=task.optLong("completed")!=0;
-                    line.setTextViewText(row,(done?"✓  ":"○  ")+title);
+                    line.setTextViewText(row,title);
+                    line.setTextViewCompoundDrawablesRelative(row,done?R.drawable.widget_circle_check:R.drawable.widget_circle,0,0,0);
                     line.setContentDescription(row,(done?"Open ":"Complete ")+title);
                     PendingIntent action=done?PendingIntent.getActivity(context,0,new Intent(context,MainActivity.class)
                         .setAction("app.kritado.SHOW_TASK").putExtra("id",taskId).setData(Uri.parse("kritado://task/"+taskId)),
@@ -92,7 +93,7 @@ public final class AgendaWidget extends AppWidgetProvider {
                     .putExtra("source",source.key).setData(Uri.parse("kritado://widget/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 Intent add=new Intent(context,MainActivity.class).setAction("app.kritado.QUICK_ADD");
                 PendingIntent openList=PendingIntent.getActivity(context,3,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-                if(tasks.size()>rows)view.setTextViewText(R.id.widget_title,source.title+" ↗");
+                view.setTextViewCompoundDrawablesRelative(R.id.widget_title,0,0,tasks.size()>rows?R.drawable.widget_arrow_up_right:0,0);
                 view.setContentDescription(R.id.widget_title,"Open "+source.title+" in Kritado");
                 view.setOnClickPendingIntent(R.id.widget_title,openList);
                 Intent config=new Intent(context,WidgetConfigActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);

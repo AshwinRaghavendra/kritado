@@ -1,11 +1,11 @@
-import {$,escape,now} from './ui.js';
+import {$,escape,icon,now} from './ui.js';
 import {showDate} from './model.js';
 import {overview,suggestions,undatedChoices} from './planning.js';
 function taskRow(task,reason='',actions=false){
   const id=escape(task.id);
   return '<div class="planning-row"><button type="button" class="planning-title" data-action="task" data-id="'+id+'">'+
     escape(task.title)+'</button>'+(reason?'<small>'+escape(reason)+'</small>':'')+
-    (actions?'<div class="planning-actions"><button type="button" class="outline" data-action="planner-pick" data-id="'+id+'">Add to Today</button>'+
+    (actions?'<div class="planning-actions"><button type="button" class="outline" data-action="planner-pick" data-id="'+id+'">'+icon('plus')+'Add to Today</button>'+
       '<button type="button" class="quiet" data-action="planner-dismiss" data-id="'+id+'">Not today</button></div>':'')+'</div>';
 }
 function dueLabel(task,today){

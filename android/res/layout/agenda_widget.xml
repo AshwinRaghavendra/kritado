@@ -3,16 +3,16 @@
     android:background="@drawable/widget_bg" android:padding="14dp">
     <LinearLayout android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="wrap_content">
         <TextView android:fontFamily="@font/ubuntu_sans" android:id="@+id/widget_title" android:singleLine="true" android:ellipsize="end" android:layout_width="0dp" android:layout_weight="1" android:layout_height="46dp" android:gravity="center_vertical"
-            android:text="Today" android:textColor="#182034" android:textStyle="bold" android:textSize="22sp"/>
-        <TextView android:fontFamily="@font/ubuntu_sans" android:id="@+id/widget_settings" android:layout_width="40dp" android:layout_height="48dp"
-            android:gravity="center" android:text="⚙" android:textColor="@color/kritado_icon_background" android:textSize="19sp"
+            android:text="Today" android:textColor="@color/widget_ink" android:drawableTint="@color/widget_ink" android:drawablePadding="4dp" android:textStyle="bold" android:textSize="22sp"/>
+        <ImageButton android:id="@+id/widget_settings" android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@android:color/transparent" android:scaleType="center" android:src="@drawable/widget_settings" android:tint="@color/widget_action"
             android:contentDescription="Configure widget"/>
-        <TextView android:fontFamily="@font/ubuntu_sans" android:id="@+id/widget_add" android:layout_width="48dp" android:layout_height="48dp"
-            android:gravity="center" android:text="+" android:textColor="@color/kritado_icon_background" android:textSize="26sp"
+        <ImageButton android:id="@+id/widget_add" android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@android:color/transparent" android:scaleType="center" android:src="@drawable/widget_plus" android:tint="@color/widget_action"
             android:contentDescription="Quick add"/>
     </LinearLayout>
     <TextView android:fontFamily="@font/ubuntu_sans" android:id="@+id/widget_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="No open tasks for today." android:textSize="14sp" android:textColor="#182034"/>
+        android:text="No open tasks for today." android:textSize="14sp" android:textColor="@color/widget_ink"/>
     <LinearLayout android:id="@+id/widget_rows" android:orientation="vertical"
         android:layout_width="match_parent" android:layout_height="wrap_content" />
 </LinearLayout>

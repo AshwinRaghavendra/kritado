@@ -4,11 +4,14 @@
     <string name="widget_write_journal">Write journal</string>
     <style name="CaptureWidgetLabel">
         <item name="android:background">@drawable/widget_bg</item>
-        <item name="android:gravity">center</item>
-        <item name="android:padding">6dp</item>
+        <item name="android:gravity">center_vertical|start</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:drawableTint">@color/widget_action</item>
+        <item name="android:drawablePadding">6dp</item>
         <item name="android:textSize">17sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">@color/kritado_icon_background</item>
+        <item name="android:textColor">@color/widget_ink</item>
         <item name="android:fontFamily">@font/ubuntu_sans</item>
     </style>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
