@@ -65,7 +65,7 @@ struct StickyNoteWidget: Widget {
                     if !note.title.isEmpty { Text(verbatim: note.title).font(.headline).lineLimit(2) }
                     Text(verbatim: note.excerpt).font(.body).lineLimit(5)
                 } else {
-                    Image(systemName: "note.text").foregroundStyle(.tint)
+                    Image(decorative: "sticky-note").foregroundStyle(.tint)
                     Text("Choose a journal entry").font(.headline)
                     Text("Allow an entry in Kritado, then edit this widget.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -168,7 +168,7 @@ struct TaskListWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: StickyPreview.listKind, intent: TaskListIntent.self, provider: TaskListProvider()) { entry in
             VStack(alignment: .leading, spacing: 4) {
-                Label(entry.list?.title ?? "Task list", systemImage: "checklist").font(.headline).lineLimit(1)
+                Label(entry.list?.title ?? "Task list", image: "list-checks").font(.headline).lineLimit(1)
                 if let list = entry.list {
                     if list.lines.isEmpty {
                         Text("No open tasks").font(.subheadline)

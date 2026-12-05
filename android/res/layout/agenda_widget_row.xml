@@ -1,4 +1,5 @@
 <Button xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_row" android:fontFamily="@font/ubuntu_sans"
     android:layout_width="match_parent" android:layout_height="40dp"
-    android:gravity="center_vertical|start" android:paddingStart="0dp" android:textAllCaps="false" android:textColor="#182034"
+    android:gravity="center_vertical|start" android:paddingStart="0dp" android:textAllCaps="false" android:textColor="@color/widget_ink"
+    android:drawablePadding="8dp" android:drawableTint="@color/widget_action"
     android:maxLines="1" android:ellipsize="end" android:minHeight="0dp" android:background="@android:color/transparent" />

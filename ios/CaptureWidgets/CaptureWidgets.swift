@@ -17,15 +17,23 @@ private struct CaptureProvider: TimelineProvider {
 
 private struct CaptureLabel: View {
     @Environment(\.widgetFamily) private var family
+    @ScaledMetric(relativeTo: .headline) private var accessoryIconSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .title) private var homeIconSize: CGFloat = 28
     let title: String
     let symbol: String
 
     var body: some View {
         if family == .accessoryRectangular {
-            Label(title, systemImage: symbol).font(.headline)
+            Label {
+                Text(title)
+            } icon: {
+                Image(decorative: symbol).resizable().scaledToFit()
+                    .frame(width: accessoryIconSize, height: accessoryIconSize)
+            }.font(.headline)
         } else {
             VStack(alignment: .leading) {
-                Image(systemName: symbol).font(.title).foregroundStyle(.tint).accessibilityHidden(true)
+                Image(decorative: symbol).resizable().scaledToFit()
+                    .frame(width: homeIconSize, height: homeIconSize).foregroundStyle(.tint)
                 Spacer()
                 Text(title).font(.headline)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -48,14 +56,14 @@ private func captureConfiguration(_ kind: String, title: String, symbol: String,
 
 private struct AddTaskWidget: Widget {
     var body: some WidgetConfiguration {
-        captureConfiguration("KritadoAddTask", title: "Add task", symbol: "plus.circle", action: "task",
+        captureConfiguration("KritadoAddTask", title: "Add task", symbol: "plus", action: "task",
                              description: "Open a new task in Kritado.")
     }
 }
 
 private struct WriteJournalWidget: Widget {
     var body: some WidgetConfiguration {
-        captureConfiguration("KritadoWriteJournal", title: "Write journal", symbol: "square.and.pencil", action: "journal",
+        captureConfiguration("KritadoWriteJournal", title: "Write journal", symbol: "square-pen", action: "journal",
                              description: "Start a journal entry for today.")
     }
 }

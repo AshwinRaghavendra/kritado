@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 
 export function installAppAssets(root, destination) {
   mkdirSync(join(destination,'fonts'),{recursive:true});
-  const assets=['index.html','app.css','kritado-mark.svg','fonts/UbuntuSans.ttf','fonts/UbuntuSans-LICENCE.txt','fonts/NOTICE.txt',
+  const assets=['index.html','app.css','kritado-mark.svg','Lucide-LICENSE.txt','fonts/UbuntuSans.ttf','fonts/UbuntuSans-LICENCE.txt','fonts/NOTICE.txt',
     'fonts/Atkinson.ttf','fonts/Atkinson-OFL.txt','fonts/NotoSerif.ttf','fonts/NotoSerif-OFL.txt',
     'app.js','ms-todo.js','ms-todo-panel.js','agenda.js','record-time.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js','sync-crypto.js',
     'sync.js','sync-files.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js','activity.js','books.js','feature-guide.js','settings-help.js','guide-tasks.js','guide-journal.js','guide-platform.js'];
@@ -28,6 +28,9 @@ export function installAppAssets(root, destination) {
   copyFileSync(join(modelDir,'LICENSE.txt'),join(destination,'Potion-LICENSE.txt'));
   const index=join(destination,'index.html');
   let markup=readFileSync(index,'utf8');
+  const iconMarker='<!-- kritado-ui-icons -->';
+  if(!markup.includes(iconMarker))throw new Error('Missing UI icon placeholder');
+  markup=markup.replace(iconMarker,()=>readFileSync(join(root,'app','ui-icons.svg'),'utf8').trim());
   for(const [id,file] of [['privacy-policy','privacy/index.html'],['settings-guide','settings-guide.html']]){
     const page=readFileSync(join(root,'docs',file),'utf8');
     const content=/<main>\s*([\s\S]+?)\s*<\/main>/i.exec(page)?.[1];

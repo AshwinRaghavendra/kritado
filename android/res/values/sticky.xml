@@ -9,4 +9,7 @@
     <color name="sticky_surface">#E4EFFC</color>
     <color name="sticky_heading">#142C48</color>
     <color name="sticky_ink">#304B69</color>
+    <color name="widget_surface">#F7F8FA</color>
+    <color name="widget_ink">#182034</color>
+    <color name="widget_action">#075EB5</color>
 </resources>

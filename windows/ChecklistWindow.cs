@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace Kritado {
     internal sealed class ChecklistWindow : Form {
+        private enum WidgetMark { None, Add, Incomplete, Complete }
         private readonly FlowLayoutPanel body=new FlowLayoutPanel();
         private readonly Action add;
         private readonly Action<string> complete,open;
@@ -28,7 +30,7 @@ namespace Kritado {
             body.Controls.Add(sources);
             overdue.Checked=showOverdue;overdue.CheckedChanged+=(s,e)=>changeOverdue(overdue.Checked);body.Controls.Add(overdue);
             var actions=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=Padding.Empty};
-            var addTask=Button("＋  Add task",()=>this.add());addTask.Width=139;
+            var addTask=Button("Add task",()=>this.add(),WidgetMark.Add);addTask.Width=139;
             var openList=Button("Open in Kritado",openSource);openList.Width=139;
             actions.Controls.Add(addTask);actions.Controls.Add(openList);body.Controls.Add(actions);
             body.Controls.Add(rows);
@@ -51,18 +53,42 @@ namespace Kritado {
                 while(rows.Controls.Count>0)rows.Controls[0].Dispose();
                 if(tasks.Count==0)rows.Controls.Add(new Label{Text=data.Selected=="today"?"No open tasks for today.":"No matching tasks.",AutoSize=true,Margin=new Padding(4,12,0,0)});
                 foreach(var task in tasks) {
-                    var button=Button((task.Completed?"✓  ":"○  ")+task.Title,()=>{if(task.Completed)open(task.Id);else complete(task.Id);});
+                    var button=Button(task.Title,()=>{if(task.Completed)open(task.Id);else complete(task.Id);},
+                        task.Completed?WidgetMark.Complete:WidgetMark.Incomplete);
                     button.AccessibleName=(task.Completed?"Open ":"Complete ")+task.Title;
                     rows.Controls.Add(button);
                 }
             }finally{body.ResumeLayout();}
         }
-        private static Button Button(string title,Action run) {
+        private static Button Button(string title,Action run,WidgetMark mark=WidgetMark.None) {
             var button=new Button{Text=title,AutoEllipsis=true,UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft,
                 Width=285,Height=37,FlatStyle=FlatStyle.Flat,BackColor=SystemColors.Window,ForeColor=SystemColors.WindowText};
             button.FlatAppearance.BorderSize=SystemInformation.HighContrast?1:0;
+            if(mark!=WidgetMark.None){
+                button.Padding=new Padding(26,0,0,0);
+                button.Paint+=(s,e)=>DrawMark(button,e.Graphics,mark);
+            }
             button.Click+=(s,e)=>run();
             return button;
+        }
+        private static void DrawMark(Button button,Graphics graphics,WidgetMark mark) {
+            // The same 24-unit Lucide plus, circle and circle-check geometry as the app.
+            float size=Math.Min(button.Padding.Left-6,18*graphics.DpiX/96);
+            var state=graphics.Save();
+            try {
+                graphics.SmoothingMode=SmoothingMode.AntiAlias;
+                graphics.TranslateTransform(3,(button.ClientSize.Height-size)/2);
+                graphics.ScaleTransform(size/24,size/24);
+                using(var pen=new Pen(button.ForeColor,1.8f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
+                    if(mark==WidgetMark.Add){
+                        graphics.DrawLine(pen,5,12,19,12);
+                        graphics.DrawLine(pen,12,5,12,19);
+                    }else{
+                        graphics.DrawEllipse(pen,2,2,20,20);
+                        if(mark==WidgetMark.Complete)graphics.DrawLines(pen,new[]{new PointF(16,9),new PointF(10.5f,14.5f),new PointF(8,12)});
+                    }
+                }
+            }finally{graphics.Restore(state);}
         }
     }
 

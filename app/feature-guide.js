@@ -1,7 +1,7 @@
 import {taskLessons} from './guide-tasks.js';
 import {journalLessons} from './guide-journal.js';
 import {platformLessons} from './guide-platform.js';
-import {escape} from './ui.js';
+import {escape,icon} from './ui.js';
 
 const sections=[
   {id:'tasks',title:'Tasks and planning',lessons:taskLessons},
@@ -40,20 +40,20 @@ export function openFeatureGuide(trigger,home,platform,services){
   let section=null,lesson=null,previousScroll=0,sectionScroll=0;
   dialog.innerHTML='<div class="sheet-body"><button type="button" class="quiet" id="guide-back" hidden></button>'+
     '<header class="sheet-header"><h2 id="feature-guide-title" tabindex="-1">Feature guide</h2>'+
-    '<button type="button" class="icon" id="guide-close" aria-label="Close guide">×</button></header>'+
+    '<button type="button" class="icon" id="guide-close" aria-label="Close guide">'+icon('x')+'</button></header>'+
     '<label id="guide-search-label">Find a feature<input id="guide-search" type="search" autocomplete="off"></label>'+
     '<div id="guide-results"></div><span id="guide-status" class="sr-only" role="status"></span></div>';
   const get=id=>dialog.querySelector('#'+id);
   const title=get('feature-guide-title'),back=get('guide-back'),search=get('guide-search'),results=get('guide-results');
   function row(attribute,id,label){
     return '<button type="button" class="guide-row" '+attribute+'="'+escape(id)+'"><span>'+escape(label)+
-      '</span><span class="ui-icon icon-next" aria-hidden="true"></span></button>';
+      '</span>'+icon('chevron-right')+'</button>';
   }
   function render(){
     const query=search.value.trim();
     title.textContent=lesson?.title??section?.title??'Feature guide';
     back.hidden=!lesson&&!section;
-    back.textContent=lesson?(section?.title??'Search results'):'Feature guide';
+    back.innerHTML=icon('chevron-left')+escape(lesson?(section?.title??'Search results'):'Feature guide');
     get('guide-search-label').hidden=Boolean(lesson||section);
     get('guide-status').textContent='';
     if(lesson){

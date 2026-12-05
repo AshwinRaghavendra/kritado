@@ -5,7 +5,7 @@ import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './cal
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
 import {recordClock,recordedAt} from './record-time.js';
 import {calendarStream,activityDays} from './activity.js';
-import {$,escape,fmt,longDate,now,weekDayFormat,formatClock,formError} from './ui.js';
+import {$,escape,fmt,longDate,now,weekDayFormat,formatClock,formError,icon} from './ui.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
 import {setupSettingsHelp,explainSettingsChoice,fillSettingsHints} from './settings-help.js';
 import {oneDriveSettings} from './sync-ui.js';
@@ -383,7 +383,7 @@ function dialog(content, focus, settingsRoute, nested=false) {
 }
 function sheetHeader(title, eyebrow) {
   return '<header class="sheet-header"><div>'+(eyebrow?'<div class="eyebrow">'+escape(eyebrow)+'</div>':'')+
-    '<h2 id="sheet-title" tabindex="-1">'+escape(title)+'</h2></div><button type="button" class="icon" data-action="close" aria-label="Close">×</button></header>';
+    '<h2 id="sheet-title" tabindex="-1">'+escape(title)+'</h2></div><button type="button" class="icon" data-action="close" aria-label="Close">'+icon('x')+'</button></header>';
 }
 function currentSheet(element){return element.isConnected&&$('sheet').open;}
 function closeSheet(){
@@ -517,7 +517,7 @@ function renderRail(all) {
     for(const list of [...data.list.values()].sort((a,b)=>a.name.localeCompare(b.name))){
       const name=escape(list.name), count=tally.get(list.id);
       const row='<button class="scope" data-action="scope" data-id="'+escape(list.id)+'" title="'+name+(list.favorite?' (pinned)':'')+'">'+
-        '<span aria-hidden="true" class="scope-mark list-dot '+listColor(list.id)+(list.favorite?' list-pin':'')+'"></span><span>'+name+
+        '<span aria-hidden="true" class="scope-mark list-glyph '+listColor(list.id)+'">'+icon(list.favorite?'bookmark':'folder')+'</span><span>'+name+
         (list.favorite?'<span class="sr-only"> (pinned)</span>':'')+'</span>'+
         (count?'<small>'+count+'</small>':'')+'</button>';
       if(list.favorite)pinned.push(row);
@@ -528,7 +528,7 @@ function renderRail(all) {
       }
     }
     const markup=(pinned.length?'<div class="pinned-lists">'+pinned.join('')+'</div>':'')+ungrouped.join('')+
-      [...grouped].sort(([a],[b])=>a.localeCompare(b)).map(([group,rows])=>'<details class="rail-library list-group" data-list-group="'+escape(group)+'"><summary><span>'+escape(group)+'</span></summary>'+rows.join('')+'</details>').join('');
+      [...grouped].sort(([a],[b])=>a.localeCompare(b)).map(([group,rows])=>'<details class="rail-library list-group" data-list-group="'+escape(group)+'"><summary><span>'+escape(group)+'</span>'+icon('chevron-down')+'</summary>'+rows.join('')+'</details>').join('');
     if(markup!==lastListMarkup){
       const target=$('rail-list-rows');
       const open=new Set([...target.querySelectorAll('details[open]')].map(group=>group.dataset.listGroup));
@@ -541,7 +541,7 @@ function renderRail(all) {
       lastListMarkup=markup;
     }
     const filters=preferences().filters;
-    const filterMarkup=filters.map(filter=>'<button class="scope" data-action="apply-filter" data-id="'+escape(filter.id)+'" title="'+escape(filter.name)+'"><span class="ui-icon icon-search" aria-hidden="true"></span><span>'+escape(filter.name)+'</span></button>').join('');
+    const filterMarkup=filters.map(filter=>'<button class="scope" data-action="apply-filter" data-id="'+escape(filter.id)+'" title="'+escape(filter.name)+'">'+icon('search')+'<span>'+escape(filter.name)+'</span></button>').join('');
     if(lastFilterMarkup!==filterMarkup){$('rail-filter-rows').innerHTML=filterMarkup;lastFilterMarkup=filterMarkup;}
     $('rail-filters').hidden=!filters.length;
   }
@@ -584,9 +584,9 @@ function showCalendarGrid() {
   $('calendar').querySelector('.chosen')?.focus({preventScroll:true});
 }
 function calendarPaging(unit,withToday=false) {
-  return '<div class="date-controls calendar-paging"><button class="icon" aria-label="Previous '+unit+'" data-action="previous"><span class="ui-icon icon-prev" aria-hidden="true"></span></button>'+
+  return '<div class="date-controls calendar-paging"><button class="icon" aria-label="Previous '+unit+'" data-action="previous">'+icon('chevron-left')+'</button>'+
     (withToday?'<button class="quiet today-btn" data-action="today">Today</button>':'')+
-    '<button class="icon" aria-label="Next '+unit+'" data-action="next"><span class="ui-icon icon-next" aria-hidden="true"></span></button></div>';
+    '<button class="icon" aria-label="Next '+unit+'" data-action="next">'+icon('chevron-right')+'</button></div>';
 }
 function renderHeading() {
   const today = state.date === now();
@@ -595,13 +595,13 @@ function renderHeading() {
     $('calendar-heading').innerHTML='<div class="heading-main"><h1 id="journal-heading" tabindex="-1">'+(journalEntryId?'Journal entry':journalView==='gallery'?'Gallery':'Journal')+'</h1><p class="heading-date">'+escape(longDate(state.date))+'</p></div>'+
       '<details class="action-disclosure date-picker"><summary>Change date</summary><div class="calendar-tools journal-date-tools"><div class="date-controls">'+
       '<button type="button" class="quiet" data-action="today"'+(today?' hidden':'')+'>Today</button>'+
-      '<button type="button" class="icon" aria-label="Previous day" data-action="previous"><span class="ui-icon icon-prev" aria-hidden="true"></span></button>'+
+      '<button type="button" class="icon" aria-label="Previous day" data-action="previous">'+icon('chevron-left')+'</button>'+
       '<label class="journal-date-label"><span class="sr-only">Journal date</span><input id="journal-date" type="date" value="'+escape(state.date)+'"></label>'+
-      '<button type="button" class="icon" aria-label="Next day" data-action="next"><span class="ui-icon icon-next" aria-hidden="true"></span></button></div></div></details>';
+      '<button type="button" class="icon" aria-label="Next day" data-action="next">'+icon('chevron-right')+'</button></div></div></details>';
     return;
   }
   if(inCalendar()&&state.calendarDetail){
-    $('calendar-heading').innerHTML='<button class="quiet calendar-back" data-action="calendar-grid"><span class="ui-icon icon-prev" aria-hidden="true"></span>Back to '+state.mode+'</button>'+
+    $('calendar-heading').innerHTML='<button class="quiet calendar-back" data-action="calendar-grid">'+icon('chevron-left')+'Back to '+state.mode+'</button>'+
       '<div class="heading-main"><h1 id="calendar-day-heading" tabindex="-1">'+escape(fmt(state.date,{weekday:'long'}))+'</h1><p class="heading-date">'+escape(fmt(state.date,{month:'long',day:'numeric',year:'numeric'}))+'</p></div>'+
       calendarPaging('day');
     return;
@@ -706,19 +706,19 @@ function row(t, context='', children=[], inTree=false) {
     (planning?' data-plan-row="'+escape(t.id)+'"':'')+'>'+
     '<button class="check" data-action="'+(t.deleted?'restore':t.skipped?'task':'complete')+'" data-id="'+escape(t.id)+'" aria-label="'+
     escape((t.deleted?'Restore ':t.skipped?'Open skipped task ':t.completed?'Reopen ':'Complete ')+t.title)+'"'+parentAttribute+'><span aria-hidden="true">'+
-    (t.deleted?'↶':t.completed?'✓':'')+'</span></button>'+
+    (t.deleted?icon('undo-2'):t.completed?icon('check'):'')+'</span></button>'+
     '<button class="task-body" data-action="task" data-id="'+escape(t.id)+'"'+parentAttribute+'><span class="task-title">'+escape(t.title)+'</span>'+
     (meta.length?'<span class="task-meta">'+meta.join('')+'</span>':'')+'</button>'+
-    (context==='manual' ? '<button class="icon order" data-action="order-up" data-id="'+escape(t.id)+'" aria-label="Move '+escape(t.title)+' up">↑</button><button class="icon order" data-action="order-down" data-id="'+escape(t.id)+'" aria-label="Move '+escape(t.title)+' down">↓</button>' : '')+
+    (context==='manual' ? '<button class="icon order" data-action="order-up" data-id="'+escape(t.id)+'" aria-label="Move '+escape(t.title)+' up">'+icon('arrow-up')+'</button><button class="icon order" data-action="order-down" data-id="'+escape(t.id)+'" aria-label="Move '+escape(t.title)+' down">'+icon('arrow-down')+'</button>' : '')+
     (showDetails?'<button class="quiet step-toggle" data-action="expand-steps" data-id="'+escape(t.id)+'" aria-expanded="'+Boolean(expanded)+
       '" aria-label="'+escape((expanded?'Hide ':'Show ')+detailKind+' for '+t.title+', '+doneCount+' of '+detailCount+' done')+'">'+doneCount+'/'+detailCount+'</button>':'')+
     (planning?'<button class="icon plan-handle" data-action="plan-task" data-id="'+escape(t.id)+'"'+
-      (isWindows?' draggable="true"':'')+' aria-label="Plan '+escape(t.title)+'" title="Plan task"><span class="ui-icon icon-plan" aria-hidden="true"></span></button>':'')+
+      (isWindows?' draggable="true"':'')+' aria-label="Plan '+escape(t.title)+'" title="Plan task">'+icon('calendar-clock')+'</button>':'')+
     (!inlineChild&&!t.deleted?'<button class="icon star '+(t.priority?'starred':'')+'" data-action="star" data-id="'+escape(t.id)+'" aria-label="'+
-    (t.priority?'Remove importance':'Mark important')+'" aria-pressed="'+t.priority+'">'+(t.priority?'★':'☆')+'</button>':'')+'</article>'+
+    (t.priority?'Remove importance':'Mark important')+'" aria-pressed="'+t.priority+'">'+icon('star')+'</button>':'')+'</article>'+
     (expanded?'<div class="agenda-steps" role="group" aria-label="'+escape(detailKind+' for '+t.title)+'">'+t.steps.map((step,i)=>
       '<button class="quiet agenda-step" data-action="toggle-step" data-id="'+escape(t.id)+':'+i+'" aria-pressed="'+step.done+
-      '"><span class="agenda-step-mark" aria-hidden="true">'+(step.done?'✓':'○')+'</span>'+escape(step.text)+'</button>').join('')+
+      '"><span class="agenda-step-mark" aria-hidden="true">'+icon(step.done?'check':'circle')+'</span>'+escape(step.text)+'</button>').join('')+
       (inTree?'':children.slice(0,20).map(child=>row(child,'subtask')).join(''))+
       (!inTree&&children.length>20?'<button class="quiet" data-action="task" data-id="'+escape(t.id)+'">See all '+children.length+' subtasks</button>':'')+
       '</div>':'');
@@ -733,7 +733,7 @@ function quickFieldMarkup(parsed, context) {
       field.kind==='repeat'?'Repeat · '+field.value:field.kind==='list'?'List · '+listName(field.value):'#'+field.value;
     const action=field.literal?'Recognize ':'Keep as text: ';
     return '<button type="button" class="capture-chip" aria-pressed="'+!field.literal+'" aria-label="'+escape(action+field.source)+
-      '" data-action="'+context+'-field" data-id="'+i+'">'+escape(name)+' <span aria-hidden="true">'+(field.literal?'+':'×')+'</span></button>';
+      '" data-action="'+context+'-field" data-id="'+i+'">'+escape(name)+' <span aria-hidden="true">'+icon(field.literal?'plus':'x')+'</span></button>';
   }).join('');
 }
 function toggleField(keys,field) {
@@ -851,7 +851,7 @@ function renderAgenda(visible,forecast) {
   const activeView = state.scope !== 'completed' && state.scope !== 'trash';
   selectInlineContext(activeView);
   const context = state.scope === 'all' && date !== now() ? 'Plan for ' + showDate(date) : 'Add a task';
-  const inline = activeView ? '<form id="inline-form" class="inline-capture"><div class="inline-form"><span class="ui-icon icon-plus" aria-hidden="true"></span>' +
+  const inline = activeView ? '<form id="inline-form" class="inline-capture"><div class="inline-form">'+icon('plus') +
     '<input id="inline-title" name="title" type="text" required maxlength="500" enterkeyhint="done" placeholder="' + escape(context) + '…" aria-label="Add a task" value="' + escape(state.inlineDraft) + '">' +
     
     '<button type="submit" class="primary inline-submit">Add</button></div>'+
@@ -864,7 +864,7 @@ function renderAgenda(visible,forecast) {
   const moreActions=[
     dayAgenda ? '<button data-action="overview">Overview</button>' : '',
     state.scope==='completed' ? '<button data-action="repeat-cleanup">Clean up completed repeats</button>' : '',
-    todayMenu ? '<button data-action="suggest-today">Suggestions</button><button data-action="focus">Focus and review</button><button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list</button>' : '',
+    todayMenu ? '<button data-action="suggest-today">Suggestions</button><button data-action="focus">Focus and review</button><button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list'+(groupToday()?icon('check'):'')+'</button>' : '',
     ((todayMenu||isList||state.scope==='inbox')&&(isAndroid||isWindows)||isList&&isIOS)?'<button data-action="widget">Task list widget</button>':'',
     todayMenu&&(isAndroid||isIOS)?'<button data-action="pin-capture-widget" data-id="task">Add task widget</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
@@ -980,8 +980,11 @@ function render() {
   $('calendar-add').hidden=state.calendarDetail;
   const mobileCapture=document.querySelector('.mobile-nav .nav-add');
   const combinedHome=preferences().home==='both';
-  mobileCapture.dataset.action=journalLayer&&!combinedHome?'start-writing':'add';
-  mobileCapture.lastElementChild.textContent=journalLayer&&!combinedHome?'Write entry':'Add task';
+  const captureAction=journalLayer&&!combinedHome?'start-writing':'add';
+  if(mobileCapture.dataset.action!==captureAction){
+    mobileCapture.dataset.action=captureAction;
+    mobileCapture.innerHTML=captureAction==='start-writing'?icon('pen-line')+'<span>Write entry</span>':icon('plus')+'<span>Add task</span>';
+  }
   document.documentElement.classList.toggle('journal-surface',inJournal||journalLayer);
   $('calendar-range').hidden=calendar&&state.calendarDetail;
   for(const button of $('calendar-range').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.id===state.mode));
@@ -1068,7 +1071,7 @@ function renderCalendarStream(visible,forecast) {
       '<button class="stream-title" data-action="'+(task?'task':'journal-view-entry')+'" data-id="'+escape(record.id)+'">'+escape(title)+'</button>'+
       (!task&&previews&&record.body?'<span class="journal-preview">'+escape(journalExcerpt(record.body,''))+'</span>':'')+
       relatedButtons+moreLinks+'</div>'+(task?'<button class="check" data-action="complete" data-id="'+escape(record.id)+'" aria-label="'+
-      escape((record.completed?'Reopen ':'Complete ')+title)+'"><span aria-hidden="true">'+(record.completed?'✓':'')+'</span></button>':'')+'</article>';
+      escape((record.completed?'Reopen ':'Complete ')+title)+'"><span aria-hidden="true">'+(record.completed?icon('check'):'')+'</span></button>':'')+'</article>';
   }
   const group=(title,rows)=>rows.length?'<section class="stream-group"><h3>'+title+'</h3>'+rows.slice(0,state.limit).map(streamRow).join('')+
     (rows.length>state.limit?'<button class="quiet" data-action="more">Show more '+title.toLowerCase()+'</button>':'')+'</section>':'';
@@ -1360,7 +1363,7 @@ function renderJournal(all) {
   const minutes=journalCompleted.reduce((sum,task)=>sum+(task.focusMinutes||0),0);
   function contextRow(task,complete){
     return '<div class="journal-context-row">'+(complete?'<button type="button" class="check journal-reopen" data-action="complete" data-id="'+escape(task.id)+
-      '" aria-label="Reopen '+escape(task.title)+'"><span aria-hidden="true">✓</span></button>':'')+
+      '" aria-label="Reopen '+escape(task.title)+'"><span aria-hidden="true">'+icon('check')+'</span></button>':'')+
       '<button type="button" class="task-body" data-action="task" data-id="'+escape(task.id)+'"><span class="task-title">'+escape(task.title)+
       '</span><span class="task-meta">'+escape(listName(task.listId))+'</span></button></div>';
   }
@@ -1388,8 +1391,10 @@ function paintJournalStatus(id) {
     incomplete:'Add content to keep this entry, or cancel and move it to Trash.',
     conflict:'The saved entry changed. You can keep your edits as a new entry.',
     saved}[status];
-  label.dataset.state=status;
-  if(label.textContent!==message)label.textContent=message;
+  if(label.dataset.state!==status||label.textContent!==message){
+    label.dataset.state=status;
+    label.innerHTML=(status==='saved'?icon('check'):'')+escape(message);
+  }
   const save=card.querySelector('[data-action=journal-save]');
   save.hidden=!editing;
   save.disabled=!['dirty','failed','conflict'].includes(status);
@@ -1633,8 +1638,9 @@ function renderJournalView(all) {
   $('journal-pane').classList.toggle('browsing-library',journalView!=='day');
   const back=$('journal-back');
   back.hidden=inBooks?Boolean(books.bookId):writing||(!entryOpen&&!journalTagOrigin&&(journalView!=='day'||!journalReturn));
-  back.textContent=inBooks?'Back to Journal':!entryOpen&&journalTagOrigin?'Back to entry':entryOpen&&journalEntrySource?'Back to '+({day:'day',gallery:'gallery',timeline:'timeline',books:'contents'}[journalEntrySource.view]):
+  const backLabel=inBooks?'Back to Journal':!entryOpen&&journalTagOrigin?'Back to entry':entryOpen&&journalEntrySource?'Back to '+({day:'day',gallery:'gallery',timeline:'timeline',books:'contents'}[journalEntrySource.view]):
     journalReturn&&journalReturn.scope==='all'&&journalReturn.mode!=='day'?'Back to calendar':'Back';
+  if(!back.hidden&&back.textContent!==backLabel)back.innerHTML=icon('chevron-left')+escape(backLabel);
   syncBackNavigation();
 }
 
@@ -1856,7 +1862,7 @@ function updateJournalCard(card,entry) {
       '<button type="button" class="quiet journal-link-title" data-action="task" data-id="'+escape(id)+'">'+escape(label)+'</button>':
       '<span>'+escape(label)+'</span>')+(editing?
       '<button type="button" class="icon" data-action="journal-unlink" data-id="'+escape(entry.id)+'" data-task="'+escape(id)+
-      '" aria-label="Unlink '+escape(label)+'">×</button>':'')+'</div>';
+      '" aria-label="Unlink '+escape(label)+'">'+icon('x')+'</button>':'')+'</div>';
   }).join(''):'';
   links.hidden=!markup;
   refreshJournalMarkup(links,markup);
@@ -2485,7 +2491,7 @@ function updateSections(form, section='') {
 function customFieldRow(field={name:'',value:''}) {
   return '<div class="custom-field"><input aria-label="Field name" name="fieldName" maxlength="60" placeholder="Field name" value="'+escape(field.name)+'">'+
     '<input aria-label="Field value" name="fieldValue" maxlength="300" placeholder="Value" value="'+escape(field.value)+'">'+
-    '<button type="button" class="icon" aria-label="Remove custom field" data-action="field-remove">×</button></div>';
+    '<button type="button" class="icon" aria-label="Remove custom field" data-action="field-remove">'+icon('x')+'</button></div>';
 }
 function webLinks(notes,limit=8) {
   const urls=new Set();
@@ -2737,7 +2743,7 @@ function openTask(id, showJournal=false) {
   const d=taskDetails(t);
   const repeatLabels={none:'Never',daily:'Daily',weekdays:'Weekdays',weekly:'Weekly',monthly:'Monthly',yearly:'Yearly'};
   const fileRows=t.attachments.map(a=>data.attachment.get(a)).filter(Boolean).map(a=>
-    '<div class="file-row"><button type="button" class="quiet" data-action="attachment-open" data-id="'+escape(a.id)+'">'+escape(a.name)+'</button><button type="button" class="quiet" data-action="attachment-remove" data-id="'+escape(a.id)+'" aria-label="Remove '+escape(a.name)+'">×</button></div>').join('');
+    '<div class="file-row"><button type="button" class="quiet" data-action="attachment-open" data-id="'+escape(a.id)+'">'+escape(a.name)+'</button><button type="button" class="quiet" data-action="attachment-remove" data-id="'+escape(a.id)+'" aria-label="Remove '+escape(a.name)+'">'+icon('x')+'</button></div>').join('');
   const steps=t.steps.map((s,i)=>stepRow(s,i)).join('');
   dialog(sheetHeader(t.deleted?'Task in Trash':t.completed?'Completed task':'Edit task')+
     '<form id="task-form" class="task-fields" data-id="'+escape(t.id)+'"><label class="sr-only" for="task-title">Task title</label>'+
@@ -2777,13 +2783,13 @@ function openTask(id, showJournal=false) {
     '<label class="check-label"><input type="checkbox" name="priority"'+checked(t.priority)+'> Mark important</label>'+
     '<details><summary>Subtasks and custom fields</summary>'+
     (d.parentId&&data.task.has(d.parentId)?'<p>Subtask of <button type="button" class="quiet" data-action="task" data-id="'+escape(d.parentId)+'">'+escape(data.task.get(d.parentId).title)+'</button></p>':'')+
-    '<ul class="detail-list">'+tasks().filter(child=>child.parentId===t.id&&!child.deleted).map(child=>'<li><button type="button" class="quiet" data-action="task" data-id="'+escape(child.id)+'">'+(child.completed?'✓ ':'')+escape(child.title)+'</button></li>').join('')+
+    '<ul class="detail-list">'+tasks().filter(child=>child.parentId===t.id&&!child.deleted).map(child=>'<li><button type="button" class="quiet" data-action="task" data-id="'+escape(child.id)+'">'+(child.completed?icon('check')+'<span class="sr-only">Completed </span>':'')+escape(child.title)+'</button></li>').join('')+
     '</ul><button type="button" class="outline" data-action="subtask-add">Add subtask</button>'+
     (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+
     '<div class="form-grid"><label>Quantity<input name="grocery" maxlength="60" placeholder="Add quantity" value="'+escape(d.grocery)+'"></label><label>Aisle<input name="aisle" maxlength="60" placeholder="Add aisle" value="'+escape(d.aisle)+'"></label></div>'+
     '<div id="custom-fields">'+d.fields.map(customFieldRow).join('')+'</div><button type="button" class="quiet" data-action="field-add">Add custom field</button></details>'+
     '</div></details><details class="detail-extra task-disclosure"'+(showJournal?' open':'')+'><summary>Files and task actions</summary><div class="detail-extra-fields">'+
-    '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">+ Attach file</button></div>'+
+    '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">'+icon('plus')+'Attach file</button></div>'+
     '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
     '<button type="button" class="quiet" data-action="capture-photo">Take photo</button>':'')+
     '<button type="button" class="quiet" data-action="pick-photo">Choose photo</button></div>'+fileRows+'</div>'+
@@ -2833,7 +2839,7 @@ function openTask(id, showJournal=false) {
 }
 function stepRow(s,i){
   return '<div class="step-row"><label class="step-check"><input type="checkbox" aria-label="Complete step '+(i+1)+'"'+checked(s.done)+'></label><input type="text" aria-label="Step '+(i+1)+'" maxlength="500" value="'+
-  escape(s.text)+'" placeholder="Next step"><button type="button" class="icon" data-action="step-remove" aria-label="Remove step '+(i+1)+'">×</button></div>';
+  escape(s.text)+'" placeholder="Next step"><button type="button" class="icon" data-action="step-remove" aria-label="Remove step '+(i+1)+'">'+icon('x')+'</button></div>';
 }
 function fieldsFromForm(form,t){
   const d=new FormData(form), names=d.getAll('fieldName'), values=d.getAll('fieldValue');
@@ -3156,7 +3162,7 @@ function showWelcome() {
   dialog(sheetHeader(step.title,'Step '+(welcomeStep+1)+' of '+steps.length)+
     '<div id="welcome-flow">'+(welcomeStep===0?homeField(welcomeHome):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
     '<section class="welcome-example" aria-label="Practice example"><div class="welcome-example-label">'+
-    '<span class="ui-icon '+(welcomeHome==='journal'||welcomeHome==='both'&&last?'icon-journal':'icon-calendar')+'" aria-hidden="true"></span><span id="welcome-practice-note">Practice only. This example won’t change your workspace.</span></div>'+
+    icon(welcomeHome==='journal'||welcomeHome==='both'&&last?'notebook-pen':'calendar-days')+'<span id="welcome-practice-note">Practice only. This example won’t change your workspace.</span></div>'+
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
     '<button type="button" id="welcome-try" class="outline" data-action="welcome-try" aria-describedby="welcome-practice-note">'+
     (welcomeTried.has(welcomeStep)?'Reset example':step.action)+'</button></section>'+
@@ -3248,7 +3254,7 @@ function showSettingsTrail(ancestors){
   const path=$('settings-path');
   path.hidden=!ancestors.length;
   path.innerHTML=ancestors.map((name,level)=>'<button type="button" class="quiet" data-action="settings-back" data-level="'+level+'"'+
-    (level===ancestors.length-1?' id="settings-back"':'')+' aria-label="Back to '+escape(name)+'">'+escape(name)+'</button>').join('');
+    (level===ancestors.length-1?' id="settings-back"':'')+' aria-label="Back to '+escape(name)+'">'+icon(level?'chevron-right':'chevron-left')+escape(name)+'</button>').join('');
 }
 function keepSettingsPage(trigger){
   const title=$('sheet-title').textContent, scroll=$('sheet').scrollTop;
@@ -3591,7 +3597,7 @@ function renderShare(more=false) {
   else form.previewLimit+=30;
   const {title,rows}=form.preview;
   $('share-preview').innerHTML='<h3>'+escape(title)+'</h3>'+
-    (rows.length?rows.slice(0,form.previewLimit).map(t=>'<div>'+(t.completed?'✓':'○')+' '+escape(t.title)+'</div>').join(''):'<p>No tasks for this selection.</p>')+
+    (rows.length?rows.slice(0,form.previewLimit).map(t=>'<div>'+icon(t.completed?'circle-check':'circle')+'<span class="sr-only">'+(t.completed?'Completed':'Open')+'</span> '+escape(t.title)+'</div>').join(''):'<p>No tasks for this selection.</p>')+
     (rows.length>form.previewLimit?'<button type="button" class="quiet" data-action="share-more">Show more ('+form.previewLimit+' of '+rows.length+')</button>':'');
 }
 async function printChecklist(action='print') {

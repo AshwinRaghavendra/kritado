@@ -14,4 +14,6 @@ When adding or renaming a feature, update its in-app lesson in `app/guide-tasks.
 
 For each new or changed setting, update its explanation in `docs/settings-guide.html`. Keep it brief and visible beside the control and in its choice picker. Check both at phone width and verify that screen readers can reach the description.
 
+Use the same symbol for an action in the app and its widgets. Keep a visible label on navigation items and an accessible name on icon-only buttons. The build bundles the symbols for offline use. [Interface icons](app/ui-icons.svg) · [Icon licenses](app/Lucide-LICENSE.txt)
+
 The maintainer merges accepted changes after the repository checks pass. Contributions to the project are licensed under MPL-2.0. Identify third-party material and preserve its license and attribution notices. [License](LICENSE) · [Brand policy](BRAND.md)
