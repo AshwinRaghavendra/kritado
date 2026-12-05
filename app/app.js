@@ -1,4 +1,4 @@
-import {tasksForDay,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,completedRepeats,repeatSeries} from './agenda.js';
+import {tasksForDay,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,completedRepeats,repeatSeries} from './agenda.js';
 import {createPlanningPanel} from './planning-panel.js';
 import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
@@ -90,11 +90,8 @@ const groupOf = t => t.section || '';
 const manualSort = (a,b) => (a.rank || Number.MAX_SAFE_INTEGER) - (b.rank || Number.MAX_SAFE_INTEGER) || a.created - b.created || a.id.localeCompare(b.id);
 const nameSort = (a,b) => a.title.localeCompare(b.title);
 const deadline = t => t.due + (t.dueTime ? 'T'+t.dueTime : '');
-function overdue(t) {
-  const today = now();
-  const time = new Date().toTimeString().slice(0,5);
-  return t.due < today || (t.due === today && t.dueTime && t.dueTime < time);
-}
+const localMinute=()=>new Date().toTimeString().slice(0,5);
+const overdue=t=>isOverdue(t,now(),localMinute());
 
 const drafts=new Map();
 let draftsReady=false, draftReadFailed=false;
@@ -675,7 +672,7 @@ function untimedPlans(t) {
   return filterTasks(tasks()).filter(x=>scopedActive(x)&&x.planned===t.planned&&!x.plannedTime&&
     (!groupToday()||x.listId===t.listId)).sort(planSort);
 }
-function row(t, context='', children=[], inTree=false) {
+function row(t, context='', children=[], inTree=false, agendaChildren=null) {
   const inlineChild=context==='subtask';
   const parentAttribute=inlineChild?' data-inline-parent="'+escape(t.parentId)+'"':'';
   const list=data.list.get(t.listId);
@@ -685,7 +682,7 @@ function row(t, context='', children=[], inTree=false) {
   if(t.plannedTime && !t.completed) meta.push('<span>'+escape(formatClock(t.planned,t.plannedTime,t.duration))+'</span>');
   else if(t.duration&&!t.completed) meta.push('<span>'+t.duration+' min</span>');
   if(t.habit&&!t.completed) meta.push('<span>Habit</span>');
-  if(t.dailySelection&&t.dailySelection===now()&&scopedActive(t)&&(context!=='agenda'||groupToday()))
+  if(t.dailySelection&&t.dailySelection===now()&&scopedActive(t)&&(context!=='agenda'||groupToday()||t.due&&t.due<=now()))
     meta.push('<span class="today-pick">In Today</span>');
   if(context==='agenda'&&groupToday()&&t.planned&&t.planned<state.date)meta.push('<span>Missed plan · '+escape(showDate(t.planned))+'</span>');
   if(!inlineChild&&t.parentId&&data.task.has(t.parentId)) meta.push('<span>Subtask of '+escape(data.task.get(t.parentId).title)+'</span>');
@@ -699,6 +696,9 @@ function row(t, context='', children=[], inTree=false) {
   const active=scopedActive(t), showDetails=active&&(!inlineChild||inTree)&&context!=='search'&&(t.steps.length||children.length);
   const planning=active&&context==='agenda';
   const expanded=showDetails&&expandedSteps.has(t.id);
+  // In Today, a subtask may already own a row under a different deadline or list.
+  const nested=expanded&&!inTree&&agendaChildren?
+    children.filter(child=>todayFilter==='all'&&!agendaChildren.has(child.id)):children;
   const detailCount=t.steps.length+children.length;
   const doneCount=t.steps.filter(step=>step.done).length+children.filter(child=>child.completed).length;
   const detailKind=children.length?(t.steps.length?'checklist and subtasks':'subtasks'):'checklist';
@@ -719,8 +719,8 @@ function row(t, context='', children=[], inTree=false) {
     (expanded?'<div class="agenda-steps" role="group" aria-label="'+escape(detailKind+' for '+t.title)+'">'+t.steps.map((step,i)=>
       '<button class="quiet agenda-step" data-action="toggle-step" data-id="'+escape(t.id)+':'+i+'" aria-pressed="'+step.done+
       '"><span class="agenda-step-mark" aria-hidden="true">'+icon(step.done?'check':'circle')+'</span>'+escape(step.text)+'</button>').join('')+
-      (inTree?'':children.slice(0,20).map(child=>row(child,'subtask')).join(''))+
-      (!inTree&&children.length>20?'<button class="quiet" data-action="task" data-id="'+escape(t.id)+'">See all '+children.length+' subtasks</button>':'')+
+      (inTree?'':nested.slice(0,20).map(child=>row(child,'subtask')).join(''))+
+      (!inTree&&children.length>Math.min(nested.length,20)?'<button class="quiet" data-action="task" data-id="'+escape(t.id)+'">See all '+children.length+' subtasks</button>':'')+
       '</div>':'');
 }
 function defaultInlineList() {
@@ -791,7 +791,7 @@ function renderMissed() {
   const slot=$('missed-slot');
   if(!slot)return;
   const isToday=state.scope==='all'&&state.mode==='day'&&state.date===now();
-  const items=isToday?missed.filter(item=>{
+  const items=isToday&&todayFilter==='all'?missed.filter(item=>{
     const task=data.task.get(item.id);return task&&scopedActive(task);
   }):[];
   const open=slot.querySelector('details')?.open??true;
@@ -813,13 +813,30 @@ function refreshMissed(force=false) {
     if(missedDirty)refreshMissed();
   });
 }
-function openDayTasks(rows,date) {
+const attentionLabels={overdue:'Overdue',due:'Due today',picks:'My picks'};
+let todayFilter='all', todayRenderMinute='', nextDueMinute='';
+
+function refreshTodayDeadlines(){
+  if(!state.ready||state.scope!=='all'||inCalendar()||state.date!==now())return;
+  const time=localMinute();
+  if(time<todayRenderMinute||(nextDueMinute&&nextDueMinute<time))render();
+}
+function openDayTasks(rows,date,time=localMinute()) {
   const today=state.scope==='all'&&!inCalendar()&&date===now();
-  return tasksForDay(rows,date,{today,carryPlans:preferences().carry!=='hide'});
+  return tasksForDay(rows,date,{today,time,carryPlans:preferences().carry!=='hide'});
+}
+function todayAttention(groups){
+  const filters=Object.entries(attentionLabels).map(([key,label])=>
+    '<button type="button" data-action="today-filter" data-id="'+key+'" aria-label="'+label+' · '+groups[key].length+'" aria-pressed="'+(todayFilter===key)+'" aria-controls="agenda-content">'+
+    '<strong>'+groups[key].length+'</strong><span>'+label+'</span></button>').join('');
+  return '<div class="today-counts" role="group" aria-label="Today task filters">'+filters+'</div><div class="today-choices">'+
+    (todayFilter!=='all'?'<button class="quiet" data-action="today-filter" data-id="all">Show all</button>':'')+
+    '<button class="quiet" data-action="suggest-today">Choose tasks</button></div>';
 }
 function renderAgenda(visible,forecast) {
   const isList=data.list.has(state.scope);
   const tree=state.scope==='inbox'||(isList&&state.mode==='day')?listHierarchy(visible):null;
+  let agendaChildren=null;
   const childrenByParent=new Map();
   if(!tree&&state.scope==='all')for(const task of visible){
     if(!task.parentId||task.deleted||task.skipped)continue;
@@ -843,7 +860,7 @@ function renderAgenda(visible,forecast) {
     const slice=rows.slice(0,state.limit);
     return '<div class="agenda-group"><div class="group-head">'+listDot(color)+'<h3>'+escape(label)+'</h3>'+
       (rows.length?'<span class="group-count '+accent+'">'+rows.length+'</span>':'')+'</div>'+
-      (rows.length?slice.map(t=>tree?treeRows(t,context):row(t,context,childrenByParent.get(t.id))).join(''):'<p class="group-empty">'+escape(empty)+'</p>')+
+      (rows.length?slice.map(t=>tree?treeRows(t,context):row(t,context,childrenByParent.get(t.id),false,agendaChildren)).join(''):'<p class="group-empty">'+escape(empty)+'</p>')+
       (rows.length>slice.length?'<button class="quiet more" data-action="more">Show more</button>':'')+'</div>';
   }
   const date=state.date;
@@ -877,7 +894,7 @@ function renderAgenda(visible,forecast) {
     if(menu.innerHTML!==moreActions)menu.innerHTML=moreActions;
   }
   const toolsMarkup = !dayAgenda&&moreActions?'<div class="agenda-tools"><details class="action-disclosure"><summary>List actions</summary><div class="action-items">'+moreActions+'</div></details></div>':'';
-  let summary='';
+  let attention='',summary='';
   let content='';
   if(state.scope==='trash'){
     content=section('Recently deleted',visible.filter(t=>t.deleted).sort((a,b)=>b.deleted-a.deleted),'Deleted tasks will appear here.')+journalTrash();
@@ -909,8 +926,22 @@ function renderAgenda(visible,forecast) {
       (completed.length?section('Completed',completed,''):'')+
       (visible.some(t=>t.skipped&&!t.deleted)?section('Skipped',visible.filter(t=>t.skipped&&!t.deleted),''):'');
   } else {
-    const {picks,planned,due,reminders,overdue:late,missed:missedPlans}=openDayTasks(visible,date);
-    const open=[...late,...picks,...due,...planned,...reminders,...missedPlans];
+    const minute=localMinute();
+    const {picks,planned,due,reminders,overdue:late,missed:missedPlans}=openDayTasks(visible,date,minute);
+    const open=[...late,...due,...picks,...planned,...reminders,...missedPlans];
+    let matching=open;
+    let dueHeading='Due today',picksHeading=inCalendar()?'Selected for this day':"Today's picks";
+    if(todayMenu){
+      // A deadline owns its task row. Picks and today's deadlines can also include overdue tasks.
+      const groups={overdue:late,due:[...late.filter(t=>t.due===date),...due],picks:open.filter(t=>t.dailySelection===date)};
+      attention=todayAttention(groups);
+      matching=groups[todayFilter]||open;
+      if(groups.due.length>due.length)dueHeading='Still due today';
+      picksHeading=groups.picks.length>picks.length?'Other picks':'My picks';
+      if(childrenByParent.size)agendaChildren=new Set([...matching,...done].filter(task=>task.parentId).map(task=>task.id));
+      todayRenderMinute=minute;
+      nextDueMinute=due.find(t=>t.dueTime)?.dueTime||'';
+    }
     const estimates=open.filter(task=>task.duration>0);
     const mins=estimates.reduce((sum,t)=>sum+t.duration,0), remaining=open.length-estimates.length;
     const estimateLabel=[mins>=60?Math.floor(mins/60)+'h':'',mins%60?mins%60+'m':''].filter(Boolean).join(' ');
@@ -922,31 +953,38 @@ function renderAgenda(visible,forecast) {
       '<progress max="'+total+'" value="'+done.length+'" aria-label="Tasks completed for this day"></progress></div>':'';
     summary=completion||workload?'<div class="agenda-summary">'+completion+workload+'</div>':'';
     let groups='';
-    if(groupToday()&&open.length){
+    if(groupToday()&&matching.length){
       const byList=new Map();
-      for(const t of open.slice(0,state.limit)){
+      for(const t of matching.slice(0,state.limit)){
         if(!byList.has(t.listId))byList.set(t.listId,[]);
         byList.get(t.listId).push(t);
       }
       groups=[...byList].sort(([a],[b])=>listName(a).localeCompare(listName(b))).map(([id,entries])=>
         section(listName(id),entries,'','','agenda',listColor(id))).join('')+
-        (open.length>state.limit?'<button class="quiet more" data-action="more">Show more</button>':'');
+        (matching.length>state.limit?'<button class="quiet more" data-action="more">Show more</button>':'');
+    } else if(todayMenu&&todayFilter!=='all'){
+      const empty={overdue:'No overdue tasks.',due:'No tasks due today.',picks:'You haven’t picked any tasks for today.'};
+      groups=section(attentionLabels[todayFilter],matching,empty[todayFilter],'','agenda');
     } else {
       groups=(late.length?section('Overdue',late,'','urgent','agenda'):'')+
-        (picks.length?section(inCalendar()?"Selected for this day":"Today's picks",picks,'','','agenda'):'')+
-        (due.length?section(date===now()?'Due today':'Due this day',due,'','urgent','agenda'):'')+
-        (planned.length||!total?section('Planned',planned,'No tasks planned for this day.','','agenda'):'')+
+        (todayMenu&&due.length?section(dueHeading,due,'','urgent','agenda'):'')+
+        (picks.length?section(picksHeading,picks,'','','agenda'):'')+
+        (!todayMenu&&due.length?section(date===now()?'Due today':'Due this day',due,'','urgent','agenda'):'')+
+        (planned.length||(!todayMenu&&!total)?section('Planned',planned,'No tasks planned for this day.','','agenda'):'')+
         (reminders.length?section('Reminders',reminders,'','','agenda'):'')+
         (missedPlans.length?section('Missed plans',missedPlans,'','','agenda'):'');
     }
-    content=groups+
-      (done.length ? section('Completed',done,''):'');
+    if(todayMenu&&todayFilter!=='all')summary='';
+    content=groups+(done.length&&todayFilter==='all'?section('Completed',done,''):'');
+    if(todayMenu&&!content)content='<p class="group-empty">No open tasks for today.</p>';
   }
-  const projected=state.scope==='all'?(forecast.get(date)||[]):[];
+  const projected=state.scope==='all'&&todayFilter==='all'?(forecast.get(date)||[]):[];
   if(projected.length)content+='<section class="agenda-group forecast" aria-label="Repeat previews"><div class="group-head"><h3>Repeat previews</h3></div>'+
     projected.slice(0,state.limit).map(task=>'<button type="button" class="quiet projection-row" data-action="task" data-id="'+escape(task.id)+'">'+
       '<span>'+escape(task.title)+'</span><small>'+(task.tentative?'Tentative · after completion':'Expected repeat')+'</small></button>').join('')+'</section>';
-  if (!$('agenda-content')) $('agenda').innerHTML = '<div id="inline-slot"></div><div id="backup-slot"></div><div id="missed-slot"></div><div id="agenda-content"></div>';
+  if (!$('agenda-content')) $('agenda').innerHTML = '<div id="today-attention" hidden></div><div id="inline-slot"></div><div id="backup-slot"></div><div id="agenda-content"></div><div id="missed-slot"></div>';
+  $('today-attention').hidden=!attention;
+  $('today-attention').innerHTML=attention;
   const input = $('inline-title');
   if (!activeView || !input) $('inline-slot').innerHTML = inline;
   else {
@@ -970,6 +1008,7 @@ function render() {
   const journalHome=(inJournal||calendar)&&preferences().home==='journal';
   document.documentElement.classList.toggle('focused-list',data.list.has(state.scope)||state.scope==='inbox');
   const dayAgenda=state.scope==='all'&&!calendar;
+  if(!dayAgenda||state.date!==now())todayFilter='all';
   $('calendar-switch').hidden=!calendar&&!dayAgenda;
   $('day-actions').hidden=!dayAgenda;
   if(!dayAgenda)$('day-actions').open=false;
@@ -3112,6 +3151,7 @@ function syncDay() {
   const today=now();
   if(today===state.day)return;
   state.day=today;
+  todayFilter='all';
   if(state.followToday&&state.scope==='journal'&&journal.hasUnsaved(state.date)){
     state.followToday=false;
     journalRollover=true;
@@ -3124,6 +3164,7 @@ function checkDay() {
   const next=new Date();next.setHours(24,0,0,50);
   dayTimer=setTimeout(checkDay,Math.max(100,next.getTime()-Date.now()));
   syncDay();
+  refreshTodayDeadlines();
   if(state.ready&&!state.busy&&carryoverDay!==state.day){
     carryoverDay=state.day;
     if(preferences().carry==='move')void work(applyCarryover);
@@ -4016,7 +4057,7 @@ function onAction(e){
       if(!inCalendar())state.calendarLayer='tasks';
       state.calendarDetail=false;state.mode=id;state.followToday=id==='day'&&state.date===now();
       state.limit=50;render();return;
-    case 'workspace-today':state.mode='day';state.scope='all';state.rail=false;setDate(now(),true);return;
+    case 'workspace-today':todayFilter='all';state.mode='day';state.scope='all';state.rail=false;setDate(now(),true);return;
     case 'open-calendar':showCalendar();return;
     case 'calendar-grid':showCalendarGrid();return;
     case 'calendar-write':startWriting();return;
@@ -4178,6 +4219,14 @@ function onAction(e){
     case 'search-scope':switchSearchScope(b);return;
     case 'overview':planner.open('overview',state.scope);return;
     case 'suggest-today':planner.open('suggestions',state.scope);return;
+    case 'today-filter':{
+      const previous=todayFilter;
+      todayFilter=id===previous?'all':id;
+      state.limit=50;
+      render();
+      if(id==='all')$('today-attention').querySelector('[data-id="'+previous+'"]')?.focus({preventScroll:true});
+      return;
+    }
     case 'all-suggestions':openSearch('tasks',null,'suggested');return;
     case 'more-results':searchLimit+=60;renderSearch(searchQuery);return;
     case 'apply-filter':openSearch('tasks',preferences().filters.find(f=>f.id===id));return;
@@ -5100,7 +5149,7 @@ addEventListener('pagehide',flushLocalEditing);
 addEventListener('blur',flushLocalEditing);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushLocalEditing();else {checkDay();refreshMissed();}});
 addEventListener('focus',()=>{checkDay();refreshMissed();});
-setInterval(()=>{if(!document.hidden){refreshMissed();recovery.tick();}},60000);
+setInterval(()=>{if(!document.hidden){refreshTodayDeadlines();refreshMissed();recovery.tick();}},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)recovery.tick();});
 async function boot(){
   $('agenda').replaceChildren($('loading-template').content.cloneNode(true));

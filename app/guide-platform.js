@@ -238,7 +238,7 @@ export const platformLessons = [
       'After updating, open Kritado once before your next device backup. If you use iCloud Backup, check that Kritado is included in this device’s backup settings. A computer backup can also include your workspace. To recover your tasks, journal entries and books this way, restore the whole device from a backup that contains them.',
       'To keep a copy you can restore directly in Kritado, choose Settings → Backups and imports → Save protected backup. Save the file somewhere you can reach if you lose the device, and keep the passphrase. After reinstalling, choose Restore backup and enter that passphrase.',
       'Recovery points let you undo workspace changes on this device. They are excluded from device backups.',
-      'If your build offers OneDrive sync, finish syncing before switching devices. Connect the same personal Microsoft account to recover synced items. Deletions sync too.'
+      'With OneDrive connected, choose Sync now before switching phones. On the new iPhone, connect the same personal Microsoft account to recover synced items. Deletions sync too.'
     ]
   },
   {
