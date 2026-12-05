@@ -1175,6 +1175,7 @@ function startWriting(day=state.scope==='journal'&&journalView!=='day'?now():sta
   openJournal(day,entry.id);
 }
 
+let booksReturnToMenu=false;
 function showBook(bookId) {
   journalEntryId='';journalEditingId='';journalEntrySource=null;journalTagOrigin=null;
   journalView='books';books.open(bookId);
@@ -1194,7 +1195,8 @@ async function leaveJournal() {
   if(journalView==='books'){
     if(!books.back()){
       journalView='timeline';render();window.scrollTo(0,0);
-      document.querySelector('.journal-tools summary').focus({preventScroll:true});
+      const trigger=booksReturnToMenu?document.querySelector('.journal-tools summary'):$('journal-books-shortcut');
+      trigger.focus({preventScroll:true});
     }
     return;
   }
@@ -4036,7 +4038,7 @@ function onAction(e){
     case 'journal-view':
       if(journalView!==id)void work(async()=>{
         journalView=id;libraryLimit=24;
-        if(id==='books'){showBook();return;}
+        if(id==='books'){booksReturnToMenu=Boolean(b.closest('.journal-tools'));showBook();return;}
         render();
       });
       return;

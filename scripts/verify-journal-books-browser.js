@@ -11,10 +11,8 @@ async page=>{
   const toc=async()=>await action('chapter').evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
   const saved=async()=>await page.evaluate(async names=>(await (await import('./native.js')).native('load'))
     .filter(row=>row.kind==='journal'&&names.includes(row.value.title)).map(row=>row.value).sort((a,b)=>a.title.localeCompare(b.title)),names);
-  const shelfFromJournal=async()=>{
-    await page.locator('.journal-tools summary:visible').click();
-    await page.locator('[data-action=journal-view][data-id=books]:visible').click();
-  };
+  const shortcut=page.locator('#journal-books-shortcut');
+  const more=page.locator('.journal-tools summary');
   const createBook=async name=>{
     await action('create').click();await page.locator('#book-name').fill(name);
     await page.locator('#book-name-form button[type=submit]').click();
@@ -53,7 +51,7 @@ async page=>{
   const back=()=>page.locator('#journal-back:visible').click();
   const startViewport=page.viewportSize();
   try{
-    await page.goto(new URL('./sample.html',page.url()).href);
+    await page.goto(await page.evaluate(()=>new URL('./sample.html',location.href).href));
     await page.setViewportSize({width:1200,height:820});
     await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
     await page.getByRole('button',{name:'Journal',exact:true}).click();
@@ -67,9 +65,14 @@ async page=>{
     const [ganapati,saraswati,shanti]=names.map(name=>originals.find(entry=>entry.title===name));
     const all=[ganapati,saraswati,shanti];
     if(originals.length!==3)throw Error('Expected three ordinary journal entries.');
-    await shelfFromJournal();await createBook(first);
+    await more.click();await page.locator('.journal-tools [data-id=books]').click();await back();
+    if(!await more.evaluate(node=>node===document.activeElement))throw Error('Books menu lost return focus.');
+    await shortcut.press('Enter');await createBook(first);
     await page.setViewportSize({width:390,height:844});
     await addEntries(all);await arrange(all.map(e=>e.id));
+    for(const entry of all){
+      if(await chapter(entry.title).locator('time').getAttribute('datetime')!==entry.day)throw Error('Incorrect original date in contents.');
+    }
     await action('shelf').click();await createBook(second);
     await addEntries([saraswati,ganapati]);await arrange([saraswati.id,ganapati.id]);
     await openBook(first);await checkIds(all.map(e=>e.id));
@@ -102,6 +105,7 @@ async page=>{
     await page.setViewportSize({width:320,height:740});
     if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Table of contents overflowed at 320 px.');
     await action('shelf').click();await back();
+    if(!await shortcut.evaluate(node=>node===document.activeElement))throw Error('Books shortcut lost return focus.');
     const dated=id=>page.locator('[data-action=journal-view-entry][data-id="'+id+'"]:visible');
     for(const entry of all)await dated(entry.id).waitFor();
     await dated(saraswati.id).click();

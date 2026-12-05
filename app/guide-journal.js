@@ -70,8 +70,8 @@ export const journalLessons = [
     id: 'journal-books', title: 'Arrange journal entries into a book',
     steps: [
       'For a Nitya Stotra book, save each stotra as a titled journal entry. Paste its text in the script you read, keeping the verse breaks.',
-      'Open Journal → More (···) → Books → New book. Enter Nitya Stotra, choose Create book, then Add entries. Select each stotra, searching again as needed, and choose Add to book.',
-      'Open Edit contents. Move entries up or down into your recitation order and choose Done. Tap a title to read it, then Back to contents to choose the next one. Use Rename to change the book’s name.'
+      'Open Journal → Books → New book. Enter Nitya Stotra, choose Create book, then Add entries. Select each stotra, searching again as needed, and choose Add to book.',
+      'Open Reorder. Move entries up or down into your recitation order and choose Done. Tap a title to read it, then Back to contents to choose the next one. Use Rename to change the book’s name.'
     ]
   },
   {
@@ -79,7 +79,7 @@ export const journalLessons = [
     steps: [
       'Read an entry from a book and choose Entry options → Add to book. Select a second book, or create one. Each book keeps its own reading order.',
       'Edit a verse and choose Save. The correction appears in both books and on the entry’s original date in Timeline and Calendar.',
-      'To take it out of just one book, open that book and choose Edit contents → Remove from book. You can still read the entry in Journal and in its other books.'
+      'To take it out of just one book, open that book and choose Reorder (Manage entry for a single entry), then Remove from book. You can still read the entry in Journal and in its other books.'
     ]
   },
   {

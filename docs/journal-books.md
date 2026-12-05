@@ -5,9 +5,9 @@ A book is a table of contents for saved journal entries. Use it when reading ord
 ## Arrange a recitation
 
 1. In **Journal**, choose **Write entry**. Type or paste a stotra in its original script, with blank lines between verses. Give it a title and choose **Save**. Repeat for each stotra you want to include. If the entries already exist, start with the next step.
-2. Open **Journal → More → Books → New book**. Enter *Nitya Stotra* and choose **Create book**.
+2. Open **Journal → Books → New book**. Enter *Nitya Stotra* and choose **Create book**.
 3. Choose **Add entries**. Search for the first stotra and select it. You can change the search to find the next one and keep both selections. Choose **Add to book**.
-4. Choose **Edit contents**. Use **Move up** or **Move down** beside a title to set the recitation order, then choose **Done**. Select any title to read it. **Back to contents** returns to the book.
+4. Choose **Reorder**. Use **Move up** or **Move down** beside a title to set the recitation order, then choose **Done**. Select any title to read it. **Back to contents** returns to the book.
 
 To use a stotra in a second collection, open the saved entry and choose **Entry options → Add to book**. To correct a verse, choose **Edit**, make the change and choose **Save**. The correction appears in both books and on the original journal date. **Version history** on the entry gives you earlier saved writing.
 
@@ -15,7 +15,7 @@ To use a stotra in a second collection, open the saved entry and choose **Entry 
 
 | Action | Result |
 | --- | --- |
-| **Edit contents → Remove from book** | Removes the title from this table of contents. The journal entry and its places in other books stay available. |
+| **Reorder** (or **Manage entry**) → **Remove from book** | Removes the title from this table of contents. The journal entry and its places in other books stay available. |
 | **Entry options → Move to Trash** | Hides the entry from the timeline and all its books. Restore it from **Journal → More → Trash** to recover it in its previous positions. |
 | Permanently delete the entry from Trash | Deletes the journal entry and removes its references from every book. |
 
