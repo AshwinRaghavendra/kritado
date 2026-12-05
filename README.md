@@ -8,6 +8,14 @@ In Journal, you can arrange saved entries into a book with its own table of cont
 
 Settings explains each option beside its control. For a walkthrough, open **Browse feature guide** from the welcome screen or **Settings → Help & privacy**. Both work offline.
 
+## v1 scope
+
+The v1 feature set is frozen. Kritado supports personal tasks and journals, works offline, and uses a personal OneDrive account for optional workspace sync. Google Drive and iCloud Drive sync are outside v1.
+
+Today opens with overdue work, deadlines today, and the tasks you picked for today. A task can belong to more than one count. You can see the work, choose a task, or complete it directly from Today.
+
+The iPhone release checklist covers offline edits on two devices, recovering from OneDrive, restoring a protected Kritado backup, and restoring an iPhone from a Mac backup. [Signed iPhone sync and restore checks](docs/iphone-sync-and-restore.md)
+
 ## Run from source
 
 Install Git and Node.js 24 with npm. Clone the repository and run the shared tests.

@@ -68,8 +68,8 @@ export const taskLessons = [
     title: "Choose what deserves your attention today",
     requires: ['tasks'],
     steps: [
-      "Open Today → List actions → Overview. Select a list or Inbox to narrow the summary. Expand Today’s picks, upcoming deadlines, important unscheduled work or this week’s completions. A task planned after its deadline shows both dates.",
-      "On Today, open List actions → Suggestions. Each suggestion explains why it appeared. Choose Add to Today or Not today. Undo reverses the last choice.",
+      "Today opens with three counts. Overdue includes tasks past their due date or time. Due today includes all open deadlines today. My picks includes every task you chose for today, even when it is also due. Select a count to see its tasks, then Show all to return.",
+      "Choose tasks opens Suggestions. Choose Add to Today or Not today. Undo reverses the last choice. For upcoming deadlines and this week’s completions, open List actions → Overview.",
       "Expand Browse undated work to find tasks without dates, or Open full suggestions search for more choices. Group by list in Today’s List actions gathers the tasks by list."
     ]
   },

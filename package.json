@@ -5,7 +5,7 @@
   "license": "MPL-2.0",
   "type": "module",
   "scripts": {
-    "test": "node --test scripts/verify-edit-integrity.mjs scripts/verify-content-boundaries.mjs scripts/verify-record-time.mjs scripts/verify-ms-todo.mjs scripts/verify-sync-boundaries.mjs scripts/verify-sync-retention.mjs scripts/verify-ios-sync-bridge.mjs scripts/verify-feature-guide.mjs",
+    "test": "node --test scripts/verify-edit-integrity.mjs scripts/verify-content-boundaries.mjs scripts/verify-record-time.mjs scripts/verify-ms-todo.mjs scripts/verify-sync-boundaries.mjs scripts/verify-sync-retention.mjs scripts/verify-ios-sync-bridge.mjs scripts/verify-feature-guide.mjs scripts/verify-today.mjs",
     "build:trial": "node scripts/build-trial.mjs",
     "audit:release": "node scripts/audit-release-dependencies.mjs",
     "build": "node scripts/build.mjs",
