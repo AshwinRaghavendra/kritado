@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum RecoveryPoints {
-    private static let limit = 48 * 1024 * 1024
+    private static let limit = 128 * 1024 * 1024
     private static func valid(_ id: String) -> Bool {
         id.utf8.count == 78 && id.range(of: #"\A[0-9]{13}-[a-f0-9]{64}\z"#, options: .regularExpression) != nil
     }

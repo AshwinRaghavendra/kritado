@@ -64,6 +64,7 @@ private struct WriteJournalWidget: Widget {
 struct CaptureWidgets: WidgetBundle {
     var body: some Widget {
         AddTaskWidget()
+        TaskListWidget()
         WriteJournalWidget()
         StickyNoteWidget()
         JournalTagWidget()

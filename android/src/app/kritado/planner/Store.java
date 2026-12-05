@@ -13,8 +13,8 @@ import java.util.Set;
 
 final class Store extends SQLiteOpenHelper {
     static final int FILE_LIMIT = 5 * 1024 * 1024;
-    static final int BACKUP_LIMIT = 48 * 1024 * 1024;
-    static final int MESSAGE_LIMIT = 72 * 1024 * 1024;
+    static final int BACKUP_LIMIT = 128 * 1024 * 1024;
+    static final int MESSAGE_LIMIT = (2 * 256 + 1) * 1024 * 1024;
     private static final Set<String> KINDS = new HashSet<>(Arrays.asList("task","list","template","attachment","settings","journal","book"));
     private static Store instance;
 

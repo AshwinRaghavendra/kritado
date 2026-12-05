@@ -79,7 +79,8 @@ export const journalLessons = [
     steps: [
       'Read an entry from a book and choose Entry options → Add to book. Select a second book, or create one. Each book keeps its own reading order.',
       'Edit a verse and choose Save. The correction appears in both books and on the entry’s original date in Timeline and Calendar.',
-      'To take it out of just one book, open that book and choose Reorder (Manage entry for a single entry), then Remove from book. You can still read the entry in Journal and in its other books.'
+      'To take it out of just one book, open that book and choose Reorder (Manage entry for a single entry), then Remove from book. You can still read the entry in Journal and in its other books.',
+      'To remove the book itself, choose Delete book and confirm. The entries and their attachments stay in Journal and in other books.'
     ]
   },
   {

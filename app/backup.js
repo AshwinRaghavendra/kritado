@@ -1,4 +1,4 @@
-import {MAX_BACKUP,readBackup,writeBackup} from './model.js';
+import {MAX_BACKUP,MAX_BACKUP_FILE,readBackup,writeBackup} from './model.js';
 import {escape,formError} from './ui.js';
 
 // Version 1: 8-byte magic/version, 16-byte salt, 12-byte IV, AES-GCM ciphertext and 16-byte tag.
@@ -15,26 +15,73 @@ async function backupKey(password,salt) {
   return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
     {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
+// Compress large snapshots before encryption or native recovery storage. Decode in
+// bounded chunks so the expanded size is checked before assembling the JSON.
+// Keep files within the previous releases’ 48 MiB envelope readable there.
+const compressionThreshold=48*1024*1024-headerSize-16+1;
+const recoveryPrefix='kritado-gzip-v1:';
+async function compressedBytes(bytes){
+  if(bytes.length<compressionThreshold||typeof CompressionStream!=='function')return bytes;
+  const stream=new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  const packed=new Uint8Array(await new Response(stream).arrayBuffer());
+  return packed.length<bytes.length?packed:bytes;
+}
+async function expandText(bytes){
+  const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const chunks=[],utf8=new TextDecoder('utf-8',{fatal:true});
+  let size=0;
+  try{
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>MAX_BACKUP){await reader.cancel();throw Error('Expanded workspace exceeds the backup limit.');}
+      chunks.push(utf8.decode(value,{stream:true}));
+    }
+    chunks.push(utf8.decode());
+    return chunks.join('');
+  }finally{reader.releaseLock();}
+}
+async function recoveryText(records){
+  const text=writeBackup(records,false);
+  if(text.length<compressionThreshold/3)return text;
+  const bytes=encoder.encode(text),packed=await compressedBytes(bytes);
+  if(packed!==bytes&&recoveryPrefix.length+4*Math.ceil(packed.length/3)<bytes.length){
+    return recoveryPrefix+base64Bytes(packed);
+  }
+  return text;
+}
+async function readRecovery(text){
+  if(!text.startsWith(recoveryPrefix))return readBackup(text);
+  const encoded=text.slice(recoveryPrefix.length);
+  if(encoded.length>MAX_BACKUP_FILE)throw Error('Recovery point exceeds the supported size.');
+  const binary=atob(encoded),bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return readBackup(await expandText(bytes));
+}
 export async function protectBackup(text,password) {
   if(password.length<12)throw new Error('Use a passphrase with at least 12 characters.');
   const bytes=encoder.encode(text);
-  if(bytes.length+headerSize+16>MAX_BACKUP)throw new Error('This workspace exceeds the protected backup size limit.');
+  if(bytes.length>MAX_BACKUP)throw new Error('Workspace exceeds the expanded backup limit.');
+  const payload=await compressedBytes(bytes);
+  if(payload.length+headerSize+16>MAX_BACKUP_FILE)throw new Error('This workspace exceeds the protected backup size limit.');
   const header=new Uint8Array(headerSize);
   header.set(magic);
+  if(payload!==bytes)header[7]=2;
   crypto.getRandomValues(header.subarray(8));
   const key=await backupKey(password,header.subarray(8,24));
-  const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv:header.subarray(24),additionalData:header},key,bytes);
+  const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv:header.subarray(24),additionalData:header},key,payload);
   const output=new Uint8Array(headerSize+sealed.byteLength);
   output.set(header);output.set(new Uint8Array(sealed),headerSize);
   return output;
 }
 export async function unlockBackup(bytes,password) {
-  if(!protectedBackup(bytes)||bytes[7]!==1)throw new Error('Unsupported protected backup version.');
-  if(bytes.length<headerSize+16||bytes.length>MAX_BACKUP)throw new Error('Invalid protected backup size.');
+  if(!protectedBackup(bytes)||![1,2].includes(bytes[7]))throw new Error('Unsupported protected backup version.');
+  if(bytes.length<headerSize+16||bytes.length>MAX_BACKUP_FILE)throw new Error('Invalid protected backup size.');
   const header=bytes.subarray(0,headerSize),key=await backupKey(password,header.subarray(8,24));
   try {
     const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:header.subarray(24),additionalData:header},key,bytes.subarray(headerSize));
-    return decoder.decode(raw);
+    return bytes[7]===2?expandText(new Uint8Array(raw)):decoder.decode(raw);
   } catch { throw new Error('Could not unlock this backup. Check the passphrase and file.'); }
 }
 export function base64Bytes(bytes){
@@ -46,7 +93,7 @@ export function base64Bytes(bytes){
 }
 
 // Device-specific schedule. The hosts keep verified files outside the workspace database.
-export function localRecovery({native,dialog,header,preview,waitForSaves,ready}){
+export function localRecovery({native,dialog,header,preview,waitForSaves,ready,onFailure}){
   const scheduleKey='kritado.recovery.days',checkKey='kritado.recovery.checked';
   const schedules=new Map([[0,'Off'],[1,'Daily'],[7,'Weekly'],[30,'Every 30 days']]);
   let operation=null,retryAfter=0,lastError='';
@@ -60,7 +107,7 @@ export function localRecovery({native,dialog,header,preview,waitForSaves,ready})
       const records=await native('all');
       records.sort((a,b)=>a.kind.localeCompare(b.kind)||a.value.id.localeCompare(b.value.id));
       // Identical workspaces produce identical bytes, so an unchanged day does not evict history.
-      const id=await invoke('save',{text:writeBackup(records,false)});
+      const id=await invoke('save',{text:await recoveryText(records)});
       localStorage.setItem(checkKey,String(Date.now()));lastError='';retryAfter=0;
       return id;
     })();
@@ -72,7 +119,7 @@ export function localRecovery({native,dialog,header,preview,waitForSaves,ready})
     const cadence=days(),time=Date.now(),last=Number(localStorage.getItem(checkKey))||0;
     if(!schedules.has(cadence)||!cadence||!ready()||document.hidden||operation||time<retryAfter)return;
     if(last<=time&&time-last<cadence*86400000)return;
-    void capture().catch(()=>{});
+    void capture().catch(error=>onFailure?.('Automatic recovery point failed. '+error.message));
   }
   async function show(isCurrent){
     const ids=await invoke('list');
@@ -96,7 +143,7 @@ export function localRecovery({native,dialog,header,preview,waitForSaves,ready})
     return show(isCurrent);
   }
   async function review(id,isCurrent){
-    const rows=readBackup(await invoke('read',{id}));
+    const rows=await readRecovery(await invoke('read',{id}));
     if(isCurrent())preview('Recovery point · '+label(id),rows);
   }
   async function confirmRemoval(isCurrent){

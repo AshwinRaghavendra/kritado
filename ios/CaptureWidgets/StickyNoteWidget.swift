@@ -116,3 +116,79 @@ struct JournalTagWidget: Widget {
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
+
+struct TaskListChoice: AppEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Task list"
+    static let defaultQuery = TaskListQuery()
+    let id: String
+    let title: String
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
+    init(_ list: StickyPreview.TaskList) { id = list.id; title = list.title }
+}
+
+struct TaskListQuery: EntityQuery {
+    func defaultResult() async -> TaskListChoice? {
+        let lists = StickyPreview.taskLists()
+        return lists.count == 1 ? TaskListChoice(lists[0]) : nil
+    }
+    func suggestedEntities() async throws -> [TaskListChoice] {
+        StickyPreview.taskLists().map(TaskListChoice.init)
+    }
+    func entities(for identifiers: [String]) async throws -> [TaskListChoice] {
+        identifiers.compactMap { StickyPreview.taskLists(id: $0).first.map(TaskListChoice.init) }
+    }
+}
+
+struct TaskListIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Task list"
+    @Parameter(title: "List") var list: TaskListChoice?
+}
+
+private struct TaskListEntry: TimelineEntry {
+    let date = Date()
+    let list: StickyPreview.TaskList?
+}
+
+private struct TaskListProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> TaskListEntry { TaskListEntry(list: nil) }
+    func snapshot(for configuration: TaskListIntent, in context: Context) async -> TaskListEntry {
+        if let choice = configuration.list {
+            return TaskListEntry(list: StickyPreview.taskLists(id: choice.id).first)
+        }
+        let lists = StickyPreview.taskLists()
+        return TaskListEntry(list: lists.count == 1 ? lists[0] : nil)
+    }
+    func timeline(for configuration: TaskListIntent, in context: Context) async -> Timeline<TaskListEntry> {
+        let entry = await snapshot(for: configuration, in: context)
+        return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(3600)))
+    }
+}
+
+struct TaskListWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: StickyPreview.listKind, intent: TaskListIntent.self, provider: TaskListProvider()) { entry in
+            VStack(alignment: .leading, spacing: 4) {
+                Label(entry.list?.title ?? "Task list", systemImage: "checklist").font(.headline).lineLimit(1)
+                if let list = entry.list {
+                    if list.lines.isEmpty {
+                        Text("No open tasks").font(.subheadline)
+                    } else {
+                        let lines = list.lines.split(separator: "\n")
+                        ForEach(lines.indices, id: \.self) { index in
+                            Text(verbatim: String(lines[index])).font(.subheadline).lineLimit(1)
+                        }
+                    }
+                } else {
+                    Text("Allow a list in Kritado, then choose it in Edit Widget.").font(.caption)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .privacySensitive()
+            .widgetURL(entry.list.flatMap { URL(string: "kritado-capture://list/" + $0.id) })
+            .containerBackground(for: .widget) { Color(uiColor: .secondarySystemBackground) }
+        }
+        .configurationDisplayName("Task list")
+        .description("See open tasks from a list and tap to open it in Kritado.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}

@@ -116,7 +116,7 @@ final class Store {
     }
 
     // Attaching the opt-in previews gives journal edits and widget revocations
-    // one rollback-journal transaction. Other workspace writes never open it.
+    // one rollback-journal transaction. Task list previews share that transaction.
     private func attachSticky(create: Bool = false) throws -> Bool {
         guard let file = try StickyPreview.file(create: create) else { return false }
         try execute("ATTACH DATABASE ? AS sticky", [file.path])
@@ -125,12 +125,60 @@ final class Store {
                 throw HostError(message: "Could not protect widget previews.")
             }
             try execute("CREATE TABLE IF NOT EXISTS sticky.notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,excerpt TEXT NOT NULL,day TEXT NOT NULL)")
+            try execute("CREATE TABLE IF NOT EXISTS sticky.task_lists(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,lines TEXT NOT NULL)")
             try execute("CREATE TABLE IF NOT EXISTS sticky.tag(id INTEGER PRIMARY KEY CHECK(id=1),label TEXT NOT NULL,lines TEXT NOT NULL)")
         } catch {
             try? execute("DETACH DATABASE sticky")
             throw error
         }
         return true
+    }
+
+    // Only lists explicitly selected in Kritado can expose task titles to WidgetKit.
+    private func refreshListWidgets() throws -> Bool {
+        var changed = false
+        for row in try syncRows("SELECT id,title,lines FROM sticky.task_lists") {
+            let id = row[0]
+            guard let title = try syncRows("SELECT json_extract(payload,'$.name') FROM records WHERE kind='list' AND id=?", [id]).first?.first else {
+                try execute("DELETE FROM sticky.task_lists WHERE id=?", [id])
+                changed = true
+                continue
+            }
+            let titles = try syncRows("""
+                SELECT substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120)
+                FROM records WHERE kind='task' AND json_extract(payload,'$.listId')=?
+                AND coalesce(json_extract(payload,'$.completed'),0)=0 AND coalesce(json_extract(payload,'$.deleted'),0)=0
+                AND coalesce(json_extract(payload,'$.skipped'),0)=0
+                ORDER BY json_extract(payload,'$.priority') DESC,json_extract(payload,'$.created'),id LIMIT 5
+                """, [id]).compactMap { $0.first }.joined(separator: "\n")
+            if row[1] != title || row[2] != titles {
+                try execute("UPDATE sticky.task_lists SET title=?,lines=? WHERE id=?", [title, titles, id])
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    func setListWidget(id: String, enabled: Bool) throws {
+        guard try attachSticky(create: enabled) else { return }
+        defer { try? execute("DETACH DATABASE sticky") }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if enabled {
+                guard try !syncRows("SELECT 1 FROM records WHERE kind='list' AND id=?", [id]).isEmpty else {
+                    throw HostError(message: "Choose an existing list.")
+                }
+                try execute("INSERT OR IGNORE INTO sticky.task_lists VALUES(?,'','')", [id])
+                _ = try refreshListWidgets()
+            } else {
+                try execute("DELETE FROM sticky.task_lists WHERE id=?", [id])
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind)
     }
 
     private func activeWidgetTag() throws -> String {
@@ -230,10 +278,12 @@ final class Store {
         guard let upsert = data["upsert"] as? [[String: Any]], let drop = data["drop"] as? [[String: Any]], upsert.count <= 100000, drop.count <= 100000 else { throw HostError(message: "Invalid workspace commit.") }
         let replace = data["replace"] as? Bool == true
         let journalsChanged = replace || upsert.contains { $0["kind"] as? String == "journal" } || drop.contains { $0["kind"] as? String == "journal" }
-        let hasSticky = try journalsChanged && attachSticky()
+        let listsChanged = replace || (upsert + drop).contains { ["task", "list"].contains($0["kind"] as? String ?? "") }
+        let hasSticky = try (journalsChanged || listsChanged) && attachSticky()
+        var reloadLists = false
         defer { if hasSticky { try? execute("DETACH DATABASE sticky") } }
         var reloadSticky = false
-        let tag = hasSticky ? try activeWidgetTag() : ""
+        let tag = hasSticky && journalsChanged ? try activeWidgetTag() : ""
         var reloadTag = false
         try execute("BEGIN IMMEDIATE")
         do {
@@ -247,6 +297,8 @@ final class Store {
                 try execute("DELETE FROM draft_files")
                 try execute("DELETE FROM records")
                 if hasSticky {
+                    try execute("DELETE FROM sticky.task_lists")
+                    reloadLists = sqlite3_changes(db) > 0
                     try execute("DELETE FROM sticky.notes")
                     reloadSticky = sqlite3_changes(db) > 0
                     try execute("DELETE FROM sticky.tag")
@@ -296,8 +348,10 @@ final class Store {
                 throw HostError(message: "Workspace attachments exceed the size limit.")
             }
             if !tag.isEmpty && !replace { reloadTag = try refreshTagPreview() }
+            if listsChanged && hasSticky && !replace { reloadLists = try refreshListWidgets() }
             if let sync { try updateSync(sync) }
             try execute("COMMIT")
+            if reloadLists { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind) }
             if reloadSticky { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind) }
             if reloadTag { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind) }
         } catch {

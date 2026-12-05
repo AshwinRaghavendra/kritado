@@ -1,11 +1,13 @@
 import {captureZone,readZone} from './record-time.js';
-import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, legacyJournalMetadata, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, MAX_EXPORT_BYTES, boundedText } from './phase1.js';
+import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, legacyJournalMetadata, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
 export const DEFAULT_LIST_COLOR = 'indigo';
 export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color : DEFAULT_LIST_COLOR;
-export const MAX_BACKUP = MAX_EXPORT_BYTES;
+// Full workspaces have a separate budget from selected-item exports.
+export const MAX_BACKUP = 256 * 1024 * 1024;
+export const MAX_BACKUP_FILE = 128 * 1024 * 1024;
 export const MAX_FILE = 5 * 1024 * 1024;
 const MAX_BACKUP_BASE64 = 40 * 1024 * 1024;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -372,7 +374,7 @@ export function writeBackup(records,includeExportTime=true) {
     }
     yield ']}';
   }
-  const raw=boundedText(parts());
+  const raw=boundedText(parts(),'',MAX_BACKUP,'Workspace backups support up to 256 MiB of expanded data.');
   validateBackup(data,false);
   return raw;
 }
@@ -442,7 +444,7 @@ function validateBackup(data,individualSyncRecord) {
       (data.format !== 'kritado' && !isEarlierBackup(data))) {
     throw new Error('Choose a Kritado workspace backup.');
   }
-  let bytes = 0, journalCount = 0;
+  let bytes = 0;
   const records = [];
   const seen = new Set();
   for (const record of data.records) {
@@ -471,7 +473,6 @@ function validateBackup(data,individualSyncRecord) {
         history:details.history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
       }));
     } else if (kind === 'journal') {
-      if(++journalCount>20000)throw new Error('This backup contains too many journal entries.');
       if(!/^j:[A-Za-z0-9_-]{1,98}$/.test(value.id)||!validDay(value.day)||
         typeof value.body!=='string'||value.body.length>MAX_JOURNAL_BODY||!JOURNAL_TYPES.includes(value.type)||
         ['created','updated','deleted'].some(field=>value[field]!==timestamp(value[field]))) {

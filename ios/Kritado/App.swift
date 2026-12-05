@@ -2,9 +2,26 @@ import OSLog
 import UIKit
 import WebKit
 import WidgetKit
+import UserNotifications
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
+final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await MainActor.run {
+            let scene = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }.first
+            scene?.openReminder(response)
+        }
+    }
+
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
         for scene in application.connectedScenes {
             (scene.delegate as? SceneDelegate)?.openPendingSticky()
@@ -12,6 +29,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if (try? StickyPreview.file()) != nil {
             WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind)
             WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind)
+            WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind)
         }
     }
 }
@@ -19,6 +37,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var stickyIDAfterUnlock: String?
+
+    func openReminder(_ response: UNNotificationResponse) {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let host = window?.rootViewController as? HostController else { return }
+        let request = response.notification.request
+        if let id = request.content.userInfo["taskID"] as? String {
+            host.deliverLaunch(["event": "showTask", "id": id])
+        } else if request.identifier.hasPrefix("kritado:focus:") {
+            host.deliverLaunch(["event": "openFocus"])
+        }
+    }
 
     func openPendingSticky() {
         if let id = stickyIDAfterUnlock, let host = window?.rootViewController as? HostController {
@@ -46,6 +75,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         case "kritado-capture://journal": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "writeJournal"])
         case "kritado-capture://tag": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "showJournalTag"])
         default:
+            if url.host == "list" && url.scheme == "kritado-capture" {
+                let id = String(url.path.dropFirst())
+                guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil else { return false }
+                host.deliverLaunch(["event": "openWidget", "source": "list/" + id])
+                return true
+            }
             let prefix = "kritado-capture://entry/"
             guard url.absoluteString.hasPrefix(prefix) else { return false }
             let id = String(url.absoluteString.dropFirst(prefix.count))
@@ -68,6 +103,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         window.makeKeyAndVisible()
         self.scene(scene, openURLContexts: connectionOptions.urlContexts)
+        if let response = connectionOptions.notificationResponse { openReminder(response) }
     }
 }
 
@@ -240,17 +276,13 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let data = body["data"] as? [String: Any] ?? [:]
         do {
             if command == "oneDriveCapability" || command == "microsoftTodoCapability" {
-                reply(id, value: MicrosoftConnection.available)
+                reply(id, value: true)
                 return
             }
             // Offline snapshot imports use SHA-256 even in builds without cloud access.
             if command == "syncDigest" {
                 reply(id, value: try MicrosoftConnection.crypto(command, data))
                 return
-            }
-            if !MicrosoftConnection.available && (command.hasPrefix("oneDrive") || command.hasPrefix("sync") ||
-                command.hasPrefix("microsoftTodo") || data["syncTxn"] != nil) {
-                throw HostError(message: "Microsoft integration is unavailable in this iOS build.")
             }
             let value: Any
             switch command {
@@ -264,6 +296,11 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "setJournalWidgetTag":
                 guard let tag = data["tag"] as? String else { throw HostError(message: "Invalid journal tag.") }
                 try workspace().setJournalWidgetTag(tag)
+                value = true
+            case "listWidgetStatus": value = !StickyPreview.taskLists(id: data["id"] as? String ?? "").isEmpty
+            case "setListWidget":
+                guard let listID = data["id"] as? String, let enabled = data["enabled"] as? Bool else { throw HostError(message: "Invalid list selection.") }
+                try workspace().setListWidget(id: listID, enabled: enabled)
                 value = true
             case "setStickyNote":
                 guard let noteID = data["id"] as? String, let enabled = data["enabled"] as? Bool else {
@@ -298,6 +335,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 value = pendingLaunch as Any? ?? NSNull()
                 pendingLaunch = nil
                 DispatchQueue.main.async { self.drainShares() }
+            case "syncLinked": value = try !workspace().syncRows("SELECT 1 FROM sync_control").isEmpty
             case "oneDriveRead":
                 // Keychain may survive uninstall. Only a previously linked database
                 // can resume a connection without a new interactive sign-in.

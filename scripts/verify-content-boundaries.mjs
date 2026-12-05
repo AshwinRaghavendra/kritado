@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {joinJournalExport,readCalendarFile,sharedContent,taskNotesMarkdown,taskNotesText} from '../app/handoff.js';
 import {journalBodyHtml,journalDetailsText} from '../app/journal-format.js';
-import {makeJournal,readBackup} from '../app/model.js';
+import {makeJournal,readBackup,shiftDay,writeBackup} from '../app/model.js';
+
+import {protectBackup,unlockBackup} from '../app/backup.js';
 
 const calendar=['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:project-review','DTSTART;VALUE=DATE:20261128',
   'X-APP-COLOR:blue','SUMMARY;LANGUAGE=en;X-LABEL="local:time":Project: review',
@@ -35,3 +37,20 @@ assert.equal(joinJournalExport(['日','é'],'\n',6),'日\né');
 assert.throws(()=>joinJournalExport(snippets(),'\n',5),/too large/i);
 assert.equal(parsed,2,'Stop consuming the export once the UTF-8 budget is exhausted.');
 console.log('Verified calendar property isolation, literal journal text, and bounded task and journal exports.');
+
+// A full workspace can cross the former 48 MiB ceiling without any record
+// reaching its individual limit. Preserve the original format for older clients.
+const shortPassword='sample backup passphrase';
+const small=await protectBackup(backup,shortPassword);
+assert.equal(small[7],1);
+assert.equal(await unlockBackup(small,shortPassword),backup);
+const body='Journal writing. '.repeat(2250);
+const journalRows=Array.from({length:1400},(_,index)=>({
+  kind:'journal',value:makeJournal(shiftDay('2020-01-01',index),{id:'j:large'+index,body})
+}));
+const large=writeBackup(journalRows);
+assert(Buffer.byteLength(large)>48*1024*1024);
+const encrypted=await protectBackup(large,shortPassword);
+assert.equal(encrypted[7],2);
+assert.equal(await unlockBackup(encrypted,shortPassword),large);
+await assert.rejects(unlockBackup(encrypted,'incorrect passphrase'));

@@ -20,7 +20,7 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 final class RecoveryPoints {
-    private static final int LIMIT=48*1024*1024;
+    private static final int LIMIT=Store.BACKUP_LIMIT;
     private static final Pattern ID=Pattern.compile("[0-9]{13}-[a-f0-9]{64}");
     private static String hash(byte[] bytes) throws NoSuchAlgorithmException {
         StringBuilder out=new StringBuilder(64);

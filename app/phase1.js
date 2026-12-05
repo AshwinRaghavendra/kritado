@@ -153,7 +153,7 @@ const integer = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, ma
 export const APP_PALETTES = Object.freeze({indigo:'Blue', royal:'Royal Blue & Gold', clay:'Clay', plum:'Plum', graphite:'Graphite'});
 export const UI_FONTS = Object.freeze({ubuntu:'Ubuntu Sans',atkinson:'Atkinson Hyperlegible Next',noto:'Noto Serif'});
 export const normalizeFont = key => Object.hasOwn(UI_FONTS,key)?key:'ubuntu';
-export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'indigo';
+export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'royal';
 
 export const settingsDetails = value => ({
   smartCapture: value.smartCapture !== false, keepCaptureText: value.keepCaptureText === true,
@@ -264,13 +264,13 @@ function parseCsv(input) {
 
 export const MAX_EXPORT_BYTES=48*1024*1024;
 const exportEncoder=new TextEncoder();
-export function boundedText(parts,separator='',limit=MAX_EXPORT_BYTES){
+export function boundedText(parts,separator='',limit=MAX_EXPORT_BYTES,message='This export is too large. Choose fewer items.'){
   const chunks=[],separatorBytes=exportEncoder.encode(separator).byteLength;
   let remaining=limit;
   for(const part of parts){
     if(chunks.length)remaining-=separatorBytes;
     if(part.length>remaining||(remaining-=exportEncoder.encode(part).byteLength)<0)
-      throw Error('This export is too large. Choose fewer items.');
+      throw Error(message);
     chunks.push(part);
   }
   return chunks.join(separator);

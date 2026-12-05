@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 namespace Kritado {
     internal static class RecoveryPoints {
-        private const int Limit=48*1024*1024;
+        private const int Limit=Store.BackupLimit;
         private static readonly Regex Key=new Regex(@"\A[0-9]{13}-[a-f0-9]{64}\z",RegexOptions.CultureInvariant);
         private static readonly byte[] Context=Encoding.UTF8.GetBytes("Kritado local recovery point v1");
         private static string Hash(byte[] bytes){
