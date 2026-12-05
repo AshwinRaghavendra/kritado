@@ -10,8 +10,8 @@ using System.Web.Script.Serialization;
 namespace Kritado {
     internal sealed partial class Store : IDisposable {
         internal const int FileLimit = 5 * 1024 * 1024;
-        internal const int BackupLimit = 48 * 1024 * 1024;
-        internal const int MessageLimit = 72 * 1024 * 1024;
+        internal const int BackupLimit = 128 * 1024 * 1024;
+        internal const int MessageLimit = (2 * 256 + 1) * 1024 * 1024;
         internal static readonly HashSet<string> Kinds = new HashSet<string>(new[]{"task","list","template","attachment","settings","journal","book"});
         internal static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = MessageLimit, RecursionLimit = 64 }; }
         private readonly IntPtr db;

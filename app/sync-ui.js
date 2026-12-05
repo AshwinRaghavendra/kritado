@@ -13,6 +13,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
   let applying=null,disconnecting=false;
   let cadence=localStorage.getItem(cadenceKey);
   if(!cadences.has(cadence))cadence='automatic';
+  let inheritedLink=false;
   let followUp=false,requestTextOnly=false;
   const legacy='kritado.onedrive.v1';
   const visible=()=>Boolean(document.querySelector('#sheet[open] #onedrive-panel'));
@@ -48,7 +49,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
       (disconnecting?'<button class="primary" data-action="sync-disconnect">Finish disconnecting</button>':signingIn&&mobileAuth?'<button class="outline" data-action="sync-cancel">Cancel sign-in</button>':old&&!config?'<button class="outline" data-action="sync-disconnect">Disconnect preview workspace</button>':
       config&&!config.fullWorkspace?'<button class="primary" data-action="sync-expand">Enable full workspace sync</button><button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
       (config||unreadable)?'<button class="primary" data-action="sync-now">Sync now</button>'+(config?.fullWorkspace?'<button class="quiet" data-action="sync-clean">Clean up sync history</button>':'')+'<button class="outline" data-action="sync-connect">Sign in again</button><button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
-      '<button class="primary" data-action="sync-connect">Connect OneDrive</button>')+'</div></div>');
+      '<button class="primary" data-action="sync-connect">Connect OneDrive</button>'+(inheritedLink?'<button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':''))+'</div></div>');
     document.querySelector('#onedrive-cadence').onchange=event=>{
       const value=event.target.value;
       if(!cadences.has(value))return;
@@ -136,11 +137,12 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
       show('Sync is off. Choose Finish disconnecting to clear the local connection.');
       return;
     }
-    localStorage.removeItem(legacy);unreadable=false;disconnecting=false;show('Sync is off.');
+    localStorage.removeItem(legacy);inheritedLink=false;unreadable=false;disconnecting=false;show('Sync is off.');
   }
   const initialized=(async()=>{
     if(isIOS){available=await native('oneDriveCapability').catch(()=>false);if(!available)return;}
     const raw=await native('oneDriveRead');
+    if(!raw&&isIOS)inheritedLink=await native('syncLinked');
     if(raw){
       config=JSON.parse(raw);
       if(config.disconnecting){await finishDisconnect();return;}
@@ -159,7 +161,10 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied}){
       if(name==='sync-open'){open();return;}
       if(name==='sync-expand'){await run(false,true);return;}
       if(name==='sync-cancel'&&signingIn&&mobileAuth){await native('oneDriveCancel');return;}
-      if(name==='sync-connect'){await run(true);return;}
+      if(name==='sync-connect'){
+        if(!config&&!confirm('Connect this workspace to OneDrive? Anyone with access to the OneDrive app folder can recover your journal, tasks and files.'))return;
+        await run(true);return;
+      }
       if(name==='sync-now'){await run(false,false,true);return;}
       if(name==='sync-clean'){await run(false,false,true,true);return;}
       if(name==='sync-disconnect'){

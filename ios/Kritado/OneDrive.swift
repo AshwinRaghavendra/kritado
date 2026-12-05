@@ -36,12 +36,6 @@ private func parameters(_ items: [URLQueryItem]?) throws -> [String: String] {
 }
 
 final class MicrosoftConnection: NSObject, ASWebAuthenticationPresentationContextProviding {
-    #if KRITADO_MICROSOFT_PREVIEW
-    static let available = true
-    #else
-    static let available = false
-    #endif
-
     private weak var owner: UIViewController?
     private var session: ASWebAuthenticationSession?
     private var authTimer: Timer?

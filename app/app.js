@@ -859,20 +859,24 @@ function renderAgenda(visible,forecast) {
     '<label>List<select id="inline-list" name="list"></select></label></div>'+
     '<div id="inline-date-preview" class="inline-date-preview" hidden><span id="inline-date-label" aria-live="polite"></span>'+
     '<button type="button" class="quiet" id="inline-smart-toggle" data-action="inline-smart">Keep text</button></div><div class="capture-chips" id="inline-chips"></div></form>' : '';
-  const hasOverview=state.scope==='all'&&!inCalendar();
-  const todayMenu=hasOverview&&date===now();
+  const dayAgenda=state.scope==='all'&&!inCalendar();
+  const todayMenu=dayAgenda&&date===now();
   const moreActions=[
+    dayAgenda ? '<button data-action="overview">Overview</button>' : '',
     state.scope==='completed' ? '<button data-action="repeat-cleanup">Clean up completed repeats</button>' : '',
     todayMenu ? '<button data-action="suggest-today">Suggestions</button><button data-action="focus">Focus and review</button><button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list</button>' : '',
-    (todayMenu||isList||state.scope==='inbox')&&(isAndroid||isWindows)?'<button data-action="widget">Task list widget</button>':'',
+    ((todayMenu||isList||state.scope==='inbox')&&(isAndroid||isWindows)||isList&&isIOS)?'<button data-action="widget">Task list widget</button>':'',
     todayMenu&&(isAndroid||isIOS)?'<button data-action="pin-capture-widget" data-id="task">Add task widget</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
     state.scope!=='trash' ? '<button data-action="share">Share tasks</button>' : '',
     activeView ? '<button data-action="add-date">Add a task with details</button>' : ''
   ].join('');
-  const toolsMarkup = '<div class="agenda-tools">'+(hasOverview?'<button class="quiet" data-action="overview">Overview</button>':'')+
-    (moreActions?'<details class="action-disclosure"><summary>List actions</summary><div class="action-items">'+moreActions+'</div></details>':'')+'</div>';
+  if(dayAgenda){
+    const menu=$('day-actions').querySelector('.action-items');
+    if(menu.innerHTML!==moreActions)menu.innerHTML=moreActions;
+  }
+  const toolsMarkup = !dayAgenda&&moreActions?'<div class="agenda-tools"><details class="action-disclosure"><summary>List actions</summary><div class="action-items">'+moreActions+'</div></details></div>':'';
   let summary='';
   let content='';
   if(state.scope==='trash'){
@@ -952,7 +956,7 @@ function renderAgenda(visible,forecast) {
   const previousTools=$('agenda-content').querySelector('.action-disclosure');
   const toolsFocused=previousTools?.firstElementChild===document.activeElement;
   const toolsOpen=previousTools?.open;
-  $('agenda-content').innerHTML='<div class="agenda-header">'+summary+toolsMarkup+'</div>'+content;
+  $('agenda-content').innerHTML=(summary||toolsMarkup?'<div class="agenda-header">'+summary+toolsMarkup+'</div>':'')+content;
   const tools=$('agenda-content').querySelector('.action-disclosure');
   if(tools && toolsOpen)tools.open=true;
   if(tools && toolsFocused)tools.firstElementChild.focus({preventScroll:true});
@@ -965,25 +969,30 @@ function render() {
   const calendar=inCalendar(), journalLayer=calendar&&state.calendarLayer==='journal';
   const journalHome=(inJournal||calendar)&&preferences().home==='journal';
   document.documentElement.classList.toggle('focused-list',data.list.has(state.scope)||state.scope==='inbox');
-  $('calendar-switch').hidden=!calendar;
+  const dayAgenda=state.scope==='all'&&!calendar;
+  $('calendar-switch').hidden=!calendar&&!dayAgenda;
+  $('day-actions').hidden=!dayAgenda;
+  if(!dayAgenda)$('day-actions').open=false;
   const combined=calendar&&state.calendarLayer==='both';
   $('calendar-layer').value=state.calendarLayer;
-  $('calendar-layer').parentElement.hidden=preferences().home!=='both';
-  $('calendar-task-actions').hidden=journalLayer;
+  $('calendar-layer').parentElement.hidden=!calendar||preferences().home!=='both';
+  $('calendar-task-actions').hidden=!calendar||journalLayer;
   $('calendar-add').hidden=state.calendarDetail;
   const mobileCapture=document.querySelector('.mobile-nav .nav-add');
-  mobileCapture.dataset.action=journalLayer?'start-writing':'add';
-  mobileCapture.lastElementChild.textContent=journalLayer?'Write entry':'Add task';
+  const combinedHome=preferences().home==='both';
+  mobileCapture.dataset.action=journalLayer&&!combinedHome?'start-writing':'add';
+  mobileCapture.lastElementChild.textContent=journalLayer&&!combinedHome?'Write entry':'Add task';
   document.documentElement.classList.toggle('journal-surface',inJournal||journalLayer);
-  $('calendar-range').hidden=state.calendarDetail;
-  for(const button of $('calendar-switch').querySelectorAll('button[data-id]'))button.setAttribute('aria-pressed',String(button.dataset.id===state.calendarLayer||button.dataset.id===state.mode));
+  $('calendar-range').hidden=calendar&&state.calendarDetail;
+  for(const button of $('calendar-range').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.id===state.mode));
   $('calendar-journal').hidden=!(journalLayer&&state.calendarDetail);
   $('calendar-day-stream').hidden=!(combined&&state.calendarDetail);
   document.documentElement.dataset.home=preferences().home;
   document.documentElement.classList.toggle('journal-home',journalHome);
   const search=document.querySelector('.search-open');
-  search.setAttribute('aria-label',(inJournal||journalLayer)?'Find entries':'Find a task');
-  search.querySelector('span:not(.ui-icon)').textContent=(inJournal||journalLayer)?'Find entries':'Search tasks';
+  search.querySelector('kbd').textContent=isIOS||/Mac/.test(navigator.platform)?'⌘K':'Ctrl K';
+  search.setAttribute('aria-label',combinedHome?'Search tasks and journal':(inJournal||journalLayer)?'Find entries':'Find a task');
+  search.querySelector('span:not(.ui-icon)').textContent=combinedHome?'Search':(inJournal||journalLayer)?'Find entries':'Search tasks';
   const all=journalHome&&(inJournal||journalLayer)?[]:tasks().map(localPlan);
   $('journal-pane').hidden=!inJournal;
   $('agenda').hidden=inJournal||(calendar&&(!state.calendarDetail||state.calendarLayer!=='tasks'));
@@ -1175,6 +1184,7 @@ function startWriting(day=state.scope==='journal'&&journalView!=='day'?now():sta
   openJournal(day,entry.id);
 }
 
+let booksReturnToMenu=false;
 function showBook(bookId) {
   journalEntryId='';journalEditingId='';journalEntrySource=null;journalTagOrigin=null;
   journalView='books';books.open(bookId);
@@ -1194,7 +1204,8 @@ async function leaveJournal() {
   if(journalView==='books'){
     if(!books.back()){
       journalView='timeline';render();window.scrollTo(0,0);
-      document.querySelector('.journal-tools summary').focus({preventScroll:true});
+      const trigger=booksReturnToMenu?document.querySelector('.journal-tools summary'):$('journal-books-shortcut');
+      trigger.focus({preventScroll:true});
     }
     return;
   }
@@ -2458,7 +2469,7 @@ function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,
     '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value=""><input type="hidden" id="capture-plan-override" value="">'+
     '<label>Template<select id="capture-template"><option value="">Choose a template</option>'+templates.map(t=>'<option value="'+escape(t.id)+'"'+selected(draft?.template,t.id)+'>'+escape(t.name)+'</option>').join('')+'</select></label>'+
     '<p class="hint">Add one task per line. For a single task, try “Call tomorrow at 9am @Work #errands”.</p>'+
-    '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
+    (isIOS?'<p class="hint">For dictation, tap the microphone on the iOS keyboard.</p>':'')+'<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
     '<button type="button" class="quiet" data-action="capture-link">Paste link</button><button type="button" class="quiet" data-action="capture-content">Paste email or content</button><button type="button" class="quiet" data-action="import-content-file">Open email or text file</button></div></div></details>'+
     formError()+formActions('Add task')+'</form>','capture-title');
   mountEditor($('capture-form'),key,'New task',Boolean(draft?.title||draft?.file));
@@ -3145,9 +3156,9 @@ function showWelcome() {
   dialog(sheetHeader(step.title,'Step '+(welcomeStep+1)+' of '+steps.length)+
     '<div id="welcome-flow">'+(welcomeStep===0?homeField(welcomeHome):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
     '<section class="welcome-example" aria-label="Practice example"><div class="welcome-example-label">'+
-    '<span class="ui-icon '+(welcomeHome==='journal'||welcomeHome==='both'&&last?'icon-journal':'icon-calendar')+'" aria-hidden="true"></span><span>Practice example</span></div>'+
+    '<span class="ui-icon '+(welcomeHome==='journal'||welcomeHome==='both'&&last?'icon-journal':'icon-calendar')+'" aria-hidden="true"></span><span id="welcome-practice-note">Practice only. This example won’t change your workspace.</span></div>'+
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
-    '<button type="button" id="welcome-try" class="outline" data-action="welcome-try">'+
+    '<button type="button" id="welcome-try" class="outline" data-action="welcome-try" aria-describedby="welcome-practice-note">'+
     (welcomeTried.has(welcomeStep)?'Reset example':step.action)+'</button></section>'+
     formError()+'<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
     (last?'':'<button type="button" class="quiet welcome-skip" data-action="welcome-finish">Skip guide</button>')+
@@ -3500,7 +3511,7 @@ function openSettings() {
     '<div class="form-grid"><div><label>Quiet hours start<input type="time" name="quietStart" value="'+escape(pref.quietStart)+'"></label></div>'+
     '<div><label>Quiet hours end<input type="time" name="quietEnd" value="'+escape(pref.quietEnd)+'"></label></div></div>'+
     '<label>Pause reminders through<input type="date" name="vacationUntil" value="'+escape(pref.vacationUntil)+'"></label>'+    '<p id="notification-status" class="hint" aria-live="polite"></p><button type="button" class="outline" data-action="notifications">Check reminders</button>'+
-    (isIOS?'<p class="hint">Kritado schedules upcoming reminders. Missed reminders and notification actions are unavailable on iOS.</p>':'')+
+    (isIOS?'<p class="hint">Tap an iOS notification to open its task. Complete or reschedule it in Kritado. Reopen the app to queue later reminders when more than 64 are due. iOS does not keep a missed-reminder list.</p>':'')+
     (isWindows?'<button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
@@ -3637,7 +3648,7 @@ async function share(asImage,local=false) {
     const result=await native(local?'copyText':isWindows?'shareChecklist':'shareText',{text});if(result)notify(result);
   }
 }
-const recovery=localRecovery({native,dialog:settingsDialog('recovery-open'),header:sheetHeader,
+const recovery=localRecovery({native,onFailure:notify,dialog:settingsDialog('recovery-open'),header:sheetHeader,
   preview:(name,rows)=>previewRestore(name,rows,'recovery-open',true),waitForSaves:()=>journal.queue,ready:()=>state.ready&&!state.busy});
 function renderBackupDue(){
   const slot=$('backup-slot');
@@ -3646,7 +3657,7 @@ function renderBackupDue(){
   const due=state.scope==='all'&&!inCalendar()&&state.date===today&&pref.backupInterval&&validDay(since)&&
     daysBetween(since,today)>=pref.backupInterval&&pref.backupDismissed!==today;
   slot.innerHTML=due?'<div class="backup-reminder"><span>Time to save a workspace backup.</span>'+
-    '<button class="quiet" data-action="backup">Export</button><button class="quiet" data-action="dismiss-backup">Tomorrow</button></div>':'';
+    '<button class="quiet" data-action="protected-backup">Save protected backup</button><button class="quiet" data-action="dismiss-backup">Tomorrow</button></div>':'';
 }
 function notesExportOptions(id=''){
   return '<details class="notes-export"><summary>'+(id?'Export saved task':'Export tasks with notes')+'</summary>'+
@@ -3657,11 +3668,13 @@ function notesExportOptions(id=''){
 function backupStatus(pref){
   return pref.lastBackup?'Last exported '+showDate(pref.lastBackup):'No backup exported from this workspace yet.';
 }
-function backupPassword(unlock=false){
-  dialog(sheetHeader(unlock?'Unlock backup':'Protect workspace backup')+
-    '<form id="backup-password"><label>Passphrase<input name="password" id="backup-passphrase" type="password" maxlength="1024" required autocomplete="'+(unlock?'current-password':'new-password')+'"'+(unlock?'':' minlength="12"')+'></label>'+
+function backupPasswordForm(unlock=false){
+  return '<form id="backup-password"><label>Passphrase<input name="password" id="backup-passphrase" type="password" maxlength="1024" required autocomplete="'+(unlock?'current-password':'new-password')+'"'+(unlock?'':' minlength="12"')+'></label>'+
     (unlock?'':'<label>Confirm passphrase<input name="repeat" type="password" required maxlength="1024" autocomplete="new-password"></label><p class="hint">Keep this passphrase somewhere safe. You need it to restore on any device. Kritado cannot recover it.</p>')+
-    formError()+formActions(unlock?'Preview restore':'Choose where to save')+'</form>','backup-passphrase',unlock?'import':'protected-backup');
+    formError()+formActions(unlock?'Preview restore':'Choose where to save')+'</form>';
+}
+function backupPassword(unlock=false){
+  dialog(sheetHeader(unlock?'Unlock backup':'Protect workspace backup')+backupPasswordForm(unlock),'backup-passphrase',unlock?'import':'protected-backup');
   return $('backup-password');
 }
 async function backup(password=''){
@@ -3676,7 +3689,11 @@ async function backup(password=''){
   if(result){
     await commit([put('settings',{...preferences(),lastBackup:now(),backupDismissed:''})]);
     if($('last-backup'))$('last-backup').textContent=backupStatus(preferences());
-    if(originForm&&currentSheet(originForm)){originForm.reset();closeSheet();}
+    if(originForm&&currentSheet(originForm)){
+      originForm.reset();
+      const details=originForm.closest('details');
+      if(details){details.open=false;details.querySelector('summary').focus();}else closeSheet();
+    }
     notify('Backup saved');
   }
 }
@@ -3713,7 +3730,8 @@ function previewRestore(name,parsed,route='import',nested=false){
     (bookCount?'<p>Books: '+bookCount+'</p>':'')+
     '<p class="hint">Export your current workspace first if you may need it again.</p>'+
     '<p class="hint">If OneDrive is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
-    '<div class="form-actions"><button type="button" class="outline" data-action="backup">Export current backup</button><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div>','sheet-title',route,nested);
+    '<details><summary>Save a protected copy of the current workspace</summary>'+backupPasswordForm()+'</details>'+
+    '<div class="form-actions"><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div>','sheet-title',route,nested);
   importDraft=parsed;
 }
 async function reload(fromHome=false){
@@ -3954,7 +3972,9 @@ function onAction(e){
       }
       return;
     case 'activity':openActivity();return;
-    case 'cancel':if(settingsOrigin){settingsBack();return;}discardCaptureDraft();closeSheet();return;
+    case 'cancel':if(b.closest('#backup-password')?.closest('details')){
+      const details=b.closest('details');b.form.reset();details.open=false;details.querySelector('summary').focus();return;
+    }if(settingsOrigin){settingsBack();return;}discardCaptureDraft();closeSheet();return;
     case 'capture-content':openSharedContent();return;
     case 'import-content-file':
       void work(async()=>{
@@ -3982,7 +4002,14 @@ function onAction(e){
         storeDraft(id,null);
       }
       openDrafts();return;
-    case 'mode':if(inCalendar()&&id==='day'){state.calendarDetail=true;render();$('calendar-day-heading').focus();return;}state.calendarDetail=false;state.mode=id;if(id!=='day')state.followToday=false;state.limit=50;render();return;
+    case 'mode':
+      if(id===state.mode)return;
+      if(inCalendar()&&id==='day'&&state.calendarLayer!=='tasks'){
+        state.calendarDetail=true;render();$('calendar-day-heading').focus();return;
+      }
+      if(!inCalendar())state.calendarLayer='tasks';
+      state.calendarDetail=false;state.mode=id;state.followToday=id==='day'&&state.date===now();
+      state.limit=50;render();return;
     case 'workspace-today':state.mode='day';state.scope='all';state.rail=false;setDate(now(),true);return;
     case 'open-calendar':showCalendar();return;
     case 'calendar-grid':showCalendarGrid();return;
@@ -4036,7 +4063,7 @@ function onAction(e){
     case 'journal-view':
       if(journalView!==id)void work(async()=>{
         journalView=id;libraryLimit=24;
-        if(id==='books'){showBook();return;}
+        if(id==='books'){booksReturnToMenu=Boolean(b.closest('.journal-tools'));showBook();return;}
         render();
       });
       return;
@@ -4357,10 +4384,25 @@ function onAction(e){
         await createFromTemplate(grocery?'Groceries':'Weekly chores',starter,!grocery);break;
       }
       case 'widget':case 'pin-capture-widget':{
+        if(isIOS&&action==='widget'){
+          const list=data.list.get(state.scope);
+          if(!list)break;
+          const enabled=await native('listWidgetStatus',{id:list.id});
+          dialog(sheetHeader('Task list widget',list.name)+'<p>Allow this list to show its name and up to five open task titles on your Home Screen.</p>'+
+            '<p>Add Kritado’s Task list widget, then touch and hold it, choose Edit Widget and select this list.</p>'+
+            '<button class="outline" data-action="toggle-list-widget" data-id="'+escape(list.id)+'" data-enabled="'+String(!enabled)+'">'+
+            (enabled?'Remove from widget choices':'Allow this list')+'</button>'+formError());
+          break;
+        }
         if(isIOS){dialog(sheetHeader('Add a widget')+'<p>Press and hold the Home Screen, open the widget gallery, and choose Kritado. Add the '+(id==='journal'?'Write journal':'Add task')+' widget.</p>');break;}
         const message=await native('widget',action==='pin-capture-widget'?{kind:id}:{});
         if(message)notify(message);
         break;
+      }
+      case 'toggle-list-widget':{
+        const enabled=b.dataset.enabled==='true';
+        await native('setListWidget',{id,enabled});closeSheet();
+        notify(enabled?'List available to widgets':'List removed from widget choices');break;
       }
       case 'enable-task-links':
         await native('enableTaskLinks');notify('Device task links enabled');break;
@@ -4813,7 +4855,7 @@ document.addEventListener('submit',e=>{
         await commit([], [remove('task', task.id)]);
         notify('Capture undone');
       });
-      if(reminder&&!isIOS)await native('notifications');
+      if(reminder)await native('notifications');
       return;
     }
     if(form.id==='link-form'){
@@ -4930,7 +4972,7 @@ document.addEventListener('submit',e=>{
       notify(created.length===1?'Added to '+listName(created[0].listId):created.length+' tasks added',async()=>{
         await commit([], [...created.map(t=>remove('task',t.id)),...(incoming?[remove('attachment',incoming.id)]:[])]);notify('Capture undone');
       });
-      if(!isIOS&&created.some(t=>t.reminder))await native('notifications');
+      if(created.some(t=>t.reminder))await native('notifications');
     }else if(form.id==='task-form'){
       const previous=data.task.get(form.dataset.id), t=fieldsFromForm(form,previous);
       if(!t.title)throw new Error('Enter a task title.');
@@ -4940,7 +4982,7 @@ document.addEventListener('submit',e=>{
       await commit([put('task',updated)]);
       const stillEditing=editor?.form===form;
       finishEditor('task:'+t.id);if(stillEditing)closeSheet();notify('Task saved');
-      if(!isIOS&&((t.reminder&&t.reminder!==previous.reminder)||(t.extraReminders.length&&JSON.stringify(t.extraReminders)!==JSON.stringify(previous.extraReminders))))await native('notifications');
+      if((t.reminder&&t.reminder!==previous.reminder)||(t.extraReminders.length&&JSON.stringify(t.extraReminders)!==JSON.stringify(previous.extraReminders)))await native('notifications');
     }else if(form.id==='list-form'){
       const values=new FormData(form),name=values.get('name').trim();
       if(!name)throw new Error('Enter a list name.');

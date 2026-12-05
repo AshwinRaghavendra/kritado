@@ -146,10 +146,25 @@ export const platformLessons = [
     ]
   },
   {
+    id: 'ios-task-reminders', title: 'Open a task from an iPhone reminder', requires: ['tasks', 'ios'],
+    steps: [
+      'In Settings → Reminders, choose Check reminders and allow notifications. Set a reminder on a task.',
+      'Tap its notification to open the task. Complete it or change its reminder in the app. iOS reminders do not offer lock-screen Complete or Snooze actions.'
+    ]
+  },
+  {
     id: 'ios-task-shortcuts', title: 'Open task capture from the iPhone Home Screen', requires: ['tasks', 'ios'],
     steps: [
       'Open the Home Screen widget gallery, choose Kritado and add the Add task widget.',
       'Tap the widget to start a task. Enter the title, or use dictation on the system keyboard, and choose Add task.'
+    ]
+  },
+  {
+    id: 'ios-task-widget', title: 'Show a task list on the iPhone or iPad Home Screen', requires: ['tasks', 'ios'],
+    steps: [
+      'Open a named list → List actions → Task list widget → Allow this list.',
+      'Add Kritado’s Task list widget to the Home Screen. Touch and hold it, choose Edit Widget and select the list. Tap the widget to open the list in Kritado.',
+      'To stop sharing titles, reopen Task list widget in the list and choose Remove from widget choices.'
     ]
   },
   {
@@ -217,10 +232,20 @@ export const platformLessons = [
     ]
   },
   {
+    id: 'ios-device-backup', title: 'Back up your iPhone or iPad workspace', requires: ['ios'],
+    steps: [
+      'Deleting Kritado deletes the workspace and its local recovery points from this device. Before deleting the app, save a copy you can recover.',
+      'After updating, open Kritado once before your next device backup. If you use iCloud Backup, check that Kritado is included in this device’s backup settings. A computer backup can also include your workspace. To recover your tasks, journal entries and books this way, restore the whole device from a backup that contains them.',
+      'To keep a copy you can restore directly in Kritado, choose Settings → Backups and imports → Save protected backup. Save the file somewhere you can reach if you lose the device, and keep the passphrase. After reinstalling, choose Restore backup and enter that passphrase.',
+      'Recovery points let you undo workspace changes on this device. They are excluded from device backups.',
+      'If your build offers OneDrive sync, finish syncing before switching devices. Connect the same personal Microsoft account to recover synced items. Deletions sync too.'
+    ]
+  },
+  {
     id: 'workspace-backup', title: 'Save a protected workspace backup', requires: ['native'],
     steps: [
       'Open Settings → Backups and imports → Save protected backup. Enter and confirm a passphrase of at least 12 characters, then choose where to save the file.',
-      'Store the passphrase somewhere you can recover it. You need it to restore the workspace on another device. To save a file someone can read directly, use Export readable backup and choose a private location.'
+      'Store the passphrase somewhere you can recover it. You need it to restore the workspace on another device. For backups over 48 MiB, update Kritado on the receiving device before restoring. To save a file someone can read directly, use Export readable backup and choose a private location.'
     ]
   },
   {

@@ -51,7 +51,8 @@
       <section id="calendar-heading" class="calendar-heading" aria-label="Current workspace view"></section>
       <div class="calendar-switch" id="calendar-switch" hidden>
         <label class="calendar-content-filter"><span class="sr-only">Calendar content</span><select id="calendar-layer" aria-controls="calendar calendar-day-stream agenda calendar-journal"><option value="both">Tasks + Journal</option><option value="tasks">Tasks only</option><option value="journal">Journal only</option></select></label>
-        <div id="calendar-range" role="group" aria-label="Calendar range"><button data-action="mode" data-id="week">Week</button><button data-action="mode" data-id="month">Month</button></div>
+        <div id="calendar-range" role="group" aria-label="Calendar range"><button data-action="mode" data-id="day">Day</button><button data-action="mode" data-id="week">Week</button><button data-action="mode" data-id="month">Month</button></div>
+        <details id="day-actions" class="action-disclosure" hidden><summary>List actions</summary><div class="action-items"></div></details>
         <div id="calendar-task-actions">
           <button type="button" id="calendar-add" class="quiet" data-action="add-date"><span class="ui-icon icon-plus" aria-hidden="true"></span>Add task</button>
           <button type="button" id="calendar-import" class="quiet" data-action="import-calendar">Import events</button>
@@ -72,6 +73,7 @@
             <div class="journal-views" role="group" aria-label="Journal view">
               <button type="button" data-action="journal-view" data-id="timeline" aria-pressed="true">Timeline</button>
               <button type="button" data-action="journal-month">Calendar</button>
+              <button type="button" id="journal-books-shortcut" data-action="journal-view" data-id="books">Books</button>
             </div>
             <button type="button" class="quiet journal-write-action journal-write-now" data-action="start-writing">Write entry</button>
             <details class="action-disclosure journal-tools"><summary aria-label="More journal options" title="More journal options"><span aria-hidden="true">···</span></summary><div class="action-items">

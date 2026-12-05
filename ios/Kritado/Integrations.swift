@@ -15,7 +15,7 @@ extension HostController {
 @MainActor
 final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, @preconcurrency EKEventEditViewDelegate {
     typealias Reply = (Result<Any, Error>) -> Void
-    private static let backupLimit = 48 * 1024 * 1024
+    private static let backupLimit = 128 * 1024 * 1024
 
     private weak var owner: UIViewController?
     private var active: (controller: UIViewController, reply: Reply)?
@@ -74,7 +74,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
                   let decoded = Data(base64Encoded: base64), decoded.count <= Self.backupLimit else { throw HostError(message: "Invalid or oversized export.") }
             bytes = decoded
         } else if let text = data["text"] as? String {
-            guard text.utf8.count <= Self.backupLimit else { throw HostError(message: "This export exceeds 48 MB.") }
+            guard text.utf8.count <= Self.backupLimit else { throw HostError(message: "This file exceeds 128 MiB. Use a protected backup for a large workspace.") }
             bytes = Data(text.utf8)
         } else {
             throw HostError(message: "Could not prepare this export.")

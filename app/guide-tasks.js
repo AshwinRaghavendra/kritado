@@ -68,7 +68,7 @@ export const taskLessons = [
     title: "Choose what deserves your attention today",
     requires: ['tasks'],
     steps: [
-      "Open Today → Overview. Select a list or Inbox to narrow the summary. Expand Today’s picks, upcoming deadlines, important unscheduled work or this week’s completions. A task planned after its deadline shows both dates.",
+      "Open Today → List actions → Overview. Select a list or Inbox to narrow the summary. Expand Today’s picks, upcoming deadlines, important unscheduled work or this week’s completions. A task planned after its deadline shows both dates.",
       "On Today, open List actions → Suggestions. Each suggestion explains why it appeared. Choose Add to Today or Not today. Undo reverses the last choice.",
       "Expand Browse undated work to find tasks without dates, or Open full suggestions search for more choices. Group by list in Today’s List actions gathers the tasks by list."
     ]

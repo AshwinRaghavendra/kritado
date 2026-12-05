@@ -69,7 +69,8 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     const chapters=chaptersInBook(data.journal,book);
     if(!chapters.length)arranging=false;
     const rows=chapters.map((entry,index)=>'<li>'+action('chapter','<span class="chapter-number" aria-hidden="true">'+(index+1)+
-      '</span><span>'+escape(chapterTitle(entry))+'</span>','book-chapter',entry.id)+(arranging?'<div class="book-moves">'+
+      '</span><span>'+escape(chapterTitle(entry))+'<time datetime="'+escape(entry.day)+'">'+
+      escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+'</time></span>','book-chapter',entry.id)+(arranging?'<div class="book-moves">'+
         (chapters.length>1?moveButton(entry,'earlier',index===0)+moveButton(entry,'later',index===chapters.length-1):'')+
         action('remove','Remove from book','quiet book-remove',entry.id)+'</div>':'')+'</li>');
     return action('shelf',icon('prev')+'Books','quiet book-back')+
@@ -77,9 +78,9 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         action('rename','Rename','quiet book-secondary')+'</header>'+
       '<section aria-labelledby="book-contents-heading"><div class="books-contents-toolbar"><h2 id="book-contents-heading">Table of contents</h2>'+
         '<div class="books-actions">'+(arranging?'':action('add-entries',icon('plus')+'Add entries','quiet book-action'))+
-        (chapters.length?'<button type="button" class="quiet book-secondary" data-book-action="arrange" aria-pressed="'+arranging+'">'+
-          (arranging?'Done':'Edit contents')+'</button>':'')+'</div></div>'+
-        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Choose saved journal entries to start this book.</p>')+'</section>';
+        (chapters.length?'<button type="button" class="outline book-arrange" data-book-action="arrange" aria-pressed="'+arranging+'">'+
+          (arranging?'Done':chapters.length===1?'Manage entry':'Reorder')+'</button>':'')+'</div></div>'+
+        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Choose saved journal entries to start this book.</p>')+'</section>'+action('delete','Delete book','quiet danger');
   }
   function nameForm(book,withEntry=''){
     const title=book?'Rename book':'New book';
@@ -197,6 +198,16 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(!book){open();return;}
     if(bookAction==='shelf'){open();return;}
     if(bookAction==='rename'){nameForm(book);return;}
+    if(bookAction==='delete'){
+      dialog(sheetHeader('Delete book?')+'<p>Delete <strong>'+escape(book.name)+'</strong> from your shelf? Its journal entries and attachments stay in your journal and in any other books.</p>'+
+        formError()+'<div class="form-actions"><button class="quiet" id="keep-book" data-action="close">Keep book</button><button class="danger" id="delete-book">Delete book</button></div>','keep-book');
+      $('delete-book').onclick=()=>void work(async()=>{
+        if(data.book.get(book.id)!==book)throw Error('This book changed. Reopen it before deleting it.');
+        await commit([],[{kind:'book',id:book.id}]);
+        closeSheet();open();notify('Book deleted. Journal entries kept.');
+      });
+      return;
+    }
     if(bookAction==='arrange'){
       arranging=!arranging;render();
       $('journal-books').querySelector('[data-book-action=arrange]')?.focus({preventScroll:true});return;

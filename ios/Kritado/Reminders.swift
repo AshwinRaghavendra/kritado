@@ -1,7 +1,7 @@
 import UserNotifications
 
 @MainActor
-final class Reminders: NSObject, UNUserNotificationCenterDelegate {
+final class Reminders: NSObject {
     private let center = UNUserNotificationCenter.current()
     private let store: Store
     private var refreshing = false
@@ -10,7 +10,6 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     init(store: Store) {
         self.store = store
         super.init()
-        center.delegate = self
     }
 
     func authorize() async throws -> String {
@@ -59,7 +58,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         center.removePendingNotificationRequests(withIdentifiers: owned.map(\.identifier).filter { !desired.contains($0) })
         for request in requests {
             let old = oldByID[request.identifier]
-            if old?.content.title != request.content.title || old?.content.body != request.content.body {
+            if old?.content.title != request.content.title || old?.content.body != request.content.body ||
+                old?.content.userInfo["taskID"] as? String != request.content.userInfo["taskID"] as? String {
                 try await center.add(request)
             }
         }
@@ -81,12 +81,13 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
             pauseEnd = calendar.date(byAdding: .day, value: 1, to: midnight)
         }
         var scheduled: [(Date, UNNotificationRequest)] = []
-        func add(id: String, title: String, body: String, at date: Date) {
+        func add(id: String, title: String, body: String, at date: Date, taskID: String? = nil) {
             guard date > now else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             content.sound = .default
+            if let taskID { content.userInfo = ["taskID": taskID] }
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
             scheduled.append((date, UNNotificationRequest(identifier: "kritado:" + id, content: content, trigger: trigger)))
         }
@@ -104,7 +105,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
                 guard date > now || pendingTasks.contains("kritado:" + base) else { continue }
                 add(id: "\(base):\(Int64(at.timeIntervalSince1970))",
                     title: hideTitle ? "Task reminder" : task["title"] as? String ?? "Task reminder",
-                    body: "Kritado reminder", at: max(at, now.addingTimeInterval(1)))
+                    body: "Kritado reminder", at: max(at, now.addingTimeInterval(1)), taskID: id)
             }
         }
         return scheduled.sorted { $0.0 == $1.0 ? $0.1.identifier < $1.1.identifier : $0.0 < $1.0 }.map(\.1)
@@ -125,7 +126,4 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         return calendar.date(bySettingHour: end / 60, minute: end % 60, second: 0, of: day) ?? date
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
-    }
 }

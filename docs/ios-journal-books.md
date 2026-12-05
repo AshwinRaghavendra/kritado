@@ -20,7 +20,7 @@ npm run ios
 Use two original entries in a local test workspace. The Android emulator’s example is local to that installation.
 
 1. Create two journal entries on different dates. Give each a title and paste several paragraphs of text in the script you read, including verse breaks. Tap **Save**. Reopen each entry from its date and check the text and line breaks.
-2. Open **Journal → More → Books**, create a book named **Nitya Stotra**, choose **Add entries**, select both entries and tap **Add to book**. Under **Edit contents**, move the second entry above the first. Open it from the table of contents.
+2. Open **Journal → Books**, create a book named **Nitya Stotra**, choose **Add entries**, select both entries and tap **Add to book**. Under **Reorder**, move the second entry above the first. Open it from the table of contents.
 3. Add one of these entries to a second book. Edit a line from the first book and save. Check the new line in the second book and in the original dated entry. Check that **Version history** contains the previous text. Change another line, cancel the edit, and verify that the saved text survives.
-4. Close and relaunch Kritado. Check the book order and each entry’s original date in Journal and Calendar. Choose **Edit contents → Remove from book** in the second book. The entry should remain in the first book and in Journal.
+4. Close and relaunch Kritado. Check the book order and each entry’s original date in Journal and Calendar. Choose **Reorder → Remove from book** in the second book. The entry should remain in the first book and in Journal.
 5. With the entry still in the first book, move it to Trash from Journal. It should disappear from the table of contents. Restore it from Trash and check that it returns to its previous position.
