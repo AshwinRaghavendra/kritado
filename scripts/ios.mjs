@@ -13,7 +13,6 @@ const archive = args.includes('--archive');
 const unsigned = args.includes('--unsigned');
 const release = archive || args.includes('--release');
 const configuration = release ? 'Release' : 'Debug';
-const team = process.env.KRITADO_IOS_TEAM;
 
 function run(file, params) {
   const result = spawnSync(file, params, {cwd: root, stdio: 'inherit'});
@@ -22,9 +21,7 @@ function run(file, params) {
 }
 
 if (process.platform !== 'darwin') throw new Error('Build iOS on macOS with Xcode installed.');
-if (archive && !unsigned && !/^[A-Z0-9]{10}$/.test(team || '')) {
-  throw new Error('Set KRITADO_IOS_TEAM to the distribution team ID, or pass --unsigned for a local archive.');
-}
+if (args.includes('--provision')) throw new Error('The source build produces unsigned archives.');
 installAppAssets(root, join(root, '.build/ios-assets/app'));
 installIOSWidgetIcons(root, join(root, '.build/ios-assets/WidgetIcons.xcassets'));
 writeFileSync(join(root, '.build/ios-assets/KritadoVersion.xcconfig'),
@@ -35,11 +32,9 @@ const project = ['-project', 'ios/Kritado.xcodeproj', '-scheme', 'Kritado', '-co
 if (archive) {
   const folder = process.env.KRITADO_IOS_ARCHIVE_DIR || join(root, 'dist');
   mkdirSync(folder, {recursive: true});
-  const output = join(folder, 'Kritado-iOS-' + version + '-' + buildNumber + (unsigned ? '-unsigned' : '') + '.xcarchive');
-  const signing = unsigned ? ['CODE_SIGNING_ALLOWED=NO'] : ['DEVELOPMENT_TEAM=' + team];
-  const provisioning = !unsigned && args.includes('--provision') ? ['-allowProvisioningUpdates'] : [];
+  const output = join(folder, 'Kritado-iOS-' + version + '-' + buildNumber + '-unsigned.xcarchive');
   run('xcodebuild', [...project, '-destination', 'generic/platform=iOS', '-archivePath', output,
-    ...provisioning, ...signing, 'archive']);
+    'CODE_SIGNING_ALLOWED=NO', 'archive']);
   console.log('iOS archive: ' + output);
   process.exit(0);
 }

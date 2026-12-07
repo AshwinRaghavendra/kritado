@@ -15,8 +15,11 @@ const brand = join(root,'app','kritado-mark.svg');
 const [, , platform = 'all', ...flags] = process.argv;
 const testing = flags.includes('--test');
 const store = flags.includes('--store');
-if(store && testing)throw Error('Store and test builds are separate build modes.');
-const output=(testing&&process.env.KRITADO_TEST_OUTPUT)||(store&&process.env.KRITADO_STORE_OUTPUT)||join(root,'dist');
+const layout = flags.includes('--layout');
+if(store && platform!=='android')throw Error('Use windows --layout for unpackaged Windows distribution files.');
+if(layout && platform!=='windows')throw Error('--layout requires the Windows target.');
+if((store||layout) && testing)throw Error('Distribution inputs require a release build.');
+const output=(testing&&process.env.KRITADO_TEST_OUTPUT)||process.env.KRITADO_BUILD_OUTPUT||join(root,'dist');
 
 function run(file, args, cwd=root, env=process.env) {
   const result = spawnSync(file, args, { cwd, env, stdio:'inherit', windowsHide:true });
@@ -98,8 +101,8 @@ function windows(stage) {
   const icon=join(branding,'kritado.ico'), renderer=join(branding,'BrandIcon.exe');
   run(join(framework,'csc.exe'),['/nologo','/out:'+renderer,'/reference:System.Xml.Linq.dll','/reference:System.Xaml.dll',
     '/reference:'+join(framework,'WPF','WindowsBase.dll'),'/reference:'+join(framework,'WPF','PresentationCore.dll'),join(root,'scripts','BrandIcon.cs')]);
-  if(store)ensure(join(bin,'Assets'));
-  run(renderer,[brand,icon,...(store?[join(bin,'Assets')]:[])]);
+  if(layout)ensure(join(bin,'Assets'));
+  run(renderer,[brand,icon,...(layout?[join(bin,'Assets')]:[])]);
   const sdk=process.env.WindowsSdkDir||join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Windows Kits','10');
   const newest=(folder,suffix)=>existsSync(folder)?readdirSync(folder).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))
     .map(entry=>join(folder,entry,suffix)).find(existsSync):null;
@@ -124,22 +127,9 @@ function windows(stage) {
     '/reference:'+join(bin,'Microsoft.Web.WebView2.Core.dll'),'/reference:'+join(bin,'Microsoft.Web.WebView2.WinForms.dll'),
     versionInfo,...sources(join(root,'windows'),'.cs')
   ]);
-  if(store){
-    const fields=['KRITADO_STORE_NAME','KRITADO_STORE_PUBLISHER','KRITADO_STORE_PUBLISHER_DISPLAY_NAME'];
-    const [identity,publisher,display]=fields.map(key=>{
-      const value=process.env[key];
-      if(!value?.trim())throw Error('Set '+key+' from the reserved Product identity in Partner Center.');
-      return value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
-    });
-    const xml=readFileSync(join(root,'windows','AppxManifest.xml.in'),'utf8')
-      .replace(/@(IDENTITY|PUBLISHER|DISPLAY|VERSION)@/g,(_,key)=>({IDENTITY:identity,PUBLISHER:publisher,DISPLAY:display,VERSION:windowsVersion}[key]));
-    writeFileSync(join(bin,'AppxManifest.xml'),xml);
-    const pack=newest(join(sdk,'bin'),join('x64','makeappx.exe'));
-    if(!pack)throw Error('Install the Windows SDK MakeAppx tool.');
-    const name='Kritado-Windows-x64-'+version+'.msix';
-    run(pack,['pack','/o','/d',bin,'/p',join(stage,name)]);
-    renameSync(join(stage,name),join(output,name));
-    console.log('Windows Store package: '+join(output,name));
+  if(layout){
+    cpSync(bin,join(output,folder),{recursive:true});
+    console.log('Windows package layout: '+join(output,folder));
     return;
   }
   const zip=folder+'.zip';
@@ -191,13 +181,6 @@ function android(stage) {
     const unsigned=join(build,'outputs','bundle','release','app-release.aab'),name='Kritado-Android-'+version;
     copyFileSync(unsigned,join(output,name+'-unsigned.aab'));
     console.log('Validated unsigned Android bundle: '+join(output,name+'-unsigned.aab'));
-    const key=process.env.KRITADO_UPLOAD_KEYSTORE,alias=process.env.KRITADO_UPLOAD_ALIAS;
-    if(!key&&!alias)return;
-    if(!key||!alias||alias.toLowerCase()==='androiddebugkey')throw Error('Supply the release upload keystore and its upload alias.');
-    const signed=join(stage,name+'.aab');
-    run(j('jarsigner'),['-keystore',key,'-signedjar',signed,unsigned,alias]);
-    run(j('jarsigner'),['-verify',signed]);
-    renameSync(signed,join(output,name+'.aab'));
     return;
   }
   const tools=versioned(join(androidSdk,'build-tools'),'36.0.0','Android build-tools');
