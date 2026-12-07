@@ -110,7 +110,7 @@ export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProg
     const cached=await call('syncChunk',{name:filename,direction:'received'});
     const expected=Math.min(chunkChars,file.chars-pieces.length*chunkChars);
     async function verify(sealed){
-      if(sealed===null)throw new RejectedAttachment('An attachment chunk is missing from OneDrive. Restore it and retry.');
+      if(sealed===null)throw new RejectedAttachment('An attachment chunk is missing from cloud storage. Restore it and retry.');
       try{
         const part=await cipher.open(filename,sealed);
         if(typeof part==='string'&&part.length===expected&&await nameFor(part)===filename)return part;
@@ -119,7 +119,7 @@ export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProg
     }
     let part;
     if(cached){
-      try{part=await verify(cached);}catch{/* Retry a damaged local checkpoint from OneDrive. */}
+      try{part=await verify(cached);}catch{/* Retry a damaged local checkpoint from cloud storage. */}
     }
     if(part===undefined){
       const sealed=await drive.get(filename);

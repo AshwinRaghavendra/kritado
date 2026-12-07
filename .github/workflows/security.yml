@@ -28,9 +28,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Run offline regression tests
+      - name: Run offline regression and source tree checks
         run: npm test
-      - name: Check the public source file list
-        run: node scripts/verify-source-tree.mjs
       - name: Check release dependencies for published advisories
         run: npm run audit:release

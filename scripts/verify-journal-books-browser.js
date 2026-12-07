@@ -1,5 +1,4 @@
-// Run in an isolated trial with playwright-cli run-code --filename=scripts/verify-journal-books-browser.js.
-async page=>{
+export default async page=>{
   const verses=[
     ['Ganapati','वक्रतुण्ड महाकाय सूर्यकोटिसमप्रभ ।\nनिर्विघ्नं कुरु मे देव सर्वकार्येषु सर्वदा ॥'],
     ['Saraswati','ಸರಸ್ವತಿ ನಮಸ್ತುಭ್ಯಂ ವರದೇ ಕಾಮರೂಪಿಣಿ ।\nವಿದ್ಯಾರಂಭಂ ಕರಿಷ್ಯಾಮಿ ಸಿದ್ಧಿರ್ಭವತು ಮೇ ಸದಾ ॥'],

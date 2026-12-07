@@ -6,4 +6,6 @@ To move a saved workspace between Kritado installations, open **Settings → Bac
 
 To use OneDrive, connect the same personal Microsoft account on each supported device. Select **Include supported attachments** when creating a workspace if you want the files to travel with it. The OneDrive app folder contains both encrypted data and its recovery key. Keep access to that folder private.
 
+On iPhone and iPad, open **Settings → Workspace sync → Connect iCloud** to sync through the same Apple Account. Connecting merges the saved workspace on each device. Tap **Sync now** to check its status. Offline edits stay on the device until Kritado can sync. Your private iCloud database holds the synced records and their recovery key.
+
 An iPhone backup can also restore Kritado when you restore the whole device. After upgrading Kritado, open it once before backing up the iPhone. For moving only your Kritado workspace, use the protected file. [Apple’s device backup instructions](https://support.apple.com/en-us/108796)

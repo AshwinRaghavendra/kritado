@@ -290,7 +290,7 @@ final class Store {
             let sync = data["syncTxn"] as? [String: Any]
             if let sync { try requireSyncRevision(sync) }
             if replace, try !syncRows("SELECT 1 FROM sync_control").isEmpty {
-                throw HostError(message: "Disconnect OneDrive before replacing this workspace.")
+                throw HostError(message: "Disconnect cloud sync before replacing this workspace.")
             }
             if replace {
                 try writeDrafts(data["drafts"] as? String ?? "[]")

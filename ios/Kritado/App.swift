@@ -3,6 +3,7 @@ import UIKit
 import WebKit
 import WidgetKit
 import UserNotifications
+import CloudKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -335,6 +336,18 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 value = pendingLaunch as Any? ?? NSNull()
                 pendingLaunch = nil
                 DispatchQueue.main.async { self.drainShares() }
+            case "iCloudTransfer":
+                guard let action = data["action"] as? String else { throw HostError(message: "Invalid iCloud request.") }
+                Task {
+                    do { reply(id, value: try await ICloud.perform(action, data)) }
+                    catch {
+                        reply(id, value: ["failure": ICloud.message(error), "invalidObject": error is ICloud.ObjectError, "retryAfter": (error as? CKError)?.retryAfterSeconds ?? 0])
+                    }
+                }
+                return
+            case "iCloudCursor":
+                value = try workspace().cloudCursor(data)
+            case "syncLinkInfo": value = try workspace().syncRows("SELECT workspace FROM sync_control").first?.first as Any? ?? NSNull()
             case "syncLinked": value = try !workspace().syncRows("SELECT 1 FROM sync_control").isEmpty
             case "oneDriveRead":
                 // Keychain may survive uninstall. Only a previously linked database
@@ -356,7 +369,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "syncSeal", "syncOpen": value = try MicrosoftConnection.crypto(command, data)
             case "syncRead": value = try workspace().readSync(data)
             case "syncChunk": value = try workspace().syncChunk(data)
-            case "syncDisconnect": try workspace().disconnectSync(); value = true
+            case "syncDisconnect": value = try workspace().disconnectSync(keepPending: data["keepPending"] as? Bool ?? false)
             case "missedReminders", "dismissMissed": value = [Any]()
             case "asset": value = try workspace().asset(id: data["id"] as? String ?? "") as Any? ?? NSNull()
             case "attachmentSize": value = try workspace().attachmentSize()

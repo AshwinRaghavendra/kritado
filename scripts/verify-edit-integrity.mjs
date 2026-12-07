@@ -292,6 +292,12 @@ assert(!disposableOccurrence(next,tasks,journals),'A restorable journal still re
 assert.deepEqual(undoTaskChange(task,done,{...done,notes:'Peer edit'}),{...task,notes:'Peer edit'});
 assert.equal(undoTaskChange(task,done,{...done,completed:stamp+1}),null);
 assert.equal(undoTaskChange(task,done,undefined),null);
+const beforeMove={...task,calendarStart:{local:day+'T12:00'}};
+const moved={...beforeMove,planned:'2026-12-10'};
+delete moved.calendarStart;
+const peerNote={...moved,notes:'Offline note',history:[{at:27}]};
+assert.deepEqual(undoTaskChange(beforeMove,moved,peerNote),{...beforeMove,notes:peerNote.notes,history:peerNote.history});
+assert.equal(undoTaskChange(beforeMove,moved,{...peerNote,planned:'2026-12-11'}),null);
 const rows=[{kind:'task',value:task},{kind:'journal',value:restored}];
 const roundTrip=readBackup(writeBackup(rows));
 assert.deepEqual(roundTrip[0].value,task);

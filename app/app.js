@@ -1,4 +1,7 @@
-import {tasksForDay,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,completedRepeats,repeatSeries} from './agenda.js';
+import {reviewInbox} from './inbox-review.js';
+import {reviewFollowUps} from './follow-ups.js';
+import {openItemRestore} from './item-restore.js';
+import {tasksForDay,fitsTime,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,completedRepeats,repeatSeries} from './agenda.js';
 import {createPlanningPanel} from './planning-panel.js';
 import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
@@ -20,7 +23,7 @@ import {
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
   disposableOccurrence,undoTaskChange
 } from './model.js';
-import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, journalTemplates, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
+import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor} from './drafts.js';
 import {attachmentExport,checkedAttachment} from './sync-files.js';
 
@@ -77,8 +80,13 @@ const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
 const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
 const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,
-  openChapter:entry=>openJournal(entry.day,entry.id)});
+  openChapter:entry=>openJournal(entry.day,entry.id),
+  exportBook:async(book,text)=>{
+    const name=book.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,100).trim();
+    if(await native('export',{name:'Kritado - '+(name||'Book')+'.md',text}))notify('Book exported');
+  }});
 const listName = id => data.list.get(id)?.name || 'Inbox';
+const sectionName = task => data.list.get(task.listId)?.sections?.find(s=>s.id===task.section)?.name||'';
 const listColor = id => data.list.has(id)?normalizeListColor(data.list.get(id).color):'';
 const listDot = color => color?'<i class="list-dot '+color+'" aria-hidden="true"></i>':'';
 const selected = (a,b) => a === b ? ' selected' : '';
@@ -242,7 +250,6 @@ function mountEditor(form, key, label, incoming=false) {
     writeEditor(form,saved,updateSections);
     if(form.id==='task-form') {
       $('step-rows').innerHTML=(Array.isArray(saved.steps)?saved.steps:[]).filter(step=>typeof step?.text==='string').slice(0,200).map(stepRow).join('');
-      $('custom-fields').innerHTML=(Array.isArray(saved.fields)?saved.fields:[]).filter(field=>typeof field?.name==='string').slice(0,12).map(customFieldRow).join('');
     }
     editor.last=JSON.stringify(readEditor(form));
   } else if(incoming)stashEditor();
@@ -398,7 +405,7 @@ $('sheet').addEventListener('close', () => {
     settingsOrigin=null;
     libraryCapture=null;
     importDraft=null;
-    if($('backup-password'))$('sheet-content').replaceChildren();
+    if($('backup-password')||$('recover-results')||$('recover-item')||$('follow-up-lines')||$('follow-up-review'))$('sheet-content').replaceChildren();
   }
   syncBackNavigation();applyTheme();stopMedia();clearInterval(focusInterval);focusInterval=0;
   if($('sheet').open)return;
@@ -681,12 +688,12 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null) {
   if(t.due&&!t.completed) meta.push('<span class="'+(overdue(t)?'late':'')+'">'+(overdue(t)?'Overdue · ':'Due ')+escape(showDate(t.due)+(t.dueTime?' · '+formatClock(t.due,t.dueTime):''))+'</span>');
   if(t.plannedTime && !t.completed) meta.push('<span>'+escape(formatClock(t.planned,t.plannedTime,t.duration))+'</span>');
   else if(t.duration&&!t.completed) meta.push('<span>'+t.duration+' min</span>');
+  if(t.checkBack&&scopedActive(t))meta.push('<span>Waiting · Check back '+escape(showDate(t.checkBack))+'</span>');
   if(t.habit&&!t.completed) meta.push('<span>Habit</span>');
   if(t.dailySelection&&t.dailySelection===now()&&scopedActive(t)&&(context!=='agenda'||groupToday()||t.due&&t.due<=now()))
     meta.push('<span class="today-pick">In Today</span>');
   if(context==='agenda'&&groupToday()&&t.planned&&t.planned<state.date)meta.push('<span>Missed plan · '+escape(showDate(t.planned))+'</span>');
   if(!inlineChild&&t.parentId&&data.task.has(t.parentId)) meta.push('<span>Subtask of '+escape(data.task.get(t.parentId).title)+'</span>');
-  if(t.grocery || t.aisle) meta.push('<span>'+escape([t.grocery,t.aisle].filter(Boolean).join(' · '))+'</span>');
   if(t.planned && (!t.completed && (context==='search' || inlineChild || state.scope==='inbox' || (state.mode==='day' && data.list.has(state.scope))))) meta.push('<span>Plan '+escape(showDate(t.planned))+'</span>');
   if(t.steps.length&&!scopedActive(t)) meta.push('<span>'+t.steps.filter(s=>s.done).length+'/'+t.steps.length+' steps</span>');
   if(t.repeat!=='none') meta.push('<span>'+(t.repeatPaused?'Repeat paused':'Repeats')+'</span>');
@@ -879,6 +886,8 @@ function renderAgenda(visible,forecast) {
   const dayAgenda=state.scope==='all'&&!inCalendar();
   const todayMenu=dayAgenda&&date===now();
   const moreActions=[
+    state.scope==='inbox'?'<button data-action="review-inbox">Review Inbox</button>':'',
+    todayMenu?'<button data-action="time-search">Find work by time</button>':'',
     dayAgenda ? '<button data-action="overview">Overview</button>' : '',
     state.scope==='completed' ? '<button data-action="repeat-cleanup">Clean up completed repeats</button>' : '',
     todayMenu ? '<button data-action="suggest-today">Suggestions</button><button data-action="focus">Focus and review</button><button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list'+(groupToday()?icon('check'):'')+'</button>' : '',
@@ -918,17 +927,17 @@ function renderAgenda(visible,forecast) {
       sort === 'today' ? (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b) :
       sort === 'manual' ? manualSort : sort === 'title' ? nameSort :
       sort === 'due' ? (a,b) => (deadline(a) || 'z').localeCompare(deadline(b) || 'z') || sortTasks(a,b) : sortTasks;
-    const groups = new Map([['',[]],...(list?.sections || []).map(s => [s,[]])]);
+    const groups = new Map([['',[]],...(list?.sections || []).map(s => [s.id,[]])]);
     for(const children of tree.children.values())children.sort(order);
     for (const t of roots.filter(scopedActive).sort(order)) (groups.get(groupOf(t)) || groups.get('')).push(t);
     content = [...groups].filter(([name,rows]) => name || rows.length || groups.size === 1)
-      .map(([name,rows]) => section(name || 'Tasks',rows,'No open tasks.','',sort === 'manual' ? 'manual' : '')).join('')+
+      .map(([id,rows]) => section(list?.sections?.find(s=>s.id===id)?.name || 'Tasks',rows,'No open tasks.','',sort === 'manual' ? 'manual' : '')).join('')+
       (completed.length?section('Completed',completed,''):'')+
       (visible.some(t=>t.skipped&&!t.deleted)?section('Skipped',visible.filter(t=>t.skipped&&!t.deleted),''):'');
   } else {
     const minute=localMinute();
-    const {picks,planned,due,reminders,overdue:late,missed:missedPlans}=openDayTasks(visible,date,minute);
-    const open=[...late,...due,...picks,...planned,...reminders,...missedPlans];
+    const {picks,planned,due,reminders,overdue:late,missed:missedPlans,checkBacks}=openDayTasks(visible,date,minute);
+    const open=[...late,...due,...picks,...planned,...reminders,...checkBacks,...missedPlans];
     let matching=open;
     let dueHeading='Due today',picksHeading=inCalendar()?'Selected for this day':"Today's picks";
     if(todayMenu){
@@ -972,6 +981,7 @@ function renderAgenda(visible,forecast) {
         (!todayMenu&&due.length?section(date===now()?'Due today':'Due this day',due,'','urgent','agenda'):'')+
         (planned.length||(!todayMenu&&!total)?section('Planned',planned,'No tasks planned for this day.','','agenda'):'')+
         (reminders.length?section('Reminders',reminders,'','','agenda'):'')+
+        (checkBacks.length?section('Check back',checkBacks,'','','agenda'):'')+
         (missedPlans.length?section('Missed plans',missedPlans,'','','agenda'):'');
     }
     if(todayMenu&&todayFilter!=='all')summary='';
@@ -1201,6 +1211,7 @@ function openJournal(day,entryId='',edit=false) {
   }
   if(!entryId)journalEntrySource=null;
   journalEntryId=entryId;
+  if(entryId&&journalEntrySource?.view==='books')books.remember(entryId);
   journalEditingId=entryId&&(edit||!data.journal.has(entryId))?entryId:'';
   journalView=day?'day':'timeline';
   if(!day){day=now();libraryMode='all';libraryTag='';libraryLimit=24;}
@@ -1352,6 +1363,7 @@ function renderJournal(all) {
         '<h2 class="journal-read-title" tabindex="-1"></h2></header>'+
         '<div class="journal-reading journal-rich" hidden></div><div class="journal-writing-field"><textarea class="journal-text" id="'+fieldId+'" data-journal-id="'+escape(id)+'" maxlength="'+MAX_JOURNAL_BODY+
         '" rows="7" enterkeyhint="enter" autocapitalize="sentences" aria-label="Entry body" aria-describedby="'+fieldId+'-status"></textarea></div>'+
+        '<nav class="book-reading-nav" aria-label="Chapter navigation" hidden></nav>'+
         '<div class="journal-entry-metadata" hidden></div><div class="journal-linked" hidden></div>'+
         '<div class="journal-entry-media" hidden></div><p class="hint journal-limit" hidden>Journal entries can hold up to 40,000 characters.</p></div>'+
         '<div class="journal-actions journal-card-footer">'+
@@ -1375,6 +1387,9 @@ function renderJournal(all) {
     field.placeholder=entry.type==='daily'?'What happened today? What needs a follow-up?':
       entry.type==='weekly'?'What moved forward this week? What needs attention?':'Write about this day…';
     if(field.value!==journal.text(id))field.value=journal.text(id);
+    const chapterNav=card.querySelector('.book-reading-nav');
+    const navigation=journalEntrySource?.view==='books'&&journalEditingId!==id?books.navigation(id):'';
+    refreshJournalMarkup(chapterNav,navigation);chapterNav.hidden=!navigation;
     updateJournalCard(card,entry);
     card.querySelector('.journal-limit').hidden=field.value.length<MAX_JOURNAL_BODY;
     if(!card.isConnected)host.append(card);
@@ -2059,6 +2074,7 @@ async function openJournalEntryMenu(id,selection) {
     '<div class="journal-actions"><button type="submit" class="outline">Change date</button>'+
     '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">Add to book</button>'+
     (preferences().home==='both'?'<button type="button" class="quiet" data-action="journal-create-task" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create follow-up task</button>':'')+
+    (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create tasks from lines</button>':'')+
     (installedApp?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">Sticky note</button>':'')+
     '<button type="button" class="quiet" data-action="journal-print" data-id="'+escape(id)+'">Print / PDF</button>'+
     '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">Save as template</button>'+
@@ -2276,7 +2292,10 @@ const taskStarters=[
   {id:'@starter/followup',name:'Send a follow-up',title:'Send a follow-up',notes:'Recipient:\n\nWhat we agreed:\n\nNext step:',steps:['Check the details','Send the message']},
   {id:'@starter/review',name:'Review a document',title:'Review the document',notes:'Document link:\n\nFeedback:',steps:['Read the draft','Check outstanding questions','Return feedback']}
 ].map(template=>({...template,tags:[],steps:template.steps.map(text=>({text,done:false}))}));
-function taskTemplate(id){return taskStarters.find(template=>template.id===id)||data.template.get(id);}
+function taskTemplate(id){
+  const t=data.template.get(id);
+  return taskStarters.find(template=>template.id===id)||(t&&!t.prompt&&!t.list?t:null);
+}
 let libraryCapture=null;
 function templateRow(t,summary,use,edit,personal=false){
   const id=' data-id="'+escape(t.id)+'"';
@@ -2292,12 +2311,15 @@ function templateNavigation(current){
     [['tasks','task-templates','Tasks'],['journal','journal-template','Journal'],['lists','list-templates','Lists']].filter(([key])=>key!=='journal'||home==='both').map(([key,action,label])=>
       '<button type="button" class="quiet" data-action="'+action+'" aria-pressed="'+(key===current)+'">'+label+'</button>').join('')+'</div>';
 }
+function templateExamples(content,hasSaved){
+  return '<details class="task-disclosure"'+(hasSaved?'':' open')+'><summary>Examples</summary><div class="journal-results">'+content+'</div></details>';
+}
 function openTaskTemplates(){
   const row=t=>templateRow(t,t.steps?.length?t.steps.length+' checklist '+(t.steps.length===1?'step':'steps'):t.title,'task-use-template','task-template-edit',data.template.has(t.id));
-  const saved=[...data.template.values()].filter(t=>!t.list);
-  dialog(sheetHeader('Task templates')+templateNavigation('tasks')+'<div class="journal-results">'+taskStarters.map(row).join('')+
-    (saved.length?'<h3>My templates</h3>'+saved.map(row).join(''):'')+
-    '</div><div class="form-actions"><button type="button" class="primary" data-action="task-template-edit">New template</button></div>','sheet-title');
+  const saved=[...data.template.values()].filter(t=>!t.list&&!t.prompt);
+  dialog(sheetHeader('Task templates')+templateNavigation('tasks')+'<div class="journal-results">'+saved.map(row).join('')+'</div>'+
+    templateExamples(taskStarters.map(row).join(''),saved.length)+
+    '<div class="form-actions"><button type="button" class="primary" data-action="task-template-edit">New template</button></div>','sheet-title');
 }
 function editTaskTemplate(id='',seed=null){
   const t=seed||taskTemplate(id), personal=data.template.has(id);
@@ -2313,20 +2335,21 @@ function editTaskTemplate(id='',seed=null){
 }
 function openJournalTemplates() {
   const builtIns=Object.entries(builtInJournalTemplates).map(([id,[name,body]])=>({id,name,body}));
-  const templates=preferences().journalTemplates;
-  const row=(t,personal=false)=>templateRow(t,t.body.split('\n')[0],'journal-use-template',personal?'journal-template-edit':'journal-template-copy',personal);
-  dialog(sheetHeader('Journal templates')+templateNavigation('journal')+'<div class="journal-results">'+builtIns.map(t=>row(t)).join('')+
-    (templates.length?'<h3>My templates</h3>'+templates.map(t=>row(t,true)).join(''):'')+
-    '</div><div class="form-actions"><button type="button" class="primary" data-action="journal-template-edit">New template</button></div>','sheet-title');
+  const templates=[...data.template.values()].filter(t=>t.prompt);
+  const row=(t,personal=false)=>templateRow(t,(personal?t.prompt:t.body).split('\n')[0],'journal-use-template',personal?'journal-template-edit':'journal-template-copy',personal);
+  dialog(sheetHeader('Journal templates')+templateNavigation('journal')+'<div class="journal-results">'+templates.map(t=>row(t,true)).join('')+'</div>'+
+    templateExamples(builtIns.map(t=>row(t)).join(''),templates.length)+
+    '<div class="form-actions"><button type="button" class="primary" data-action="journal-template-edit">New template</button></div>','sheet-title');
 }
 
 function editJournalTemplate(id,seed) {
-  const value=id?preferences().journalTemplates.find(template=>template.id===id):seed;
-  if(id&&!value)return;
+  const value=id?data.template.get(id):seed;
+  if(id&&!value?.prompt)return;
+  const body=id?value.prompt:value?.body;
   dialog(sheetHeader(id?'Edit journal template':seed?'Customize a copy':'New journal template')+'<form id="journal-template-form" class="task-fields" data-id="'+escape(id)+'">'+
     '<label>Template name<input id="journal-template-name" name="name" required maxlength="60" value="'+escape(value?.name?.slice(0,60))+'"></label>'+
-    '<label>Writing prompts<textarea name="body" required maxlength="1500" rows="6">'+escape(value?.body)+'</textarea></label>'+
-    ((value?.body?.length||0)>1500?'<p class="hint">Shorten these prompts to 1,500 characters before saving.</p>':'')+
+    '<label>Writing prompts<textarea name="body" required maxlength="1500" rows="6">'+escape(body)+'</textarea></label>'+
+    ((body?.length||0)>1500?'<p class="hint">Shorten these prompts to 1,500 characters before saving.</p>':'')+
     formError()+'<div class="form-actions">'+(id?'<button type="button" class="quiet danger" data-action="journal-template-delete" data-id="'+
     escape(id)+'">Delete template</button>':'')+'<button type="button" class="quiet" data-action="journal-template">Cancel</button>'+
     '<button type="submit" class="primary">Save template</button></div></form>','journal-template-name');
@@ -2363,6 +2386,7 @@ function capturePreview() {
   const template=taskTemplate($('capture-template').value);
   const templateInfo=$('capture-template-info');
   templateInfo.hidden=!template;
+  $('capture-clear-template').hidden=!template;
   if(template)templateInfo.textContent=title.trim().includes('\n')?'Templates apply to a single task.':
     'Template · '+[template.name,template.steps?.length?template.steps.length+' checklist steps':'',template.notes?'includes notes':''].filter(Boolean).join(' · ');
   const planned=parsed.planned;
@@ -2500,19 +2524,18 @@ function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,
   const list=data.list.has(state.scope)?state.scope:state.scope==='inbox'?'':preferences().defaultList;
   const calendarDay=key.startsWith('capture:calendar:')?key.slice('capture:calendar:'.length):'';
   const defaultDay=validDay(calendarDay)?calendarDay:onDate?state.date:'';
-  const templates=[...taskStarters,...[...data.template.values()].filter(t=>!t.list)];
   dialog(sheetHeader('New task')+'<form id="capture-form" class="task-fields">'+
     '<label class="sr-only" for="capture-title">Task title, one task per line</label><textarea autofocus id="capture-title" name="title" rows="2" maxlength="15000" placeholder="What needs doing?" required>'+escape(draft?.title||'')+'</textarea>'+
     '<input type="hidden" id="capture-shared" name="sharedFile" value="'+escape(draft?.file?JSON.stringify(draft.file):'')+'"><div id="capture-file" class="capture-file" hidden></div>'+
     '<p id="capture-preview" class="hint" hidden aria-live="polite"></p><div class="capture-chips" id="capture-chips"></div>'+
     '<p id="capture-template-info" class="hint" hidden></p><button type="button" id="suggest-list" class="quiet suggestion" data-action="suggest-list" hidden></button>'+
-    '<button type="button" class="quiet" data-action="task-templates">Templates</button>'+
+    '<input type="hidden" id="capture-template" value="'+escape(draft?.template)+'"><div class="settings-controls"><button type="button" class="quiet" data-action="task-templates">Templates</button>'+
+    '<button type="button" class="quiet" id="capture-clear-template" data-action="clear-task-template" hidden>Remove template</button></div>'+
     '<details class="task-disclosure"><summary>Capture options <small id="capture-destination"></small></summary><div class="detail-extra-fields">'+
     '<div class="form-grid"><label>List<select id="capture-list" name="list">'+options(list)+'</select></label>'+
     '<label>Plan for<input type="date" id="capture-plan" name="plan" value="'+defaultDay+'"></label></div>'+
     '<label class="check-label"><input type="checkbox" id="capture-smart"'+checked(preferences().smartCapture)+'> Recognize dates, repeats, lists, and tags</label>'+
     '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value=""><input type="hidden" id="capture-plan-override" value="">'+
-    '<label>Template<select id="capture-template"><option value="">Choose a template</option>'+templates.map(t=>'<option value="'+escape(t.id)+'"'+selected(draft?.template,t.id)+'>'+escape(t.name)+'</option>').join('')+'</select></label>'+
     '<p class="hint">Add one task per line. For a single task, try “Call tomorrow at 9am @Work #errands”.</p>'+
     (isIOS?'<p class="hint">For dictation, tap the microphone on the iOS keyboard.</p>':'')+'<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
     '<button type="button" class="quiet" data-action="capture-link">Paste link</button><button type="button" class="quiet" data-action="capture-content">Paste email or content</button><button type="button" class="quiet" data-action="import-content-file">Open email or text file</button></div></div></details>'+
@@ -2525,12 +2548,7 @@ function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,
 function updateSections(form, section='') {
   const select=form.elements.section;
   select.innerHTML='<option value="">No section</option>'+ (data.list.get(form.elements.list.value)?.sections || [])
-    .map(name=>'<option'+selected(name,section)+'>'+escape(name)+'</option>').join('');
-}
-function customFieldRow(field={name:'',value:''}) {
-  return '<div class="custom-field"><input aria-label="Field name" name="fieldName" maxlength="60" placeholder="Field name" value="'+escape(field.name)+'">'+
-    '<input aria-label="Field value" name="fieldValue" maxlength="300" placeholder="Value" value="'+escape(field.value)+'">'+
-    '<button type="button" class="icon" aria-label="Remove custom field" data-action="field-remove">'+icon('x')+'</button></div>';
+    .map(s=>'<option value="'+escape(s.id)+'"'+selected(s.id,section)+'>'+escape(s.name)+'</option>').join('');
 }
 function webLinks(notes,limit=8) {
   const urls=new Set();
@@ -2572,8 +2590,10 @@ function taskSearchFields(filter,status) {
   return '<form id="filter-form" role="search"><label>Search tasks<input id="search-field" name="query" type="search" placeholder="Search names, notes, tags, or steps" maxlength="'+(preferences().home==='both'?200:120)+'" autocomplete="off" value="'+escape(filter?.query)+'"></label>'+
     '<details id="search-filters"'+(filter||status!=='all'?' open':'')+'><summary>Filters<span id="search-filter-count"></span></summary><div class="search-filter-fields"><div class="form-grid"><label>List<select name="filterList"><option value="">All lists</option><option value="inbox"'+selected(scopedList,'inbox')+'>Inbox</option>'+
     [...data.list.values()].map(l=>'<option value="'+escape(l.id)+'"'+selected(scopedList,l.id)+'>'+escape(l.name)+'</option>').join('')+'</select></label>'+
-    '<label>Status<select name="filterStatus">'+[['all','All tasks'],['open','Open'],['planned','Planned or due'],['suggested','Suggested for Today'],['done','Completed']].map(([id,name])=>'<option value="'+id+'"'+selected(filter?.status||status,id)+'>'+name+'</option>').join('')+
+    '<label>Status<select name="filterStatus">'+[['all','All tasks'],['open','Open'],['planned','Planned or due'],['suggested','Suggested for Today'],['waiting','Waiting for reply'],['done','Completed']].map(([id,name])=>'<option value="'+id+'"'+selected(filter?.status||status,id)+'>'+name+'</option>').join('')+
     '</select></label></div><label class="check-label"><input type="checkbox" name="important"'+checked(filter?.important)+'> Important only</label>'+
+    '<label>Time available (minutes)<input type="number" id="search-minutes" name="minutes" min="1" max="1440" step="1" placeholder="Any duration" value="'+escape(filter?.minutes)+'"></label>'+
+    '<label class="check-label"><input type="checkbox" name="includeUnknown"'+checked(filter?.includeUnknown)+'> Include tasks without estimates</label>'+
     '<label>Saved filter name<input name="filterName" maxlength="60" value="'+escape(filter?.name)+'" placeholder="Name this filter"></label>'+
     '<div class="form-actions">'+(filter?'<button type="button" class="quiet danger" data-action="remove-filter" data-id="'+escape(filter.id)+'">Remove filter</button>':'')+
     '<button type="submit" class="outline">Save filter</button></div></div></details>'+formError()+'</form>'+
@@ -2585,10 +2605,10 @@ function openListTemplate() {
   const list=data.list.get(state.scope);
   const templates=[...data.template.values()].filter(t=>t.list);
   dialog(sheetHeader('List templates')+templateNavigation('lists')+
-    (list?'<button type="button" class="outline" data-action="save-list-template" data-id="'+escape(list.id)+'">Save current list as template</button>':'')+
+    (list?'<button type="button" class="outline" data-action="save-list-template" data-id="'+escape(list.id)+'">Save current list as template</button>':'<p class="hint">Choose a template to create a list. To save your own, open List templates from a list’s actions.</p>')+
     '<ul class="detail-list">'+templates.map(t=>'<li><button type="button" class="journal-result" data-action="use-list-template" data-id="'+escape(t.id)+'" title="Create list"><strong>'+escape(t.name)+'</strong></button><div class="settings-controls"><button type="button" class="quiet" data-action="rename-list-template" data-id="'+escape(t.id)+'">Rename</button><button type="button" class="quiet danger" data-action="remove-template" data-id="'+escape(t.id)+'">Delete</button></div></li>').join('')+'</ul>'+
-    '<div class="settings-controls"><button type="button" class="outline" data-action="starter-list" data-id="grocery">Grocery checklist</button>'+
-    '<button type="button" class="outline" data-action="starter-list" data-id="chores">Weekly chores</button></div>'+formError(),'sheet-title');
+    templateExamples('<button type="button" class="quiet" data-action="starter-list" data-id="grocery">Grocery checklist</button>'+
+    '<button type="button" class="quiet" data-action="starter-list" data-id="chores">Weekly chores</button>',templates.length)+formError(),'sheet-title');
 }
 async function createFromTemplate(name, saved, weekly=false) {
   const template=listTemplate(saved);
@@ -2771,9 +2791,9 @@ async function movePlannedTask(id,date,scope='plan',shiftAlerts=false){
   await commit([put('task',updated)]);
   closeSheet();
   notify(scope==='plan'?'Plan moved':'Repeat rescheduled',async()=>{
-    if(data.task.get(id)===updated||JSON.stringify(data.task.get(id))===JSON.stringify(updated)){
-      await commit([put('task',previous)]);notify('Reschedule undone');
-    } else notify('This task has changed since it was moved');
+    const current=data.task.get(id),restored=undoTaskChange(previous,moved,current);
+    if(!restored){notify('The schedule has changed since this move');return;}
+    await commit([put('task',auditEdit(current,restored))]);notify('Reschedule undone');
   });
 }
 function openTask(id, showJournal=false) {
@@ -2794,9 +2814,11 @@ function openTask(id, showJournal=false) {
     '<details id="task-schedule" class="task-disclosure"><summary>Schedule <small id="task-schedule-summary"></small></summary><div class="detail-extra-fields">'+
     '<div class="form-grid three task-dates"><label>Plan for<input name="planned" type="date" value="'+escape(t.planned)+'"></label>'+
     '<label>Due<input name="due" type="date" value="'+escape(t.due)+'"></label><label>Remind me<input name="reminder" type="datetime-local" value="'+escape(t.reminder)+'"></label></div>'+
+    '<button type="button" class="quiet" data-action="schedule-today">Set plan date to today</button>'+
+    '<label>Waiting for a reply · Check back on<input type="date" name="checkBack" value="'+escape(t.checkBack)+'"></label><p class="hint">Shows in Today from this date. Clear it when you hear back.</p>'+
     (!t.deleted?'<div class="settings-controls">'+
       (scopedActive(t)?'<button type="button" class="outline" data-action="toggle-today" data-id="'+escape(id)+'" aria-pressed="'+
-        (t.dailySelection===now())+'">'+(t.dailySelection===now()?'Remove from Today':'Add to Today')+'</button>':'')+
+        (t.dailySelection===now())+'">'+(t.dailySelection===now()?'Remove from Today':'Pick for Today')+'</button>':'')+
       '<button type="button" class="outline" data-action="calendar-handoff" data-id="'+escape(id)+'">Add to Calendar</button></div>':'')+
     '<details><summary>Times and alerts</summary><div class="form-grid three"><label>Start time<input type="time" name="plannedTime" value="'+escape(d.plannedTime)+'"></label>'+
     '<label>Estimate (minutes)<input type="number" min="0" max="1440" name="duration" placeholder="Add minutes" value="'+(d.duration||'')+'"></label>'+
@@ -2820,13 +2842,11 @@ function openTask(id, showJournal=false) {
     '<label>Tags<input name="tags" maxlength="300" value="'+escape(t.tags.join(', '))+'" placeholder="Comma separated"></label>'+
     '<label class="check-label"><input type="checkbox" name="habit"'+checked(d.habit)+'> Track as a habit</label>'+
     '<label class="check-label"><input type="checkbox" name="priority"'+checked(t.priority)+'> Mark important</label>'+
-    '<details><summary>Subtasks and custom fields</summary>'+
+    '<details><summary>Subtasks</summary>'+
     (d.parentId&&data.task.has(d.parentId)?'<p>Subtask of <button type="button" class="quiet" data-action="task" data-id="'+escape(d.parentId)+'">'+escape(data.task.get(d.parentId).title)+'</button></p>':'')+
     '<ul class="detail-list">'+tasks().filter(child=>child.parentId===t.id&&!child.deleted).map(child=>'<li><button type="button" class="quiet" data-action="task" data-id="'+escape(child.id)+'">'+(child.completed?icon('check')+'<span class="sr-only">Completed </span>':'')+escape(child.title)+'</button></li>').join('')+
     '</ul><button type="button" class="outline" data-action="subtask-add">Add subtask</button>'+
-    (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+
-    '<div class="form-grid"><label>Quantity<input name="grocery" maxlength="60" placeholder="Add quantity" value="'+escape(d.grocery)+'"></label><label>Aisle<input name="aisle" maxlength="60" placeholder="Add aisle" value="'+escape(d.aisle)+'"></label></div>'+
-    '<div id="custom-fields">'+d.fields.map(customFieldRow).join('')+'</div><button type="button" class="quiet" data-action="field-add">Add custom field</button></details>'+
+    (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+'</details>'+
     '</div></details><details class="detail-extra task-disclosure"'+(showJournal?' open':'')+'><summary>Files and task actions</summary><div class="detail-extra-fields">'+
     '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">'+icon('plus')+'Attach file</button></div>'+
     '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
@@ -2836,7 +2856,7 @@ function openTask(id, showJournal=false) {
     (t.created?'<p class="hint record-stamp">Created '+escape(recordedAt(t))+'</p>':'')+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
       (isWindows?'<button type="button" class="quiet" data-action="enable-task-links">Enable task links on Windows</button>':'')+
-      (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="plan-today">Plan for today</button><button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
+      (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
     '</div></details>'+formError()+formActions('Save changes')+'</form>','sheet-title');
   const form=$('task-form');
   if(saved.calendarStart)form.dataset.importedStart='true';
@@ -2868,9 +2888,10 @@ function openTask(id, showJournal=false) {
     if(fields.reminder.value)labels.push('Reminder '+showDate(fields.reminder.value.slice(0,10)));
     const extra=reminders.filter(input=>input.value).length;
     if(extra)labels.push(extra+' additional reminder'+(extra===1?'':'s'));
+    if(fields.checkBack.value)labels.push('Check back '+showDate(fields.checkBack.value));
     if(fields.repeat.value!=='none')labels.push(repeatLabels[fields.repeat.value]);
     $('task-schedule-summary').textContent=labels.join(' · ');
-    $('task-list-summary').textContent=[listName(fields.list.value),fields.section.value,fields.priority.checked?'Important':''].filter(Boolean).join(' · ');
+    $('task-list-summary').textContent=[listName(fields.list.value),fields.section.value&&fields.section.selectedOptions[0]?.text,fields.priority.checked?'Important':''].filter(Boolean).join(' · ');
   }
   form.addEventListener('change',()=>queueMicrotask(()=>{if(form.isConnected)summarize();}));
   summarize();
@@ -2881,14 +2902,15 @@ function stepRow(s,i){
   escape(s.text)+'" placeholder="Next step"><button type="button" class="icon" data-action="step-remove" aria-label="Remove step '+(i+1)+'">'+icon('x')+'</button></div>';
 }
 function fieldsFromForm(form,t){
-  const d=new FormData(form), names=d.getAll('fieldName'), values=d.getAll('fieldValue');
+  const d=new FormData(form);
   // The device can change time zones while an editor or its draft is open.
   const samePlan=form.elements.planned.defaultValue===d.get('planned')&&form.elements.plannedTime.defaultValue===(d.get('plannedTime')||'');
   if(t.calendarStart&&samePlan){d.set('planned',t.planned);d.set('plannedTime',t.plannedTime);}
   const extra=taskDetails({...t,section:d.get('section'),plannedTime:d.get('planned')?d.get('plannedTime'):'',
+    ...(d.get('checkBack')||t.checkBack!==undefined?{checkBack:d.get('checkBack')||''}:{}),
     duration:Number(d.get('duration')),dueTime:d.get('due')?d.get('dueTime'):'',
-    parentId:d.has('unlinkParent')?'':t.parentId,extraReminders:d.getAll('extraReminder'),grocery:d.get('grocery'),aisle:d.get('aisle'),
-    habit:d.has('habit'),fields:names.map((name,i)=>({name,value:values[i]})),repeatDays:d.getAll('repeatDays').map(Number),
+    parentId:d.has('unlinkParent')?'':t.parentId,extraReminders:d.getAll('extraReminder'),
+    habit:d.has('habit'),repeatDays:d.getAll('repeatDays').map(Number),
     repeatUntil:validDay(d.get('repeatUntil'))?d.get('repeatUntil'):'',repeatCount:Number(d.get('repeatCount')),
     repeatPaused:d.has('repeatPaused'),missed:d.get('missed')});
   const datesChanged=t.due!==d.get('due')||t.planned!==d.get('planned')||t.repeat!==d.get('repeat');
@@ -2909,6 +2931,10 @@ function repeatPreview(){
   const next=nextOccurrence(temp);
   $('repeat-preview').textContent=next?'Next after completion: '+showDate(next.due||next.planned):'This task does not repeat.';
 }
+function sectionField(s={id:crypto.randomUUID(),name:''}){
+  return '<div class="section-edit"><input name="sectionName" aria-label="Section name" data-id="'+escape(s.id)+'" maxlength="60" value="'+escape(s.name)+'">'+
+    '<button type="button" class="quiet" data-action="section-up" aria-label="Move section up">↑</button></div>';
+}
 function openList(id) {
   const l=data.list.get(id);
   dialog(sheetHeader(l?'Edit list':'New list')+'<form id="list-form" class="task-fields" data-id="'+escape(id||'')+'"><label>Name<input name="name" id="list-name" maxlength="70" required value="'+escape(l?.name||'')+'" placeholder="e.g. Groceries"></label>'+
@@ -2917,13 +2943,13 @@ function openList(id) {
       '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===normalizeListColor(l?.color))+'>'+
       listDot(color)+'<span>'+label+'</span></label>').join('')+'</div></fieldset>'+
     '<label>Group<input name="group" maxlength="50" value="'+escape(l?.group)+'" placeholder="Work or Personal"></label>'+
-    '<label>Sections<textarea name="sections" rows="2" maxlength="1220" placeholder="One section per line">'+escape(l?.sections?.join('\n'))+'</textarea></label>'+
+    '<fieldset><legend>Sections</legend><div id="list-sections">'+(l?.sections||[]).map(sectionField).join('')+'</div>'+
+    '<button type="button" class="quiet" data-action="section-add">Add section</button><p class="hint">Clear a name to remove its section.</p></fieldset>'+
     '<label>Sort tasks<select name="sort">'+[['priority','Importance, then deadline'],['manual','Manual'],['title','Task title'],['due','Deadline'],['created','Newest first'],['today',"Today’s picks first"]].map(([k,v])=>'<option value="'+k+'"'+selected(l?.sort||'priority',k)+'>'+v+'</option>').join('')+'</select></label>'+
-    '<label class="check-label"><input name="grocery" type="checkbox"'+checked(l?.grocery)+'> Grocery list</label>'+
     '<label class="check-label"><input name="favorite" type="checkbox"'+checked(l?.favorite)+'> Pin to the top of Lists</label>'+formError()+
     formActions(l?'Save list':'Create list',l?'<button type="button" class="quiet" data-action="duplicate-list" data-id="'+escape(id)+'" title="Copy saved open tasks without reminders">Duplicate saved list</button><button type="button" class="quiet danger" data-action="list-delete" data-id="'+escape(id)+'">Remove list</button>':'')+'</form>','list-name');
 }
-function openSearch(scope,filter=null,status='all') {
+function openSearch(scope,filter=null,status='all',focus='') {
   clearTimeout(searchTimer);
   scope??=state.scope==='journal'||(inCalendar()&&state.calendarLayer==='journal')?'journal':'tasks';
   const combined=preferences().home==='both', journalFirst=scope==='journal';
@@ -2935,7 +2961,7 @@ function openSearch(scope,filter=null,status='all') {
   searchLimit=60;
   dialog(sheetHeader(combined?'Search':journalFirst?'Find journal entries':'Find tasks')+scopes+
     (combined||!journalFirst?'<div id="search-in-tasks"'+(journalFirst?' hidden':'')+'>'+taskSearchFields(filter,status)+'</div>':'')+
-    (combined||journalFirst?'<div id="search-in-journal"'+(!journalFirst?' hidden':'')+'>'+journalSearchFields()+'</div>':''),journalFirst?'journal-query':'search-field');
+    (combined||journalFirst?'<div id="search-in-journal"'+(!journalFirst?' hidden':'')+'>'+journalSearchFields()+'</div>':''),focus||(journalFirst?'journal-query':'search-field'));
   if(journalFirst)renderJournalSearch();else renderSearch(searchQuery);
 }
 function switchSearchScope(button) {
@@ -2973,13 +2999,17 @@ function renderSearch(query) {
   clearTimeout(searchTimer);
   resetRelatedSearch();
   const fields=$('filter-form').elements, list=fields.filterList.value, status=fields.filterStatus.value, important=fields.important.checked;
-  const count=Number(Boolean(list))+Number(status!=='all')+Number(important);
+  const minutes=fields.minutes.valueAsNumber||0;
+  fields.includeUnknown.disabled=!minutes;
+  const count=Number(Boolean(list))+Number(status!=='all')+Number(important)+Number(Boolean(minutes));
   $('search-filter-count').textContent=count?' · '+count+' active':'';
   const today=now(), nextWeek=shiftDay(today,7);
   const accepts=t=>{
+    if(!fields.minutes.validity.valid||!fitsTime(t,minutes,fields.includeUnknown.checked))return false;
     if(status==='all')return true;
     if(status==='done')return !!t.completed;
     if(!scopedActive(t))return false;
+    if(status==='waiting')return Boolean(t.checkBack);
     if(status==='planned')return !!(t.planned||t.due);
     if(status==='suggested')return t.dailySelection!==today && (!t.planned||t.planned<today) &&
       (t.priority || (t.due && t.due<=nextWeek) || (!t.due&&!t.planned) || !!t.planned);
@@ -3274,7 +3304,8 @@ function homeField(value){
     '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+'</select></label>';
 }
 let syncRenderFrame=0;
-const cloudSync=oneDriveSettings({dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
+const backupSavedActions=new WeakMap();
+const cloudSync=oneDriveSettings({saveBeforeReset:action=>backupSavedActions.set(backupPassword(),action),dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
   applyWorkspaceChanges(upsert,drop,(previous,next)=>journal.recordChanged(previous,next));
   if(undo)notify('Workspace refreshed');
   missedDirty=true;
@@ -3562,7 +3593,7 @@ function openSettings() {
     (isWindows?'<button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
-    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">OneDrive sync</button>'+
+    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">'+(isIOS?'Workspace sync':'OneDrive sync')+'</button>'+
     settingsSection('backups','Backups and imports')+'<div class="settings-fields">'+
       '<button type="button" class="quiet" data-action="recovery-open">Recovery points</button>'+
     '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
@@ -3737,9 +3768,11 @@ async function backup(password=''){
     await commit([put('settings',{...preferences(),lastBackup:now(),backupDismissed:''})]);
     if($('last-backup'))$('last-backup').textContent=backupStatus(preferences());
     if(originForm&&currentSheet(originForm)){
+      const afterSave=backupSavedActions.get(originForm);
       originForm.reset();
       const details=originForm.closest('details');
       if(details){details.open=false;details.querySelector('summary').focus();}else closeSheet();
+      if(afterSave)await afterSave();
     }
     notify('Backup saved');
   }
@@ -3771,14 +3804,16 @@ async function importBackup(isCurrent){
 function previewRestore(name,parsed,route='import',nested=false){
   const tasks=parsed.filter(r=>r.kind==='task').length,lists=parsed.filter(r=>r.kind==='list').length;
   const bookCount=parsed.filter(row=>row.kind==='book').length;
-  dialog(sheetHeader('Restore backup','REVIEW')+'<p class="restore-notice">This replaces the current workspace on this device and discards task and journal editor drafts.</p><p>'+tasks+
+  dialog(sheetHeader('Restore backup','REVIEW')+'<p>'+tasks+
     (tasks===1?' task and ':' tasks and ')+lists+(lists===1?' list':' lists')+' from <strong>'+escape(name)+'</strong>.</p>'+
     '<p>Journal entries: '+parsed.filter(r=>r.kind==='journal').length+'</p>'+
     (bookCount?'<p>Books: '+bookCount+'</p>':'')+
+    '<button type="button" class="primary" data-action="recover-item">Recover one item</button>'+
+    '<details><summary>Replace entire workspace</summary><p class="restore-notice">Replacing the workspace discards existing tasks, entries and editor drafts on this device.</p>'+
     '<p class="hint">Export your current workspace first if you may need it again.</p>'+
-    '<p class="hint">If OneDrive is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
+    '<p class="hint">If cloud sync is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
     '<details><summary>Save a protected copy of the current workspace</summary>'+backupPasswordForm()+'</details>'+
-    '<div class="form-actions"><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div>','sheet-title',route,nested);
+    '<div class="form-actions"><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div></details>','sheet-title',route,nested);
   importDraft=parsed;
 }
 async function reload(fromHome=false){
@@ -3863,7 +3898,7 @@ async function applyRepeatCleanup(exportOnly){
     updateRepeatPreview(false);throw Error('The selection changed. Review the updated count before continuing.');
   }
   if(exportOnly){
-    const text=taskNotesMarkdown(rows,listName,id=>data.attachment.get(id)?.name);
+    const text=taskNotesMarkdown(rows,listName,id=>data.attachment.get(id)?.name,sectionName);
     if(await native('export',{name:'kritado-completed-repeats-'+now()+'.md',text}))notify('Completed repeats exported');
     return;
   }
@@ -3918,7 +3953,7 @@ function openBatch(){
   dialog(sheetHeader('Select tasks')+'<form id="bulk-form" class="task-fields"><div class="bulk-items">'+
     (rows.length?rows.slice(0,200).map(t=>'<label class="check-label bulk-option"><input type="checkbox" name="task" value="'+escape(t.id)+'"> '+escape(t.title)+'</label>').join(''):'<p class="group-empty">There are no open tasks in this selection.</p>')+
     '</div>'+(rows.length>200?'<p class="hint">Showing the first 200 available tasks.</p>':'')+
-    '<div class="form-grid"><label>Change<select name="operation" id="batch-operation"><option value="plan">Plan for a date</option><option value="today">Add to Today</option><option value="move">Move to list</option><option value="done">Complete</option><option value="trash">Move to Trash</option></select></label>'+
+    '<div class="form-grid"><label>Change<select name="operation" id="batch-operation"><option value="plan">Plan for a date</option><option value="today">Pick for Today</option><option value="move">Move to list</option><option value="done">Complete</option><option value="trash">Move to Trash</option></select></label>'+
     '<label id="batch-date">Date<input type="date" name="date" value="'+state.date+'"></label><label id="batch-list" hidden>List<select name="list">'+options('')+'</select></label></div>'+
     formError()+formActions('Apply to selected')+'</form>','sheet-title');
 }
@@ -4142,7 +4177,7 @@ function onAction(e){
     case 'journal-export':openJournalExport();return;
     case 'journal-template':openJournalTemplates();return;
     case 'journal-use-template':{
-      const template=b.dataset.personal?preferences().journalTemplates.find(row=>row.id===id)?.body:
+      const template=b.dataset.personal?data.template.get(id)?.prompt:
         (Object.hasOwn(builtInJournalTemplates,id)?builtInJournalTemplates[id][1]:null);
       if(!template)return;
       const target=journalEditingId;
@@ -4165,11 +4200,20 @@ function onAction(e){
       const entry=journal.start(state.date);
       journal.input(entry.id,template);openJournal(state.date,entry.id,true);return;
     }
+    case 'book-read':{
+      const entry=data.journal.get(id);
+      if(entry&&!entry.deleted&&journalEntrySource?.view==='books'&&Object.hasOwn(data.book.get(books.bookId)?.entries||{},id))openJournal(entry.day,id);
+      return;
+    }
+    case 'review-inbox':reviewInbox({data,commit,work,dialog,sheetHeader});return;
+    case 'time-search':openSearch('tasks',null,'open','search-minutes');return;
     case 'journal-task-note':openTaskNote(id);return;
+    case 'journal-follow-ups':reviewFollowUps(data.journal.get(id),b.dataset.selection,{data,options,defaultList:preferences().defaultList,commit,work,dialog,sheetHeader,closeSheet,notify});return;
     case 'journal-create-task':{
       const title=b.dataset.selection??journalSelection(id);
       delete b.dataset.selection;
-      openJournalTaskComposer(id,title);return;
+      if(title.includes('\n'))reviewFollowUps(data.journal.get(id),title,{data,options,defaultList:preferences().defaultList,commit,work,dialog,sheetHeader,closeSheet,notify});
+      else openJournalTaskComposer(id,title.slice(0,500));return;
     }
     case 'journal-review':
       if(reviewMode)resetJournalReview();else reviewMode='daily';
@@ -4238,6 +4282,22 @@ function onAction(e){
       if(libraryCapture)openCapture(libraryCapture.onDate,undefined,libraryCapture.key);
       return;
     case 'task-template-edit':editTaskTemplate(id);return;
+    case 'schedule-today':{
+      const field=$('task-form').elements.planned;
+      field.value=now();field.dispatchEvent(new Event('change',{bubbles:true}));return;
+    }
+    case 'section-add':{
+      const rows=$('list-sections');
+      if(rows.children.length>=20){notify('Use up to 20 sections.');return;}
+      rows.insertAdjacentHTML('beforeend',sectionField());rows.lastElementChild.querySelector('input').focus();return;
+    }
+    case 'section-up':{
+      const row=b.closest('.section-edit');
+      if(row.previousElementSibling)row.parentElement.insertBefore(row,row.previousElementSibling);
+      b.focus();return;
+    }
+    case 'clear-task-template':
+      $('capture-template').value='';capturePreview();scheduleDraftSave();$('capture-title').focus();return;
     case 'task-use-template':{
       const template=taskTemplate(id);
       if(!template||template.list)return;
@@ -4251,8 +4311,6 @@ function onAction(e){
       return;
     }
     case 'focus':openFocus(id);return;
-    case 'field-add':if($('custom-fields').children.length<12)$('custom-fields').insertAdjacentHTML('beforeend',customFieldRow());scheduleDraftSave();return;
-    case 'field-remove':b.closest('.custom-field').remove();scheduleDraftSave();return;
     case 'share-more':renderShare(true);return;
     case 'share':openShare();return;
     case 'bulk':openBatch();return;
@@ -4298,7 +4356,7 @@ function onAction(e){
         if(!task||!scopedActive(task))break;
         const today=now(), selection=task.dailySelection===today?'':today;
         await commit([put('task',{...task,dailySelection:selection})]);
-        b.textContent=selection?'Remove from Today':'Add to Today';
+        b.textContent=selection?'Remove from Today':'Pick for Today';
         b.setAttribute('aria-pressed',String(Boolean(selection)));
         notify(selection?'Added to Today':'Removed from Today',async()=>{
           const current=data.task.get(id);
@@ -4392,7 +4450,7 @@ function onAction(e){
           id:copies.get(t.id),listId:copy.id,parentId:copies.get(t.parentId)||'',
           notes:t.notes,steps:t.steps,tags:t.tags,attachments:t.attachments,priority:t.priority,
           planned:t.planned,due:t.due,plannedTime:t.plannedTime,dueTime:t.dueTime,duration:t.duration,
-          section:t.section,rank:t.rank,fields:t.fields,grocery:t.grocery,aisle:t.aisle,
+          section:t.section,rank:t.rank,
           repeat:t.repeat,interval:t.interval,repeatDays:t.repeatDays,repeatUntil:t.repeatUntil,
           repeatCount:t.repeatCount?Math.max(1,t.repeatCount-(t.occurrence||0)):0,
           repeatFrom:t.repeatFrom,repeatPaused:t.repeatPaused,habit:t.habit,missed:t.missed
@@ -4407,8 +4465,12 @@ function onAction(e){
         if(!name)break;
         const items=tasks().filter(t=>t.listId===id&&scopedActive(t)).sort(manualSort);
         if(items.length>50)throw new Error('List templates can hold up to 50 open tasks.');
+        const matching=[...data.template.values()].filter(t=>t.list&&t.name.toLowerCase()===name.toLowerCase());
+        if(matching.length>1)throw new Error('Several list templates share that name. Rename one or choose a new name.');
+        const existing=matching[0];
+        if(existing&&!confirm('Update “'+existing.name+'” with the sections and open tasks from this list?'))break;
         const template=listTemplate({list,items});
-        await commit([put('template',{id:crypto.randomUUID(),name,...template})]);openListTemplate();notify('List template saved');break;
+        await commit([put('template',{id:existing?.id||crypto.randomUUID(),name,...template})]);openListTemplate();notify(existing?'List template updated':'List template saved');break;
       }
       case 'rename-list-template':{
         const template=data.template.get(id);
@@ -4434,7 +4496,7 @@ function onAction(e){
       }
       case 'starter-list':{
         const grocery=id==='grocery';
-        const starter=grocery?{list:{grocery:true,sort:'manual',sections:['Produce','Pantry']},items:[]}:
+        const starter=grocery?{list:{sort:'manual',sections:['Produce','Pantry']},items:[]}:
           {list:{group:'Home',sort:'manual'},items:['Clean kitchen','Do laundry','Take out recycling'].map(title=>({title}))};
         await createFromTemplate(grocery?'Groceries':'Weekly chores',starter,!grocery);break;
       }
@@ -4480,11 +4542,6 @@ function onAction(e){
         const toMove=tasks().filter(t=>t.listId===id).map(t=>put('task',{...t,listId:'',section:'',rank:0}));
         if(preferences().defaultList===id)toMove.push(put('settings',{...preferences(),defaultList:''}));
         state.scope='all';await commit(toMove,[remove('list',id)]);closeSheet();notify('List removed. Tasks are in Inbox.');break;
-      }
-      case 'plan-today':{
-        const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
-        if(!t.title)throw new Error('Enter a task title first.');
-        await commit([put('task',auditEdit(data.task.get(t.id),moveOccurrence(t,now())))]);finishEditor('task:'+t.id);closeSheet();notify('Planned for today');break;
       }
       case 'template-save':{
         const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
@@ -4589,7 +4646,7 @@ function onAction(e){
       }
       case 'journal-template-delete':
         if(confirm('Delete this template? Existing entries keep their text.')){
-          await commit([put('settings',{...preferences(),journalTemplates:preferences().journalTemplates.filter(item=>item.id!==id)})]);
+          if(data.template.get(id)?.prompt)await commit([],[remove('template',id)]);
           openJournalTemplates();
         }
         break;
@@ -4620,7 +4677,7 @@ function onAction(e){
         if(!rows.length){notify('There are no saved tasks to export');break;}
         const format=b.closest('.notes-export').querySelector('select').value==='md'?'md':'txt';
         const serialize=format==='md'?taskNotesMarkdown:taskNotesText;
-        const text=serialize(rows,listName,a=>data.attachment.get(a)?.name);
+        const text=serialize(rows,listName,a=>data.attachment.get(a)?.name,sectionName);
         b.focus({preventScroll:true});
         if(await native('export',{name:'kritado-'+(id?'task':'tasks')+'-'+now()+'.'+format,text}))notify('Task export saved');
         break;
@@ -4644,6 +4701,18 @@ function onAction(e){
         if(!selected.length)throw new Error('Select at least one event.');
         await commit([...draft.lists.map(l=>put('list',l)),...selected.map(t=>put('task',t))]);
         closeSheet();fileDraft=null;notify(selected.length+(selected.length===1?' task imported':' tasks imported'));break;
+      }
+      case 'recover-item':{
+        const records=importDraft;
+        if(!records)break;
+        await journal.queue;
+        if(!draftsReady&&!await openProtectedDrafts())throw Error('Reopen Kritado before recovering an item so it can check local drafts.');
+        if(!currentSheet(b)||importDraft!==records)break;
+        openItemRestore(records,{data,work,dialog,sheetHeader,closeSheet,notify,readFile:id=>native('asset',{id}),
+          verify:({kind,value},current,mode)=>{
+            if(mode==='replace'&&(drafts.has(kind+':'+value.id)||journal.pending.has(value.id)))throw Error('Save or discard the existing draft first, or keep both copies.');
+            if(kind==='journal'&&(mode==='copy'||!current||current.deleted||current.day!==value.day))assertJournalRoom(value.day);
+          },commit});break;
       }
       case 'import-confirm':{
         const records=importDraft;
@@ -4740,7 +4809,7 @@ function journalSelection(id) {
   const selection=window.getSelection(), reading=field.closest('.journal-card').querySelector('.journal-reading');
   const excerpt=!field.hidden?field.value.slice(field.selectionStart,field.selectionEnd):
     selection&&reading.contains(selection.anchorNode)&&reading.contains(selection.focusNode)?selection.toString():'';
-  return excerpt.trim().replace(/\s+/g,' ').slice(0,500);
+  return excerpt.trim().slice(0,MAX_JOURNAL_BODY);
 }
 document.addEventListener('pointerdown',e=>{
   const b=e.target.closest('[data-action=journal-entry-menu]');
@@ -4753,6 +4822,7 @@ function previewTaskNotes(){
 }
 document.addEventListener('toggle',e=>{if(e.target.id==='task-note-format')previewTaskNotes();},true);
 document.addEventListener('input',e=>{
+  if(e.target.id==='search-minutes'){searchLimit=60;renderSearch($('search-field').value);}
   if(e.target.name==='notes'&&e.target.form?.id==='task-form')previewTaskNotes();
   if(e.target.matches('.journal-text')){journalInput(e.target);return;}
   if(e.target.dataset.journalTitle){const id=e.target.dataset.journalTitle;journal.input(id,journal.text(id),e.target.value);return;}
@@ -4802,16 +4872,11 @@ document.addEventListener('change',e=>{
   if(e.target.id==='capture-list')$('capture-list-override').value='yes';
   if(e.target.id==='capture-plan')$('capture-plan-override').value='yes';
   if(['capture-smart','capture-list','capture-plan'].includes(e.target.id))capturePreview();
-  if(e.target.id==='capture-template'){
-    const template=taskTemplate(e.target.value);
-    if(template)$('capture-title').value=template.title;
-    capturePreview();
-  }
   if(e.target.form?.id==='task-form'){
     if(e.target.name==='list')updateSections(e.target.form);
     if(/^(repeat|interval|due|planned|reminder|missed)/.test(e.target.name))repeatPreview();
   }
-  if(e.target.form?.id==='filter-form'&&['filterList','filterStatus','important'].includes(e.target.name)){searchLimit=60;renderSearch($('search-field').value);}
+  if(e.target.form?.id==='filter-form'&&['filterList','filterStatus','important','minutes','includeUnknown'].includes(e.target.name)){searchLimit=60;renderSearch($('search-field').value);}
   if(e.target.form?.id==='share-form'&&e.target.id!=='share-image-page')renderShare();
   if(e.target.id==='batch-operation'){$('batch-date').hidden=e.target.value!=='plan';$('batch-list').hidden=e.target.value!=='move';}
 });
@@ -4943,15 +5008,11 @@ document.addEventListener('submit',e=>{
       notify('Template saved');return;
     }
     if(form.id==='journal-template-form'){
-      const f=form.elements, pref=preferences(), key=form.dataset.id||crypto.randomUUID();
-      const items=pref.journalTemplates, index=items.findIndex(row=>row.id===key);
-      if(f.body.value.length>1500)throw new Error('Use up to 1,500 characters for the writing prompts.');
-      if(index<0&&items.length>=10)throw new Error('You can save up to 10 personal templates.');
-      const [template]=journalTemplates([{id:key,name:f.name.value,body:f.body.value}]);
-      if(!template)throw new Error('Enter a name and writing prompts.');
-      const saved=items.slice();
-      if(index<0)saved.push(template);else saved[index]=template;
-      await commit([put('settings',{...pref,journalTemplates:saved})]);
+      const f=form.elements,name=f.name.value.trim(),prompt=f.body.value;
+      if(!name||!prompt.trim()||prompt.length>1500)throw Error('Enter a name and up to 1,500 characters of prompts.');
+      if(form.dataset.id&&!data.template.get(form.dataset.id)?.prompt)throw Error('This template was removed.');
+      if(!form.dataset.id&&[...data.template.values()].filter(t=>t.prompt).length>=10)throw Error('You can save up to 10 personal journal templates.');
+      await commit([put('template',{id:form.dataset.id||crypto.randomUUID(),name,prompt})]);
       if(currentSheet(form))openJournalTemplates();
       return;
     }
@@ -5003,7 +5064,8 @@ document.addEventListener('submit',e=>{
       if(!name)throw new Error('Name the filter first.');
       if(f.get('query').length>120)throw new Error('Shorten the search to 120 characters to save this filter.');
       if(!activeFilter&&filters.length>=20)throw new Error('Remove an existing saved filter first.');
-      const next={id:activeFilter?.id||crypto.randomUUID(),name,query:f.get('query'),listId:f.get('filterList'),status:f.get('filterStatus'),important:f.has('important')};
+      const next={id:activeFilter?.id||crypto.randomUUID(),name,query:f.get('query'),listId:f.get('filterList'),status:f.get('filterStatus'),important:f.has('important'),
+        ...(Number(f.get('minutes'))?{minutes:Number(f.get('minutes')),includeUnknown:f.has('includeUnknown')}:{})};
       await commit([put('settings',{...pref,filters:[...filters.filter(x=>x.id!==next.id),next]})]);openSearch('tasks',next);notify('Filter saved');return;
     }
     if(form.id==='intake-form'){await saveSharedContent(form);return;}
@@ -5042,8 +5104,10 @@ document.addEventListener('submit',e=>{
       const values=new FormData(form),name=values.get('name').trim();
       if(!name)throw new Error('Enter a list name.');
       const id=form.dataset.id||crypto.randomUUID();
-      const details=listDetails({group:values.get('group'),sections:values.get('sections').split(/\r?\n/),sort:values.get('sort'),grocery:values.has('grocery')});
-      const detached=tasks().filter(t=>t.listId===id&&t.section&&!details.sections.includes(t.section)).map(t=>put('task',{...t,section:'',rank:0}));
+      const sections=[...form.querySelectorAll('[name=sectionName]')].map(input=>({id:input.dataset.id,name:input.value.trim()})).filter(s=>s.name);
+      if(new Set(sections.map(s=>s.name)).size!==sections.length)throw Error('Give each section a different name.');
+      const details=listDetails({group:values.get('group'),sections,sort:values.get('sort')});
+      const detached=tasks().filter(t=>t.listId===id&&t.section&&!sections.some(s=>s.id===t.section)).map(t=>put('task',{...t,section:'',rank:0}));
       const color=normalizeListColor(values.get('color'));
       await commit([put('list',{id,name,color,favorite:values.has('favorite'),...details}),...detached]);
       state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List saved');

@@ -1,5 +1,20 @@
 export const taskLessons = [
   {
+    id: 'task-inbox-review', title: 'Review the Inbox one task at a time',
+    steps: ['Choose Inbox → List actions → Review Inbox. Choose a list and File task, Pick for Today, or Leave for later.',
+      'Undo last decision takes you back one task. Stop review at any time. Picking a task preserves its plan and deadline.']
+  },
+  {
+    id: 'task-time-budget', title: 'Find work that fits your available time',
+    steps: ['Open a task’s Schedule → Times and alerts, enter an estimate in minutes and save.',
+      'In Today → List actions → Find work by time enter 20 to see open tasks estimated at 20 minutes or less. Choose Include tasks without estimates to widen the search, or save the filter.']
+  },
+  {
+    id: 'task-check-back', title: 'Check back while waiting for a reply',
+    steps: ['In a task’s Schedule choose a check-back date and save. The task appears in Today from that date. Its deadline stays independent.',
+      'Use Search → Filters → Status → Waiting for reply to find all waiting tasks. Clear the check-back date and save when the reply arrives.']
+  },
+  {
     id: 'task-capture',
     title: "Capture a task before you forget it",
     requires: ['tasks'],
@@ -42,7 +57,7 @@ export const taskLessons = [
     steps: [
       "Open a task and expand Schedule. Set your workday in Plan for and your deadline in Due. For example, plan a call for Monday even if the payment is due Friday.",
       "Under Times and alerts, set Start time, Estimate (minutes) and Due time. Use Remind me for the first alert and Add reminder for extra alerts. Choose Save changes.",
-      "Use Add to Today in Schedule to pick a task while keeping its existing plan and deadline. Files and task actions → Plan for today sets its planned date to today. The star marks a task important until you turn it off."
+      "Use Pick for Today in Schedule to pick a task while keeping its existing plan and deadline. To change a plan date, choose Set plan date to today and Save changes. The star marks a task important until you turn it off."
     ]
   },
   {
@@ -69,17 +84,17 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Today opens with three counts. Overdue includes tasks past their due date or time. Due today includes all open deadlines today. My picks includes every task you chose for today, even when it is also due. Select a count to see its tasks, then Show all to return.",
-      "Choose tasks opens Suggestions. Choose Add to Today or Not today. Undo reverses the last choice. For upcoming deadlines and this week’s completions, open List actions → Overview.",
+      "Choose tasks opens Suggestions. Choose Pick for Today or Not today. Undo reverses the last choice. For upcoming deadlines and this week’s completions, open List actions → Overview.",
       "Expand Browse undated work to find tasks without dates, or Open full suggestions search for more choices. Group by list in Today’s List actions gathers the tasks by list."
     ]
   },
   {
     id: 'task-lists',
-    title: "Organize lists, sections and groceries",
+    title: "Organize lists and sections",
     requires: ['tasks'],
     steps: [
-      "Choose New list, give it a name and color, and put each section on its own line. Set Group to collect related lists, or choose Pin to the top of Lists. In a task, open Organize to select its list and section.",
-      "Open the list’s actions → Edit list to change its sort order. Choose Manual to move tasks up or down within a section. Mark a shopping list as Grocery list to enter Quantity and Aisle on its tasks.",
+      "Choose New list, give it a name and color, and choose Add section for each group of tasks. Rename a section to keep its tasks together. Set Group to collect related lists, or choose Pin to the top of Lists. In a task, open Organize to select its list and section.",
+      "Open the list’s actions → Edit list to change its sort order. Choose Manual to move tasks up or down within a section.",
       "Duplicate saved list makes a copy of its open tasks without their reminders. Remove list moves the original list’s tasks to Inbox after you confirm."
     ]
   },
@@ -89,7 +104,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Open a task and write in Notes. In Format notes, select words to make them bold or italic, or turn lines into a heading, quote, numbered list or bullets. Check the preview and choose Save changes.",
-      "Under Organize, enter tags separated by commas. Under Subtasks and custom fields, use Add custom field for details such as a booking number. Save changes.",
+      "Under Organize, enter tags separated by commas. Keep details such as booking numbers in Notes. Save changes.",
       "After editing the task, open Files and task actions → Recent edits. Pick a version by its time. You can copy the old note or restore the fields named on its button."
     ]
   },
@@ -108,7 +123,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "For small steps, open Checklist → Add step. For example, give “Pack for the trip” steps for a charger and passport. Save changes, then open the progress count on the task row to tick steps.",
-      "For an item that needs its own dates or notes, open Organize → Subtasks and custom fields → Add subtask. Open the subtask to schedule or complete it independently.",
+      "For an item that needs its own dates or notes, open Organize → Subtasks → Add subtask. Open the subtask to schedule or complete it independently.",
       "Expand the parent’s progress count in its list to see its subtasks. To make a subtask stand alone, open its Organize section, select Detach from parent and save."
     ]
   },
@@ -137,9 +152,9 @@ export const taskLessons = [
     title: "Reuse a task or a whole list",
     requires: ['tasks'],
     steps: [
-      "From New task, open Templates. Use fills in a starter, Customize makes a personal copy, and New template saves a reusable title, notes, checklist and tags.",
+      "From New task, open Templates. Choose Use to fill in the task. You can edit it before adding it. Under Examples, Customize saves your own version.",
       "To reuse a saved task, choose Files and task actions → Save as template. Editing a personal template changes the starting point for future tasks.",
-      "Open New list → Browse list templates for a grocery or weekly chores starter. From a named list’s actions, choose List templates → Save current list as template to reuse its sections and open tasks."
+      "A list template creates an ordinary list. Edit its sections and tasks as usual. From its actions, choose List templates → Save current list as template. Use the same template name to update it, or a new name to keep both."
     ]
   },
   {
@@ -147,7 +162,7 @@ export const taskLessons = [
     title: "Change several tasks together",
     requires: ['tasks'],
     steps: [
-      "Open a day or list, then its actions menu → Select tasks. Tick the tasks you want to change. Choose Plan for a date, Add to Today, Move to list, Complete or Move to Trash, then Apply to selected.",
+      "Open a day or list, then its actions menu → Select tasks. Tick the tasks you want to change. Choose Plan for a date, Pick for Today, Move to list, Complete or Move to Trash, then Apply to selected.",
       "When moving tasks, pick the destination list. A task’s old section is cleared when it moves to a different list. Look in More views → All tasks to find deadlines across lists or Unscheduled for work without dates."
     ]
   },

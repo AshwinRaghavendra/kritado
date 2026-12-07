@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {joinJournalExport,readCalendarFile,sharedContent,taskNotesMarkdown,taskNotesText} from '../app/handoff.js';
 import {journalBodyHtml,journalDetailsText} from '../app/journal-format.js';
-import {makeJournal,readBackup,shiftDay,writeBackup} from '../app/model.js';
+import {makeTask,makeJournal,readBackup,shiftDay,writeBackup} from '../app/model.js';
 
 import {protectBackup,unlockBackup} from '../app/backup.js';
 
@@ -21,8 +21,26 @@ const entry=makeJournal('2026-12-03',{body:'Waiting for the train.',...retired})
 for(const key of Object.keys(retired))assert(!Object.hasOwn(entry,key));
 const backup=JSON.stringify({format:'kritado',version:1,records:[{kind:'journal',value:{...entry,...retired}}]});
 const recovered=readBackup(backup)[0].value;
-for(const [key,value] of Object.entries(retired))assert.deepEqual(recovered[key],value);
+for(const key of Object.keys(retired))assert(!Object.hasOwn(recovered,key));
 assert.deepEqual(journalDetailsText(recovered,()=>''),journalDetailsText(entry,()=>''));
+const oldTaskFields={grocery:'2 bags',aisle:'A4',fields:[{name:'Booking',value:'AB123'}]};
+const task=makeTask('Flour',{id:'flour',...oldTaskFields});
+const oldRows=[{kind:'task',value:{...task,...oldTaskFields,notes:'Whole wheat',tags:['baking']}},
+  {kind:'list',value:{id:'shop',name:'Shop',grocery:true,favorite:true,sections:['Pantry']}},
+  {kind:'template',value:{id:'shop-template',name:'Shop',list:{grocery:true,sections:['Pantry']},items:[{title:'Flour',...oldTaskFields}]}},
+  {kind:'journal',value:{...entry,...retired}}];
+for(const key of Object.keys(oldTaskFields))assert(!Object.hasOwn(task,key));
+const readable=writeBackup(oldRows);
+for(const result of [JSON.parse(readable).records,readBackup(JSON.stringify({format:'kritado',version:1,records:oldRows}))]){
+  const [flour,list,template,journal]=result.map(r=>r.value);
+  assert.equal(flour.notes,'Whole wheat');assert.deepEqual(flour.tags,['baking']);
+  assert(list.favorite);assert.deepEqual(template.list.sections,[{id:'Pantry',name:'Pantry'}]);
+  for(const key of Object.keys(oldTaskFields)){
+    assert(!Object.hasOwn(flour,key));assert(!Object.hasOwn(template.items[0],key));
+  }
+  assert(!Object.hasOwn(list,'grocery'));assert(!Object.hasOwn(template.list,'grocery'));
+  for(const key of Object.keys(retired))assert(!Object.hasOwn(journal,key));
+}
 
 const rows=[{listId:'home',title:'Write',notes:'A&B',steps:[{text:'Outline',done:false}]},
   {listId:'home',title:'Send',completed:123}];

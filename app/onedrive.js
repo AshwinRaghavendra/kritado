@@ -126,14 +126,16 @@ export function graphDrive(client,initial,onRefresh,request=native){
 }
 
 export async function openCloud(drive,bound,requestTextOnly=false){
+  const service=drive.service||'OneDrive';
+  const recovery=drive.service==='iCloud'?'Keep a protected backup and check the original Apple Account.':'Restore the original workspace file from OneDrive history.';
   const folder=await drive.identity();
-  if(bound&&bound.folder!==folder)throw Error('Sign in with the OneDrive account originally connected to this device.');
+  if(bound&&bound.folder!==folder)throw Error(`Sign in with the ${service} account originally connected to this device.`);
   let body=await drive.get(marker);
   let createdKey;
   if(body===null){
-    if(bound)throw Error('The OneDrive workspace marker is missing. Restore it from the OneDrive recycle bin.');
+    if(bound)throw Error(`The ${service} workspace marker is missing. ${recovery}`);
     // Never initialize over orphaned encrypted data.
-    for await(const names of drive.pages())if(names.some(n=>batchName.test(n)||chunkName.test(n)))throw Error('Restore the missing workspace marker from the OneDrive recycle bin.');
+    for await(const names of drive.pages())if(names.some(n=>batchName.test(n)||chunkName.test(n)))throw Error(`The workspace marker is missing. ${recovery}`);
     // A distinct format also prevents older clients from publishing media here.
     const newMarker={format:requestTextOnly?'kritado-sync-text-1':'kritado-sync-2',id:crypto.randomUUID(),key:base64Bytes(crypto.getRandomValues(new Uint8Array(32)))};
     await drive.create(marker,JSON.stringify(newMarker));
@@ -142,17 +144,17 @@ export async function openCloud(drive,bound,requestTextOnly=false){
   }
   let data;
   try{data=JSON.parse(body);}
-  catch{throw Error('The OneDrive workspace file is damaged. Restore it from OneDrive history.');}
+  catch{throw Error(`The ${service} workspace file is damaged. ${recovery}`);}
   const textOnly=data?.format==='kritado-sync-text-1';
   if((!textOnly&&data?.format!=='kritado-sync-2')||Object.keys(data).length!==3||typeof data.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(data.id)||
     typeof data.key!=='string'||data.key.length!==44||bytes64(data.key).length!==32)
-    throw Error('Invalid OneDrive workspace file.');
-  if(bound&&bound.id!==data.id)throw Error('The OneDrive workspace changed. Reconnect explicitly to use another workspace.');
+    throw Error(`Invalid ${service} workspace file.`);
+  if(bound&&bound.id!==data.id)throw Error(`The ${service} workspace changed. Reconnect explicitly to use another workspace.`);
   if(bound&&Boolean(bound.textOnly)!==textOnly)throw Error('The workspace file policy changed. Restore its original marker before syncing.');
-  if(!textOnly&&requestTextOnly)throw Error('This OneDrive workspace allows media. A text-only connection requires a text-only workspace.');
+  if(!textOnly&&requestTextOnly)throw Error(`This ${service} workspace allows media. A text-only connection requires a text-only workspace.`);
   const keyHash=base64Bytes(await syncDigest(bytes64(data.key)));
   const cipher=await batchCipher(data.key,data.id);
-  const keyError='Could not verify the workspace recovery key. Restore the original workspace file from OneDrive history.';
+  const keyError=`Could not verify the workspace recovery key. ${recovery}`;
   if(bound?.keyHash){
     if(bound.keyHash!==keyHash)throw Error(keyError);
   }else if(data.key!==createdKey){
@@ -162,7 +164,7 @@ export async function openCloud(drive,bound,requestTextOnly=false){
     listing: for await(const names of drive.pages()){
       for(const name of names){
         if(!batchName.test(name)&&!chunkName.test(name))continue;
-        if(++attempts>16)throw Error('Could not verify the workspace recovery key within the download limit. Check the workspace file and restore damaged files from OneDrive history.');
+        if(++attempts>16)throw Error(`Could not verify the workspace recovery key within the download limit. Check the workspace file and restore damaged files from cloud history.`);
         const body=await drive.get(name);
         if(body===null){missing=true;continue;}
         try{await cipher.open(name,body);verified=true;break listing;}

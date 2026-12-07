@@ -15,11 +15,23 @@ const task=fields=>({key:'task/meeting',fields});
 const journal=(body,clock)=>({key:'journal/j:meeting',fields:{body,updated:clock},bodyAt:clock});
 const bookId='b:'+crypto.randomUUID();
 const book=members=>({key:'book/'+bookId,fields:{},members});
+const prompt=(id,fields)=>({key:'template/'+id,fields});
+await put(actor,136,prompt('reading',{name:'Reading',prompt:'Original'}),prompt('daily',{name:'Daily',prompt:'Original'}));
+await put(actor,137,prompt('reading',{prompt:'Windows edit'}));
+await put(peer,137,prompt('daily',{prompt:'Android edit'}));
+await put(actor,138,{key:'list/shop',fields:{name:'Shop',sections:['Pantry']}},
+  {key:'task/bread',fields:{title:'Bread',listId:'shop',section:'Pantry',rank:42}});
+await put(actor,139,{key:'list/shop',fields:{sections:[{id:'Pantry',name:'Baking'}]}});
+await put(peer,139,{key:'task/bread',fields:{notes:'Whole grain'}});
+await put(actor,140,{key:'settings/preferences',fields:{journalTemplates:[
+  {id:'legacy',name:'Archive',body:'An older prompt'},
+  {id:'discarded',name:'Removed',body:'Old text'}]}});
+await put(peer,141,{key:'template/discarded',fields:null});
 await put(actor,1,task({title:'Notes',notes:'Original'}),book({'j:intro':100,'j:outro':500,'j:removed':750}));
 await put(actor,2,{...journal('First',2),fields:{day:'2025-01-01',type:'entry',created:2,createdZone:{name:'Asia/Kathmandu',offsetMinutes:345},deleted:0,body:'First',updated:2,bookId,chapterOrder:1024}});
 for(let i=3;i<=22;i++){
   const revision=journal('Revision '+i,i);
-  if(i===5)revision.fields.mood=4; // An older client still owns this history.
+  if(i===5)revision.fields.mood=4;
   const extra=i===3?[{...journal('Kept writing',3),key:'journal/j:removed',
     fields:{day:'2025-01-01',type:'entry',created:3,deleted:0,body:'Kept writing',updated:3,bookId,chapterOrder:750}}]:[];
   await put(actor,i,task({notes:'Edit '+i}),revision,...extra);
@@ -59,6 +71,16 @@ async function restore(reverse=false){
   return {records:Object.fromEntries(values),existence:Object.fromEntries([...shadows].map(([k,v])=>[k,JSON.parse(v).existence??null]))};
 }
 const before=await restore();
+for(const snapshot of [before,await restore(true)]){
+  const rows=snapshot.records;
+  assert.equal(rows['template/reading'].prompt,'Windows edit');
+  assert.equal(rows['template/daily'].prompt,'Android edit');
+  assert.equal(rows['template/legacy'].prompt,'An older prompt');
+  assert(!rows['template/discarded']);assert(!rows['settings/preferences'].journalTemplates);
+  const bread=rows['task/bread'];
+  assert.equal(bread.notes,'Whole grain');assert.equal(bread.rank,42);
+  assert.equal(rows['list/shop'].sections.find(section=>section.id===bread.section).name,'Baking');
+}
 assert.equal(before.records['journal/j:meeting'].body,longBody);
 const contents={'j:intro':200,'j:outro':400,'j:added':750,'j:meeting':2048};
 assert.deepEqual(before.records['book/'+bookId],{id:bookId,name:'Recitation',entries:contents});
@@ -77,7 +99,7 @@ known.delete(name(actor,4)); // An unacknowledged object is never pruned.
 const compacted=await compactSync(options,Infinity,true);
 assert(compacted.removed>=10);
 assert.equal(files.has(name(actor,4)),true);
-assert(files.has(name(actor,5)),'Retain legacy fields for older devices during compaction.');
+assert(!files.has(name(actor,5)),'Retired metadata should not pin a superseded batch.');
 assert.deepEqual(await restore(),before);
 for(const n of [name(actor,1),name(actor,2),name(actor,23),name(actor,24),name(actor,25),name(peer,15),'foreign.txt','kritado-workspace-v2.bin'])assert(files.has(n));
 assert.equal((await compactSync(options,Infinity,true)).removed,0);

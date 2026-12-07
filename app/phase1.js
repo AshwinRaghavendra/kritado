@@ -1,6 +1,23 @@
 // Standalone planning and file import. Files contain data only.
 import {readZone} from './record-time.js';
+// Retired field names are recognized only at storage and sync boundaries.
+export const retiredFields={task:['grocery','aisle','fields'],list:['grocery'],journal:['mood','place','favorite','trackers']};
+
+export function currentRecord(kind,value) {
+  if(!value||typeof value!=='object')return value;
+  if(kind==='list')value={...value,...listDetails(value)};
+  if(kind==='template'&&value.list&&Array.isArray(value.items)){
+    return {...value,...listTemplate(value)};
+  }
+  const keys=Object.hasOwn(retiredFields,kind)?retiredFields[kind]:[];
+  if(!keys.some(key=>Object.hasOwn(value,key)))return value;
+  const clean={...value};
+  for(const key of keys)delete clean[key];
+  return clean;
+}
+
 export const taskDetails = value => ({
+  ...(value.checkBack!==undefined?{checkBack:dateOnly(value.checkBack)}:{}),
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
   duration: integer(value.duration, 1440), parentId: id(value.parentId),
   agendaRank: integer(value.agendaRank, 2000000000), agendaOrderDay: dateOnly(value.agendaOrderDay),
@@ -14,8 +31,6 @@ export const taskDetails = value => ({
   repeatPaused: value.repeatPaused === true, missed: value.missed === 'next' ? 'next' : '',
   skipped: Number.isSafeInteger(value.skipped) && value.skipped > 0 && value.skipped < 253402300799000 ? value.skipped : 0,
   extraReminders: Array.isArray(value.extraReminders) ? [...new Set(value.extraReminders.filter(localMoment))].slice(0, 4) : [],
-  fields: Array.isArray(value.fields) ? value.fields.slice(0, 12).map(f => ({ name: text(f?.name, 60), value: text(f?.value, 300) })).filter(f => f.name) : [],
-  grocery: text(value.grocery, 60), aisle: text(value.aisle, 60),
   habit: value.habit === true, focusMinutes: integer(value.focusMinutes, 1000000),
   history: Array.isArray(value.history) ? value.history.slice(0, 6).map(h => ({
     at: Number.isSafeInteger(h?.at) && h.at > 0 && h.at < 253402300799000 ? h.at : 0,
@@ -75,17 +90,6 @@ export function journalMetadata(value) {
   };
 }
 
-// Preserve previously authored values when restoring a full workspace backup.
-export function legacyJournalMetadata(value) {
-  return {
-    ...(typeof value.place==='string'?{place:text(value.place,100)}:{}),
-    ...(Number.isInteger(value.mood)?{mood:integer(value.mood,5)}:{}),
-    ...(typeof value.favorite==='boolean'?{favorite:value.favorite}:{}),
-    ...(Array.isArray(value.trackers)?{trackers:value.trackers.slice(0,8).map(row=>({
-      name:text(row?.name,45), value:text(row?.value,100)
-    })).filter(row=>row.name&&row.value)}:{})
-  };
-}
 
 export function journalTags(tags) {
   const labels=new Map();
@@ -126,10 +130,22 @@ const journalTime = value => Number.isSafeInteger(value)&&value>=0&&value<253402
 
 export const listDetails = value => ({
   group: text(value.group, 50),
-  sections: Array.isArray(value.sections) ? [...new Set(value.sections.map(x => text(x, 60)).filter(Boolean))].slice(0, 20) : [],
-  sort: ['manual', 'title', 'due', 'priority', 'created', 'today'].includes(value.sort) ? value.sort : 'priority',
-  grocery: value.grocery === true
+  sections: listSections(value.sections),
+  sort: ['manual', 'title', 'due', 'priority', 'created', 'today'].includes(value.sort) ? value.sort : 'priority'
 });
+
+// A section from an older list uses its original label as its permanent ID.
+function listSections(rows=[]) {
+  if(!Array.isArray(rows)||rows.length>20)throw Error('Use up to 20 sections per list.');
+  const ids=new Set(), sections=[];
+  for(const row of rows){
+    const name=text(typeof row==='string'?row:row?.name,60);
+    const key=typeof row==='string'?name:text(row?.id,60);
+    if(!name||!key||ids.has(key))throw Error('Each section needs a name and a unique ID.');
+    ids.add(key);sections.push({id:key,name});
+  }
+  return sections;
+}
 
 export const localMoment = s => typeof s === 'string' && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(s) &&
   Number.isFinite(Date.parse(s + ':00Z')) && new Date(s + ':00Z').toISOString().slice(0, 16) === s;
@@ -164,7 +180,7 @@ export const settingsDetails = value => ({
   quietStart: clock(value.quietStart), quietEnd: clock(value.quietEnd), vacationUntil: text(value.vacationUntil, 10),
   fontFamily:normalizeFont(value.fontFamily), highContrast: value.highContrast === true, largeText: value.largeText === true,
   todayByList: value.todayByList === true, journalPreviews: value.journalPreviews === true,
-  journalTemplates: journalTemplates(value.journalTemplates),
+  ...(value.journalTemplates?.length?{journalTemplates:journalTemplates(value.journalTemplates)}:{}),
   home: ['tasks','journal'].includes(value.home)?value.home:'both',
   welcomeSeen: value.welcomeSeen === true,
   backupInterval: [7,30,90].includes(value.backupInterval)?value.backupInterval:0,
@@ -172,7 +188,8 @@ export const settingsDetails = value => ({
   backupDismissed: dateOnly(value.backupDismissed),
   filters: Array.isArray(value.filters) ? value.filters.slice(0, 20).map(f => ({
     id:id(f?.id), name:text(f?.name, 60), query:text(f?.query, 120), listId:id(f?.listId),
-    status:['open', 'done', 'all', 'planned', 'suggested'].includes(f?.status) ? f.status : 'all', important:f?.important === true
+    status:['open', 'done', 'all', 'planned', 'suggested', 'waiting'].includes(f?.status) ? f.status : 'all', important:f?.important === true,
+    ...(integer(f?.minutes,1440)?{minutes:integer(f.minutes,1440),includeUnknown:f.includeUnknown===true}:{})
   })).filter(f => f.id && f.name) : [],
   focus: value.focus && typeof value.focus === 'object' ? {
     taskId:id(value.focus.taskId), started:integer(value.focus.started, 253402300799000),
@@ -182,16 +199,22 @@ export const settingsDetails = value => ({
 
 export function listTemplate(value) {
   if (!value.list || !Array.isArray(value.items)) return {};
-  const items = value.items.slice(0, 50).map(t => ({
+  if(value.items.length>50)throw Error('List templates can hold up to 50 open tasks.');
+  const items = value.items.map(t => {
+    if(typeof t?.title!=='string'||!t.title.trim()||t.title.length>500||
+       (t.notes!=null&&(typeof t.notes!=='string'||t.notes.length>40000))||
+       (t.steps!=null&&(!Array.isArray(t.steps)||t.steps.length>200||t.steps.some(s=>typeof s?.text!=='string'||s.text.length>500)))||
+       (t.tags!=null&&(!Array.isArray(t.tags)||t.tags.length>30||t.tags.some(tag=>typeof tag!=='string'||tag.length>50))))
+      throw Error('A template task exceeds the supported title, notes, checklist or tag limits.');
+    return {
       key:id(t?.key||t?.id), parentKey:id(t?.parentKey||t?.parentId),
       repeat:['daily','weekdays','weekly','monthly','yearly'].includes(t?.repeat)?t.repeat:'none',
       interval:Math.max(1,integer(t?.interval,99)), repeatFrom:t?.repeatFrom==='completion'?'completion':'schedule',
       repeatDays:taskDetails(t||{}).repeatDays,
-      title:text(t?.title, 500), notes:text(t?.notes, 1000), section:text(t?.section, 60),
-      tags:Array.isArray(t?.tags) ? t.tags.slice(0, 12).map(tag => text(tag, 50)).filter(Boolean) : [],
-      steps:Array.isArray(t?.steps) ? t.steps.slice(0, 10).map(step => ({ text:text(step?.text, 200), done:false })).filter(step => step.text) : [],
-      aisle:text(t?.aisle, 60), grocery:text(t?.grocery, 60)
-    })).filter(t => t.title);
+      title:t.title, notes:t.notes??'', section:text(t.section,60), tags:t.tags||[],
+      steps:(t.steps||[]).map(step=>({text:step.text,done:false}))
+    };
+  });
   const parents = new Map();
   for (const item of items) {
     if (!item.key) continue;
@@ -207,7 +230,11 @@ export function listTemplate(value) {
   for (const item of items) {
     if (!canParent(item.key, item.parentKey, parents)) throw new Error('A list template has a parent cycle.');
   }
-  return {list:listDetails(value.list), items};
+  const template={list:listDetails(value.list),items};
+  // Leave room for the record ID, name and envelope on every native host.
+  if(recordLength(template)>238000||new TextEncoder().encode(JSON.stringify(template)).length>238000)
+    throw Error('This list is too large for one template. Use fewer tasks or shorter notes.');
+  return template;
 }
 
 export function readTaskFile(raw, csv) {

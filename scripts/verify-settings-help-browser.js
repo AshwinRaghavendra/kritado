@@ -1,5 +1,4 @@
-// Run against a local trial using playwright-cli run-code --filename=scripts/verify-settings-help-browser.js.
-async page=>{
+export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
   const workspaceRoute='**/trial-workspace.js';
   const sheet=page.locator('#sheet'),font=sheet.locator('#preference-fontFamily');

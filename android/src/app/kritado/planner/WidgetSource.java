@@ -13,7 +13,11 @@ final class WidgetSource {
     private final String listId,status;
     private final boolean important,carryPlans;
     private final String[] terms;
-    private WidgetSource(String key,String label,String title,String listId,String status,boolean important,String query,boolean carryPlans){
+    private final int minutes;
+    private final boolean includeUnknown;
+    private WidgetSource(String key,String label,String title,String listId,String status,boolean important,String query,boolean carryPlans,JSONObject filter){
+        minutes=filter==null?0:filter.optInt("minutes");
+        includeUnknown=filter!=null&&filter.optBoolean("includeUnknown");
         this.key=key;this.label=label;this.title=title;this.listId=listId;this.status=status;this.important=important;
         this.carryPlans=carryPlans;
         String normalized=normalize(query).trim();
@@ -21,9 +25,9 @@ final class WidgetSource {
     }
     static List<WidgetSource> sources(Map<String,String> lists,JSONObject settings){
         List<WidgetSource> choices=new ArrayList<>();
-        choices.add(new WidgetSource("today","Today","Today","","open",false,"",!"hide".equals(settings.optString("carry"))));
+        choices.add(new WidgetSource("today","Today","Today","","open",false,"",!"hide".equals(settings.optString("carry")),null));
         for(Map.Entry<String,String> list:lists.entrySet()){
-            choices.add(new WidgetSource("list/"+list.getKey(),"List · "+list.getValue(),list.getValue(),list.getKey(),"open",false,"",false));
+            choices.add(new WidgetSource("list/"+list.getKey(),"List · "+list.getValue(),list.getValue(),list.getKey(),"open",false,"",false,null));
         }
         JSONArray filters=settings.optJSONArray("filters");
         if(filters!=null)for(int i=0;i<Math.min(filters.length(),20);i++){
@@ -32,7 +36,7 @@ final class WidgetSource {
             String id=filter.optString("id"), name=filter.optString("name"), list=filter.optString("listId");
             if(id.isEmpty()||name.isEmpty())continue;
             if(!"inbox".equals(list)&&!lists.containsKey(list))list="";
-            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query"),false));
+            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query"),false,filter));
         }
         return choices;
     }
@@ -43,12 +47,17 @@ final class WidgetSource {
         String taskList=task.optString("listId");
         if(!listId.isEmpty()&&("inbox".equals(listId)?!taskList.isEmpty():!listId.equals(taskList)))return false;
         String due=task.optString("due"),planned=task.optString("planned");
+        String checkBack=task.optString("checkBack");
+        int duration=task.optInt("duration");
+        if(minutes>0&&(done||(duration>0?duration>minutes:!includeUnknown)))return false;
+        if("waiting".equals(status)&&(done||checkBack.isEmpty()))return false;
         if("planned".equals(status)&&(done||planned.isEmpty()&&due.isEmpty()))return false;
         if("suggested".equals(status)&&(done||today.equals(task.optString("dailySelection"))||
             planned.compareTo(today)>=0||
             planned.isEmpty()&&due.compareTo(nextWeek)>0&&!task.optBoolean("priority")))return false;
         if("today".equals(key)){
             if(!showOverdue&&!due.isEmpty()&&due.compareTo(today)<0)return false;
+            if(!checkBack.isEmpty()&&checkBack.compareTo(today)<=0)return true;
             if(today.equals(task.optString("dailySelection"))||today.equals(planned)||!due.isEmpty()&&due.compareTo(today)<=0||
                 carryPlans&&!planned.isEmpty()&&planned.compareTo(today)<0||task.optString("reminder").startsWith(today))return true;
             JSONArray reminders=task.optJSONArray("extraReminders");

@@ -224,9 +224,17 @@ export const platformLessons = [
     ]
   },
   {
+    id: 'workspace-icloud', title: 'Sync iPhone and iPad with iCloud', requires: ['ios'],
+    steps: [
+      'Sign in to the same Apple Account on both devices. In Settings → Workspace sync, choose Connect iCloud. The first sync merges the saved workspace on each device.',
+      'Choose Sync now to check progress. Offline edits stay on the device and sync when you reopen Kritado online. If iCloud is full, free space and retry.',
+      'Before switching providers, sync pending changes, save a protected backup, then disconnect. Choose OneDrive for a workspace shared with Windows or Android.'
+    ]
+  },
+  {
     id: 'workspace-sync', title: 'Sync your workspace with OneDrive', requires: ['sync'],
     steps: [
-      'Open Settings → OneDrive sync. For a new workspace, choose supported attachments or UTF-8 text attachments only. Choose Connect OneDrive and use the same personal Microsoft account on each device. Keep its Kritado app folder private because it holds the recovery key alongside your encrypted data.',
+      'Open Settings → OneDrive sync (Workspace sync on iPhone and iPad). For a new workspace, choose supported attachments or UTF-8 text attachments only. Choose Connect OneDrive and use the same personal Microsoft account on each device. Keep its Kritado app folder private because it holds the recovery key alongside your encrypted data.',
       'Set Sync on this device to automatic, every minute, every five minutes or manual. Automatic sends saved edits and checks every 15 seconds while Kritado is open and online. Choose Sync now to see the current result.',
       'Clean up sync history removes redundant changes. Disconnect this device stops its connection. Use Books-capable builds across a workspace that contains books.'
     ]
@@ -251,9 +259,9 @@ export const platformLessons = [
   {
     id: 'workspace-restore', title: 'Restore from a backup', requires: ['native'],
     steps: [
-      'First save your current work and export a backup of anything you want to keep. If OneDrive is connected, finish syncing and disconnect this device.',
       'In Settings → Backups and imports → Restore backup, select the file. For a protected backup, enter its export passphrase. Review the counts.',
-      'Replace workspace replaces this device’s current records and clears edits to its old tasks and entries. Confirm only when you want the selected backup to become the local workspace.'
+      'Choose Recover one item. Search and preview its text and attachments. If a copy already exists, keep both or explicitly replace the local item.',
+      'For a full replacement, export your current work first. If sync is connected, finish syncing and disconnect this device. Expand Replace entire workspace and confirm only if you want to replace the records and clear editor drafts.'
     ]
   },
   {

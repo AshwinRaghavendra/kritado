@@ -48,13 +48,17 @@ const agendaRank = t => t.agendaOrderDay===t.planned&&t.agendaRank?t.agendaRank:
 export const planSort = (a,b) => (a.plannedTime||'z').localeCompare(b.plannedTime||'z') ||
   (!a.plannedTime&&!b.plannedTime?agendaRank(a)-agendaRank(b):0) || sortTasks(a,b);
 
+export function fitsTime(task,minutes,includeUnknown=false) {
+  return !minutes||scopedActive(task)&&(task.duration>0?task.duration<=minutes:includeUnknown);
+}
+
 export function isOverdue(task,date,time) {
   return Boolean(task.due && (task.due<date || (task.due===date && task.dueTime && task.dueTime<time)));
 }
 
 // A task can match several groups. Actual Today gives deadlines the first row.
 export function tasksForDay(rows,date,{today=false,time='',carryPlans=false}={}) {
-  const groups={picks:[],planned:[],due:[],reminders:[],overdue:[],missed:[]};
+  const groups={picks:[],planned:[],due:[],reminders:[],overdue:[],missed:[],checkBacks:[]};
   for(const task of rows){
     if(!scopedActive(task))continue;
     if(today&&isOverdue(task,date,time))groups.overdue.push(task);
@@ -63,6 +67,7 @@ export function tasksForDay(rows,date,{today=false,time='',carryPlans=false}={})
     else if(task.planned===date)groups.planned.push(task);
     else if(task.due===date)groups.due.push(task);
     else if(task.reminder?.slice(0,10)===date||task.extraReminders?.some(time=>time.slice(0,10)===date))groups.reminders.push(task);
+    else if(today&&task.checkBack&&task.checkBack<=date)groups.checkBacks.push(task);
     else if(today&&carryPlans&&task.planned&&task.planned<date)groups.missed.push(task);
   }
   for(const [key,rows] of Object.entries(groups)){

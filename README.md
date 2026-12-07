@@ -8,13 +8,17 @@ In Journal, you can arrange saved entries into a book with its own table of cont
 
 Settings explains each option beside its control. For a walkthrough, open **Browse feature guide** from the welcome screen or **Settings → Help & privacy**. Both work offline.
 
-## v1 scope
+## Planning, journaling and sync
 
-The v1 feature set is frozen. Kritado supports personal tasks and journals, works offline, and uses a personal OneDrive account for optional workspace sync. Google Drive and iCloud Drive sync are outside v1.
+**Today** brings together overdue work, deadlines today and the tasks you picked. In **Journal**, you can turn a sentence from a meeting into a linked task and come back to the original notes when you do the work. [Ways to use Kritado](docs/ways-to-use-kritado.md)
 
-Today opens with overdue work, deadlines today, and the tasks you picked for today. A task can belong to more than one count. You can see the work, choose a task, or complete it directly from Today.
+| Workspace sync | Availability |
+| --- | --- |
+| OneDrive | The public app source supports a personal Microsoft account on Windows, Android, iPhone and iPad. |
+| Google Drive | Available in Windows and Android development builds. |
+| iCloud | Provisioned iOS builds offer optional workspace sync between iPhone and iPad using the same Apple Account. |
 
-Move a workspace with a protected backup file, or reconnect a supported device to OneDrive. [iPhone transfer and recovery](docs/iphone-sync-and-restore.md)
+You can also move your workspace offline with a protected backup. On iPhone or iPad, saving that file to iCloud Drive through Files works today. Restore it in Kritado when you want to use that copy. [iPhone transfer and recovery](docs/iphone-sync-and-restore.md)
 
 ## Run from source
 
@@ -35,6 +39,8 @@ From the repository root, choose your platform.
 | iOS simulator | macOS, Xcode and a booted iPhone simulator running iOS 17 or later | `npm run ios` |
 
 For Android, set `ANDROID_HOME` and `JAVA_HOME` to your SDK and JDK installations. With multiple Android devices connected, run `npm run android -- <device-id>`. To build without launching, use `npm run build:windows`, `npm run build:android` or `npm run build:ios`.
+
+For browser regression tests, install the optional test tools once with `npm install --no-save --package-lock=false playwright-core` and `npx playwright-core install chromium`. Run `npm run test:browser` to exercise every browser suite against a disposable local demo. To use installed Microsoft Edge, set `KRITADO_BROWSER_CHANNEL` to `msedge`.
 
 To test Journal and Books on the Mac, follow the [iPhone simulator walkthrough](docs/ios-journal-books.md).
 

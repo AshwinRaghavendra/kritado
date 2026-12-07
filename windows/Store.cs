@@ -155,7 +155,7 @@ namespace Kritado {
         internal static bool Flag(Dictionary<string,object> d,string key) {
             object value;return d.TryGetValue(key,out value)&&value is bool&&(bool)value;
         }
-        private static double Number(Dictionary<string,object> d,string key) {
+        internal static double Number(Dictionary<string,object> d,string key) {
             object value;return d.TryGetValue(key,out value)?Convert.ToDouble(value):0;
         }
         internal static string Id(string value) {
@@ -331,7 +331,7 @@ namespace Kritado {
                     string id=Read(filter,"id"), name=Read(filter,"name"), listId=Read(filter,"listId");
                     if(id==""||name=="")continue;
                     if(listId!="inbox"&&!lists.ContainsKey(listId))listId="";
-                    sources.Add(new WidgetSource("filter/"+id,"Filter · "+name,listId,Read(filter,"status"),Flag(filter,"important"),Read(filter,"query")));
+                    sources.Add(new WidgetSource("filter/"+id,"Filter · "+name,listId,Read(filter,"status"),Flag(filter,"important"),Read(filter,"query"),minutes:(int)Number(filter,"minutes"),includeUnknown:Flag(filter,"includeUnknown")));
                 }
             }
             return sources;

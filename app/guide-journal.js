@@ -39,7 +39,7 @@ export const journalLessons = [
     id: 'journal-templates', title: 'Start with a prompt or make a template',
     steps: [
       'Open the Journal’s More menu (···) and choose Templates. Choose Use beside a starter such as Meeting notes. To add its prompts below an existing draft, open Writing tools → Use a template.',
-      'Choose Customize beside a starter, or New template to write your own prompts. Choose Save template. Your copy appears under My templates, where you can edit or delete it.',
+      'Under Examples, choose Customize to adapt the prompts, or choose New template to write your own. Saved templates appear first. Use Edit to change or delete one.',
       'To reuse the structure of something you wrote, open the saved entry and choose Entry options → Save as template. Replace the personal details with prompts before saving.'
     ]
   },
@@ -71,7 +71,7 @@ export const journalLessons = [
     steps: [
       'For a Nitya Stotra book, save each stotra as a titled journal entry. Paste its text in the script you read, keeping the verse breaks.',
       'Open Journal → Books → New book. Enter Nitya Stotra, choose Create book, then Add entries. Select each stotra, searching again as needed, and choose Add to book.',
-      'Open Reorder. Move entries up or down into your recitation order and choose Done. Tap a title to read it, then Back to contents to choose the next one. Use Rename to change the book’s name.'
+      'Open Reorder. Move entries up or down into your recitation order and choose Done. Tap a title to read it, then use Next chapter or Previous chapter. Choose Continue reading from the contents to return to your place on this device. Choose Export book as Markdown to save the chapters in order with the original line breaks.'
     ]
   },
   {
@@ -125,6 +125,7 @@ export const journalLessons = [
     steps: [
       'In the journal editor, choose Writing tools → Link task. Find an existing task, select it and save the entry. Open its title under Linked tasks to return to the task.',
       'To turn a sentence into a new task, select the words in a saved entry and choose Entry options → Create follow-up task. Check the title, list and plan date, then choose Create task.',
+      'To create several tasks together, select the action lines in a saved entry and choose Entry options → Create tasks from lines. Review the titles and lists, then choose Create linked tasks.',
       'On a task, expand Journal references to reopen linked writing or choose Add task note to log a dated update. To export these notes with journal entries, select Include dated task notes in Export journal.'
     ]
   },
