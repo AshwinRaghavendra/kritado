@@ -7,7 +7,7 @@ npm test
 npm run ios
 ```
 
-`npm run ios` packages the current shared interface, builds the native iOS host and launches Kritado on the booted simulator. To select a specific booted simulator, pass its UDID with `npm run ios -- --device <UDID>`. To compile without launching, use `npm run build:ios`. For a signed Release build on a physical iPhone, follow the [OneDrive sync and restore checks](iphone-sync-and-restore.md).
+`npm run ios` packages the current shared interface, builds the native iOS host and launches Kritado on the booted simulator. To select a specific booted simulator, pass its UDID with `npm run ios -- --device <UDID>`. To compile without launching, use `npm run build:ios`. To move a saved workspace onto another device, see [iPhone transfer and recovery](iphone-sync-and-restore.md).
 
 ## Verify Settings
 

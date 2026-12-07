@@ -14,7 +14,7 @@ The v1 feature set is frozen. Kritado supports personal tasks and journals, work
 
 Today opens with overdue work, deadlines today, and the tasks you picked for today. A task can belong to more than one count. You can see the work, choose a task, or complete it directly from Today.
 
-The iPhone release checklist covers offline edits on two devices, recovering from OneDrive, restoring a protected Kritado backup, and restoring an iPhone from a Mac backup. [Signed iPhone sync and restore checks](docs/iphone-sync-and-restore.md)
+Move a workspace with a protected backup file, or reconnect a supported device to OneDrive. [iPhone transfer and recovery](docs/iphone-sync-and-restore.md)
 
 ## Run from source
 
@@ -39,6 +39,8 @@ For Android, set `ANDROID_HOME` and `JAVA_HOME` to your SDK and JDK installation
 To test Journal and Books on the Mac, follow the [iPhone simulator walkthrough](docs/ios-journal-books.md).
 
 The shared interface and application logic live in [app](app/). The native hosts integrate device storage, reminders and system sharing. [Windows](windows/) · [Android](android/) · [iOS](ios/)
+
+For independently branded packages, `node scripts/build.mjs windows --layout` generates the Windows app and tile assets, `npm run build:android -- --store` builds an unsigned Android bundle, and `npm run archive:ios` builds an unsigned iOS archive. Use your own cloud registrations, app identifiers and signing identities. The maintainer manages official cloud setup and store releases separately.
 
 ## Contributing and licensing
 
