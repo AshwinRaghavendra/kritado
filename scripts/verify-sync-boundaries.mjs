@@ -63,6 +63,10 @@ for(const change of [
 ])assert.throws(()=>decodeBatch(name,[change]));
 const changes=[{key:'task/two',fields:{steps:[{text:'Read',done:false,extra:true}]}}];
 const legacy=[{key:'journal/j:one',fields:{mood:3,place:'Home',favorite:true,trackers:[],tags:['garden']}}];
+const oldTasks=[{key:'task/one',fields:{grocery:'2',aisle:'A4',fields:[],notes:'Keep'}},
+  {key:'list/one',fields:{grocery:true,favorite:true}}];
+decodeBatch(name,oldTasks);
+assert.deepEqual(oldTasks.map(c=>c.fields),[{notes:'Keep'},{favorite:true}]);
 decodeBatch(name,legacy);
 assert.deepEqual(legacy[0].fields,{tags:['garden']});
 assert.throws(()=>decodeBatch(name,[{key:'journal/j:one',fields:{mood:3,unknown:true}}]));

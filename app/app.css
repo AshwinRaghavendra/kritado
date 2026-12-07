@@ -566,7 +566,6 @@ details .hint { padding:7px 0 10px; }
 .pinned-lists:not(:last-child) { margin-bottom:10px; }
 .detail-list { list-style: none; padding: 0; margin: .4rem 0 .9rem; }
 .detail-list li { padding: .55rem 0; display: flex; align-items: center; justify-content: space-between; gap: .7rem; overflow-wrap: anywhere; }
-.custom-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .45rem; align-items: center; margin: .4rem 0; }
 .repeat-days { display:flex; flex-wrap:wrap; gap:0 1rem; border:0; padding:0; margin:0; min-inline-size:0; }
 .repeat-days legend { padding:0; color:var(--muted); font-size:.86rem; font-weight:620; }
 .focus-clock { font-size:clamp(2.5rem,10vw,4.5rem); line-height:1.15; letter-spacing:-.035em; font-weight:700; font-variant-numeric:tabular-nums; }

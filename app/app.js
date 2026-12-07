@@ -249,7 +249,6 @@ function mountEditor(form, key, label, incoming=false) {
     writeEditor(form,saved,updateSections);
     if(form.id==='task-form') {
       $('step-rows').innerHTML=(Array.isArray(saved.steps)?saved.steps:[]).filter(step=>typeof step?.text==='string').slice(0,200).map(stepRow).join('');
-      $('custom-fields').innerHTML=(Array.isArray(saved.fields)?saved.fields:[]).filter(field=>typeof field?.name==='string').slice(0,12).map(customFieldRow).join('');
     }
     editor.last=JSON.stringify(readEditor(form));
   } else if(incoming)stashEditor();
@@ -694,7 +693,6 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null) {
     meta.push('<span class="today-pick">In Today</span>');
   if(context==='agenda'&&groupToday()&&t.planned&&t.planned<state.date)meta.push('<span>Missed plan · '+escape(showDate(t.planned))+'</span>');
   if(!inlineChild&&t.parentId&&data.task.has(t.parentId)) meta.push('<span>Subtask of '+escape(data.task.get(t.parentId).title)+'</span>');
-  if(t.grocery || t.aisle) meta.push('<span>'+escape([t.grocery,t.aisle].filter(Boolean).join(' · '))+'</span>');
   if(t.planned && (!t.completed && (context==='search' || inlineChild || state.scope==='inbox' || (state.mode==='day' && data.list.has(state.scope))))) meta.push('<span>Plan '+escape(showDate(t.planned))+'</span>');
   if(t.steps.length&&!scopedActive(t)) meta.push('<span>'+t.steps.filter(s=>s.done).length+'/'+t.steps.length+' steps</span>');
   if(t.repeat!=='none') meta.push('<span>'+(t.repeatPaused?'Repeat paused':'Repeats')+'</span>');
@@ -2544,11 +2542,6 @@ function updateSections(form, section='') {
   select.innerHTML='<option value="">No section</option>'+ (data.list.get(form.elements.list.value)?.sections || [])
     .map(name=>'<option'+selected(name,section)+'>'+escape(name)+'</option>').join('');
 }
-function customFieldRow(field={name:'',value:''}) {
-  return '<div class="custom-field"><input aria-label="Field name" name="fieldName" maxlength="60" placeholder="Field name" value="'+escape(field.name)+'">'+
-    '<input aria-label="Field value" name="fieldValue" maxlength="300" placeholder="Value" value="'+escape(field.value)+'">'+
-    '<button type="button" class="icon" aria-label="Remove custom field" data-action="field-remove">'+icon('x')+'</button></div>';
-}
 function webLinks(notes,limit=8) {
   const urls=new Set();
   for(const found of notes.matchAll(/https:\/\/[^\s<>"']+/gi)) {
@@ -2840,13 +2833,11 @@ function openTask(id, showJournal=false) {
     '<label>Tags<input name="tags" maxlength="300" value="'+escape(t.tags.join(', '))+'" placeholder="Comma separated"></label>'+
     '<label class="check-label"><input type="checkbox" name="habit"'+checked(d.habit)+'> Track as a habit</label>'+
     '<label class="check-label"><input type="checkbox" name="priority"'+checked(t.priority)+'> Mark important</label>'+
-    '<details><summary>Subtasks and custom fields</summary>'+
+    '<details><summary>Subtasks</summary>'+
     (d.parentId&&data.task.has(d.parentId)?'<p>Subtask of <button type="button" class="quiet" data-action="task" data-id="'+escape(d.parentId)+'">'+escape(data.task.get(d.parentId).title)+'</button></p>':'')+
     '<ul class="detail-list">'+tasks().filter(child=>child.parentId===t.id&&!child.deleted).map(child=>'<li><button type="button" class="quiet" data-action="task" data-id="'+escape(child.id)+'">'+(child.completed?icon('check')+'<span class="sr-only">Completed </span>':'')+escape(child.title)+'</button></li>').join('')+
     '</ul><button type="button" class="outline" data-action="subtask-add">Add subtask</button>'+
-    (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+
-    '<div class="form-grid"><label>Quantity<input name="grocery" maxlength="60" placeholder="Add quantity" value="'+escape(d.grocery)+'"></label><label>Aisle<input name="aisle" maxlength="60" placeholder="Add aisle" value="'+escape(d.aisle)+'"></label></div>'+
-    '<div id="custom-fields">'+d.fields.map(customFieldRow).join('')+'</div><button type="button" class="quiet" data-action="field-add">Add custom field</button></details>'+
+    (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+'</details>'+
     '</div></details><details class="detail-extra task-disclosure"'+(showJournal?' open':'')+'><summary>Files and task actions</summary><div class="detail-extra-fields">'+
     '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">'+icon('plus')+'Attach file</button></div>'+
     '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
@@ -2902,15 +2893,15 @@ function stepRow(s,i){
   escape(s.text)+'" placeholder="Next step"><button type="button" class="icon" data-action="step-remove" aria-label="Remove step '+(i+1)+'">'+icon('x')+'</button></div>';
 }
 function fieldsFromForm(form,t){
-  const d=new FormData(form), names=d.getAll('fieldName'), values=d.getAll('fieldValue');
+  const d=new FormData(form);
   // The device can change time zones while an editor or its draft is open.
   const samePlan=form.elements.planned.defaultValue===d.get('planned')&&form.elements.plannedTime.defaultValue===(d.get('plannedTime')||'');
   if(t.calendarStart&&samePlan){d.set('planned',t.planned);d.set('plannedTime',t.plannedTime);}
   const extra=taskDetails({...t,section:d.get('section'),plannedTime:d.get('planned')?d.get('plannedTime'):'',
     ...(d.get('checkBack')||t.checkBack!==undefined?{checkBack:d.get('checkBack')||''}:{}),
     duration:Number(d.get('duration')),dueTime:d.get('due')?d.get('dueTime'):'',
-    parentId:d.has('unlinkParent')?'':t.parentId,extraReminders:d.getAll('extraReminder'),grocery:d.get('grocery'),aisle:d.get('aisle'),
-    habit:d.has('habit'),fields:names.map((name,i)=>({name,value:values[i]})),repeatDays:d.getAll('repeatDays').map(Number),
+    parentId:d.has('unlinkParent')?'':t.parentId,extraReminders:d.getAll('extraReminder'),
+    habit:d.has('habit'),repeatDays:d.getAll('repeatDays').map(Number),
     repeatUntil:validDay(d.get('repeatUntil'))?d.get('repeatUntil'):'',repeatCount:Number(d.get('repeatCount')),
     repeatPaused:d.has('repeatPaused'),missed:d.get('missed')});
   const datesChanged=t.due!==d.get('due')||t.planned!==d.get('planned')||t.repeat!==d.get('repeat');
@@ -2941,7 +2932,6 @@ function openList(id) {
     '<label>Group<input name="group" maxlength="50" value="'+escape(l?.group)+'" placeholder="Work or Personal"></label>'+
     '<label>Sections<textarea name="sections" rows="2" maxlength="1220" placeholder="One section per line">'+escape(l?.sections?.join('\n'))+'</textarea></label>'+
     '<label>Sort tasks<select name="sort">'+[['priority','Importance, then deadline'],['manual','Manual'],['title','Task title'],['due','Deadline'],['created','Newest first'],['today',"Today’s picks first"]].map(([k,v])=>'<option value="'+k+'"'+selected(l?.sort||'priority',k)+'>'+v+'</option>').join('')+'</select></label>'+
-    '<label class="check-label"><input name="grocery" type="checkbox"'+checked(l?.grocery)+'> Grocery list</label>'+
     '<label class="check-label"><input name="favorite" type="checkbox"'+checked(l?.favorite)+'> Pin to the top of Lists</label>'+formError()+
     formActions(l?'Save list':'Create list',l?'<button type="button" class="quiet" data-action="duplicate-list" data-id="'+escape(id)+'" title="Copy saved open tasks without reminders">Duplicate saved list</button><button type="button" class="quiet danger" data-action="list-delete" data-id="'+escape(id)+'">Remove list</button>':'')+'</form>','list-name');
 }
@@ -4288,8 +4278,6 @@ function onAction(e){
       return;
     }
     case 'focus':openFocus(id);return;
-    case 'field-add':if($('custom-fields').children.length<12)$('custom-fields').insertAdjacentHTML('beforeend',customFieldRow());scheduleDraftSave();return;
-    case 'field-remove':b.closest('.custom-field').remove();scheduleDraftSave();return;
     case 'share-more':renderShare(true);return;
     case 'share':openShare();return;
     case 'bulk':openBatch();return;
@@ -4429,7 +4417,7 @@ function onAction(e){
           id:copies.get(t.id),listId:copy.id,parentId:copies.get(t.parentId)||'',
           notes:t.notes,steps:t.steps,tags:t.tags,attachments:t.attachments,priority:t.priority,
           planned:t.planned,due:t.due,plannedTime:t.plannedTime,dueTime:t.dueTime,duration:t.duration,
-          section:t.section,rank:t.rank,fields:t.fields,grocery:t.grocery,aisle:t.aisle,
+          section:t.section,rank:t.rank,
           repeat:t.repeat,interval:t.interval,repeatDays:t.repeatDays,repeatUntil:t.repeatUntil,
           repeatCount:t.repeatCount?Math.max(1,t.repeatCount-(t.occurrence||0)):0,
           repeatFrom:t.repeatFrom,repeatPaused:t.repeatPaused,habit:t.habit,missed:t.missed
@@ -4471,7 +4459,7 @@ function onAction(e){
       }
       case 'starter-list':{
         const grocery=id==='grocery';
-        const starter=grocery?{list:{grocery:true,sort:'manual',sections:['Produce','Pantry']},items:[]}:
+        const starter=grocery?{list:{sort:'manual',sections:['Produce','Pantry']},items:[]}:
           {list:{group:'Home',sort:'manual'},items:['Clean kitchen','Do laundry','Take out recycling'].map(title=>({title}))};
         await createFromTemplate(grocery?'Groceries':'Weekly chores',starter,!grocery);break;
       }
@@ -5093,7 +5081,7 @@ document.addEventListener('submit',e=>{
       const values=new FormData(form),name=values.get('name').trim();
       if(!name)throw new Error('Enter a list name.');
       const id=form.dataset.id||crypto.randomUUID();
-      const details=listDetails({group:values.get('group'),sections:values.get('sections').split(/\r?\n/),sort:values.get('sort'),grocery:values.has('grocery')});
+      const details=listDetails({group:values.get('group'),sections:values.get('sections').split(/\r?\n/),sort:values.get('sort')});
       const detached=tasks().filter(t=>t.listId===id&&t.section&&!details.sections.includes(t.section)).map(t=>put('task',{...t,section:'',rank:0}));
       const color=normalizeListColor(values.get('color'));
       await commit([put('list',{id,name,color,favorite:values.has('favorite'),...details}),...detached]);

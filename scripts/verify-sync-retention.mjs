@@ -19,7 +19,7 @@ await put(actor,1,task({title:'Notes',notes:'Original'}),book({'j:intro':100,'j:
 await put(actor,2,{...journal('First',2),fields:{day:'2025-01-01',type:'entry',created:2,createdZone:{name:'Asia/Kathmandu',offsetMinutes:345},deleted:0,body:'First',updated:2,bookId,chapterOrder:1024}});
 for(let i=3;i<=22;i++){
   const revision=journal('Revision '+i,i);
-  if(i===5)revision.fields.mood=4; // An older client still owns this history.
+  if(i===5)revision.fields.mood=4;
   const extra=i===3?[{...journal('Kept writing',3),key:'journal/j:removed',
     fields:{day:'2025-01-01',type:'entry',created:3,deleted:0,body:'Kept writing',updated:3,bookId,chapterOrder:750}}]:[];
   await put(actor,i,task({notes:'Edit '+i}),revision,...extra);
@@ -77,7 +77,7 @@ known.delete(name(actor,4)); // An unacknowledged object is never pruned.
 const compacted=await compactSync(options,Infinity,true);
 assert(compacted.removed>=10);
 assert.equal(files.has(name(actor,4)),true);
-assert(files.has(name(actor,5)),'Retain legacy fields for older devices during compaction.');
+assert(!files.has(name(actor,5)),'Retired metadata should not pin a superseded batch.');
 assert.deepEqual(await restore(),before);
 for(const n of [name(actor,1),name(actor,2),name(actor,23),name(actor,24),name(actor,25),name(peer,15),'foreign.txt','kritado-workspace-v2.bin'])assert(files.has(n));
 assert.equal((await compactSync(options,Infinity,true)).removed,0);

@@ -17,7 +17,8 @@ export function removeRetiredTaskFields(drafts) {
   for(const [key,draft] of drafts){
     const values=draft.snapshot?.values;
     if(!key.startsWith('task:')||!values)continue;
-    for(const field of ['latitude','longitude','radius']){
+    if(Object.hasOwn(draft.snapshot,'fields')){delete draft.snapshot.fields;changed=true;}
+    for(const field of ['latitude','longitude','radius','grocery','aisle']){
       if(Object.hasOwn(values,field)){delete values[field];changed=true;}
     }
   }
@@ -81,28 +82,26 @@ export function readEditor(form) {
   const values={};
   for(const control of form.querySelectorAll('input, textarea, select')) {
     const field=control.name||control.id;
-    if(!field||control.closest('#step-rows, #custom-fields'))continue;
+    if(!field||control.closest('#step-rows'))continue;
     (values[field] ??= []).push(control.type==='checkbox'?control.checked:control.value);
   }
   const steps=[...form.querySelectorAll('.step-row')].map(row=>({
     text:row.querySelector('[type=text]').value,done:row.querySelector('[type=checkbox]').checked
   }));
-  const fields=[...form.querySelectorAll('.custom-field')].map(row=>({
-    name:row.querySelector('[name=fieldName]').value,value:row.querySelector('[name=fieldValue]').value
-  }));
+
   // An untouched fixed-instant plan is projected again where the draft reopens.
   if(form.dataset.importedStart&&form.elements.planned.value===form.elements.planned.defaultValue&&
     form.elements.plannedTime.value===form.elements.plannedTime.defaultValue){
     delete values.planned;delete values.plannedTime;
   }
-  return {values,steps,fields};
+  return {values,steps};
 }
 
 export function writeEditor(form, draft, updateSections) {
   const {values}=draft, positions={};
   for(const control of form.querySelectorAll('input, textarea, select')) {
     const field=control.name||control.id;
-    if(!field||control.closest('#step-rows, #custom-fields'))continue;
+    if(!field||control.closest('#step-rows'))continue;
     const index=positions[field]??0;
     positions[field]=index+1;
     const value=values[field]?.[index];

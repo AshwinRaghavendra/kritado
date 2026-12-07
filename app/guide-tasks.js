@@ -94,7 +94,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Choose New list, give it a name and color, and put each section on its own line. Set Group to collect related lists, or choose Pin to the top of Lists. In a task, open Organize to select its list and section.",
-      "Open the list’s actions → Edit list to change its sort order. Choose Manual to move tasks up or down within a section. Mark a shopping list as Grocery list to enter Quantity and Aisle on its tasks.",
+      "Open the list’s actions → Edit list to change its sort order. Choose Manual to move tasks up or down within a section.",
       "Duplicate saved list makes a copy of its open tasks without their reminders. Remove list moves the original list’s tasks to Inbox after you confirm."
     ]
   },
@@ -104,7 +104,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Open a task and write in Notes. In Format notes, select words to make them bold or italic, or turn lines into a heading, quote, numbered list or bullets. Check the preview and choose Save changes.",
-      "Under Organize, enter tags separated by commas. Under Subtasks and custom fields, use Add custom field for details such as a booking number. Save changes.",
+      "Under Organize, enter tags separated by commas. Keep details such as booking numbers in Notes. Save changes.",
       "After editing the task, open Files and task actions → Recent edits. Pick a version by its time. You can copy the old note or restore the fields named on its button."
     ]
   },
@@ -123,7 +123,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "For small steps, open Checklist → Add step. For example, give “Pack for the trip” steps for a charger and passport. Save changes, then open the progress count on the task row to tick steps.",
-      "For an item that needs its own dates or notes, open Organize → Subtasks and custom fields → Add subtask. Open the subtask to schedule or complete it independently.",
+      "For an item that needs its own dates or notes, open Organize → Subtasks → Add subtask. Open the subtask to schedule or complete it independently.",
       "Expand the parent’s progress count in its list to see its subtasks. To make a subtask stand alone, open its Organize section, select Detach from parent and save."
     ]
   },

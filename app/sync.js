@@ -1,4 +1,4 @@
-import {journalHistory,MAX_JOURNAL_BODY,validBookId,bookEntryRanks} from './phase1.js';
+import {retiredFields,journalHistory,MAX_JOURNAL_BODY,validBookId,bookEntryRanks} from './phase1.js';
 import {uploadFile,downloadFile,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
 import {readBackup,migrateBookReferences,bookMigrationBatches,sameValue} from './model.js';
 import {native} from './native.js';
@@ -39,18 +39,12 @@ export async function batchCipher(rawKey,workspace){
 }
 
 const localSettings=['welcomeSeen','focus','backupSince','lastBackup','backupDismissed','reminderPrivacy'];
-// Older versions can still send these fields. Keep existing local backup data private.
-const retiredJournalFields=['mood','place','trackers','favorite'];
-function omitRetiredJournalFields(value){
-  for(const field of retiredJournalFields)delete value[field];
-}
 function project(key,value){
   if(!value)return null;
   const [kind,id]=key.split('/');
   const record={kind,value:{...value,id}};
   const clean=readBackup(JSON.stringify({format:'kritado',version:1,records:[record]}),true)[0].value;
   if(kind==='settings')for(const field of localSettings)delete clean[field];
-  if(kind==='journal')omitRetiredJournalFields(clean);
   delete clean.id;
   return clean;
 }
@@ -70,7 +64,7 @@ function validateFields(key,fields){
   if(Object.hasOwn(Object.prototype,id)||kind==='settings'&&id!=='preferences'||kind==='book'&&!validBookId(id)||
     kind==='journal'&&!/^j:[A-Za-z0-9_-]{1,98}$/.test(id))throw Error('Invalid sync record.');
   if(fields===null)return;
-  if(kind==='journal')omitRetiredJournalFields(fields);
+  for(const field of retiredFields[kind]||[])delete fields[field];
   if(kind==='attachment'){
     if(Object.keys(fields).some(k=>!['file','mime','name'].includes(k))||
       Object.hasOwn(fields,'mime')&&(typeof fields.mime!=='string'||fields.mime.length>96)||
@@ -91,7 +85,6 @@ function shown(key,base){
     value.entries={};
     for(const [id,stamp] of Object.entries(base.members||{}))if(stamp[2]!==null)value.entries[id]=stamp[2];
   }
-  if(key.startsWith('journal/'))omitRetiredJournalFields(value);
   if(base.links)value.attachments=Object.keys(base.links).filter(id=>base.links[id][2]).sort((a,b)=>{
     const x=base.links[a],y=base.links[b];
     return x[0]-y[0]||x[1].localeCompare(y[1],'en')||x[3]-y[3]||(a<b?-1:1);
@@ -114,7 +107,11 @@ function complete(kind,value){
   if(kind==='settings')return Object.keys(value).length>0;
   return Boolean(value.name)&&(kind!=='attachment'||Boolean(value.file));
 }
-function shadow(row){return row.shadow?JSON.parse(row.shadow):{values:{},stamps:{}};}
+function shadow(row){
+  const base=row.shadow?JSON.parse(row.shadow):{values:{},stamps:{}};
+  for(const field of retiredFields[row.key.split('/')[0]]||[]){delete base.values[field];delete base.stamps[field];}
+  return base;
+}
 function applyFields(base,change,clock,actor){
   const {fields,revive,links,bodyAt,members}=change;
   // Only an explicit recreation made after observing a tombstone can restore an ID.
@@ -264,12 +261,8 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
     const body=await drive.get(item.name);
     if(body===null)continue;
     const changes=await cipher.open(item.name,body);
-    const hasRetiredFields=Array.isArray(changes)&&changes.some(change=>
-      typeof change?.key==='string'&&change.key.startsWith('journal/')&&change.fields&&
-      retiredJournalFields.some(field=>Object.hasOwn(change.fields,field)));
     decodeBatch(item.name,changes);
     checked++;
-    if(hasRetiredFields)continue;
     const simple=changes.every(c=>c.fields!==null&&!c.revive&&!c.links&&!c.key.startsWith('attachment/'));
     const redundant=simple&&changes.every(c=>{
       const newer=coverage.get(c.key);
@@ -375,7 +368,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
             const normalized=project(key,value);
             if(row.blockedLinks?.length)normalized.attachments=[...new Set([...(normalized.attachments||[]),...row.blockedLinks])];
             if(!equal(project(key,row.value),normalized)){
-              const privateFields=kind==='settings'?localSettings:kind==='journal'?retiredJournalFields:[];
+              const privateFields=kind==='settings'?localSettings:[];
               const local=row.value?Object.fromEntries(privateFields.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
               upsert.push({kind,value:{...normalized,...local,id}});
             }

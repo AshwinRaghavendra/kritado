@@ -1,5 +1,5 @@
 import {captureZone,readZone} from './record-time.js';
-import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, legacyJournalMetadata, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
+import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, currentRecord, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
@@ -70,7 +70,7 @@ function taskRecord(title, fields) {
 
 export function makeTask(title, fields = {}) {
   const created=fields.created??Date.now();
-  return taskRecord(title,{...taskDetails(fields),...fields,created,createdZone:captureZone(created)});
+  return taskRecord(title,{...taskDetails(fields),...currentRecord('task',fields),created,createdZone:captureZone(created)});
 }
 
 export function sameValue(a,b) {
@@ -370,7 +370,8 @@ export function writeBackup(records,includeExportTime=true) {
     yield JSON.stringify(header).slice(0,-1)+',"records":[';
     for(const [i,record] of records.entries()){
       if(i)yield ',';
-      yield JSON.stringify(record)??'null';
+      const value=currentRecord(record?.kind,record?.value);
+      yield JSON.stringify(value===record?.value?record:{...record,value})??'null';
     }
     yield ']}';
   }
@@ -478,7 +479,7 @@ function validateBackup(data,individualSyncRecord) {
         ['created','updated','deleted'].some(field=>value[field]!==timestamp(value[field]))) {
         throw new Error('The backup contains an invalid journal entry.');
       }
-      Object.assign(clean,journalDetails(value),legacyJournalMetadata(value),legacyChapterFields(value));
+      Object.assign(clean,journalDetails(value),legacyChapterFields(value));
     } else if (kind === 'book') {
       clean=bookRecord(value);
     } else if (kind === 'list') {

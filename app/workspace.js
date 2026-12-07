@@ -1,4 +1,4 @@
-import {bookRecord,limitTaskHistory} from './phase1.js';
+import {bookRecord,limitTaskHistory,currentRecord} from './phase1.js';
 import {native, isAndroid} from './native.js';
 import {checkedAttachment} from './sync-files.js';
 import {migrateBookReferences,bookMigrationBatches} from './model.js';
@@ -7,6 +7,7 @@ export const data = { task:new Map(),list:new Map(),template:new Map(),attachmen
 
 export async function loadWorkspace() {
   const records=await native('load');
+  for(const row of records)row.value=currentRecord(row.kind,row.value);
   const migrated=migrateBookReferences(records);
   for(const upsert of bookMigrationBatches(migrated))await native('commit',{upsert,drop:[]});
   for(const map of Object.values(data))map.clear();
@@ -16,6 +17,8 @@ export async function loadWorkspace() {
 
 export async function commitWorkspace(updates,drop,journalChanged) {
   const upsert=updates.map(row=>{
+    const value=currentRecord(row.kind,row.value);
+    if(value!==row.value)row={...row,value};
     if(row.kind==='task')return {...row,value:limitTaskHistory(row.value)};
     if(row.kind==='book')return {...row,value:bookRecord(row.value)};
     if(row.kind==='attachment'&&Object.hasOwn(row.value,'draftFile')){

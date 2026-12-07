@@ -1,5 +1,20 @@
 // Standalone planning and file import. Files contain data only.
 import {readZone} from './record-time.js';
+// Retired field names are recognized only at storage and sync boundaries.
+export const retiredFields={task:['grocery','aisle','fields'],list:['grocery'],journal:['mood','place','favorite','trackers']};
+
+export function currentRecord(kind,value) {
+  if(!value||typeof value!=='object')return value;
+  if(kind==='template'&&value.list&&Array.isArray(value.items)){
+    return {...value,...listTemplate(value)};
+  }
+  const keys=Object.hasOwn(retiredFields,kind)?retiredFields[kind]:[];
+  if(!keys.some(key=>Object.hasOwn(value,key)))return value;
+  const clean={...value};
+  for(const key of keys)delete clean[key];
+  return clean;
+}
+
 export const taskDetails = value => ({
   ...(value.checkBack!==undefined?{checkBack:dateOnly(value.checkBack)}:{}),
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
@@ -15,8 +30,6 @@ export const taskDetails = value => ({
   repeatPaused: value.repeatPaused === true, missed: value.missed === 'next' ? 'next' : '',
   skipped: Number.isSafeInteger(value.skipped) && value.skipped > 0 && value.skipped < 253402300799000 ? value.skipped : 0,
   extraReminders: Array.isArray(value.extraReminders) ? [...new Set(value.extraReminders.filter(localMoment))].slice(0, 4) : [],
-  fields: Array.isArray(value.fields) ? value.fields.slice(0, 12).map(f => ({ name: text(f?.name, 60), value: text(f?.value, 300) })).filter(f => f.name) : [],
-  grocery: text(value.grocery, 60), aisle: text(value.aisle, 60),
   habit: value.habit === true, focusMinutes: integer(value.focusMinutes, 1000000),
   history: Array.isArray(value.history) ? value.history.slice(0, 6).map(h => ({
     at: Number.isSafeInteger(h?.at) && h.at > 0 && h.at < 253402300799000 ? h.at : 0,
@@ -76,17 +89,6 @@ export function journalMetadata(value) {
   };
 }
 
-// Preserve previously authored values when restoring a full workspace backup.
-export function legacyJournalMetadata(value) {
-  return {
-    ...(typeof value.place==='string'?{place:text(value.place,100)}:{}),
-    ...(Number.isInteger(value.mood)?{mood:integer(value.mood,5)}:{}),
-    ...(typeof value.favorite==='boolean'?{favorite:value.favorite}:{}),
-    ...(Array.isArray(value.trackers)?{trackers:value.trackers.slice(0,8).map(row=>({
-      name:text(row?.name,45), value:text(row?.value,100)
-    })).filter(row=>row.name&&row.value)}:{})
-  };
-}
 
 export function journalTags(tags) {
   const labels=new Map();
@@ -128,8 +130,7 @@ const journalTime = value => Number.isSafeInteger(value)&&value>=0&&value<253402
 export const listDetails = value => ({
   group: text(value.group, 50),
   sections: Array.isArray(value.sections) ? [...new Set(value.sections.map(x => text(x, 60)).filter(Boolean))].slice(0, 20) : [],
-  sort: ['manual', 'title', 'due', 'priority', 'created', 'today'].includes(value.sort) ? value.sort : 'priority',
-  grocery: value.grocery === true
+  sort: ['manual', 'title', 'due', 'priority', 'created', 'today'].includes(value.sort) ? value.sort : 'priority'
 });
 
 export const localMoment = s => typeof s === 'string' && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(s) &&
@@ -191,8 +192,7 @@ export function listTemplate(value) {
       repeatDays:taskDetails(t||{}).repeatDays,
       title:text(t?.title, 500), notes:text(t?.notes, 1000), section:text(t?.section, 60),
       tags:Array.isArray(t?.tags) ? t.tags.slice(0, 12).map(tag => text(tag, 50)).filter(Boolean) : [],
-      steps:Array.isArray(t?.steps) ? t.steps.slice(0, 10).map(step => ({ text:text(step?.text, 200), done:false })).filter(step => step.text) : [],
-      aisle:text(t?.aisle, 60), grocery:text(t?.grocery, 60)
+      steps:Array.isArray(t?.steps) ? t.steps.slice(0, 10).map(step => ({ text:text(step?.text, 200), done:false })).filter(step => step.text) : []
     })).filter(t => t.title);
   const parents = new Map();
   for (const item of items) {

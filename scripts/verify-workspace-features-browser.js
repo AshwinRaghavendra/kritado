@@ -43,6 +43,8 @@ async page=>{
   await page.locator('[name=includeUnknown]').check();
   await page.locator('#search-results .task-body[data-id=delivery]').waitFor();
   await page.locator('#search-results .task-body[data-id=call]').click();
+  check(await page.locator('#task-form [name=grocery],#task-form [name=aisle],#task-form [data-action=field-add]').count()===0,'Retired controls in task editor');
+  check(await page.locator('#task-form [data-action=subtask-add]').count()===1,'Subtask creation missing');
   await page.locator('#task-schedule summary').first().click();
   const day=await page.evaluate(async()=>(await import('./model.js')).dayKey());
   await page.locator('[name=checkBack]').fill(day);await button('Save changes').click();
