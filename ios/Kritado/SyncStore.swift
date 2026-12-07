@@ -10,7 +10,7 @@ private func valid(_ text: String, _ expression: String) -> Bool {
 
 extension Store {
     // A restored database may coexist with the original device. Give future
-    // OneDrive batches a new author without discarding queued edits or receipts.
+    // sync batches a new author without discarding queued edits or receipts.
     func prepareLocalSyncIdentity(beside workspace: URL) throws {
         var folder = workspace.deletingLastPathComponent().appendingPathComponent("KritadoSyncLocal", isDirectory: true)
         let fm = FileManager.default
@@ -26,6 +26,7 @@ extension Store {
 
     func prepareSync() throws {
         try execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1),workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER NOT NULL DEFAULT 0,clock INTEGER NOT NULL DEFAULT 0,pending TEXT NOT NULL DEFAULT '')")
+        try execute("CREATE TABLE IF NOT EXISTS cloud_cursor(workspace TEXT PRIMARY KEY, token TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)")
         try execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS sync_seen(name TEXT PRIMARY KEY)")
@@ -90,7 +91,7 @@ extension Store {
             }
             let control = try syncRows("SELECT workspace,actor,rev,clock,pending FROM sync_control")[0]
             guard control[0] == space, let revision = Int64(control[2]), let clock = Int64(control[3]) else {
-                throw HostError(message: "This device is linked to another OneDrive workspace.")
+                throw HostError(message: "This device is linked to another cloud workspace.")
             }
             let dirty = try syncRows("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20").map { $0[0] }
             var records: [[String: Any]] = []
@@ -164,11 +165,29 @@ extension Store {
         return NSNull()
     }
 
-    func disconnectSync() throws {
+    func cloudCursor(_ data: [String: Any]) throws -> Any {
+        guard let workspace = data["workspace"] as? String,
+              try !syncRows("SELECT 1 FROM sync_control WHERE workspace=?", [workspace]).isEmpty else {
+            throw HostError(message: "The sync connection changed.")
+        }
+        if let token = data["token"] as? String {
+            guard token.utf8.count < 32768 else { throw HostError(message: "Invalid iCloud change token.") }
+            try execute("INSERT OR REPLACE INTO cloud_cursor VALUES(?,?)", [workspace,token])
+            return true
+        }
+        return try syncRows("SELECT token FROM cloud_cursor WHERE workspace=?", [workspace]).first?.first as Any? ?? NSNull()
+    }
+
+    func disconnectSync(keepPending: Bool) throws -> Bool {
         try syncTransaction {
-            for table in ["sync_control", "sync_dirty", "sync_shadow", "sync_seen", "sync_excluded", "sync_chunks"] {
+            if keepPending, try !syncRows("""
+                SELECT 1 FROM sync_control WHERE pending<>'' OR EXISTS(
+                    SELECT 1 FROM sync_dirty WHERE k NOT IN (SELECT 'attachment/'||id FROM sync_excluded))
+                """).isEmpty { return false }
+            for table in ["cloud_cursor", "sync_control", "sync_dirty", "sync_shadow", "sync_seen", "sync_excluded", "sync_chunks"] {
                 try execute("DELETE FROM " + table)
             }
+            return true
         }
     }
 }

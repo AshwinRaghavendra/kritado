@@ -3304,7 +3304,8 @@ function homeField(value){
     '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+'</select></label>';
 }
 let syncRenderFrame=0;
-const cloudSync=oneDriveSettings({dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
+const backupSavedActions=new WeakMap();
+const cloudSync=oneDriveSettings({saveBeforeReset:action=>backupSavedActions.set(backupPassword(),action),dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
   applyWorkspaceChanges(upsert,drop,(previous,next)=>journal.recordChanged(previous,next));
   if(undo)notify('Workspace refreshed');
   missedDirty=true;
@@ -3592,7 +3593,7 @@ function openSettings() {
     (isWindows?'<button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
-    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">OneDrive sync</button>'+
+    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">'+(isIOS?'Workspace sync':'OneDrive sync')+'</button>'+
     settingsSection('backups','Backups and imports')+'<div class="settings-fields">'+
       '<button type="button" class="quiet" data-action="recovery-open">Recovery points</button>'+
     '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
@@ -3767,9 +3768,11 @@ async function backup(password=''){
     await commit([put('settings',{...preferences(),lastBackup:now(),backupDismissed:''})]);
     if($('last-backup'))$('last-backup').textContent=backupStatus(preferences());
     if(originForm&&currentSheet(originForm)){
+      const afterSave=backupSavedActions.get(originForm);
       originForm.reset();
       const details=originForm.closest('details');
       if(details){details.open=false;details.querySelector('summary').focus();}else closeSheet();
+      if(afterSave)await afterSave();
     }
     notify('Backup saved');
   }
@@ -3808,7 +3811,7 @@ function previewRestore(name,parsed,route='import',nested=false){
     '<button type="button" class="primary" data-action="recover-item">Recover one item</button>'+
     '<details><summary>Replace entire workspace</summary><p class="restore-notice">Replacing the workspace discards existing tasks, entries and editor drafts on this device.</p>'+
     '<p class="hint">Export your current workspace first if you may need it again.</p>'+
-    '<p class="hint">If OneDrive is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
+    '<p class="hint">If cloud sync is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
     '<details><summary>Save a protected copy of the current workspace</summary>'+backupPasswordForm()+'</details>'+
     '<div class="form-actions"><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div></details>','sheet-title',route,nested);
   importDraft=parsed;

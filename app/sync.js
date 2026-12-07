@@ -333,7 +333,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
         changes=await cipher.open(name,body);
         metadata=decodeBatch(name,changes);
       }catch{
-        rejected??=new Error('Could not verify '+name+'. Restore it from OneDrive history or update Kritado.');
+        rejected??=new Error('Could not verify '+name+'. Check your cloud workspace or update Kritado.');
         continue;
       }
       const {keys,clock,actor}=metadata;
@@ -362,7 +362,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
               catch(error){
                 if(!(error instanceof RejectedAttachment))throw error;
                 // Attachment batches contain one record. Keep it unseen for recovery.
-                rejected??=new Error(error.message+' Check '+name+' in OneDrive.');
+                rejected??=new Error(error.message+' Check '+name+' in your cloud workspace.');
                 continue batches;
               }
               received.push(...value.file.parts);

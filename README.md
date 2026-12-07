@@ -16,7 +16,7 @@ Settings explains each option beside its control. For a walkthrough, open **Brow
 | --- | --- |
 | OneDrive | The public app source supports a personal Microsoft account on Windows, Android, iPhone and iPad. |
 | Google Drive | Available in Windows and Android development builds. |
-| iCloud | Workspace sync for iPhone and iPad is in development. |
+| iCloud | Provisioned iOS builds offer optional workspace sync between iPhone and iPad using the same Apple Account. |
 
 You can also move your workspace offline with a protected backup. On iPhone or iPad, saving that file to iCloud Drive through Files works today. Restore it in Kritado when you want to use that copy. [iPhone transfer and recovery](docs/iphone-sync-and-restore.md)
 
