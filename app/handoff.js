@@ -326,11 +326,11 @@ export function readCalendarFile(raw) {
   return {records,skipped};
 }
 
-function taskNoteFields(task, list) {
+function taskNoteFields(task, list, section) {
   const status=task.deleted?'In Trash':task.completed?'Completed':task.skipped?'Skipped':'Open';
   const fields=[['Status',status]];
-  if(list)fields.push(['List',list+(task.section?' / '+task.section:'')]);
-  else if(task.section)fields.push(['Section',task.section]);
+  if(list)fields.push(['List',list+(section?' / '+section:'')]);
+  else if(section)fields.push(['Section',section]);
   if(task.planned)fields.push(['Planned',task.planned+(task.plannedTime?' '+task.plannedTime:'')]);
   if(task.due)fields.push(['Due',task.due+(task.dueTime?' '+task.dueTime:'')]);
   if(task.tags?.length)fields.push(['Tags',task.tags.join(', ')]);
@@ -339,12 +339,12 @@ function taskNoteFields(task, list) {
 
 const attachmentNames=(task, name)=>(task.attachments||[]).map(name).filter(Boolean);
 
-export function taskNotesText(tasks, listName, attachmentName) {
+export function taskNotesText(tasks, listName, attachmentName, sectionName=t=>t.section) {
   function* parts(){
     yield 'Kritado task export\n\n';
     let separator='';
     for(const task of tasks){
-      const lines=[task.title,...taskNoteFields(task,listName(task.listId)).map(([key,value])=>key+': '+value)];
+      const lines=[task.title,...taskNoteFields(task,listName(task.listId),sectionName(task)).map(([key,value])=>key+': '+value)];
       if(task.notes)lines.push('', 'Notes', task.notes);
       if(task.steps?.length)lines.push('', 'Checklist', ...task.steps.map(step=>(step.done?'[x] ':'[ ] ')+step.text));
       const names=attachmentNames(task,attachmentName);
@@ -387,7 +387,7 @@ export function journalText(entries,markdown,kind,details=()=>[]) {
   return boundedText(lines(),'\n');
 }
 
-export function taskNotesMarkdown(tasks, listName, attachmentName) {
+export function taskNotesMarkdown(tasks, listName, attachmentName, sectionName=t=>t.section) {
   const groups=new Map();
   for(const task of tasks){
     if(!groups.has(task.listId))groups.set(task.listId,[]);
@@ -399,7 +399,7 @@ export function taskNotesMarkdown(tasks, listName, attachmentName) {
     for(const [id,group] of groups){
       yield '## '+inline(listName(id))+'\n';
       for(const task of group){
-        const lines=['### '+inline(task.title), '',...taskNoteFields(task).map(([key,value])=>'- **'+key+'** '+inline(value)), ''];
+        const lines=['### '+inline(task.title), '',...taskNoteFields(task,'',sectionName(task)).map(([key,value])=>'- **'+key+'** '+inline(value)), ''];
         if(task.notes)lines.push('#### Notes', '', markdownNotes(task.notes), '');
         if(task.steps?.length)lines.push('#### Checklist', '', ...task.steps.map(step=>'- '+(step.done?'[x] ':'[ ] ')+inline(step.text)), '');
         const names=attachmentNames(task,attachmentName);

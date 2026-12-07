@@ -34,7 +34,7 @@ const readable=writeBackup(oldRows);
 for(const result of [JSON.parse(readable).records,readBackup(JSON.stringify({format:'kritado',version:1,records:oldRows}))]){
   const [flour,list,template,journal]=result.map(r=>r.value);
   assert.equal(flour.notes,'Whole wheat');assert.deepEqual(flour.tags,['baking']);
-  assert(list.favorite);assert.deepEqual(template.list.sections,['Pantry']);
+  assert(list.favorite);assert.deepEqual(template.list.sections,[{id:'Pantry',name:'Pantry'}]);
   for(const key of Object.keys(oldTaskFields)){
     assert(!Object.hasOwn(flour,key));assert(!Object.hasOwn(template.items[0],key));
   }

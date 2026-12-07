@@ -985,15 +985,9 @@ dialog:has(#settings-path) {
 .journal-timeline-entry:hover { background:var(--hover); }
 .journal-timeline-meta { font-size:.8rem; color:var(--muted); }
 .journal-template-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; }
-.journal-template-row.template-row { gap:6px 16px; padding-block:10px; }
-.template-row strong,.template-row p { overflow-wrap:anywhere; }
-.template-row p { margin:2px 0 0; }
-.template-actions { display:flex; flex-wrap:wrap; gap:4px 16px; }
-.template-actions button { min-height:44px; padding-inline:0; }
-.template-actions button:first-child { color:var(--accent); }
-@media(max-width:600px) {
-  .journal-template-row.template-row { grid-template-columns:1fr; gap:0; }
-}
+.section-edit { display:flex; align-items:center; gap:.5rem; }
+.section-edit input { flex:1; min-width:0; }
+.section-edit:first-child [data-action=section-up] { visibility:hidden; }
 .journal-template-row.template-row { gap:6px 16px; padding-block:10px; }
 .template-row strong,.template-row p { overflow-wrap:anywhere; }
 .template-row p { margin:2px 0 0; }

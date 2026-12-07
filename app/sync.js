@@ -1,6 +1,6 @@
 import {retiredFields,journalHistory,MAX_JOURNAL_BODY,validBookId,bookEntryRanks} from './phase1.js';
 import {uploadFile,downloadFile,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
-import {readBackup,migrateBookReferences,bookMigrationBatches,sameValue} from './model.js';
+import {readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
 import {appleBatchCipher} from './sync-crypto.js';
@@ -11,6 +11,7 @@ export const batchName=new RegExp('^k[23]-('+uuid+')-([1-9][0-9]{0,14})[.]bin$')
 const recordKey=/^(task|list|journal|book|attachment|template|settings)\/[a-zA-Z0-9:_-]{1,100}$/;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const pendingBookMigrations=new Set();
+const pendingPromptMigrations=new Set();
 export function bytes64(text){
   if(typeof text!=='string'||!text.length||text.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(text)||
     btoa(atob(text.slice(-4)))!==text.slice(-4))throw Error('Invalid sync encoding.');
@@ -57,13 +58,14 @@ const skeletons={
 const optionalFields={
   task:['createdZone','calendarStart','checkBack'],
   journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
-  template:['list','items']
+  template:['list','items','prompt'],settings:['journalTemplates']
 };
 function validateFields(key,fields){
   const [kind,id]=key.split('/');
   if(Object.hasOwn(Object.prototype,id)||kind==='settings'&&id!=='preferences'||kind==='book'&&!validBookId(id)||
     kind==='journal'&&!/^j:[A-Za-z0-9_-]{1,98}$/.test(id))throw Error('Invalid sync record.');
   if(fields===null)return;
+  if(kind==='settings'&&Array.isArray(fields.journalTemplates)&&fields.journalTemplates.length===0)fields.journalTemplates=null;
   for(const field of retiredFields[kind]||[])delete fields[field];
   if(kind==='attachment'){
     if(Object.keys(fields).some(k=>!['file','mime','name'].includes(k))||
@@ -341,6 +343,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
       const rows=new Map(s.rows.map(row=>[row.key,row])),upsert=[],drop=[],shadows=[],received=[];
       for(const change of changes){
         const key=change.key,row=rows.get(key),base=shadow(row),[kind,id]=key.split('/');
+        if(kind==='settings'&&change.fields?.journalTemplates?.length)pendingPromptMigrations.add(workspace);
         if(kind==='journal'&&(change.fields?.bookId!=null||change.fields?.chapterOrder!=null)||
           kind==='book'&&!row.value&&change.fields?.name)pendingBookMigrations.add(workspace);
         const oldManifest=base.values.file;
@@ -383,6 +386,20 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   }
   if(missing||rejected)drive.retryListing?.();
   let final=await read();
+  if(pendingPromptMigrations.has(workspace)&&!missing&&!rejected){
+    const prefKey='settings/preferences';
+    const prefs=(await read([prefKey])).rows.find(row=>row.key===prefKey)?.value;
+    if(prefs?.journalTemplates?.length){
+      const s=await read([prefKey,...prefs.journalTemplates.map(t=>'template/'+t.id)]);
+      if(!sameValue(s.rows.find(row=>row.key===prefKey)?.value,prefs))throw Error('Templates changed. Retry sync.');
+      const removed=new Set(s.rows.filter(row=>row.key.startsWith('template/')&&shadow(row).gone).map(row=>row.key.slice('template/'.length)));
+      const records=s.rows.filter(row=>row.value).map(row=>({kind:row.key.split('/')[0],value:row.value}));
+      const updates=migrateJournalTemplates(records,removed);
+      if(updates.length)await save(s,{clock:s.clock},updates);
+      final=await read();
+    }
+    pendingPromptMigrations.delete(workspace);
+  }
   if(pendingBookMigrations.has(workspace)&&!missing&&!rejected){
     const records=await call('load');
     const ids=[...new Set(records.filter(row=>row.kind==='journal'&&row.value.bookId).map(row=>'book/'+row.value.bookId))];

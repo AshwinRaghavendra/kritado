@@ -26,7 +26,7 @@ export async function recoverItem({kind,value},files,data,mode,readFile){
   if(kind==='task'){
     const list=data.list.get(item.listId);
     if(!list||list.deleted)item.listId='';
-    if(!item.listId||!list.sections?.includes(item.section))item.section='';
+    if(!item.listId||!list.sections?.some(s=>s.id===item.section))item.section='';
     const parent=data.task.get(item.parentId);
     if(!parent||parent.deleted||parent.listId!==item.listId||!canParent(id,item.parentId,data.task))item.parentId='';
     if(mode==='copy')Object.assign(item,{series:'',nextId:'',occurrence:0,calendarSource:''});

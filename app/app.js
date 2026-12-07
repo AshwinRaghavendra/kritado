@@ -23,7 +23,7 @@ import {
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
   disposableOccurrence,undoTaskChange
 } from './model.js';
-import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, journalTemplates, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
+import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor} from './drafts.js';
 import {attachmentExport,checkedAttachment} from './sync-files.js';
 
@@ -86,6 +86,7 @@ const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,clos
     if(await native('export',{name:'Kritado - '+(name||'Book')+'.md',text}))notify('Book exported');
   }});
 const listName = id => data.list.get(id)?.name || 'Inbox';
+const sectionName = task => data.list.get(task.listId)?.sections?.find(s=>s.id===task.section)?.name||'';
 const listColor = id => data.list.has(id)?normalizeListColor(data.list.get(id).color):'';
 const listDot = color => color?'<i class="list-dot '+color+'" aria-hidden="true"></i>':'';
 const selected = (a,b) => a === b ? ' selected' : '';
@@ -926,11 +927,11 @@ function renderAgenda(visible,forecast) {
       sort === 'today' ? (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b) :
       sort === 'manual' ? manualSort : sort === 'title' ? nameSort :
       sort === 'due' ? (a,b) => (deadline(a) || 'z').localeCompare(deadline(b) || 'z') || sortTasks(a,b) : sortTasks;
-    const groups = new Map([['',[]],...(list?.sections || []).map(s => [s,[]])]);
+    const groups = new Map([['',[]],...(list?.sections || []).map(s => [s.id,[]])]);
     for(const children of tree.children.values())children.sort(order);
     for (const t of roots.filter(scopedActive).sort(order)) (groups.get(groupOf(t)) || groups.get('')).push(t);
     content = [...groups].filter(([name,rows]) => name || rows.length || groups.size === 1)
-      .map(([name,rows]) => section(name || 'Tasks',rows,'No open tasks.','',sort === 'manual' ? 'manual' : '')).join('')+
+      .map(([id,rows]) => section(list?.sections?.find(s=>s.id===id)?.name || 'Tasks',rows,'No open tasks.','',sort === 'manual' ? 'manual' : '')).join('')+
       (completed.length?section('Completed',completed,''):'')+
       (visible.some(t=>t.skipped&&!t.deleted)?section('Skipped',visible.filter(t=>t.skipped&&!t.deleted),''):'');
   } else {
@@ -2291,7 +2292,10 @@ const taskStarters=[
   {id:'@starter/followup',name:'Send a follow-up',title:'Send a follow-up',notes:'Recipient:\n\nWhat we agreed:\n\nNext step:',steps:['Check the details','Send the message']},
   {id:'@starter/review',name:'Review a document',title:'Review the document',notes:'Document link:\n\nFeedback:',steps:['Read the draft','Check outstanding questions','Return feedback']}
 ].map(template=>({...template,tags:[],steps:template.steps.map(text=>({text,done:false}))}));
-function taskTemplate(id){return taskStarters.find(template=>template.id===id)||data.template.get(id);}
+function taskTemplate(id){
+  const t=data.template.get(id);
+  return taskStarters.find(template=>template.id===id)||(t&&!t.prompt&&!t.list?t:null);
+}
 let libraryCapture=null;
 function templateRow(t,summary,use,edit,personal=false){
   const id=' data-id="'+escape(t.id)+'"';
@@ -2307,12 +2311,15 @@ function templateNavigation(current){
     [['tasks','task-templates','Tasks'],['journal','journal-template','Journal'],['lists','list-templates','Lists']].filter(([key])=>key!=='journal'||home==='both').map(([key,action,label])=>
       '<button type="button" class="quiet" data-action="'+action+'" aria-pressed="'+(key===current)+'">'+label+'</button>').join('')+'</div>';
 }
+function templateExamples(content,hasSaved){
+  return '<details class="task-disclosure"'+(hasSaved?'':' open')+'><summary>Examples</summary><div class="journal-results">'+content+'</div></details>';
+}
 function openTaskTemplates(){
   const row=t=>templateRow(t,t.steps?.length?t.steps.length+' checklist '+(t.steps.length===1?'step':'steps'):t.title,'task-use-template','task-template-edit',data.template.has(t.id));
-  const saved=[...data.template.values()].filter(t=>!t.list);
-  dialog(sheetHeader('Task templates')+templateNavigation('tasks')+'<div class="journal-results">'+taskStarters.map(row).join('')+
-    (saved.length?'<h3>My templates</h3>'+saved.map(row).join(''):'')+
-    '</div><div class="form-actions"><button type="button" class="primary" data-action="task-template-edit">New template</button></div>','sheet-title');
+  const saved=[...data.template.values()].filter(t=>!t.list&&!t.prompt);
+  dialog(sheetHeader('Task templates')+templateNavigation('tasks')+'<div class="journal-results">'+saved.map(row).join('')+'</div>'+
+    templateExamples(taskStarters.map(row).join(''),saved.length)+
+    '<div class="form-actions"><button type="button" class="primary" data-action="task-template-edit">New template</button></div>','sheet-title');
 }
 function editTaskTemplate(id='',seed=null){
   const t=seed||taskTemplate(id), personal=data.template.has(id);
@@ -2328,20 +2335,21 @@ function editTaskTemplate(id='',seed=null){
 }
 function openJournalTemplates() {
   const builtIns=Object.entries(builtInJournalTemplates).map(([id,[name,body]])=>({id,name,body}));
-  const templates=preferences().journalTemplates;
-  const row=(t,personal=false)=>templateRow(t,t.body.split('\n')[0],'journal-use-template',personal?'journal-template-edit':'journal-template-copy',personal);
-  dialog(sheetHeader('Journal templates')+templateNavigation('journal')+'<div class="journal-results">'+builtIns.map(t=>row(t)).join('')+
-    (templates.length?'<h3>My templates</h3>'+templates.map(t=>row(t,true)).join(''):'')+
-    '</div><div class="form-actions"><button type="button" class="primary" data-action="journal-template-edit">New template</button></div>','sheet-title');
+  const templates=[...data.template.values()].filter(t=>t.prompt);
+  const row=(t,personal=false)=>templateRow(t,(personal?t.prompt:t.body).split('\n')[0],'journal-use-template',personal?'journal-template-edit':'journal-template-copy',personal);
+  dialog(sheetHeader('Journal templates')+templateNavigation('journal')+'<div class="journal-results">'+templates.map(t=>row(t,true)).join('')+'</div>'+
+    templateExamples(builtIns.map(t=>row(t)).join(''),templates.length)+
+    '<div class="form-actions"><button type="button" class="primary" data-action="journal-template-edit">New template</button></div>','sheet-title');
 }
 
 function editJournalTemplate(id,seed) {
-  const value=id?preferences().journalTemplates.find(template=>template.id===id):seed;
-  if(id&&!value)return;
+  const value=id?data.template.get(id):seed;
+  if(id&&!value?.prompt)return;
+  const body=id?value.prompt:value?.body;
   dialog(sheetHeader(id?'Edit journal template':seed?'Customize a copy':'New journal template')+'<form id="journal-template-form" class="task-fields" data-id="'+escape(id)+'">'+
     '<label>Template name<input id="journal-template-name" name="name" required maxlength="60" value="'+escape(value?.name?.slice(0,60))+'"></label>'+
-    '<label>Writing prompts<textarea name="body" required maxlength="1500" rows="6">'+escape(value?.body)+'</textarea></label>'+
-    ((value?.body?.length||0)>1500?'<p class="hint">Shorten these prompts to 1,500 characters before saving.</p>':'')+
+    '<label>Writing prompts<textarea name="body" required maxlength="1500" rows="6">'+escape(body)+'</textarea></label>'+
+    ((body?.length||0)>1500?'<p class="hint">Shorten these prompts to 1,500 characters before saving.</p>':'')+
     formError()+'<div class="form-actions">'+(id?'<button type="button" class="quiet danger" data-action="journal-template-delete" data-id="'+
     escape(id)+'">Delete template</button>':'')+'<button type="button" class="quiet" data-action="journal-template">Cancel</button>'+
     '<button type="submit" class="primary">Save template</button></div></form>','journal-template-name');
@@ -2378,6 +2386,7 @@ function capturePreview() {
   const template=taskTemplate($('capture-template').value);
   const templateInfo=$('capture-template-info');
   templateInfo.hidden=!template;
+  $('capture-clear-template').hidden=!template;
   if(template)templateInfo.textContent=title.trim().includes('\n')?'Templates apply to a single task.':
     'Template · '+[template.name,template.steps?.length?template.steps.length+' checklist steps':'',template.notes?'includes notes':''].filter(Boolean).join(' · ');
   const planned=parsed.planned;
@@ -2515,19 +2524,18 @@ function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,
   const list=data.list.has(state.scope)?state.scope:state.scope==='inbox'?'':preferences().defaultList;
   const calendarDay=key.startsWith('capture:calendar:')?key.slice('capture:calendar:'.length):'';
   const defaultDay=validDay(calendarDay)?calendarDay:onDate?state.date:'';
-  const templates=[...taskStarters,...[...data.template.values()].filter(t=>!t.list)];
   dialog(sheetHeader('New task')+'<form id="capture-form" class="task-fields">'+
     '<label class="sr-only" for="capture-title">Task title, one task per line</label><textarea autofocus id="capture-title" name="title" rows="2" maxlength="15000" placeholder="What needs doing?" required>'+escape(draft?.title||'')+'</textarea>'+
     '<input type="hidden" id="capture-shared" name="sharedFile" value="'+escape(draft?.file?JSON.stringify(draft.file):'')+'"><div id="capture-file" class="capture-file" hidden></div>'+
     '<p id="capture-preview" class="hint" hidden aria-live="polite"></p><div class="capture-chips" id="capture-chips"></div>'+
     '<p id="capture-template-info" class="hint" hidden></p><button type="button" id="suggest-list" class="quiet suggestion" data-action="suggest-list" hidden></button>'+
-    '<button type="button" class="quiet" data-action="task-templates">Templates</button>'+
+    '<input type="hidden" id="capture-template" value="'+escape(draft?.template)+'"><div class="settings-controls"><button type="button" class="quiet" data-action="task-templates">Templates</button>'+
+    '<button type="button" class="quiet" id="capture-clear-template" data-action="clear-task-template" hidden>Remove template</button></div>'+
     '<details class="task-disclosure"><summary>Capture options <small id="capture-destination"></small></summary><div class="detail-extra-fields">'+
     '<div class="form-grid"><label>List<select id="capture-list" name="list">'+options(list)+'</select></label>'+
     '<label>Plan for<input type="date" id="capture-plan" name="plan" value="'+defaultDay+'"></label></div>'+
     '<label class="check-label"><input type="checkbox" id="capture-smart"'+checked(preferences().smartCapture)+'> Recognize dates, repeats, lists, and tags</label>'+
     '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value=""><input type="hidden" id="capture-plan-override" value="">'+
-    '<label>Template<select id="capture-template"><option value="">Choose a template</option>'+templates.map(t=>'<option value="'+escape(t.id)+'"'+selected(draft?.template,t.id)+'>'+escape(t.name)+'</option>').join('')+'</select></label>'+
     '<p class="hint">Add one task per line. For a single task, try “Call tomorrow at 9am @Work #errands”.</p>'+
     (isIOS?'<p class="hint">For dictation, tap the microphone on the iOS keyboard.</p>':'')+'<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
     '<button type="button" class="quiet" data-action="capture-link">Paste link</button><button type="button" class="quiet" data-action="capture-content">Paste email or content</button><button type="button" class="quiet" data-action="import-content-file">Open email or text file</button></div></div></details>'+
@@ -2540,7 +2548,7 @@ function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,
 function updateSections(form, section='') {
   const select=form.elements.section;
   select.innerHTML='<option value="">No section</option>'+ (data.list.get(form.elements.list.value)?.sections || [])
-    .map(name=>'<option'+selected(name,section)+'>'+escape(name)+'</option>').join('');
+    .map(s=>'<option value="'+escape(s.id)+'"'+selected(s.id,section)+'>'+escape(s.name)+'</option>').join('');
 }
 function webLinks(notes,limit=8) {
   const urls=new Set();
@@ -2597,10 +2605,10 @@ function openListTemplate() {
   const list=data.list.get(state.scope);
   const templates=[...data.template.values()].filter(t=>t.list);
   dialog(sheetHeader('List templates')+templateNavigation('lists')+
-    (list?'<button type="button" class="outline" data-action="save-list-template" data-id="'+escape(list.id)+'">Save current list as template</button>':'')+
+    (list?'<button type="button" class="outline" data-action="save-list-template" data-id="'+escape(list.id)+'">Save current list as template</button>':'<p class="hint">Choose a template to create a list. To save your own, open List templates from a list’s actions.</p>')+
     '<ul class="detail-list">'+templates.map(t=>'<li><button type="button" class="journal-result" data-action="use-list-template" data-id="'+escape(t.id)+'" title="Create list"><strong>'+escape(t.name)+'</strong></button><div class="settings-controls"><button type="button" class="quiet" data-action="rename-list-template" data-id="'+escape(t.id)+'">Rename</button><button type="button" class="quiet danger" data-action="remove-template" data-id="'+escape(t.id)+'">Delete</button></div></li>').join('')+'</ul>'+
-    '<div class="settings-controls"><button type="button" class="outline" data-action="starter-list" data-id="grocery">Grocery checklist</button>'+
-    '<button type="button" class="outline" data-action="starter-list" data-id="chores">Weekly chores</button></div>'+formError(),'sheet-title');
+    templateExamples('<button type="button" class="quiet" data-action="starter-list" data-id="grocery">Grocery checklist</button>'+
+    '<button type="button" class="quiet" data-action="starter-list" data-id="chores">Weekly chores</button>',templates.length)+formError(),'sheet-title');
 }
 async function createFromTemplate(name, saved, weekly=false) {
   const template=listTemplate(saved);
@@ -2783,9 +2791,9 @@ async function movePlannedTask(id,date,scope='plan',shiftAlerts=false){
   await commit([put('task',updated)]);
   closeSheet();
   notify(scope==='plan'?'Plan moved':'Repeat rescheduled',async()=>{
-    if(data.task.get(id)===updated||JSON.stringify(data.task.get(id))===JSON.stringify(updated)){
-      await commit([put('task',previous)]);notify('Reschedule undone');
-    } else notify('This task has changed since it was moved');
+    const current=data.task.get(id),restored=undoTaskChange(previous,moved,current);
+    if(!restored){notify('The schedule has changed since this move');return;}
+    await commit([put('task',auditEdit(current,restored))]);notify('Reschedule undone');
   });
 }
 function openTask(id, showJournal=false) {
@@ -2806,10 +2814,11 @@ function openTask(id, showJournal=false) {
     '<details id="task-schedule" class="task-disclosure"><summary>Schedule <small id="task-schedule-summary"></small></summary><div class="detail-extra-fields">'+
     '<div class="form-grid three task-dates"><label>Plan for<input name="planned" type="date" value="'+escape(t.planned)+'"></label>'+
     '<label>Due<input name="due" type="date" value="'+escape(t.due)+'"></label><label>Remind me<input name="reminder" type="datetime-local" value="'+escape(t.reminder)+'"></label></div>'+
+    '<button type="button" class="quiet" data-action="schedule-today">Set plan date to today</button>'+
     '<label>Waiting for a reply · Check back on<input type="date" name="checkBack" value="'+escape(t.checkBack)+'"></label><p class="hint">Shows in Today from this date. Clear it when you hear back.</p>'+
     (!t.deleted?'<div class="settings-controls">'+
       (scopedActive(t)?'<button type="button" class="outline" data-action="toggle-today" data-id="'+escape(id)+'" aria-pressed="'+
-        (t.dailySelection===now())+'">'+(t.dailySelection===now()?'Remove from Today':'Add to Today')+'</button>':'')+
+        (t.dailySelection===now())+'">'+(t.dailySelection===now()?'Remove from Today':'Pick for Today')+'</button>':'')+
       '<button type="button" class="outline" data-action="calendar-handoff" data-id="'+escape(id)+'">Add to Calendar</button></div>':'')+
     '<details><summary>Times and alerts</summary><div class="form-grid three"><label>Start time<input type="time" name="plannedTime" value="'+escape(d.plannedTime)+'"></label>'+
     '<label>Estimate (minutes)<input type="number" min="0" max="1440" name="duration" placeholder="Add minutes" value="'+(d.duration||'')+'"></label>'+
@@ -2847,7 +2856,7 @@ function openTask(id, showJournal=false) {
     (t.created?'<p class="hint record-stamp">Created '+escape(recordedAt(t))+'</p>':'')+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
       (isWindows?'<button type="button" class="quiet" data-action="enable-task-links">Enable task links on Windows</button>':'')+
-      (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="plan-today">Plan for today</button><button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
+      (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
     '</div></details>'+formError()+formActions('Save changes')+'</form>','sheet-title');
   const form=$('task-form');
   if(saved.calendarStart)form.dataset.importedStart='true';
@@ -2882,7 +2891,7 @@ function openTask(id, showJournal=false) {
     if(fields.checkBack.value)labels.push('Check back '+showDate(fields.checkBack.value));
     if(fields.repeat.value!=='none')labels.push(repeatLabels[fields.repeat.value]);
     $('task-schedule-summary').textContent=labels.join(' · ');
-    $('task-list-summary').textContent=[listName(fields.list.value),fields.section.value,fields.priority.checked?'Important':''].filter(Boolean).join(' · ');
+    $('task-list-summary').textContent=[listName(fields.list.value),fields.section.value&&fields.section.selectedOptions[0]?.text,fields.priority.checked?'Important':''].filter(Boolean).join(' · ');
   }
   form.addEventListener('change',()=>queueMicrotask(()=>{if(form.isConnected)summarize();}));
   summarize();
@@ -2922,6 +2931,10 @@ function repeatPreview(){
   const next=nextOccurrence(temp);
   $('repeat-preview').textContent=next?'Next after completion: '+showDate(next.due||next.planned):'This task does not repeat.';
 }
+function sectionField(s={id:crypto.randomUUID(),name:''}){
+  return '<div class="section-edit"><input name="sectionName" aria-label="Section name" data-id="'+escape(s.id)+'" maxlength="60" value="'+escape(s.name)+'">'+
+    '<button type="button" class="quiet" data-action="section-up" aria-label="Move section up">↑</button></div>';
+}
 function openList(id) {
   const l=data.list.get(id);
   dialog(sheetHeader(l?'Edit list':'New list')+'<form id="list-form" class="task-fields" data-id="'+escape(id||'')+'"><label>Name<input name="name" id="list-name" maxlength="70" required value="'+escape(l?.name||'')+'" placeholder="e.g. Groceries"></label>'+
@@ -2930,7 +2943,8 @@ function openList(id) {
       '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===normalizeListColor(l?.color))+'>'+
       listDot(color)+'<span>'+label+'</span></label>').join('')+'</div></fieldset>'+
     '<label>Group<input name="group" maxlength="50" value="'+escape(l?.group)+'" placeholder="Work or Personal"></label>'+
-    '<label>Sections<textarea name="sections" rows="2" maxlength="1220" placeholder="One section per line">'+escape(l?.sections?.join('\n'))+'</textarea></label>'+
+    '<fieldset><legend>Sections</legend><div id="list-sections">'+(l?.sections||[]).map(sectionField).join('')+'</div>'+
+    '<button type="button" class="quiet" data-action="section-add">Add section</button><p class="hint">Clear a name to remove its section.</p></fieldset>'+
     '<label>Sort tasks<select name="sort">'+[['priority','Importance, then deadline'],['manual','Manual'],['title','Task title'],['due','Deadline'],['created','Newest first'],['today',"Today’s picks first"]].map(([k,v])=>'<option value="'+k+'"'+selected(l?.sort||'priority',k)+'>'+v+'</option>').join('')+'</select></label>'+
     '<label class="check-label"><input name="favorite" type="checkbox"'+checked(l?.favorite)+'> Pin to the top of Lists</label>'+formError()+
     formActions(l?'Save list':'Create list',l?'<button type="button" class="quiet" data-action="duplicate-list" data-id="'+escape(id)+'" title="Copy saved open tasks without reminders">Duplicate saved list</button><button type="button" class="quiet danger" data-action="list-delete" data-id="'+escape(id)+'">Remove list</button>':'')+'</form>','list-name');
@@ -3881,7 +3895,7 @@ async function applyRepeatCleanup(exportOnly){
     updateRepeatPreview(false);throw Error('The selection changed. Review the updated count before continuing.');
   }
   if(exportOnly){
-    const text=taskNotesMarkdown(rows,listName,id=>data.attachment.get(id)?.name);
+    const text=taskNotesMarkdown(rows,listName,id=>data.attachment.get(id)?.name,sectionName);
     if(await native('export',{name:'kritado-completed-repeats-'+now()+'.md',text}))notify('Completed repeats exported');
     return;
   }
@@ -3936,7 +3950,7 @@ function openBatch(){
   dialog(sheetHeader('Select tasks')+'<form id="bulk-form" class="task-fields"><div class="bulk-items">'+
     (rows.length?rows.slice(0,200).map(t=>'<label class="check-label bulk-option"><input type="checkbox" name="task" value="'+escape(t.id)+'"> '+escape(t.title)+'</label>').join(''):'<p class="group-empty">There are no open tasks in this selection.</p>')+
     '</div>'+(rows.length>200?'<p class="hint">Showing the first 200 available tasks.</p>':'')+
-    '<div class="form-grid"><label>Change<select name="operation" id="batch-operation"><option value="plan">Plan for a date</option><option value="today">Add to Today</option><option value="move">Move to list</option><option value="done">Complete</option><option value="trash">Move to Trash</option></select></label>'+
+    '<div class="form-grid"><label>Change<select name="operation" id="batch-operation"><option value="plan">Plan for a date</option><option value="today">Pick for Today</option><option value="move">Move to list</option><option value="done">Complete</option><option value="trash">Move to Trash</option></select></label>'+
     '<label id="batch-date">Date<input type="date" name="date" value="'+state.date+'"></label><label id="batch-list" hidden>List<select name="list">'+options('')+'</select></label></div>'+
     formError()+formActions('Apply to selected')+'</form>','sheet-title');
 }
@@ -4160,7 +4174,7 @@ function onAction(e){
     case 'journal-export':openJournalExport();return;
     case 'journal-template':openJournalTemplates();return;
     case 'journal-use-template':{
-      const template=b.dataset.personal?preferences().journalTemplates.find(row=>row.id===id)?.body:
+      const template=b.dataset.personal?data.template.get(id)?.prompt:
         (Object.hasOwn(builtInJournalTemplates,id)?builtInJournalTemplates[id][1]:null);
       if(!template)return;
       const target=journalEditingId;
@@ -4265,6 +4279,22 @@ function onAction(e){
       if(libraryCapture)openCapture(libraryCapture.onDate,undefined,libraryCapture.key);
       return;
     case 'task-template-edit':editTaskTemplate(id);return;
+    case 'schedule-today':{
+      const field=$('task-form').elements.planned;
+      field.value=now();field.dispatchEvent(new Event('change',{bubbles:true}));return;
+    }
+    case 'section-add':{
+      const rows=$('list-sections');
+      if(rows.children.length>=20){notify('Use up to 20 sections.');return;}
+      rows.insertAdjacentHTML('beforeend',sectionField());rows.lastElementChild.querySelector('input').focus();return;
+    }
+    case 'section-up':{
+      const row=b.closest('.section-edit');
+      if(row.previousElementSibling)row.parentElement.insertBefore(row,row.previousElementSibling);
+      b.focus();return;
+    }
+    case 'clear-task-template':
+      $('capture-template').value='';capturePreview();scheduleDraftSave();$('capture-title').focus();return;
     case 'task-use-template':{
       const template=taskTemplate(id);
       if(!template||template.list)return;
@@ -4323,7 +4353,7 @@ function onAction(e){
         if(!task||!scopedActive(task))break;
         const today=now(), selection=task.dailySelection===today?'':today;
         await commit([put('task',{...task,dailySelection:selection})]);
-        b.textContent=selection?'Remove from Today':'Add to Today';
+        b.textContent=selection?'Remove from Today':'Pick for Today';
         b.setAttribute('aria-pressed',String(Boolean(selection)));
         notify(selection?'Added to Today':'Removed from Today',async()=>{
           const current=data.task.get(id);
@@ -4432,8 +4462,12 @@ function onAction(e){
         if(!name)break;
         const items=tasks().filter(t=>t.listId===id&&scopedActive(t)).sort(manualSort);
         if(items.length>50)throw new Error('List templates can hold up to 50 open tasks.');
+        const matching=[...data.template.values()].filter(t=>t.list&&t.name.toLowerCase()===name.toLowerCase());
+        if(matching.length>1)throw new Error('Several list templates share that name. Rename one or choose a new name.');
+        const existing=matching[0];
+        if(existing&&!confirm('Update “'+existing.name+'” with the sections and open tasks from this list?'))break;
         const template=listTemplate({list,items});
-        await commit([put('template',{id:crypto.randomUUID(),name,...template})]);openListTemplate();notify('List template saved');break;
+        await commit([put('template',{id:existing?.id||crypto.randomUUID(),name,...template})]);openListTemplate();notify(existing?'List template updated':'List template saved');break;
       }
       case 'rename-list-template':{
         const template=data.template.get(id);
@@ -4505,11 +4539,6 @@ function onAction(e){
         const toMove=tasks().filter(t=>t.listId===id).map(t=>put('task',{...t,listId:'',section:'',rank:0}));
         if(preferences().defaultList===id)toMove.push(put('settings',{...preferences(),defaultList:''}));
         state.scope='all';await commit(toMove,[remove('list',id)]);closeSheet();notify('List removed. Tasks are in Inbox.');break;
-      }
-      case 'plan-today':{
-        const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
-        if(!t.title)throw new Error('Enter a task title first.');
-        await commit([put('task',auditEdit(data.task.get(t.id),moveOccurrence(t,now())))]);finishEditor('task:'+t.id);closeSheet();notify('Planned for today');break;
       }
       case 'template-save':{
         const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
@@ -4614,7 +4643,7 @@ function onAction(e){
       }
       case 'journal-template-delete':
         if(confirm('Delete this template? Existing entries keep their text.')){
-          await commit([put('settings',{...preferences(),journalTemplates:preferences().journalTemplates.filter(item=>item.id!==id)})]);
+          if(data.template.get(id)?.prompt)await commit([],[remove('template',id)]);
           openJournalTemplates();
         }
         break;
@@ -4645,7 +4674,7 @@ function onAction(e){
         if(!rows.length){notify('There are no saved tasks to export');break;}
         const format=b.closest('.notes-export').querySelector('select').value==='md'?'md':'txt';
         const serialize=format==='md'?taskNotesMarkdown:taskNotesText;
-        const text=serialize(rows,listName,a=>data.attachment.get(a)?.name);
+        const text=serialize(rows,listName,a=>data.attachment.get(a)?.name,sectionName);
         b.focus({preventScroll:true});
         if(await native('export',{name:'kritado-'+(id?'task':'tasks')+'-'+now()+'.'+format,text}))notify('Task export saved');
         break;
@@ -4840,11 +4869,6 @@ document.addEventListener('change',e=>{
   if(e.target.id==='capture-list')$('capture-list-override').value='yes';
   if(e.target.id==='capture-plan')$('capture-plan-override').value='yes';
   if(['capture-smart','capture-list','capture-plan'].includes(e.target.id))capturePreview();
-  if(e.target.id==='capture-template'){
-    const template=taskTemplate(e.target.value);
-    if(template)$('capture-title').value=template.title;
-    capturePreview();
-  }
   if(e.target.form?.id==='task-form'){
     if(e.target.name==='list')updateSections(e.target.form);
     if(/^(repeat|interval|due|planned|reminder|missed)/.test(e.target.name))repeatPreview();
@@ -4981,15 +5005,11 @@ document.addEventListener('submit',e=>{
       notify('Template saved');return;
     }
     if(form.id==='journal-template-form'){
-      const f=form.elements, pref=preferences(), key=form.dataset.id||crypto.randomUUID();
-      const items=pref.journalTemplates, index=items.findIndex(row=>row.id===key);
-      if(f.body.value.length>1500)throw new Error('Use up to 1,500 characters for the writing prompts.');
-      if(index<0&&items.length>=10)throw new Error('You can save up to 10 personal templates.');
-      const [template]=journalTemplates([{id:key,name:f.name.value,body:f.body.value}]);
-      if(!template)throw new Error('Enter a name and writing prompts.');
-      const saved=items.slice();
-      if(index<0)saved.push(template);else saved[index]=template;
-      await commit([put('settings',{...pref,journalTemplates:saved})]);
+      const f=form.elements,name=f.name.value.trim(),prompt=f.body.value;
+      if(!name||!prompt.trim()||prompt.length>1500)throw Error('Enter a name and up to 1,500 characters of prompts.');
+      if(form.dataset.id&&!data.template.get(form.dataset.id)?.prompt)throw Error('This template was removed.');
+      if(!form.dataset.id&&[...data.template.values()].filter(t=>t.prompt).length>=10)throw Error('You can save up to 10 personal journal templates.');
+      await commit([put('template',{id:form.dataset.id||crypto.randomUUID(),name,prompt})]);
       if(currentSheet(form))openJournalTemplates();
       return;
     }
@@ -5081,8 +5101,10 @@ document.addEventListener('submit',e=>{
       const values=new FormData(form),name=values.get('name').trim();
       if(!name)throw new Error('Enter a list name.');
       const id=form.dataset.id||crypto.randomUUID();
-      const details=listDetails({group:values.get('group'),sections:values.get('sections').split(/\r?\n/),sort:values.get('sort')});
-      const detached=tasks().filter(t=>t.listId===id&&t.section&&!details.sections.includes(t.section)).map(t=>put('task',{...t,section:'',rank:0}));
+      const sections=[...form.querySelectorAll('[name=sectionName]')].map(input=>({id:input.dataset.id,name:input.value.trim()})).filter(s=>s.name);
+      if(new Set(sections.map(s=>s.name)).size!==sections.length)throw Error('Give each section a different name.');
+      const details=listDetails({group:values.get('group'),sections,sort:values.get('sort')});
+      const detached=tasks().filter(t=>t.listId===id&&t.section&&!sections.some(s=>s.id===t.section)).map(t=>put('task',{...t,section:'',rank:0}));
       const color=normalizeListColor(values.get('color'));
       await commit([put('list',{id,name,color,favorite:values.has('favorite'),...details}),...detached]);
       state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List saved');

@@ -83,7 +83,7 @@ export function sameValue(a,b) {
 // Undo only if the fields written by this action still have their saved values.
 export function undoTaskChange(before,after,current) {
   if(!current)return null;
-  const changed=Object.keys(after).filter(key=>!sameValue(before[key],after[key]));
+  const changed=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(key=>!sameValue(before[key],after[key]));
   if(changed.some(key=>!sameValue(after[key],current[key])))return null;
   const restored={...current};
   for(const key of changed){
@@ -490,10 +490,16 @@ function validateBackup(data,individualSyncRecord) {
       clean.favorite=value.favorite===true;
       Object.assign(clean,listDetails(value));
     } else if (kind === 'template') {
-      clean.name=string(value.name,70).trim(); clean.title=string(value.title,500); clean.notes=string(value.notes,40000);
-      clean.steps=steps(value.steps);clean.tags=tags(value.tags);
-      Object.assign(clean,listTemplate(value));
+      clean.name=string(value.name,70).trim();
       if (!clean.name) throw new Error('The backup contains an unnamed template.');
+      if(value.prompt!=null){
+        if(typeof value.prompt!=='string'||!value.prompt.trim()||value.prompt.length>1500)throw Error('Invalid journal template prompts.');
+        clean.prompt=value.prompt;
+      }else{
+        clean.title=string(value.title,500); clean.notes=string(value.notes,40000);
+        clean.steps=steps(value.steps);clean.tags=tags(value.tags);
+        Object.assign(clean,listTemplate(value));
+      }
     } else if (kind === 'attachment') {
       clean.name=string(value.name,180).replace(/[\\/:*?"<>|\x00-\x1F]/g,'_') || 'Attachment';
       clean.mime=['image/png','image/jpeg','image/webp','application/pdf','text/plain','audio/webm'].includes(value.mime)?value.mime:'application/octet-stream';
@@ -515,6 +521,10 @@ function validateBackup(data,individualSyncRecord) {
   }
   // References in incremental sync may arrive in a later batch.
   if(individualSyncRecord)return records;
+  for(const row of migrateJournalTemplates(records)){
+    if(row.kind==='template')records.push(row);
+    else records.find(record=>record.kind==='settings').value=row.value;
+  }
   const lookup = new Map(records.map(({kind,value}) => [kind+'/'+value.id,value]));
   for(const {kind,value} of migrateBookReferences(records,true)){
     const original=lookup.get(kind+'/'+value.id);
@@ -533,7 +543,7 @@ function validateBackup(data,individualSyncRecord) {
     if (kind==='journal'&&value.attachments?.some(id=>!seen.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
     if (kind!=='task') continue;
     if (value.parentId && (value.parentId === value.id || !seen.has('task/'+value.parentId))) value.parentId = '';
-    if (!lookup.get('list/'+value.listId)?.sections.includes(value.section)) value.section = '';
+    if (!lookup.get('list/'+value.listId)?.sections.some(s=>s.id===value.section)) value.section = '';
     if (value.listId && !seen.has('list/'+value.listId)) value.listId = '';
     if (value.attachments.some(id => !seen.has('attachment/' + id))) throw new Error('The backup is missing an attached file.');
   }
@@ -550,6 +560,22 @@ function validateBackup(data,individualSyncRecord) {
     for (const id of path) visited.add(id);
   }
   return records;
+}
+
+// The settings update and its extracted templates must be written together.
+export function migrateJournalTemplates(records,removed=new Set()){
+  const settings=records.find(row=>row.kind==='settings'&&row.value.id==='preferences')?.value;
+  if(!settings?.journalTemplates?.length)return [];
+  const {journalTemplates,...preferences}=settings;
+  const existing=new Map(records.filter(row=>row.kind==='template').map(row=>[row.value.id,row.value]));
+  const updates=[];
+  for(const {id,name,body} of settingsDetails(settings).journalTemplates||[]){
+    if(removed.has(id))continue;
+    if(existing.has(id)){
+      if(!existing.get(id).prompt)throw Error('A journal template and a task or list template share an ID.');
+    }else updates.push({kind:'template',value:{id,name,prompt:body}});
+  }
+  return [...updates,{kind:'settings',value:preferences}];
 }
 
 export function calendarIndex(tasks, personalDates=false) {

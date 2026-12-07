@@ -1,5 +1,4 @@
-// Run in a disposable browser trial with playwright-cli run-code.
-async page=>{
+export default async page=>{
   const check=(value,message)=>{if(!value)throw Error(message);};
   const button=name=>page.getByRole('button',{name,exact:true});
   const action=id=>page.locator('[data-action="'+id+'"]:visible').first();

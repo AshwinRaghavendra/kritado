@@ -39,7 +39,7 @@ export const journalLessons = [
     id: 'journal-templates', title: 'Start with a prompt or make a template',
     steps: [
       'Open the Journal’s More menu (···) and choose Templates. Choose Use beside a starter such as Meeting notes. To add its prompts below an existing draft, open Writing tools → Use a template.',
-      'Choose Customize beside a starter, or New template to write your own prompts. Choose Save template. Your copy appears under My templates, where you can edit or delete it.',
+      'Under Examples, choose Customize to adapt the prompts, or choose New template to write your own. Saved templates appear first. Use Edit to change or delete one.',
       'To reuse the structure of something you wrote, open the saved entry and choose Entry options → Save as template. Replace the personal details with prompts before saving.'
     ]
   },

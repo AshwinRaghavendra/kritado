@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fitsTime,tasksForDay} from '../app/agenda.js';
 import {makeTask,makeJournal,nextOccurrence,readBackup,writeBackup} from '../app/model.js';
-import {settingsDetails} from '../app/phase1.js';
+import {settingsDetails,listTemplate} from '../app/phase1.js';
 import {bookMarkdown} from '../app/books.js';
 import {followUpRecords} from '../app/follow-ups.js';
 // The file validator shares the native sync digest module. No OS calls run in this fixture.
@@ -11,6 +11,25 @@ const {recoverItem}=await import('../app/item-restore.js');
 import {protectBackup,unlockBackup} from '../app/backup.js';
 
 const day='2026-12-07';
+test('templates and stable section references survive export and restore',()=>{
+  const list={id:'shop',name:'Groceries',sections:[{id:'veg',name:'Fruit & veg'}]};
+  const notes='\n ಕನ್ನಡ '.repeat(1500);
+  const steps=Array.from({length:12},(_,i)=>({text:String(i+1)+'x'.repeat(250),done:true}));
+  const task=makeTask('Shop',{id:'a',listId:list.id,section:'veg',rank:73,notes,steps});
+  const template=listTemplate({list,items:[task]});
+  const rows=[{kind:'list',value:list},{kind:'task',value:task},{kind:'template',value:{id:'market',name:'Market',...template}},
+    {kind:'settings',value:{id:'preferences',journalTemplates:[{id:'reflection',name:'Reflection',body:'What mattered?'}]}}];
+  const restored=readBackup(writeBackup(rows));
+  assert.equal(restored[1].value.section,'veg');assert.equal(restored[1].value.rank,73);
+  const copy=restored[2].value.items[0];
+  assert.equal(copy.notes,notes);assert.deepEqual(copy.steps,steps.map(s=>({...s,done:false})));
+  assert.equal(restored.at(-1).value.prompt,'What mattered?');
+  assert(!Object.hasOwn(restored[3].value,'journalTemplates'));
+  assert.deepEqual(readBackup(writeBackup(restored)),restored);
+  for(const large of ['文'.repeat(40000),'<'.repeat(40000)]){
+    assert.throws(()=>listTemplate({list,items:[{title:'One',notes:large},{title:'Two',notes:large}]}),/too large/);
+  }
+});
 test('waiting is independent of deadlines, picks, recurrence and duration filters',()=>{
   const task=makeTask('Await proof',{checkBack:day,due:'2026-12-10',duration:20,repeat:'weekly'});
   assert.equal(tasksForDay([task],day,{today:true}).checkBacks[0].due,'2026-12-10');
