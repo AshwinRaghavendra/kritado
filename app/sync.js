@@ -61,7 +61,7 @@ const skeletons={
   settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
 };
 const optionalFields={
-  task:['createdZone','calendarStart'],
+  task:['createdZone','calendarStart','checkBack'],
   journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
   template:['list','items']
 };

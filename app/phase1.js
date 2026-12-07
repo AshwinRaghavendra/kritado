@@ -1,6 +1,7 @@
 // Standalone planning and file import. Files contain data only.
 import {readZone} from './record-time.js';
 export const taskDetails = value => ({
+  ...(value.checkBack!==undefined?{checkBack:dateOnly(value.checkBack)}:{}),
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
   duration: integer(value.duration, 1440), parentId: id(value.parentId),
   agendaRank: integer(value.agendaRank, 2000000000), agendaOrderDay: dateOnly(value.agendaOrderDay),
@@ -172,7 +173,8 @@ export const settingsDetails = value => ({
   backupDismissed: dateOnly(value.backupDismissed),
   filters: Array.isArray(value.filters) ? value.filters.slice(0, 20).map(f => ({
     id:id(f?.id), name:text(f?.name, 60), query:text(f?.query, 120), listId:id(f?.listId),
-    status:['open', 'done', 'all', 'planned', 'suggested'].includes(f?.status) ? f.status : 'all', important:f?.important === true
+    status:['open', 'done', 'all', 'planned', 'suggested', 'waiting'].includes(f?.status) ? f.status : 'all', important:f?.important === true,
+    ...(integer(f?.minutes,1440)?{minutes:integer(f.minutes,1440),includeUnknown:f.includeUnknown===true}:{})
   })).filter(f => f.id && f.name) : [],
   focus: value.focus && typeof value.focus === 'object' ? {
     taskId:id(value.focus.taskId), started:integer(value.focus.started, 253402300799000),

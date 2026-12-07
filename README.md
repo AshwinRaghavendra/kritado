@@ -10,7 +10,7 @@ Settings explains each option beside its control. For a walkthrough, open **Brow
 
 ## Planning, journaling and sync
 
-**Today** brings together overdue work, deadlines today and the tasks you picked. In **Journal**, you can turn a sentence from a meeting into a linked task and come back to the original notes when you do the work. [Ways to use Kritado and ideas for what comes next](docs/ways-to-use-kritado.md)
+**Today** brings together overdue work, deadlines today and the tasks you picked. In **Journal**, you can turn a sentence from a meeting into a linked task and come back to the original notes when you do the work. [Ways to use Kritado](docs/ways-to-use-kritado.md)
 
 | Workspace sync | Availability |
 | --- | --- |

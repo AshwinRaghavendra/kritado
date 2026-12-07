@@ -251,9 +251,9 @@ export const platformLessons = [
   {
     id: 'workspace-restore', title: 'Restore from a backup', requires: ['native'],
     steps: [
-      'First save your current work and export a backup of anything you want to keep. If OneDrive is connected, finish syncing and disconnect this device.',
       'In Settings → Backups and imports → Restore backup, select the file. For a protected backup, enter its export passphrase. Review the counts.',
-      'Replace workspace replaces this device’s current records and clears edits to its old tasks and entries. Confirm only when you want the selected backup to become the local workspace.'
+      'Choose Recover one item. Search and preview its text and attachments. If a copy already exists, keep both or explicitly replace the local item.',
+      'For a full replacement, export your current work first. If sync is connected, finish syncing and disconnect this device. Expand Replace entire workspace and confirm only if you want to replace the records and clear editor drafts.'
     ]
   },
   {

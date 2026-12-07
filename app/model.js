@@ -242,7 +242,7 @@ export function nextOccurrence(task, today = dayKey()) {
   const schedule = task.occurrenceSchedule || task;
   const series = task.series || task.id;
   return makeTask(task.title, {
-    ...task, id: series + ':' + (task.occurrence + 1), series, seed, anchor,
+    ...task, ...(task.checkBack!==undefined?{checkBack:''}:{}), id: series + ':' + (task.occurrence + 1), series, seed, anchor,
     occurrence: task.occurrence + 1, completed: 0, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
     created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', calendarStart:null, occurrenceSchedule:null, dailySelection:'', dismissedDay:'',
     planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,

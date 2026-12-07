@@ -1,5 +1,20 @@
 export const taskLessons = [
   {
+    id: 'task-inbox-review', title: 'Review the Inbox one task at a time',
+    steps: ['Choose Inbox → List actions → Review Inbox. Choose a list and File task, Pick for Today, or Leave for later.',
+      'Undo last decision takes you back one task. Stop review at any time. Picking a task preserves its plan and deadline.']
+  },
+  {
+    id: 'task-time-budget', title: 'Find work that fits your available time',
+    steps: ['Open a task’s Schedule → Times and alerts, enter an estimate in minutes and save.',
+      'In Today → List actions → Find work by time enter 20 to see open tasks estimated at 20 minutes or less. Choose Include tasks without estimates to widen the search, or save the filter.']
+  },
+  {
+    id: 'task-check-back', title: 'Check back while waiting for a reply',
+    steps: ['In a task’s Schedule choose a check-back date and save. The task appears in Today from that date. Its deadline stays independent.',
+      'Use Search → Filters → Status → Waiting for reply to find all waiting tasks. Clear the check-back date and save when the reply arrives.']
+  },
+  {
     id: 'task-capture',
     title: "Capture a task before you forget it",
     requires: ['tasks'],

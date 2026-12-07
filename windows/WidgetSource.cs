@@ -10,9 +10,11 @@ namespace Kritado {
     internal sealed class WidgetSource {
         internal readonly string Key, Label;
         private readonly string listId, status;
-        private readonly bool important, today, carryPlans;
+        private readonly bool important, today, carryPlans, includeUnknown;
+        private readonly int minutes;
         private readonly string[] terms;
-        internal WidgetSource(string key,string label,string listId="",string status="open",bool important=false,string query="",bool carryPlans=false){
+        internal WidgetSource(string key,string label,string listId="",string status="open",bool important=false,string query="",bool carryPlans=false,int minutes=0,bool includeUnknown=false){
+            this.minutes=minutes;this.includeUnknown=includeUnknown;
             Key=key;Label=label;this.listId=listId;this.status=status;this.important=important;
             this.carryPlans=carryPlans;
             today=key=="today";
@@ -24,12 +26,17 @@ namespace Kritado {
             string id=Store.Read(task,"listId");
             if(listId!=""&&(listId=="inbox"?id!="":listId!=id))return false;
             string due=Store.Read(task,"due"), planned=Store.Read(task,"planned");
+            string checkBack=Store.Read(task,"checkBack");
+            double duration=Store.Number(task,"duration");
+            if(minutes>0&&(completed||(duration>0?duration>minutes:!includeUnknown)))return false;
+            if(status=="waiting"&&(completed||checkBack==""))return false;
             if(status=="planned"&&(completed||planned==""&&due==""))return false;
             if(status=="suggested"&&(completed||Store.Read(task,"dailySelection")==day||
                 String.CompareOrdinal(planned,day)>=0||
                 planned==""&&String.CompareOrdinal(due,nextWeek)>0&&!Store.Flag(task,"priority")))return false;
             if(today){
                 if(!showOverdue&&due!=""&&String.CompareOrdinal(due,day)<0)return false;
+                if(checkBack!=""&&String.CompareOrdinal(checkBack,day)<=0)return true;
                 if(Store.Read(task,"dailySelection")==day||planned==day||due!=""&&String.CompareOrdinal(due,day)<=0||
                     carryPlans&&planned!=""&&String.CompareOrdinal(planned,day)<0||
                     Store.Read(task,"reminder").StartsWith(day,StringComparison.Ordinal))return true;

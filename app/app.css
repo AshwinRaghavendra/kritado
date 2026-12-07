@@ -1378,6 +1378,14 @@ dialog.task-editor::backdrop { background:var(--bg); }
 .books-heading { margin-bottom:1.25rem; }
 .books-heading .quiet,.books-actions .quiet,.book-back { padding-inline:0; min-height:44px; white-space:normal; }
 .book-action,.book-back { color:var(--accent); }
+.book-reading-nav { margin-block:1rem; color:var(--muted); }
+.book-reading-nav div,.follow-up-row { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+.book-reading-nav .quiet { padding-inline-start:0; }
+.follow-up-row { border:0; padding:0; margin:0 0 1rem; }
+.follow-up-row legend { font-weight:600; padding:0; }
+.follow-up-row label { min-width:0; }
+.follow-up-row label:has(input[name="title"]) { flex:1 1 14rem; }
+.recover-body { white-space:pre-wrap; overflow-wrap:anywhere; max-block-size:40vh; overflow:auto; }
 .books-contents-toolbar h2 { margin:0; font-size:1rem; font-weight:600; }
 .books-actions { align-items:center; justify-content:start; gap:.25rem 1rem; }
 .book-back { margin-block-end:.35rem; }

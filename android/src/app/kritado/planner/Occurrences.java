@@ -54,6 +54,7 @@ final class Occurrences {
             .put("calendarStart",JSONObject.NULL)
             .put("createdZone",new JSONObject().put("name",zone.matches("[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*")?zone:"").put("offsetMinutes",created.getOffset().getTotalSeconds()/60))
             .put("planned",planned.isEmpty()?seed.toString():shift(planned,offset)).put("due",shift(due,offset)).put("reminder",shift(reminder,offset));
+        if(task.has("checkBack"))next.put("checkBack","");
         JSONArray steps=next.optJSONArray("steps");
         if(steps!=null)for(int i=0;i<steps.length();i++)steps.getJSONObject(i).put("done",false);
         JSONArray reminders=schedule.optJSONArray("extraReminders");
