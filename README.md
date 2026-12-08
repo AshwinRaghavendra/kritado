@@ -6,7 +6,9 @@ Explore a sample workspace in your browser, or find help for the installed app. 
 
 In Journal, you can arrange saved entries into a book with its own table of contents. For example, put your daily stotras in recitation order. Editing a verse updates it everywhere you read it. [Books in Journal](docs/journal-books.md)
 
-Settings explains each option beside its control. For a walkthrough, open **Browse feature guide** from the welcome screen or **Settings → Help & privacy**. Both work offline.
+To try the daily workflow, open **Today** in the demo. Select **Overdue** to find the borrowed drill, switch to **My picks** to see what you chose to work on, then choose **Show all**. A pick leaves the task’s deadline and planned date in place.
+
+In the app, open **Settings → Help & privacy → Browse feature guide** and search for a word such as *template*, *waiting* or *restore*. The guide works offline and shows instructions for your device and workspace.
 
 ## Planning, journaling and sync
 
@@ -15,10 +17,10 @@ Settings explains each option beside its control. For a walkthrough, open **Brow
 | Workspace sync | Availability |
 | --- | --- |
 | OneDrive | The public app source supports a personal Microsoft account on Windows, Android, iPhone and iPad. |
-| Google Drive | Available in Windows and Android development builds. |
+| Google Drive | Windows and Android development builds only. The public source and the store packages built from it offer OneDrive on those platforms. |
 | iCloud | Provisioned iOS builds offer optional workspace sync between iPhone and iPad using the same Apple Account. |
 
-You can also move your workspace offline with a protected backup. On iPhone or iPad, saving that file to iCloud Drive through Files works today. Restore it in Kritado when you want to use that copy. [iPhone transfer and recovery](docs/iphone-sync-and-restore.md)
+To keep a snapshot you can return to after edits or deletions, save a **protected backup**. To recover a single task or journal entry, preview the backup and choose **Recover one item**. On iPhone or iPad you can keep the file in iCloud Drive using Files. [Transfer and recovery](docs/iphone-sync-and-restore.md)
 
 ## Run from source
 

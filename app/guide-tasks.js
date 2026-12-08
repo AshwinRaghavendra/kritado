@@ -1,7 +1,7 @@
 export const taskLessons = [
   {
     id: 'task-inbox-review', title: 'Review the Inbox one task at a time',
-    steps: ['Choose Inbox → List actions → Review Inbox. Choose a list and File task, Pick for Today, or Leave for later.',
+    steps: ['Choose Inbox → List actions → Review Inbox. For a task like “Call the plumber”, choose File task to move it to Home, Pick for Today to work on it today, or Leave for later to skip it.',
       'Undo last decision takes you back one task. Stop review at any time. Picking a task preserves its plan and deadline.']
   },
   {

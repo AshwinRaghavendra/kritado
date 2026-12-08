@@ -19,7 +19,7 @@ export function trialRecords(today=dayKey()){
     }
   }
   add('task',makeTask('Prepare the balcony garden',{id:'balcony',listId:'projects',due:shiftDay(today,5)}));
-  add('task',makeTask('Choose plants for the window box',{id:'plants',parentId:'balcony',listId:'projects',due:shiftDay(today,2)}));
+  add('task',makeTask('Choose plants for the window box',{id:'plants',parentId:'balcony',listId:'projects',dailySelection:today,due:shiftDay(today,2)}));
   add('task',makeTask('Measure the window sill',{id:'sill',parentId:'plants',listId:'projects'}));
   add('task',makeTask('Return the borrowed drill',{id:'drill',listId:'home',due:shiftDay(today,-1)}));
   add('task',makeTask('Collect potting soil',{id:'soil',listId:'projects',due:today,dueTime:'16:00'}));

@@ -12,9 +12,9 @@
 | Remember what happened this week | In Journal’s day view, open **More → Review** and choose **Week**. Look over completed tasks and open plans, then choose **Write a reflection** to keep the context with that week. |
 | Take your work somewhere else | Use **Backups and imports** for a protected workspace file or readable JSON. For another writing app, **Export journal** can save a date range as Markdown. A workspace backup preserves book order and attachment contents. [Transfer and recovery](iphone-sync-and-restore.md) |
 
-## Seven workflows to try
+## Everyday workflows
 
-These workflows are available in builds from this branch. The installed app handles backup files. All seven work offline.
+These workflows work offline. Use an installed app for backup and recovery. In the browser demo, choose **Settings → Backups and imports → Export readable backup** before leaving if you want to keep your changes.
 
 | Goal | Where to find it |
 | --- | --- |
@@ -26,4 +26,10 @@ These workflows are available in builds from this branch. The installed app hand
 | **Export a whole book in reading order** | Choose **Export book as Markdown** under the contents. The file contains the book title, chapter headings and entry text in reading order, including original verse breaks. |
 | **Recover one item from a backup** | Choose **Settings → Backups and imports → Restore backup → Recover one item**. Search by title, text, tag or journal date, review the item and files, then recover it. For a matching item, **Keep both copies** is selected. Replacing the local item requires an explicit choice. |
 
-Which of these would save you a step? Describe the last time you needed it, which device you were using and what you did instead. [Suggest a feature](https://github.com/AshwinRaghavendra/kritado/issues/new?template=feature_request.yml)
+## Make a routine your own
+
+For a weekly meeting, customize a task template with notes and checklist steps. Choose **Use**, edit the draft for this week and add it. Later edits to the template apply to future tasks. For a journal routine, customize a journal template with writing prompts. Each saved entry keeps its own text.
+
+To regroup a list, choose **List actions → Edit list** and rename the existing section. Its tasks follow the new name. Choose **Manual** sort when you want to arrange tasks yourself.
+
+Missing a step in your workflow? Include your device, what you tried and what you expected. [Suggest a feature](https://github.com/AshwinRaghavendra/kritado/issues/new?template=feature_request.yml)

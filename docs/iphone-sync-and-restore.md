@@ -2,7 +2,10 @@
 
 To move a saved workspace between Kritado installations, open **Settings → Backups and imports → Save protected backup**. Save the `.kritado` file in Files and keep its passphrase. Transfer the file to the receiving device and choose **Restore backup**. A file works offline and includes task notes, journal entries, book order and attachments.
 
-**Replace workspace** overwrites the receiving device’s saved records and clears task and journal edit drafts. Export anything you want to keep first. If sync is connected, finish syncing pending edits and disconnect that device before restoring.
+After opening the file, check the preview and choose the scope of the restore.
+
+- **Recover one item** lets you search for one task or journal entry and preview its files. If a matching item exists on the device, choose **Keep both copies** to review them side by side.
+- **Replace entire workspace → Replace workspace** overwrites the receiving device’s saved records and clears task and journal edit drafts. First export anything you want to keep, finish syncing pending edits and disconnect that device.
 
 To use OneDrive, connect the same personal Microsoft account on each supported device. Select **Include supported attachments** when creating a workspace if you want the files to travel with it. The OneDrive app folder contains both encrypted data and its recovery key. Keep access to that folder private.
 
