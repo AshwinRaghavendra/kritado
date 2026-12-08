@@ -27,6 +27,13 @@ export default async function run(page){
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.palette),'nakshatra');
   await page.evaluate(()=>document.fonts.ready);
   assert.ok(await page.evaluate(()=>document.fonts.check('16px "Tiro Sanskrit"')));
+  assert.equal(await page.evaluate(async()=>{
+    const heading=document.querySelector('.appearance-preview strong');
+    const style=getComputedStyle(heading);
+    const family=style.fontFamily.split(',')[0].replaceAll('"','').trim();
+    const faces=await document.fonts.load('italic 600 24px "Cormorant Garamond"','Books');
+    return faces.length===1&&faces[0].status==='loaded'&&family==='Cormorant Garamond'&&style.fontStyle==='italic';
+  }),true,'Nakshatra displays English headings in its bundled calligraphic face');
   assert.ok(await sheet.locator('.appearance-preview').isVisible());
   await sheet.getByRole('button',{name:'Save settings'}).click();
   const journal=page.locator('[data-action=scope][data-id=journal]:visible').first();

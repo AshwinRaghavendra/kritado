@@ -9,7 +9,7 @@ export const platformLessons = [
   {
     id: 'settings-appearance', title: 'Adjust color, type and spacing',
     steps: [
-      'In Settings → Appearance, try a Color theme in the preview. Nakshatra adds a celestial border and a Sanskrit typeface. Choose Light, Dark or System to follow the device.',
+      'In Settings → Appearance, preview Nakshatra to see its crescent mandala and small sun and star ornaments. Choose System to switch between Light and Dark with your device.',
       'Choose Font and Density separately. Try Larger text for reading or High contrast for stronger outlines and labels.',
       'Preview the result, then choose Save settings to keep it or Cancel to return to the previous appearance.'
     ]

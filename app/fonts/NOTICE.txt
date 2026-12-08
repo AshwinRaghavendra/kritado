@@ -32,3 +32,11 @@ Tiro Devanagari Sanskrit, regular (unmodified)
 SIL Open Font License 1.1 (TiroSanskrit-OFL.txt)
 Distributed file: TiroSanskrit.ttf
 Source: https://github.com/google/fonts/tree/main/ofl/tirodevanagarisanskrit
+
+Cormorant Garamond 4.001, italic variable (unmodified)
+Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant).
+SIL Open Font License 1.1 (CormorantGaramond-OFL.txt)
+Distributed file: CormorantGaramond-Italic.ttf
+SHA-256: 0f48ea6abb2084537854f7174c470991a463b13036309e3b50a81511611c530d
+Source: https://github.com/google/fonts/tree/28bc5f04830e4c1355ed94d407e545c36f412a9e/ofl/cormorantgaramond
+Original filename: CormorantGaramond-Italic[wght].ttf

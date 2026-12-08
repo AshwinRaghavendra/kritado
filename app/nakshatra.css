@@ -2,58 +2,59 @@
   font-family:"Tiro Sanskrit"; src:url("fonts/TiroSanskrit.ttf") format("truetype");
   font-weight:400; font-display:swap;
 }
+@font-face {
+  font-family:"Cormorant Garamond"; src:url("fonts/CormorantGaramond-Italic.ttf") format("truetype");
+  font-style:italic; font-weight:300 700; font-display:swap;
+}
 :root[data-font=tiro] { --font-ui:"Tiro Sanskrit",serif; }
+:root[data-palette=nakshatra][data-font=tiro] :is(h1,h2,h3,.brand,.mobile-brand,.appearance-preview strong,.journal-timeline-entry strong,.book-title,.journal-read-title):not(.rail-label) {
+  font-family:"Cormorant Garamond","Tiro Sanskrit",serif; font-style:italic; font-weight:600;
+  letter-spacing:normal; line-height:1.2;
+}
+:root[data-palette=nakshatra][data-font=tiro] :is(.group-head h3,.journal-timeline-entry strong,.book-title,.appearance-preview strong) {
+  font-size:1.18em;
+}
 :root[data-palette=nakshatra], .palette-choice[data-palette=nakshatra] {
-  --bg:#fbf5e8; --rail:#f1e7d4; --surface:#f6ecda; --hover:#eee1c9;
-  --accent:#263f77; --accent-hover:#192e5d; --on-accent:#fffaf0; --selected:#e4e5ed;
-  --ink:#292738; --muted:#675b50; --line:#d6c9ad; --stroke:#817155; --gold:#79551b;
-  --brass:#99743b;
+  --bg:#f2f5fc; --rail:#e1eaf4; --surface:#fafcff; --hover:#e2eaf6;
+  --ink:#192944; --muted:#495b72; --line:#c5cdd9; --stroke:#65748b;
+  --accent:#233f83; --accent-hover:#172e65; --on-accent:#fff; --selected:#dce6fa; --gold:#845923;
 }
 :root[data-theme=dark][data-palette=nakshatra], :root[data-theme=dark] .palette-choice[data-palette=nakshatra] {
-  --bg:#141e30; --rail:#101827; --surface:#202c41; --hover:#2c394d;
-  --accent:#f0cf8d; --accent-hover:#ffe2a7; --on-accent:#272131; --selected:#344054;
-  --ink:#f6eddd; --muted:#c0b6a8; --line:#484956; --stroke:#ad9a7b; --gold:#f2cd80;
-  --brass:#c6a566;
+  --bg:#0b142c; --rail:#0e1a34; --surface:#14233c; --hover:#203354;
+  --ink:#edf2fc; --muted:#b3c4d9; --line:#344963; --stroke:#849bb5;
+  --accent:#aac8ff; --accent-hover:#cfdeff; --on-accent:#102448; --selected:#20375d; --gold:#f4c36a;
 }
 :root[data-palette=nakshatra][data-contrast=high] { --muted:var(--ink); --line:currentColor; }
-.palette-choice[data-palette=nakshatra] .palette-swatch { background:radial-gradient(circle,var(--brass) 16%,var(--bg) 17% 23%,var(--accent) 24% 56%,var(--brass) 57% 65%,var(--accent) 66%); }
-@media screen and (forced-colors:none) {
-  :root[data-palette=nakshatra]:not([data-contrast=high]) {
-    --folio-rule:linear-gradient(90deg, transparent, var(--brass) 10% 90%,transparent);
-    --folio-sun:url("nakshatra-border.svg");
-  }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) :is(.workspace-inner,.sheet-body,.appearance-preview,.journal-entry-heading)::before {
-    content:""; display:block; flex:none; width:100%; height:clamp(22px,3.4vw,38px); pointer-events:none;
-    background:var(--folio-sun) center / auto 100% no-repeat,
-      var(--folio-rule) left center / max(0px,calc(50% - 8rem)) 1px no-repeat,
-      var(--folio-rule) right center / max(0px,calc(50% - 8rem)) 1px no-repeat;
-    margin-block:0 .75rem;
-  }
-  :root[data-palette=nakshatra] .workspace-inner:has(#journal-pane.editing-entry:not([hidden]))::before { display:none; }
-  :root[data-palette=nakshatra] .appearance-preview::before { height:16px; }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) :is(.rail,.sheet-body) {
-    background-image:url("nakshatra-corner.svg"); background-repeat:no-repeat; background-position:6px 5px; background-size:30px;
-  }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) :is(.rail-footer,.mobile-nav,.book-reading-nav) { border-block-start:3px double var(--brass); }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) .month-weekdays { border-block:1px solid var(--line); }
-  @media(max-width:690px) {
-    :root[data-palette=nakshatra] :is(.workspace-inner,.sheet-body,.journal-entry-heading)::before { height:20px; margin-block-end:.35rem; }
-  }
-}
 
 @media screen and (forced-colors:none) {
-  :root[data-palette=nakshatra]:not([data-contrast=high]) :is(.topbar,.books-heading,.books-contents-toolbar) {
-    background-image:linear-gradient(90deg,transparent,var(--brass) 25%,transparent 85%);
-    background-size:100% 1px; background-position:bottom; background-repeat:no-repeat;
-  }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) .date-cell[aria-current=date] .date-number {
-    text-decoration:underline double var(--brass); text-underline-offset:.22em;
-  }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) .journal-month-heading::after {
-    content:""; display:inline-block; width:2.5rem; height:.85rem; margin-inline-start:.6em;
-    background:url("nakshatra-border.svg") center/auto 100% no-repeat;
-  }
-  :root[data-palette=nakshatra]:not([data-contrast=high]) .journal-card-footer {
-    background:var(--folio-rule) center top/100% 1px no-repeat;
+  :root[data-palette=nakshatra]:not([data-contrast=high]) {
+    & :is(.calendar-heading>.heading-main,.books-heading>h1,.appearance-preview) {
+      --mandala-size:clamp(2.5rem,7vw,3.5rem);
+      position:relative;
+      min-block-size:var(--mandala-size);
+      padding-inline-start:calc(var(--mandala-size) + .7rem);
+      align-content:center;
+    }
+    & :is(.calendar-heading>.heading-main,.books-heading>h1,.appearance-preview)::before {
+      content:""; position:absolute; inset-inline-start:0; top:50%; transform:translateY(-50%);
+      inline-size:var(--mandala-size); block-size:var(--mandala-size);
+      background-color:var(--muted); mask:url("nakshatra-border.svg") center / contain no-repeat;
+      pointer-events:none;
+    }
+    & .appearance-preview {
+      --mandala-size:2.6rem;
+      padding-inline-start:calc(var(--mandala-size) + 1.6rem);
+    }
+    & .appearance-preview::before { inset-inline-start:.75rem; }
+    & :is(.calendar-heading,.books-heading) { position:relative; padding-block-end:1.15rem; }
+    & :is(.calendar-heading,.books-heading,.appearance-preview)::after {
+      content:""; display:block;
+      inline-size:5.75rem; block-size:.95rem;
+      background-color:var(--muted); mask:url("nakshatra-corner.svg") center / contain no-repeat;
+      pointer-events:none;
+    }
+    & :is(.calendar-heading,.books-heading)::after { position:absolute; inset-inline-start:0; inset-block-end:0; }
+    & .appearance-preview::after { margin-block-start:.5rem; }
+    & .heading-date { margin-block-start:.2rem; }
   }
 }
