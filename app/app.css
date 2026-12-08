@@ -1501,3 +1501,18 @@ dialog.task-editor::backdrop { background:var(--bg); }
   .journal-viewer .reader-tools { order:1; justify-content:center; }
   .journal-viewer .form-actions { order:2; }
 }
+
+.copy-panel,.copy-fields { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; }
+.copy-panel>button { justify-self:start; }
+.copy-items section { padding-block:8px; }
+.copy-items summary { color:var(--muted); padding-block:8px; cursor:pointer; }
+.copy-fields { padding-block:8px; }
+.copy-fields textarea { width:100%; min-height:6rem; }
+.copy-panel article { content-visibility:auto; }
+.copy-panel article h4 { margin-block:12px 6px; }
+.copy-panel img { display:block; max-width:100%; max-height:22rem; object-fit:contain; }
+.copy-panel .copy-text { white-space:pre-wrap; }
+.copy-panel .form-actions { justify-content:flex-start; }
+@media(max-width:690px){
+  .copy-panel .form-actions button,.copy-items summary { min-height:44px; }
+}

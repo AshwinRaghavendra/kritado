@@ -1,5 +1,16 @@
 export const journalLessons = [
   {
+    id: 'journal-share-copy', title: 'Share chapters or a passage',
+    steps: ['In Books, open the book and choose Share book. Select the chapters to send. Use Edit what is shared to shorten the text or include a date, tags, images or specific PDF pages.',
+      'For one entry, open Entry options → Share a copy. Select a passage in the saved entry first if you want to share only those lines.',
+      'Preview shared copy shows what the recipient gets. Choose Share file or Save editable file to give them their own editable copy. Save Markdown and Copy text use the same selection.']
+  },
+  {
+    id: 'journal-import-copy', title: 'Import writing or a Markdown book',
+    steps: ['Open Journal → Books → Import book. Choose a shared entry, book or Markdown file. Review the chapters, choose the ones to keep, and set dates for undated writing.',
+      'For Markdown, choose which heading level starts a chapter. Expand Review chapter to rename a chapter or join it to the one above. Choose Import when the order and contents look right.']
+  },
+  {
     id: 'journal-write', title: 'Write and save a diary entry',
     steps: [
       'Open Journal and choose Write entry. Give it a title if you like. Write as many paragraphs as you need, up to 40,000 characters.',

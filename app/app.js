@@ -20,6 +20,7 @@ import {showMediaEditor,focusMediaCaret} from './journal-media-editor.js';
 import {showJournalViewer} from './journal-viewer.js';
 import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
+import {createSharing} from './sharing.js';
 import {createJournalBooks} from './books.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
@@ -82,7 +83,14 @@ const preferences = () => {
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
 const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
-const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,
+const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,datedCount:day=>journal.datedCount(day),
+  afterImport(format,id){
+    state.mode='day';state.rail=false;
+    if(format==='kritado-list'){state.scope=id;render();}
+    else if(format==='kritado-book'){state.scope='journal';showBook(id);}
+    else openJournal(data.journal.get(id).day,id);
+  }});
+const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,sharing,
   openChapter:entry=>openJournal(entry.day,entry.id),
   exportBook:async(book,text)=>{
     const name=book.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,100).trim();
@@ -98,6 +106,14 @@ const scopeTitle = () => ({
   all:'Today', deadlines:'All tasks', inbox:'Inbox', unscheduled:'Unscheduled', completed:'Completed', trash:'Trash', journal:'Journal'
 }[state.scope] || listName(state.scope));
 const groupOf = t => t.section || '';
+function listOrder(sort,today){
+  if(sort==='manual')return manualSort;
+  if(sort==='title')return nameSort;
+  if(sort==='created')return (a,b)=>b.created-a.created||a.id.localeCompare(b.id);
+  if(sort==='today')return (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b);
+  if(sort==='due')return (a,b)=>(deadline(a)||'z').localeCompare(deadline(b)||'z')||sortTasks(a,b);
+  return sortTasks;
+}
 const manualSort = (a,b) => (a.rank || Number.MAX_SAFE_INTEGER) - (b.rank || Number.MAX_SAFE_INTEGER) || a.created - b.created || a.id.localeCompare(b.id);
 const nameSort = (a,b) => a.title.localeCompare(b.title);
 const deadline = t => t.due + (t.dueTime ? 'T'+t.dueTime : '');
@@ -414,7 +430,7 @@ $('sheet').addEventListener('close', () => {
     settingsOrigin=null;
     libraryCapture=null;
     importDraft=null;
-    if($('backup-password')||$('recover-results')||$('recover-item')||$('follow-up-lines')||$('follow-up-review'))$('sheet-content').replaceChildren();
+    if($('backup-password')||$('recover-results')||$('recover-item')||$('follow-up-lines')||$('follow-up-review')||$('copy-panel'))$('sheet-content').replaceChildren();
   }
   syncBackNavigation();applyTheme();stopMedia();clearInterval(focusInterval);focusInterval=0;
   if($('sheet').open)return;
@@ -439,7 +455,7 @@ async function work(fn) {
   finally {
     state.busy=false;
     for(const event of pendingLaunch.splice(0))handleLaunch(event);
-    nextCalendarShare();
+    nextCalendarShare();nextSharedCopy();
     checkDay();
     if(missedDirty)refreshMissed();
   }
@@ -909,6 +925,8 @@ function renderAgenda(visible,forecast) {
     ((todayMenu||isList||state.scope==='inbox')&&(isAndroid||isWindows)||isList&&isIOS)?'<button data-action="widget">Task list widget</button>':'',
     todayMenu&&(isAndroid||isIOS)?'<button data-action="pin-capture-widget" data-id="task">Add task widget</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
+    isList||state.scope==='inbox'?'<button data-action="share-list-copy">Share editable list</button>':'',
+    isList||state.scope==='inbox'||todayMenu?'<button data-action="import-list-copy">Import editable list</button>':'',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
     state.scope!=='trash' ? '<button data-action="share">Share tasks</button>' : '',
     activeView ? '<button data-action="add-date">Add a task with details</button>' : ''
@@ -938,10 +956,7 @@ function renderAgenda(visible,forecast) {
     const completed=roots.filter(t=>t.completed&&!t.deleted).sort((a,b)=>b.completed-a.completed);
     const list = data.list.get(state.scope), sort = list?.sort;
     const today=now();
-    const order = sort === 'created' ? (a,b)=>b.created-a.created||a.id.localeCompare(b.id) :
-      sort === 'today' ? (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b) :
-      sort === 'manual' ? manualSort : sort === 'title' ? nameSort :
-      sort === 'due' ? (a,b) => (deadline(a) || 'z').localeCompare(deadline(b) || 'z') || sortTasks(a,b) : sortTasks;
+    const order=listOrder(sort,today);
     const groups = new Map([['',[]],...(list?.sections || []).map(s => [s.id,[]])]);
     for(const children of tree.children.values())children.sort(order);
     for (const t of roots.filter(scopedActive).sort(order)) (groups.get(groupOf(t)) || groups.get('')).push(t);
@@ -2128,6 +2143,7 @@ async function openJournalEntryMenu(id,selection) {
     (entry.created?'<p class="hint record-stamp">Recorded '+escape(recordedAt(entry))+'</p>':'')+
     '<div class="journal-actions"><button type="submit" class="outline">Change date</button>'+
     '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">Add to book</button>'+
+    '<button type="button" class="quiet" data-action="share-entry-copy" data-id="'+escape(id)+'" data-selection="'+escape(journalEditingId===id?'':selection)+'">Share a copy</button>'+
     (preferences().home==='both'?'<button type="button" class="quiet" data-action="journal-create-task" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create follow-up task</button>':'')+
     (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create tasks from lines</button>':'')+
     (installedApp?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">Sticky note</button>':'')+
@@ -2488,6 +2504,22 @@ function releaseShare(key){
   }
   else if(isIOS||isWindows)void native('discardShared',{id}).catch(()=>{});
 }
+const receivedCopies=[];
+let activeCopy='';
+function nextSharedCopy(){
+  if(!state.ready||state.busy||activeCopy||!receivedCopies.length||document.querySelector('dialog[open]')||journalEditingId&&journal.pending.has(journalEditingId))return;
+  const event=receivedCopies.shift();
+  activeCopy=event.id;
+  void work(async()=>{
+    try{
+      await sharing.openReceived(()=>isWindows?native('readSharedCopy',{id:event.id}):event.text);
+    }finally{
+      if(isWindows)await native('discardSharedCopy',{id:event.id});
+      else if(isAndroid)acknowledgeAndroidShare(event.id);
+      activeCopy='';
+    }
+  });
+}
 function nextCalendarShare(){
   if(reviewingCalendar||state.busy||!state.ready||!calendarShares.length||($('sheet').open&&!welcomeIsOpen()))return;
   const next=calendarShares.shift();
@@ -2504,7 +2536,7 @@ function nextCalendarShare(){
 $('sheet').addEventListener('close',()=>{
   if($('sheet').open)return;
   if(reviewingCalendar?.receipt)releaseShare('share:'+reviewingCalendar.receipt);
-  reviewingCalendar=null;nextCalendarShare();
+  reviewingCalendar=null;nextCalendarShare();nextSharedCopy();
 });
 function receiveContent(event){
   const file=sharedDraftFile(event.file);
@@ -4149,6 +4181,23 @@ function onAction(e){
       if(!inCalendar())state.calendarLayer='tasks';
       state.calendarDetail=false;state.mode=id;state.followToday=id==='day'&&state.date===now();
       state.limit=50;render();return;
+    case 'share-entry-copy':sharing.shareEntry(journalSource(id),b.dataset.selection||'');return;
+    case 'share-list-copy':{
+      const list=data.list.get(state.scope)||{name:'Inbox',id:'',sections:[]};
+      const groups=new Map([['',0],...(list.sections||[]).map((s,i)=>[s.id,i+1])]);
+      const order=listOrder(list.sort,now());
+      const rows=tasks().filter(t=>t.listId===list.id&&!t.deleted&&!t.skipped);
+      const {parents,children}=listHierarchy(rows);
+      const roots=rows.filter(t=>!parents.has(t.id)).sort((a,b)=>Number(!!a.completed)-Number(!!b.completed)||
+        (a.completed&&b.completed?b.completed-a.completed:0)||(groups.get(a.section)||0)-(groups.get(b.section)||0)||order(a,b));
+      const ordered=[],pending=roots.reverse();
+      while(pending.length){
+        const row=pending.pop();ordered.push(row);
+        for(const child of (children.get(row.id)||[]).sort(order).reverse())pending.push(child);
+      }
+      sharing.shareList(list,ordered,parents);return;
+    }
+    case 'import-list-copy':sharing.openImport('list');return;
     case 'workspace-today':todayFilter='all';state.mode='day';state.scope='all';state.rail=false;setDate(now(),true);return;
     case 'open-calendar':showCalendar();return;
     case 'calendar-grid':showCalendarGrid();return;
@@ -4870,7 +4919,7 @@ function journalSelection(id) {
   const field=$('journal-field-'+id);
   if(!field)return '';
   const selection=window.getSelection(), reading=field.closest('.journal-card').querySelector('.journal-reading');
-  const excerpt=!field.hidden?field.value.slice(field.selectionStart,field.selectionEnd):
+  const excerpt=field.getClientRects().length?field.value.slice(field.selectionStart,field.selectionEnd):
     selection&&reading.contains(selection.anchorNode)&&reading.contains(selection.focusNode)?selection.toString():'';
   return excerpt.trim().slice(0,MAX_JOURNAL_BODY);
 }
@@ -5207,6 +5256,14 @@ function handleLaunch(event){
   if(!state.ready){state.launch=event;return;}
   if(['today','writeJournal','quickAdd','showTask','showJournalEntry','showJournalTag','sharedFile','sharedContent','openWidget','openFocus'].includes(event.event)&&
     guardJournalEdits(()=>handleLaunch(event)))return;
+  if(event.event==='sharedCopy'){
+    if(!event.id||activeCopy===event.id||receivedCopies.some(copy=>copy.id===event.id))return;
+    if(receivedCopies.length>=2){notify('Finish the open copies, then open this file again.');return;}
+    receivedCopies.push(event);
+    if($('sheet').open)notify('Your shared copy will open when you close this view.');
+    if(!guardJournalEdits(nextSharedCopy))nextSharedCopy();
+    return;
+  }
   if(event.event==='sharedInbox'&&isWindows){
     void native('sharedInbox').then(rows=>rows.forEach(handleLaunch)).catch(announceError);return;
   }

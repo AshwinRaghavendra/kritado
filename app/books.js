@@ -41,7 +41,7 @@ function action(name,label,css='',id=''){
   return '<button type="button" class="'+css+'" data-book-action="'+name+'"'+(id?' data-id="'+escape(id)+'"':'')+'>'+label+'</button>';
 }
 
-export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,exportBook,render,notify=()=>{}}){
+export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,exportBook,sharing,render,notify=()=>{}}){
   let bookId='',arranging=false,lastMarkup='';
 
   const bookmarkKey=()=> 'kritado.book.position.'+bookId;
@@ -82,7 +82,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         (count===1?' entry':' entries')+'</span>'+icon('chevron-right'),'book-shelf-row',book.id)+'</li>';
     });
     return '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">Books</h1>'+
-      action('create',icon('plus')+'New book','quiet book-action')+'</header>'+
+      '<div class="books-actions">'+action('import','Import book','quiet')+action('create',icon('plus')+'New book','quiet book-action')+'</div></header>'+
       (rows.length?'<ul class="book-shelf" aria-label="Your books">'+rows.join('')+'</ul>':
         '<p class="books-empty">Create a book to put journal entries in your own reading order.</p>');
   }
@@ -108,7 +108,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         '<div class="books-actions">'+(arranging?'':action('add-entries',icon('plus')+'Add entries','quiet book-action'))+
         (chapters.length?'<button type="button" class="outline book-arrange" data-book-action="arrange" aria-pressed="'+arranging+'">'+
           (arranging?'Done':chapters.length===1?'Manage entry':'Reorder')+'</button>':'')+'</div></div>'+
-        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Choose saved journal entries to start this book.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
+        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Choose saved journal entries to start this book.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('share','Share book','quiet')+action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
   }
   function nameForm(book,withEntry=''){
     const title=book?'Rename book':'New book';
@@ -221,10 +221,12 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     const button=event.target.closest('[data-book-action]');
     if(!button)return;
     const {bookAction,id}=button.dataset,book=data.book.get(bookId);
+    if(bookAction==='import'){sharing.openImport('journal');return;}
     if(bookAction==='create'){nameForm(null);return;}
     if(bookAction==='open'){open(id);return;}
     if(!book){open();return;}
     if(bookAction==='shelf'){open();return;}
+    if(bookAction==='share'){sharing.shareBook(book,chaptersInBook(data.journal,book));return;}
     if(bookAction==='export'){void work(()=>exportBook(book,bookMarkdown(book,data.journal,id=>data.attachment.get(id)?.name)));return;}
     if(bookAction==='rename'){nameForm(book);return;}
     if(bookAction==='delete'){

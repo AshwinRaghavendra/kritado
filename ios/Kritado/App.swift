@@ -95,7 +95,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         for context in contexts {
-            if openCapture(context.url) { return }
+            let url = context.url
+            if url.isFileURL, ["kritadobook","kritadoentry","kritadolist"].contains(url.pathExtension.lowercased()),
+               let host = window?.rootViewController as? HostController {
+                Task {
+                    let result = await Task.detached {
+                        try ShareInbox.readFile(url, limit: 16 * 1024 * 1024, requireScope: true)
+                    }.result
+                    if case .success(let data) = result, let text = String(data: data, encoding: .utf8) {
+                        host.deliverLaunch(["event": "sharedCopy", "id": UUID().uuidString, "text": text])
+                    } else {
+                        host.deliverLaunch(["event": "shareError", "message": "Could not read the shared copy. Choose it from Import in Kritado."])
+                    }
+                }
+                return
+            }
+            if openCapture(url) { return }
         }
     }
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
@@ -439,6 +454,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "pick": try integrations.pick(data["purpose"] as? String ?? "attachment", reply: response(id)); return
+            case "shareCopy": try integrations.export(data, sharing: true, reply: response(id)); return
             case "export": try integrations.export(data, reply: response(id)); return
             case "calendarEvent": try integrations.calendar(data, reply: response(id)); return
             case "shareText", "shareImage": try integrations.share(data, reply: response(id)); return

@@ -312,7 +312,11 @@ public final class MainActivity extends Activity {
                 JSONObject event=new JSONObject().put("event","sharedContent").put("id",receipt);
                 if(subject!=null)event.put("subject",subject.substring(0,Math.min(500,subject.length())));
                 if(caption!=null&&caption.length()>2*1024*1024)throw new IOException("Choose a shorter text excerpt.");
-                if(uri!=null&&IncomingShare.accepts(type)){
+                boolean genericCopy=uri!=null&&("application/octet-stream".equals(type)||"application/json".equals(type))
+                    &&IncomingShare.isCopyDocument(this,uri);
+                if(uri!=null&&("application/vnd.kritado.copy".equals(type)||genericCopy)){
+                    event.put("event","sharedCopy").put("text",IncomingShare.readText(this,uri,16*1024*1024));
+                }else if(uri!=null&&IncomingShare.accepts(type)){
                     JSONObject file=IncomingShare.stage(this,uri,type,receipt);
                     event.put("file",file).put("text",caption==null?"":caption);
                 }else if(uri!=null&&(type.startsWith("text/")||type.equals("message/rfc822")||type.equals("application/ics"))){
@@ -569,19 +573,31 @@ public final class MainActivity extends Activity {
                                 } catch(Exception e){fail(ticket,"No sharing app is available.");}
                             });break;
                         }
+                        case "shareCopy":
                         case "sharePdf":
                         case "shareImage": {
                             final int ticket=id;
                             boolean pdf="sharePdf".equals(req.getString("command"));
-                            byte[] bytes=pdf?ChecklistPdf.render(MainActivity.this,d):Base64.decode(d.getString("base64"),Base64.DEFAULT);
-                            if(!pdf&&bytes.length>Store.FILE_LIMIT)throw new IOException("The share image is too large.");
-                            final Uri uri=ShareProvider.put(MainActivity.this,bytes,pdf);
+                            boolean copy="shareCopy".equals(req.getString("command"));
+                            String ext=pdf?"pdf":"png";
+                            byte[] bytes;
+                            if(copy){
+                                String name=d.getString("name");
+                                if(!java.util.Arrays.asList("Book.kritadobook","Entry.kritadoentry","List.kritadolist").contains(name))throw new IOException("Unsupported shared file.");
+                                ext=name.substring(name.indexOf('.')+1);
+                                bytes=d.getString("text").getBytes(StandardCharsets.UTF_8);
+                                if(bytes.length>16*1024*1024)throw new IOException("Choose a smaller copy.");
+                            }else{
+                                bytes=pdf?ChecklistPdf.render(MainActivity.this,d):Base64.decode(d.getString("base64"),Base64.DEFAULT);
+                                if(!pdf&&bytes.length>Store.FILE_LIMIT)throw new IOException("The share image is too large.");
+                            }
+                            final Uri uri=ShareProvider.put(MainActivity.this,bytes,ext);
                             runOnUiThread(() -> {
                                 try {
-                                    Intent share=new Intent(Intent.ACTION_SEND).setType(pdf?"application/pdf":"image/png").putExtra(Intent.EXTRA_STREAM,uri)
+                                    Intent share=new Intent(Intent.ACTION_SEND).setType(getContentResolver().getType(uri)).putExtra(Intent.EXTRA_STREAM,uri)
                                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                                     share.setClipData(android.content.ClipData.newRawUri("Kritado",uri));
-                                    startActivity(Intent.createChooser(share,"Share tasks"));reply(ticket,null);
+                                    startActivity(Intent.createChooser(share,copy?"Share a copy":"Share tasks"));reply(ticket,null);
                                 } catch(Exception e){fail(ticket,"No sharing app is available.");}
                             });break;
                         }
@@ -665,7 +681,7 @@ public final class MainActivity extends Activity {
     private void pick(int id, String purpose){
         boolean backup="backup".equals(purpose), todo="microsoftTodo".equals(purpose), tasks="tasks".equals(purpose)||"calendar".equals(purpose), photo="photo".equals(purpose);
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
-        pendingFile=new PendingFile(id,todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null);
+        pendingFile=new PendingFile(id,"sharedCopy".equals(purpose)?16*1024*1024:todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null);
         if(photo&&Build.VERSION.SDK_INT>=33){
             Intent photos=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*");
             try{startActivityForResult(photos,21);return;}catch(android.content.ActivityNotFoundException ignored){}
@@ -678,7 +694,7 @@ public final class MainActivity extends Activity {
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
         pendingFile=new PendingFile(id,0,bytes);
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".csv")?"text/csv":name.endsWith(".ics")?"text/calendar":name.endsWith(".txt")?"text/plain":name.endsWith(".md")?"text/markdown":name.endsWith(".html")?"text/html":"application/octet-stream")
+            .setType(name.matches(".*\\.kritado(book|entry|list)")?"application/vnd.kritado.copy":name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".csv")?"text/csv":name.endsWith(".ics")?"text/calendar":name.endsWith(".txt")?"text/plain":name.endsWith(".md")?"text/markdown":name.endsWith(".html")?"text/html":"application/octet-stream")
             .putExtra(Intent.EXTRA_TITLE,name);
         try{startActivityForResult(i,22);}catch(Exception e){pendingFile=null;fail(id,"The file picker is unavailable.");}
     }
@@ -732,7 +748,7 @@ public final class MainActivity extends Activity {
         String safe=cleanName(name);
         int dot=safe.lastIndexOf('.');
         String ext=dot<0?"":safe.substring(dot+1).toLowerCase(java.util.Locale.ROOT);
-        if(ext.matches("txt|md|csv")||ext.matches(binary?"png|jpg|jpeg|webp|pdf|webm|kritado|bin":"ics|json|html"))return safe;
+        if(ext.matches("txt|md|csv")||ext.matches(binary?"png|jpg|jpeg|webp|pdf|webm|kritado|bin":"ics|json|html|kritadobook|kritadoentry|kritadolist"))return safe;
         return binary?"Attachment.bin":"Export.txt";
     }
     private static void cancelFinishedReminders(android.app.NotificationManager manager, JSONObject changes) throws JSONException {

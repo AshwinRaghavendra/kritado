@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 
 export default async function run(page){
   const sample=new URL('./sample.html',page.url()).href;
@@ -11,7 +12,7 @@ export default async function run(page){
         'switch(command){',
         "case 'pick':return {name:'Field notes.pdf',mime:'application/pdf',content:btoa('%PDF-1.4\\n%%EOF')};",
         "case 'draftFilePut':case 'draftFileRemove':return true;",
-        "case 'pdfPage':{const canvas=document.createElement('canvas');canvas.width=120;canvas.height=180;return {pages:2,image:canvas.toDataURL('image/jpeg').split(',')[1]};}"
+        "case 'pdfPage':{(window.testPdfPages??=[]).push(data.page);const canvas=document.createElement('canvas');canvas.width=120;canvas.height=180;return {pages:2,image:canvas.toDataURL('image/jpeg').split(',')[1]};}"
       ].join('\n'));
     await route.fulfill({contentType:'text/javascript',body:bridge});
   });
@@ -60,6 +61,22 @@ export default async function run(page){
   }
   await sheet.getByRole('button',{name:'Close',exact:true}).click();
   assert.match(await page.locator('.journal-reading').innerText(),/Before the walk\.[\s\S]*Field notes\.pdf[\s\S]*I took the long way home\./);
+  await page.locator('[data-action=journal-entry-menu]:visible').click();
+  await page.locator('[data-action=share-entry-copy]').click();
+  const panel=page.locator('#copy-panel');
+  await panel.getByLabel('Field notes.pdf',{exact:true}).check();
+  await panel.getByLabel('Pages to send as images').fill('2');
+  await page.evaluate(()=>window.testPdfPages=[]);
+  await panel.locator('[data-copy=preview]').click();
+  await panel.locator('img').evaluate(el=>el.decode());
+  assert.deepEqual(await page.evaluate(()=>window.testPdfPages),[1]);
+  const saved=page.waitForEvent('download');
+  await panel.locator('[data-copy=save]').click();
+  const raw=await readFile(await (await saved).path(),'utf8'),copy=JSON.parse(raw);
+  assert.equal(copy.images.length,1);assert.equal(copy.images[0].mime,'image/jpeg');
+  assert.equal(copy.chapters[0].parts[1].image,0);
+  assert.ok(!raw.includes('Field notes.pdf')&&!raw.includes('[[file:')&&!raw.includes('JVBER'));
+  await sheet.getByRole('button',{name:'Close',exact:true}).click();
   await page.locator('[data-action=journal-edit]:visible').click();
   await fields.last().fill('\nAn unsaved change');
   await page.locator('[data-action=journal-cancel]:visible').click();

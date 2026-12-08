@@ -32,6 +32,7 @@
                 <data android:mimeType="text/plain"/>
                 <data android:mimeType="text/html"/>
                 <data android:mimeType="text/markdown"/>
+                <data android:mimeType="application/vnd.kritado.copy"/>
                 <data android:mimeType="text/uri-list"/>
                 <data android:mimeType="text/calendar"/>
                 <data android:mimeType="application/ics"/>
@@ -41,10 +42,26 @@
                 <data android:mimeType="image/jpeg"/>
                 <data android:mimeType="image/webp"/>
             </intent-filter>
+            <!-- Downloads exposes opaque document IDs and classifies new extensions as binary files. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:host="com.android.providers.downloads.documents" android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:host="*" android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/json"/>
+                <data android:pathPattern=".*\\.kritadobook"/>
+                <data android:pathPattern=".*\\.kritadoentry"/>
+                <data android:pathPattern=".*\\.kritadolist"/>
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="content" android:mimeType="text/calendar"/>
+                <data android:mimeType="application/vnd.kritado.copy"/>
                 <data android:mimeType="application/ics"/>
                 <data android:mimeType="message/rfc822"/>
             </intent-filter>

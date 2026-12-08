@@ -28,15 +28,26 @@ final class IncomingShare {
         String provider=authority.substring(authority.lastIndexOf('@')+1);
         return !provider.isEmpty()&&!provider.equalsIgnoreCase(app.getPackageName()+".share");
     }
-    static String readText(Context app,Uri uri) throws IOException{
+    static String readText(Context app,Uri uri) throws IOException{return readText(app,uri,2*1024*1024);}
+    private static void requireReadAccess(Context app,Uri uri) throws IOException{
         if(!externalContent(app,uri)||
             app.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
             throw new IOException("The sharing app must grant read access to the file.");
+    }
+    static boolean isCopyDocument(Context app,Uri uri) throws IOException{
+        requireReadAccess(app,uri);
+        try(Cursor c=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            String name=c!=null&&c.moveToFirst()?c.getString(0):null;
+            return name!=null&&name.matches("(?i).*\\.kritado(book|entry|list)");
+        }
+    }
+    static String readText(Context app,Uri uri,int limit) throws IOException{
+        requireReadAccess(app,uri);
         try(InputStream in=app.getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
             if(in==null)throw new IOException("Could not read the shared file.");
             byte[] buffer=new byte[8192];int count;
             while((count=in.read(buffer))!=-1){
-                if(out.size()+count>2*1024*1024)throw new IOException("Share a text file smaller than 2 MB.");
+                if(out.size()+count>limit)throw new IOException("The shared file exceeds the size limit.");
                 out.write(buffer,0,count);
             }
             return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();

@@ -377,8 +377,9 @@ export function auditEdit(previous, updated) {
   return limitTaskHistory(updated,[{at:Date.now(),title,notes,notesComplete:true,planned,due,...schedule},...(previous.history||[])]);
 }
 
-export function canPreviewImage(mime, content) {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length%4!==0) return false;
+export function canPreviewImage(mime,content){return previewImagePixels(mime,content)>0;}
+export function previewImagePixels(mime, content) {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length%4!==0) return 0;
   const head=atob(content.slice(0,262144));
   const byte=i=>head.charCodeAt(i);
   const be16=i=>byte(i)*256+byte(i+1);
@@ -410,5 +411,5 @@ export function canPreviewImage(mime, content) {
     }
     if(kind==='VP8 '&&head.slice(23,26)==='\x9d\x01\x2a'){ width=le16(26)&16383;height=le16(28)&16383; }
   }
-  return width>0&&height>0&&width<=8192&&height<=8192&&width*height<=30000000;
+  return width>0&&height>0&&width<=8192&&height<=8192&&width*height<=30000000?width*height:0;
 }
