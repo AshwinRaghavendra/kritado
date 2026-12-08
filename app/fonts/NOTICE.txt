@@ -1,6 +1,6 @@
 Kritado bundled fonts
 
-Kritado distributes the following unmodified, upright variable fonts under
+Kritado distributes the following unmodified, upright fonts under
 their original licences. The internal font names and copyright records are
 retained. The adjacent licence files are included in app builds.
 
@@ -27,3 +27,8 @@ Distributed file: NotoSerif.ttf
 SHA-256: 4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713
 Source: https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/notoserif
 Original filename: NotoSerif[wdth,wght].ttf
+
+Tiro Devanagari Sanskrit, regular (unmodified)
+SIL Open Font License 1.1 (TiroSanskrit-OFL.txt)
+Distributed file: TiroSanskrit.ttf
+Source: https://github.com/google/fonts/tree/main/ofl/tirodevanagarisanskrit

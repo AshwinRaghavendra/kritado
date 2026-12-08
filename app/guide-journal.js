@@ -94,15 +94,15 @@ export const journalLessons = [
   {
     id: 'journal-media', title: 'Attach files and browse them in Gallery', requires: ['native'],
     steps: [
-      'In an entry, open Writing tools → Attach and choose Choose file or Choose photo. After selecting a file, choose Save on the entry.',
-      'Open Journal → More (···) → Gallery. Tap a file to preview a supported image or recording, or choose Save file for a separate copy. Open the entry title to read the writing around it.',
+      'While editing, put the cursor between two paragraphs. Choose Insert, select a photo or PDF, then Save. To move it, place the cursor elsewhere and choose Insert → Place at cursor.',
+      'Open Journal → More (···) → Gallery. Tap a photo to zoom, a PDF to read its pages or a recording to play it. Choose Save original in the reader for a separate copy. Open the entry title to read the writing around it.',
       'In Find entries, use Contains → Photo or Voice recording to narrow your search. To detach a file, edit the entry, open the attachment, choose Remove attachment, then Save.'
     ]
   },
   ...['windows', 'android'].map(platform => ({
     id: 'journal-record-' + platform, title: 'Capture a photo or voice note', requires: [platform],
     steps: [
-      'While writing, open Writing tools → Attach. Choose Take photo or Record audio. Allow the requested camera or microphone access if you want to capture it.',
+      'While writing, choose Insert. Choose Take photo or Record audio. Allow the requested camera or microphone access if you want to capture it.',
       'Finish the capture, then save the journal entry. Open the attachment in the saved entry to see the picture or play the recording.'
     ]
   })),

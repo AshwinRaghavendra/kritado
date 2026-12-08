@@ -57,6 +57,7 @@ public final class AgendaWidget extends AppWidgetProvider {
             int layout=R.layout.agenda_widget,rowLayout=R.layout.agenda_widget_row;
             switch(catalog.fontFamily){
                 case "noto":layout=R.layout.agenda_widget_noto;rowLayout=R.layout.agenda_widget_row_noto;break;
+                case "tiro":layout=R.layout.agenda_widget_tiro;rowLayout=R.layout.agenda_widget_row_tiro;break;
                 case "atkinson":layout=R.layout.agenda_widget_atkinson;rowLayout=R.layout.agenda_widget_row_atkinson;break;
             }
             String today=LocalDate.now().toString();

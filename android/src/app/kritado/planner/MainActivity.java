@@ -132,7 +132,7 @@ public final class MainActivity extends Activity {
                 Uri uri=request.getUrl();
                 String path=uri.getEncodedPath();
                 if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || uri.getEncodedUserInfo()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
-                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|app\\.css|kritado-mark\\.svg|[a-z][a-z0-9-]*\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
+                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|(?:app|nakshatra)\\.css|(?:kritado-mark|nakshatra-border|nakshatra-corner)\\.svg|[a-z][a-z0-9-]*\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
                     return blocked();
                 }
                 try {
@@ -400,6 +400,21 @@ public final class MainActivity extends Activity {
                         case "writeDrafts":LocalDrafts.write(this,d.getString("drafts"));reply(id,true);break;
                         case "recovery":reply(id,RecoveryPoints.run(this,d));break;
                         case "all": reply(id,store.load(true));break;
+                        case "appearance":{
+                            final int ticket=id;
+                            final String color=d.getString("background");
+                            if(!color.matches("#[0-9a-fA-F]{6}"))throw new IllegalArgumentException("Invalid theme color.");
+                            final int bg=Color.parseColor(color);final boolean dark=d.getBoolean("dark");
+                            runOnUiThread(()->{
+                                android.view.Window window=getWindow();View decor=window.getDecorView();
+                                ((View)web.getParent()).setBackgroundColor(bg);web.setBackgroundColor(bg);
+                                window.setStatusBarColor(bg);window.setNavigationBarColor(bg);
+                                int flags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                                int old=decor.getSystemUiVisibility();decor.setSystemUiVisibility(dark?(old&~flags):(old|flags));
+                                reply(ticket,true);
+                            });break;
+                        }
+                        case "pdfPage":reply(id,JournalPdfService.page(MainActivity.this,store,d));break;
                         case "asset": reply(id,store.asset(d.getString("id")));break;
                         case "missedReminders": reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
                         case "widgetPreview":

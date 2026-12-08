@@ -22,12 +22,13 @@ const metadataConflict=(base,patch,saved)=>Object.entries(patch||{}).some(([key,
 export function withJournalRevision(entry,version,stamp=Date.now()) {
   const previous=contentOf(entry);
   const next=contentOf({...previous,...version});
-  if(sameContent(previous,next))return entry;
+  const attachments=version.attachments??entry.attachments??[];
+  if(sameContent(previous,next)&&equalList(attachments,entry.attachments))return entry;
   const at=entry.updated||entry.created;
-  return {...entry,body:next.body,
+  return {...entry,...(attachments.length||entry.attachments?{attachments}:{}),body:next.body,
     ...(next.title||Object.hasOwn(entry,'title')?{title:next.title}:{}),
     ...(next.formatted||Object.hasOwn(entry,'formatted')?{formatted:next.formatted}:{}),
-    updated:Math.max(stamp,at+1),history:journalHistory([{at,...previous},...(entry.history||[])])};
+    updated:Math.max(stamp,at+1),history:journalHistory([{at,...previous,...(entry.attachments||attachments.length?{attachments:entry.attachments||[]}: {})},...(entry.history||[])])};
 }
 
 export function withJournalBody(entry,body,stamp){
@@ -278,7 +279,7 @@ export class Journal {
         if(saved?.deleted||(!saved&&draft.wasSaved))return false;
         const {next,conflict}=mergeDraft(draft.entry,requested,saved||draft.entry,changed);
         if(conflict||saved&&metadataConflict(draft.entry,metadata,saved))return false;
-        let value=saved?withJournalRevision(saved,next):{...draft.entry,...next,updated:Date.now()};
+        let value=saved?withJournalRevision(saved,{...next,attachments:metadata.attachments??saved.attachments}):{...draft.entry,...next,updated:Date.now()};
         if(Object.keys(metadata).length)value={...value,...metadata,updated:Math.max((saved?.updated||0)+1,value.updated,Date.now())};
         if(!journalHasContent(value))return false;
         if(value!==saved)await this.writeEntry(value,files);

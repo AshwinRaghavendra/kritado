@@ -22,7 +22,7 @@ final class ChecklistPdf {
         if(rows.length()<1||rows.length()>1000)throw new IOException("Share between 1 and 1,000 tasks.");
         TextPaint ink=new TextPaint(Paint.ANTI_ALIAS_FLAG);
         String font=data.optString("font");
-        int fontId="atkinson".equals(font)?R.font.atkinson:"noto".equals(font)?R.font.noto:R.font.ubuntu_sans;
+        int fontId="tiro".equals(font)?R.font.tiro:"atkinson".equals(font)?R.font.atkinson:"noto".equals(font)?R.font.noto:R.font.ubuntu_sans;
         Typeface face=context.getResources().getFont(fontId);
         ink.setTextSize(20);ink.setTypeface(Typeface.create(face,Typeface.BOLD));
         PdfDocument pdf=new PdfDocument();

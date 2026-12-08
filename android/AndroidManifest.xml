@@ -66,6 +66,7 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
             </intent-filter>
         </receiver>
+        <service android:name=".JournalPdfService" android:exported="false" android:isolatedProcess="true" android:process=":pdf"/>
         <service android:name=".QuickAddTile" android:label="Kritado Quick Add" android:icon="@drawable/app_icon_glyph"
             android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>

@@ -24,5 +24,6 @@
         <item name="android:fontFamily">@font/ubuntu_sans</item>
     </style>
     <style name="AtkinsonFont" parent="AppTheme"><item name="android:fontFamily">@font/atkinson</item></style>
+    <style name="TiroFont" parent="AppTheme"><item name="android:fontFamily">@font/tiro</item></style>
     <style name="NotoFont" parent="AppTheme"><item name="android:fontFamily">@font/noto</item></style>
 </resources>

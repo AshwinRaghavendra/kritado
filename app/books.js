@@ -1,6 +1,8 @@
 import {$,escape,fmt,formError,icon} from './ui.js';
 import {boundedText,MAX_BOOK_ENTRIES} from './phase1.js';
 
+import {mediaText} from './journal-media.js';
+
 const rankStep=1024;
 const compareId=(a,b)=>a<b?-1:a>b?1:0;
 const chapterTitle=entry=>entry.title?.trim()||entry.body?.trim().split('\n',1)[0].slice(0,120)||'Untitled entry';
@@ -12,13 +14,13 @@ export function chaptersInBook(journals,book){
   return orderedIds(book.entries||{}).map(id=>journals.get(id)).filter(entry=>entry&&!entry.deleted);
 }
 
-export function bookMarkdown(book,journals){
+export function bookMarkdown(book,journals,name=()=>null){
   const heading=s=>s.replace(/[\r\n]+/g,' ').replace(/[\\`*_\[\]<>#]/g,char=>'\\'+char);
   function* parts(){
     yield '# '+heading(book.name)+'\n';
     for(const chapter of chaptersInBook(journals,book)){
       yield '\n## '+heading(chapterTitle(chapter))+'\n\n';
-      yield chapter.body||'';
+      yield mediaText(chapter,name);
       yield '\n';
     }
   }
@@ -164,7 +166,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       const linked=data.book.get(book.id)?.entries||{};
       const candidates=journal.search(date?'':query,'','',limit+1,entry=>available(entry.id)&&!Object.hasOwn(linked,entry.id)&&(!date||entry.day.startsWith(query)));
       const rows=candidates.slice(0,limit).map(entry=>{
-        const snippet=entry.title&&entry.body?entry.body.trimStart().slice(0,100).replace(/\s+/g,' ').trim():'';
+        const snippet=entry.title&&entry.body?mediaText(entry,id=>data.attachment.get(id)?.name).trimStart().slice(0,100).replace(/\s+/g,' ').trim():'';
         return '<label class="book-entry-option"><input type="checkbox" name="entry" value="'+escape(entry.id)+'"'+
           (selected.has(entry.id)?' checked':'')+'><span><strong>'+escape(chapterTitle(entry))+'</strong><small>'+
           escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+(snippet?' · '+escape(snippet):'')+'</small></span></label>';
@@ -223,7 +225,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(bookAction==='open'){open(id);return;}
     if(!book){open();return;}
     if(bookAction==='shelf'){open();return;}
-    if(bookAction==='export'){void work(()=>exportBook(book,bookMarkdown(book,data.journal)));return;}
+    if(bookAction==='export'){void work(()=>exportBook(book,bookMarkdown(book,data.journal,id=>data.attachment.get(id)?.name)));return;}
     if(bookAction==='rename'){nameForm(book);return;}
     if(bookAction==='delete'){
       dialog(sheetHeader('Delete book?')+'<p>Delete <strong>'+escape(book.name)+'</strong> from your shelf? Its journal entries and attachments stay in your journal and in any other books.</p>'+

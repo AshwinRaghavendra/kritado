@@ -388,6 +388,7 @@ namespace Kritado {
                         await Task.Run(()=>store.DismissMissed(Store.Read(data,"id")));
                         value=await Task.Run(()=>store.MissedReminders());break;
                     case "all":value=await Task.Run(()=>store.Load(true));break;
+                    case "pdfPage":value=await Task.Run(()=>JournalPdf.Page(store,data));break;
                     case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id")));break;
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
                     case "commit":
