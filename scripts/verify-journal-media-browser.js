@@ -74,7 +74,13 @@ export default async function run(page){
   await panel.getByLabel('Pages to send as images').fill('2');
   await page.evaluate(()=>window.testPdfPages=[]);
   await panel.locator('[data-copy=preview]').click();
-  await panel.locator('img').evaluate(el=>el.decode());
+  // The preview loads on scroll. Verify the rendered page at its original size.
+  const preview=panel.getByRole('img',{name:'Shared image'});
+  await preview.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{
+    const image=document.querySelector('#copy-panel img[data-image]');
+    return image?.complete&&image.naturalWidth===120&&image.naturalHeight===180;
+  });
   assert.deepEqual(await page.evaluate(()=>window.testPdfPages),[1]);
   const saved=page.waitForEvent('download');
   await panel.locator('[data-copy=save]').click();
