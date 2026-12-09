@@ -1,4 +1,5 @@
 import {boundedText} from './phase1.js';
+import {mediaParts} from './journal-media.js';
 import {recordedAt} from './record-time.js';
 
 const escapes={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -71,8 +72,15 @@ function* articleParts(entry,label,attachmentName,photoSource) {
   const details=journalDetailsText(entry,attachmentName);
   yield '<article><h1>'+journalEscape(entry.title||label)+'</h1><p class="journal-meta">'+journalEscape(entry.day)+'</p>';
   if(details.length)yield '<p class="journal-meta">'+details.map(journalEscape).join(' · ')+'</p>';
-  yield journalBodyHtml(entry.body,entry.formatted);
+  const placed=new Set();
+  for(const part of mediaParts(entry.body,entry.attachments)){
+    if(!part.id){if(part.text)yield journalBodyHtml(part.text,entry.formatted);continue;}
+    placed.add(part.id);
+    const source=photoSource(part.id),label=journalEscape(attachmentName(part.id)||'Attachment');
+    yield source?'<figure><img src="'+journalEscape(source)+'" alt="'+label+'"></figure>':'<p>['+label+']</p>';
+  }
   for(const id of entry.attachments||[]){
+    if(placed.has(id))continue;
     const source=photoSource(id);
     if(source)yield '<figure><img src="'+journalEscape(source)+'" alt="'+journalEscape(attachmentName(id)||'Attached photo')+'"></figure>';
   }

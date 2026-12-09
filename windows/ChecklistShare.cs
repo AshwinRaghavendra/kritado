@@ -38,7 +38,7 @@ namespace Kritado {
             InMemoryRandomAccessStream next=null;
             try{
                 var package=args.Request.Data;
-                package.Properties.Title="Kritado checklist";
+                package.Properties.Title=currentFile!=null?currentFile.Name:"Kritado checklist";
                 if(currentFile!=null)package.SetStorageItems(new IStorageItem[]{currentFile},true);
                 else if(currentImage!=null){
                     next=new InMemoryRandomAccessStream();

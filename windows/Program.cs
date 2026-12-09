@@ -38,7 +38,16 @@ namespace Kritado {
             profile=wake&&args.Length==2?Path.GetFullPath(args[1]):Environment.GetEnvironmentVariable("KRITADO_TEST_PROFILE")??(profile+".Test");
 #endif
             Directory.CreateDirectory(profile);
-            if(!wake&&IncomingShare.StageActivation(profile))launch="sharedInbox";
+            try{
+                if(!wake&&IncomingShare.StageActivation(profile))launch="sharedInbox";
+                else if(!wake&&args.Length==1&&args[0].Length>3&&char.IsLetter(args[0][0])&&args[0][1]==':'&&args[0][2]=='\\'&&IncomingShare.IsCopy(Path.GetExtension(args[0]))){
+                    using(var input=File.OpenRead(args[0]))IncomingShare.StageCopy(profile,input);
+                    launch="sharedInbox";
+                }
+            }catch(Exception error){
+                if(!(error is IOException||error is UnauthorizedAccessException||error is ArgumentException))throw;
+                MessageBox.Show("Kritado could not open this shared copy. Choose it from Import in the app.","Kritado");return;
+            }
             string lockFile=Path.Combine(profile,"session.lock");
             FileStream session;
             try{session=new FileStream(lockFile,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
@@ -388,6 +397,7 @@ namespace Kritado {
                         await Task.Run(()=>store.DismissMissed(Store.Read(data,"id")));
                         value=await Task.Run(()=>store.MissedReminders());break;
                     case "all":value=await Task.Run(()=>store.Load(true));break;
+                    case "pdfPage":value=await Task.Run(()=>JournalPdf.Page(store,data));break;
                     case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id")));break;
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
                     case "commit":
@@ -416,6 +426,12 @@ namespace Kritado {
                         web.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);value=true;break;
                     case "saveChecklistPdf":value=await SaveChecklistPdf();break;
                     case "sharePdf":await ShareChecklistPdf();value=null;break;
+                    case "shareCopy":{
+                        string copyName=Store.Read(data,"name"), copyText=Store.Read(data,"text");
+                        if((copyName!="Book.kritadobook"&&copyName!="Entry.kritadoentry"&&copyName!="List.kritadolist")||Encoding.UTF8.GetByteCount(copyText)>16*1024*1024)
+                            throw new ArgumentException("Invalid shared file.");
+                        await ShareDocument(copyName,Encoding.UTF8.GetBytes(copyText));value=true;break;
+                    }
                     case "openLink":
                         string link=Store.Read(data,"url");
                         Uri url;
@@ -429,6 +445,8 @@ namespace Kritado {
                         if(text.Length>250000)throw new ArgumentException("Choose fewer tasks to share.");
                         Clipboard.SetText(text);value="Copied to clipboard";break;
                     case "shareImage":value=(await Export(data))?"Image saved":null;break;
+                    case "readSharedCopy":value=await Task.Run(()=>IncomingShare.ReadCopy(workspaceProfile,Store.Read(data,"id")));break;
+                    case "discardSharedCopy":IncomingShare.DiscardCopy(workspaceProfile,Store.Read(data,"id"));value=true;break;
                     case "sharedInbox":value=await Task.Run(()=>new List<object>(IncomingShare.Pending(workspaceProfile)));break;
                     case "readSharedFile":value=await Task.Run(()=>IncomingShare.Content(workspaceProfile,Store.Read(data,"id")));break;
                     case "discardShared":IncomingShare.Discard(workspaceProfile,Store.Read(data,"id"));value=true;break;
@@ -498,12 +516,12 @@ namespace Kritado {
         }
         private async Task<object> Pick(string purpose){
             bool backup=purpose=="backup", todo=purpose=="microsoftTodo", tasks=purpose=="tasks", calendar=purpose=="calendar", photo=purpose=="photo";
-            using(var dialog=new OpenFileDialog{CheckFileExists=true,Multiselect=false,Filter=todo?"Microsoft To Do snapshots (*.json)|*.json":backup?"Kritado backups (*.kritado;*.json)|*.kritado;*.json|All files (*.*)|*.*":tasks?"Task files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*":calendar?"Calendar files (*.ics)|*.ics|All files (*.*)|*.*":photo?"Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp":"All files (*.*)|*.*"}){
+            using(var dialog=new OpenFileDialog{CheckFileExists=true,Multiselect=false,Filter=purpose=="sharedCopy"?"Kritado copies or Markdown|*.kritadobook;*.kritadoentry;*.kritadolist;*.md;*.markdown|All files (*.*)|*.*":todo?"Microsoft To Do snapshots (*.json)|*.json":backup?"Kritado backups (*.kritado;*.json)|*.kritado;*.json|All files (*.*)|*.*":tasks?"Task files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*":calendar?"Calendar files (*.ics)|*.ics|All files (*.*)|*.*":photo?"Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp":"All files (*.*)|*.*"}){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
                 string file=dialog.FileName;
                 return await Task.Run<object>(()=>{
                     using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                        int max=todo?32*1024*1024:backup?Store.BackupLimit:(tasks||calendar)?2*1024*1024:Store.FileLimit;
+                        int max=purpose=="sharedCopy"?16*1024*1024:todo?32*1024*1024:backup?Store.BackupLimit:(tasks||calendar)?2*1024*1024:Store.FileLimit;
                         byte[] bytes=FileInput.Read(input,max);
                         string name=CleanName(Path.GetFileName(file));string mime;
                         switch(Path.GetExtension(name).ToLowerInvariant()){
@@ -537,8 +555,11 @@ namespace Kritado {
                 await stream.CopyToAsync(bytes);
                 content=bytes.ToArray();
             }
+            await ShareDocument("Kritado checklist.pdf",content);
+        }
+        private async Task ShareDocument(string name,byte[] content){
             try{
-                var pdf=await Windows.Storage.StorageFile.CreateStreamedFileAsync("Kritado checklist.pdf",async request=>{
+                var pdf=await Windows.Storage.StorageFile.CreateStreamedFileAsync(name,async request=>{
                     try{
                         using(var output=request.AsStreamForWrite()){
                             await output.WriteAsync(content,0,content.Length);await output.FlushAsync();
@@ -548,7 +569,7 @@ namespace Kritado {
                 if(checklistShare==null)checklistShare=new ChecklistShare(Handle);
                 checklistShare.Show(null,null,pdf);
             }catch(Exception){
-                throw new IOException("Windows Share is unavailable. Use Print / PDF to save your checklist.");
+                throw new IOException("Windows Share is unavailable. Save the file to share it.");
             }
         }
         private async Task<bool> WriteChecklistPdf(string file){
@@ -617,7 +638,7 @@ namespace Kritado {
             string ext=Path.GetExtension(name).ToLowerInvariant();
             if(ext==".txt"||ext==".md"||ext==".csv")return true;
             return binary?ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".webp"||ext==".pdf"||ext==".webm"||ext==".kritado"||ext==".bin":
-                ext==".ics"||ext==".json"||ext==".html";
+                ext==".ics"||ext==".json"||ext==".html"||ext==".kritadobook"||ext==".kritadoentry"||ext==".kritadolist";
         }
         private static string ExportName(string name,bool binary){
             string safe=CleanName(name);

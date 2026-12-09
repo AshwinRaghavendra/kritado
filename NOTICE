@@ -22,9 +22,10 @@ Third-party material retains its original notices and licenses:
   - Interface and widget icons: selected shapes from lucide-static 1.87.0.
     The original ISC and Feather MIT notices are in app/Lucide-LICENSE.txt
     (Lucide-LICENSE.txt in the packaged app assets). Source: https://lucide.dev.
-  - Bundled fonts: app/fonts/NOTICE.txt lists Ubuntu Sans (Ubuntu Font
-    Licence 1.0), Atkinson Hyperlegible Next and Noto Serif (both SIL
-    Open Font License 1.1), with the corresponding license files.
+  - Bundled fonts: Ubuntu Sans uses the Ubuntu Font Licence 1.0.
+    Atkinson Hyperlegible Next, Noto Serif, Tiro Devanagari Sanskrit and
+    Cormorant Garamond use the SIL Open Font License 1.1. See app/fonts/NOTICE.txt
+    and the corresponding license files.
   - Potion weights and vocabulary: models/potion/LICENSE.txt (MIT).
     Its terms also apply to this model data in generated app assets.
   - Unicode CLDR Windows time-zone mappings: the Unicode License V3

@@ -540,7 +540,7 @@ function validateBackup(data,individualSyncRecord) {
   for (const {kind,value} of records) {
     if (kind==='settings' && value.defaultList && !seen.has('list/'+value.defaultList)) value.defaultList = '';
     if(kind==='book')for(const id of Object.keys(value.entries))if(!seen.has('journal/'+id))delete value.entries[id];
-    if (kind==='journal'&&value.attachments?.some(id=>!seen.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
+    if (kind==='journal'&&[...(value.attachments||[]),...(value.history||[]).flatMap(version=>version.attachments||[])].some(id=>!seen.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
     if (kind!=='task') continue;
     if (value.parentId && (value.parentId === value.id || !seen.has('task/'+value.parentId))) value.parentId = '';
     if (!lookup.get('list/'+value.listId)?.sections.some(s=>s.id===value.section)) value.section = '';

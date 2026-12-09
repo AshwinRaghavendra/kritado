@@ -56,6 +56,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         switch purpose {
         case "backup": types = [.json, UTType(filenameExtension: "kritado") ?? .data]
         case "microsoftTodo": types = [.json]
+        case "sharedCopy": types = [.data]
         case "tasks": types = [.commaSeparatedText, .plainText]
         case "calendar": types = [UTType(filenameExtension: "ics") ?? .data]
         default: types = [.data]
@@ -63,10 +64,10 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = self
         try present(picker, reply: reply)
-        importLimit = purpose == "microsoftTodo" ? 32 * 1024 * 1024 : purpose == "backup" ? Self.backupLimit : ShareInbox.fileLimit
+        importLimit = purpose == "sharedCopy" ? 16 * 1024 * 1024 : purpose == "microsoftTodo" ? 32 * 1024 * 1024 : purpose == "backup" ? Self.backupLimit : ShareInbox.fileLimit
     }
 
-    func export(_ data: [String: Any], reply: @escaping Reply) throws {
+    func export(_ data: [String: Any], sharing: Bool = false, reply: @escaping Reply) throws {
         let name = exportFilename(data["name"] as? String, binary: data["base64"] is String)
         let bytes: Data
         if let base64 = data["base64"] as? String {
@@ -84,9 +85,14 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             try bytes.write(to: file, options: [.atomic, .completeFileProtection])
-            let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
-            picker.delegate = self
-            try present(picker, reply: reply)
+            if sharing {
+                guard ["Book.kritadobook","Entry.kritadoentry","List.kritadolist"].contains(name), bytes.count <= 16 * 1024 * 1024 else { throw HostError(message: "Invalid shared file.") }
+                try presentShare(file, reply: reply)
+            } else {
+                let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+                picker.delegate = self
+                try present(picker, reply: reply)
+            }
             exportFolder = folder
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -154,7 +160,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
               name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)) == nil
         else { return fallback }
         let ext = (name as NSString).pathExtension.lowercased()
-        let formats = binary ? ["png","jpg","jpeg","webp","pdf","webm","kritado","bin"] : ["ics","json","html"]
+        let formats = binary ? ["png","jpg","jpeg","webp","pdf","webm","kritado","bin"] : ["ics","json","html","kritadobook","kritadoentry","kritadolist"]
         return (["txt","md","csv"].contains(ext) || formats.contains(ext)) ? name : fallback
     }
 

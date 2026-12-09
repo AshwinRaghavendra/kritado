@@ -19,6 +19,23 @@
       </array>
     </dict>
   </dict>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+  <key>UTExportedTypeDeclarations</key>
+  <array><dict>
+    <key>UTTypeIdentifier</key><string>app.kritado.copy</string>
+    <key>UTTypeDescription</key><string>Kritado shared copy</string>
+    <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+    <key>UTTypeTagSpecification</key><dict>
+      <key>public.filename-extension</key><array><string>kritadobook</string><string>kritadoentry</string><string>kritadolist</string></array>
+      <key>public.mime-type</key><string>application/vnd.kritado.copy</string>
+    </dict>
+  </dict></array>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>Kritado shared copy</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSItemContentTypes</key><array><string>app.kritado.copy</string></array>
+  </dict></array>
   <key>CFBundleURLTypes</key>
   <array><dict>
     <key>CFBundleURLName</key><string>com.ashwinraghavendra.kritado.capture</string>

@@ -1,5 +1,10 @@
 export const taskLessons = [
   {
+    id:'task-share-editable', title:'Give someone an editable checklist',
+    steps:['In a list or Inbox, choose List actions → Share editable list. Select tasks and review their sections and checklist steps. Include notes or deadlines only when you want to send them.',
+      'Preview the copy, then save or share its file. On the receiving device, choose List actions → Import editable list and review the tasks. Imported tasks and steps start unchecked.']
+  },
+  {
     id: 'task-inbox-review', title: 'Review the Inbox one task at a time',
     steps: ['Choose Inbox → List actions → Review Inbox. For a task like “Call the plumber”, choose File task to move it to Home, Pick for Today to work on it today, or Leave for later to skip it.',
       'Undo last decision takes you back one task. Stop review at any time. Picking a task preserves its plan and deadline.']

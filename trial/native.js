@@ -15,6 +15,7 @@ export async function native(command,data={}){
       if(data.replace)drafts=data.drafts??'[]';
       store=next;return true;
     }
+    case 'asset':return structuredClone(store.get(key('attachment',data.id))?.value??null);
     case 'readDrafts':return drafts;
     case 'writeDrafts':drafts=data.drafts;return true;
     case 'missedReminders':case 'sharedInbox':case 'dismissMissed':return [];

@@ -17,10 +17,42 @@ namespace Kritado {
             if(!Guid.TryParseExact(id,"D",out guid))throw new IOException("Invalid shared item.");
             return Path.Combine(Folder(profile),guid.ToString("D")+".share");
         }
+        internal static bool IsCopy(string ext){
+            return string.Equals(ext,".kritadobook",StringComparison.OrdinalIgnoreCase)||string.Equals(ext,".kritadoentry",StringComparison.OrdinalIgnoreCase)||string.Equals(ext,".kritadolist",StringComparison.OrdinalIgnoreCase);
+        }
+        internal static void StageCopy(string profile,Stream input){
+            var text=new UTF8Encoding(false,true).GetString(FileInput.Read(input,16*1024*1024));
+            string folder=Folder(profile);
+            Directory.CreateDirectory(folder);
+            using(var guard=new FileStream(Path.Combine(folder,"queue.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+                foreach(var stale in Directory.GetFiles(folder,"*.copy.part"))File.Delete(stale);
+                if(Directory.GetFiles(folder,"*.copy").Length>=2)throw new IOException("Finish reviewing your open shared copies.");
+                string final=Path.Combine(folder,Guid.NewGuid().ToString("D")+".copy"),temp=final+".part";
+                try{
+                    File.WriteAllText(temp,LocalProtection.Encrypt(text),Encoding.ASCII);
+                    File.Move(temp,final);
+                }finally{if(File.Exists(temp))File.Delete(temp);}
+            }
+        }
+        private static string CopyPath(string profile,string id){return Path.ChangeExtension(Receipt(profile,id),".copy");}
+        internal static string ReadCopy(string profile,string id){
+            using(var stream=File.OpenRead(CopyPath(profile,id))){
+                return LocalProtection.Decrypt(Encoding.ASCII.GetString(FileInput.Read(stream,24*1024*1024)));
+            }
+        }
+        internal static void DiscardCopy(string profile,string id){File.Delete(CopyPath(profile,id));}
         internal static bool StageActivation(string profile){
-            ShareTargetActivatedEventArgs activation;
-            try{activation=AppInstance.GetActivatedEventArgs() as ShareTargetActivatedEventArgs;}
+            IActivatedEventArgs args;
+            try{args=AppInstance.GetActivatedEventArgs();}
             catch(Exception){return false;} // Portable builds have no package activation.
+            var opened=args as FileActivatedEventArgs;
+            if(opened!=null){
+                var file=opened.Files.Count==1?opened.Files[0] as StorageFile:null;
+                if(file==null||!IsCopy(file.FileType))return false;
+                Task.Run(async()=>{using(var stream=await file.OpenStreamForReadAsync())StageCopy(profile,stream);}).GetAwaiter().GetResult();
+                return true;
+            }
+            var activation=args as ShareTargetActivatedEventArgs;
             if(activation==null)return false;
             var operation=activation.ShareOperation;
             try{
@@ -31,6 +63,14 @@ namespace Kritado {
             return true;
         }
         internal static async Task Stage(string profile,DataPackageView data){
+            if(data.Contains(StandardDataFormats.StorageItems)){
+                var files=await data.GetStorageItemsAsync();
+                var file=files.Count==1?files[0] as StorageFile:null;
+                if(file!=null&&IsCopy(file.FileType)){
+                    using(var stream=await file.OpenStreamForReadAsync())StageCopy(profile,stream);
+                    return;
+                }
+            }
             var item=await Read(data);
             string folder=Folder(profile);
             Directory.CreateDirectory(folder);
@@ -98,6 +138,8 @@ namespace Kritado {
         }
         internal static IEnumerable<object> Pending(string profile){
             string folder=Folder(profile);if(!Directory.Exists(folder))yield break;
+            foreach(var path in Directory.GetFiles(folder,"*.copy").OrderBy(File.GetCreationTimeUtc).Take(2))
+                yield return new{@event="sharedCopy",id=Path.GetFileNameWithoutExtension(path)};
             bool unreadable=false;
             foreach(var file in Directory.GetFiles(folder,"*.share").OrderBy(File.GetCreationTimeUtc).Take(16)){
                 Dictionary<string,object> row;

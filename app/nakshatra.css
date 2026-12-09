@@ -1,0 +1,60 @@
+@font-face {
+  font-family:"Tiro Sanskrit"; src:url("fonts/TiroSanskrit.ttf") format("truetype");
+  font-weight:400; font-display:swap;
+}
+@font-face {
+  font-family:"Cormorant Garamond"; src:url("fonts/CormorantGaramond-Italic.ttf") format("truetype");
+  font-style:italic; font-weight:300 700; font-display:swap;
+}
+:root[data-font=tiro] { --font-ui:"Tiro Sanskrit",serif; }
+:root[data-palette=nakshatra][data-font=tiro] :is(h1,h2,h3,.brand,.mobile-brand,.appearance-preview strong,.journal-timeline-entry strong,.book-title,.journal-read-title):not(.rail-label) {
+  font-family:"Cormorant Garamond","Tiro Sanskrit",serif; font-style:italic; font-weight:600;
+  letter-spacing:normal; line-height:1.2;
+}
+:root[data-palette=nakshatra][data-font=tiro] :is(.group-head h3,.journal-timeline-entry strong,.book-title,.appearance-preview strong) {
+  font-size:1.18em;
+}
+:root[data-palette=nakshatra], .palette-choice[data-palette=nakshatra] {
+  --bg:#f2f5fc; --rail:#e1eaf4; --surface:#fafcff; --hover:#e2eaf6;
+  --ink:#192944; --muted:#495b72; --line:#c5cdd9; --stroke:#65748b;
+  --accent:#233f83; --accent-hover:#172e65; --on-accent:#fff; --selected:#dce6fa; --gold:#845923;
+}
+:root[data-theme=dark][data-palette=nakshatra], :root[data-theme=dark] .palette-choice[data-palette=nakshatra] {
+  --bg:#0b142c; --rail:#0e1a34; --surface:#14233c; --hover:#203354;
+  --ink:#edf2fc; --muted:#b3c4d9; --line:#344963; --stroke:#849bb5;
+  --accent:#aac8ff; --accent-hover:#cfdeff; --on-accent:#102448; --selected:#20375d; --gold:#f4c36a;
+}
+:root[data-palette=nakshatra][data-contrast=high] { --muted:var(--ink); --line:currentColor; }
+
+@media screen and (forced-colors:none) {
+  :root[data-palette=nakshatra]:not([data-contrast=high]) {
+    & :is(.calendar-heading>.heading-main,.books-heading>h1,.appearance-preview) {
+      --mandala-size:clamp(2.5rem,7vw,3.5rem);
+      position:relative;
+      min-block-size:var(--mandala-size);
+      padding-inline-start:calc(var(--mandala-size) + .7rem);
+      align-content:center;
+    }
+    & :is(.calendar-heading>.heading-main,.books-heading>h1,.appearance-preview)::before {
+      content:""; position:absolute; inset-inline-start:0; top:50%; transform:translateY(-50%);
+      inline-size:var(--mandala-size); block-size:var(--mandala-size);
+      background-color:var(--muted); mask:url("nakshatra-border.svg") center / contain no-repeat;
+      pointer-events:none;
+    }
+    & .appearance-preview {
+      --mandala-size:2.6rem;
+      padding-inline-start:calc(var(--mandala-size) + 1.6rem);
+    }
+    & .appearance-preview::before { inset-inline-start:.75rem; }
+    & :is(.calendar-heading,.books-heading) { position:relative; padding-block-end:1.15rem; }
+    & :is(.calendar-heading,.books-heading,.appearance-preview)::after {
+      content:""; display:block;
+      inline-size:5.75rem; block-size:.95rem;
+      background-color:var(--muted); mask:url("nakshatra-corner.svg") center / contain no-repeat;
+      pointer-events:none;
+    }
+    & :is(.calendar-heading,.books-heading)::after { position:absolute; inset-inline-start:0; inset-block-end:0; }
+    & .appearance-preview::after { margin-block-start:.5rem; }
+    & .heading-date { margin-block-start:.2rem; }
+  }
+}

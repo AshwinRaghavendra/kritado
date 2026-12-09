@@ -43,6 +43,7 @@ public final class WidgetConfigActivity extends Activity {
                     if(isFinishing()||isDestroyed())return;
                     int theme=R.style.AppTheme,font=R.font.ubuntu_sans;
                     switch(catalog.fontFamily){
+                        case "tiro":theme=R.style.TiroFont;font=R.font.tiro;break;
                         case "atkinson":theme=R.style.AtkinsonFont;font=R.font.atkinson;break;
                         case "noto":theme=R.style.NotoFont;font=R.font.noto;break;
                     }

@@ -58,7 +58,7 @@ async function request(command,data) {
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error('The app did not respond in time. Reopen Kritado before trying again.'));
-    }, ['oneDriveSignIn','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'shareImage', 'shareText', 'sharePdf', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
+    }, ['oneDriveSignIn','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
     pending.set(id, { resolve, reject, timeout });
     try {
       const message = { id, command, data };

@@ -9,7 +9,7 @@ namespace Kritado {
     internal sealed class AppFonts : IDisposable {
         private readonly Dictionary<string,AppTypography> loaded=new Dictionary<string,AppTypography>();
         internal Font For(string key) {
-            string file=key=="noto"?"NotoSerif.ttf":key=="atkinson"?"Atkinson.ttf":"UbuntuSans.ttf";
+            string file=key=="tiro"?"TiroSanskrit.ttf":key=="noto"?"NotoSerif.ttf":key=="atkinson"?"Atkinson.ttf":"UbuntuSans.ttf";
             AppTypography typeface;
             if(!loaded.TryGetValue(file,out typeface)){
                 typeface=new AppTypography(file);

@@ -31,6 +31,7 @@ public final class TagJournalWidget extends AppWidgetProvider {
             SQLiteDatabase db=store.getReadableDatabase();
             switch(store.settings().optString("fontFamily")){
                 case "noto":layout=R.layout.sticky_journal_noto;break;
+                case "tiro":layout=R.layout.sticky_journal_tiro;break;
                 case "atkinson":layout=R.layout.sticky_journal_atkinson;break;
             }
             // A single read snapshot prevents a revoked label being paired with a replacement tag's rows.

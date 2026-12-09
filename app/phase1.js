@@ -119,6 +119,7 @@ export function journalHistory(versions) {
     if(!at||typeof body!=='string'||body.length>MAX_JOURNAL_BODY)continue;
     if(body.length>remaining)break;
     history.push({at,body,
+      ...(Array.isArray(version.attachments)?{attachments:[...new Set(version.attachments.slice(0,MAX_JOURNAL_FILES).map(id).filter(Boolean))]}:{}),
       ...(typeof version.title==='string'?{title:text(version.title,160)}:{}),
       ...(typeof version.formatted==='boolean'?{formatted:version.formatted}:{})});
     remaining-=body.length;
@@ -166,8 +167,8 @@ const text = (s, limit) => typeof s === 'string' ? s.slice(0, limit).trim() : ''
 const id = s => typeof s === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(s) ? s : '';
 const integer = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
 
-export const APP_PALETTES = Object.freeze({indigo:'Blue', royal:'Royal Blue & Gold', clay:'Clay', plum:'Plum', graphite:'Graphite'});
-export const UI_FONTS = Object.freeze({ubuntu:'Ubuntu Sans',atkinson:'Atkinson Hyperlegible Next',noto:'Noto Serif'});
+export const APP_PALETTES = Object.freeze({indigo:'Blue', royal:'Royal Blue & Gold', clay:'Clay', plum:'Plum', graphite:'Graphite',nakshatra:'Nakshatra'});
+export const UI_FONTS = Object.freeze({ubuntu:'Ubuntu Sans',atkinson:'Atkinson Hyperlegible Next',noto:'Noto Serif',tiro:'Tiro Devanagari Sanskrit'});
 export const normalizeFont = key => Object.hasOwn(UI_FONTS,key)?key:'ubuntu';
 export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'royal';
 
@@ -376,8 +377,9 @@ export function auditEdit(previous, updated) {
   return limitTaskHistory(updated,[{at:Date.now(),title,notes,notesComplete:true,planned,due,...schedule},...(previous.history||[])]);
 }
 
-export function canPreviewImage(mime, content) {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length%4!==0) return false;
+export function canPreviewImage(mime,content){return previewImagePixels(mime,content)>0;}
+export function previewImagePixels(mime, content) {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length%4!==0) return 0;
   const head=atob(content.slice(0,262144));
   const byte=i=>head.charCodeAt(i);
   const be16=i=>byte(i)*256+byte(i+1);
@@ -409,5 +411,5 @@ export function canPreviewImage(mime, content) {
     }
     if(kind==='VP8 '&&head.slice(23,26)==='\x9d\x01\x2a'){ width=le16(26)&16383;height=le16(28)&16383; }
   }
-  return width>0&&height>0&&width<=8192&&height<=8192&&width*height<=30000000;
+  return width>0&&height>0&&width<=8192&&height<=8192&&width*height<=30000000?width*height:0;
 }

@@ -20,10 +20,20 @@ To use a stotra in a second collection, open the saved entry and choose **Entry 
 | **Entry options → Move to Trash** | Hides the entry from the timeline and all its books. Restore it from **Journal → More → Trash** to recover it in its previous positions. |
 | Permanently delete the entry from Trash | Deletes the journal entry and removes its references from every book. |
 
+## Give someone an editable copy
+
+Open **Share book** in the table of contents. Select the chapters to share, in reading order. Under **Edit what is shared**, shorten a verse, rename it, or include its date, individual tags, photos or selected PDF pages. Each PDF page is sent as a picture. The preview shows the outgoing copy. Your original writing stays in your journal.
+
+Choose **Share file** or **Save editable file** for a Kritado recipient. Choose **Save Markdown** or **Copy text** to send the same writing to another app. A single entry also has **Entry options → Share a copy**. Select a passage in reading view first to start the copy with those lines.
+
+Open **Journal → Books → Import book** on the receiving device. Review the chapters, choose their dates and import them as independent journal entries. You can also choose a Markdown file, change which headings divide chapters, rename chapters or join adjacent chapters before importing. A shared file can be up to 16 MiB. History, linked tasks, reminder settings and accounts stay private. Anyone with the exported file can read its selected contents.
+
+For tasks, open **List actions → Share editable list**. Steps and sections can travel with the selected tasks. Notes and deadlines are optional. The recipient uses **Import editable list** to create a fresh checklist with unchecked tasks and steps.
+
 ## Storage, backup and sync
 
 The book stores its name and the position of each entry. The text, date, attachments and version history belong to the journal entry. Books work offline. A full Kritado workspace backup preserves both the writing and the reading order.
 
 With workspace sync connected, rearranging a book syncs the changed positions. Correcting a verse syncs the entry’s updated body and any changed history, regardless of how many books contain it. When your sync settings allow attachments, a supported file such as a PDF transfers separately. Keeping verses in the entry body lets you search and edit them directly in Journal.
 
-Use OneDrive for a book you read across Windows, Android and iOS. On supported iPhone and iPad builds you can also use iCloud between devices on the same Apple Account. Update older installations before sharing a workspace that contains books. To move a copy offline, restore a protected workspace backup. [iPhone transfer and recovery](iphone-sync-and-restore.md)
+Use OneDrive for a book you read across Windows, Android and iOS. On supported iPhone and iPad builds you can also use iCloud between devices on the same Apple Account. Update older installations before sharing a workspace that contains books. Use a protected workspace backup to move the entire workspace offline. [iPhone transfer and recovery](iphone-sync-and-restore.md)

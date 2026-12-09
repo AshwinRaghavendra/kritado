@@ -2,6 +2,7 @@ import OSLog
 import UIKit
 import WebKit
 import WidgetKit
+import PDFKit
 import UserNotifications
 import CloudKit
 
@@ -94,7 +95,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         for context in contexts {
-            if openCapture(context.url) { return }
+            let url = context.url
+            if url.isFileURL, ["kritadobook","kritadoentry","kritadolist"].contains(url.pathExtension.lowercased()),
+               let host = window?.rootViewController as? HostController {
+                Task {
+                    let result = await Task.detached {
+                        try ShareInbox.readFile(url, limit: 16 * 1024 * 1024, requireScope: true)
+                    }.result
+                    if case .success(let data) = result, let text = String(data: data, encoding: .utf8) {
+                        host.deliverLaunch(["event": "sharedCopy", "id": UUID().uuidString, "text": text])
+                    } else {
+                        host.deliverLaunch(["event": "shareError", "message": "Could not read the shared copy. Choose it from Import in Kritado."])
+                    }
+                }
+                return
+            }
+            if openCapture(url) { return }
         }
     }
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
@@ -117,7 +133,7 @@ final class Assets: NSObject, WKURLSchemeHandler {
             let prefix = "kritado://app/"
             guard url.absoluteString.hasPrefix(prefix) else { throw HostError(message: "Invalid asset URL.") }
             let path = String(url.absoluteString.dropFirst(prefix.count))
-            guard path.range(of: #"\A(?:index\.html|app\.css|kritado-mark\.svg|[a-z][a-z0-9-]*\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"#, options: .regularExpression) != nil else {
+            guard path.range(of: #"\A(?:index\.html|(?:app|nakshatra)\.css|(?:kritado-mark|nakshatra-border|nakshatra-corner)\.svg|[a-z][a-z0-9-]*\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"#, options: .regularExpression) != nil else {
                 throw HostError(message: "Invalid asset path.")
             }
             let file = root.appendingPathComponent(path)
@@ -143,6 +159,7 @@ private final class WorkspaceBridge: NSObject, WKScriptMessageHandler {
 final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private static let logger = Logger(subsystem: "app.kritado.planner", category: "WebView")
     private static let workspaceURL = URL(string: "kritado://app/index.html")!
+    private static let pdfQueue = DispatchQueue(label: "Kritado.pdfPreview", qos: .userInitiated)
     private static let recoveryQueue = DispatchQueue(label: "Kritado.recovery", qos: .utility)
     private var web: WKWebView!
     private var loadFailure: UIStackView?
@@ -372,6 +389,46 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "syncDisconnect": value = try workspace().disconnectSync(keepPending: data["keepPending"] as? Bool ?? false)
             case "missedReminders", "dismissMissed": value = [Any]()
             case "asset": value = try workspace().asset(id: data["id"] as? String ?? "") as Any? ?? NSNull()
+            case "pdfPage":
+                let fileID = data["id"] as? String ?? ""
+                let store = try workspace()
+                let saved = try store.asset(id: fileID)
+                let content = try (saved?["content"] as? String) ?? store.readDraftFile(fileID)
+                guard let page = data["page"] as? Int, page >= 0,
+                      let edge = data["edge"] as? Int, (64...1600).contains(edge),
+                      content.utf8.count <= 6990508, content.hasPrefix("JVBERi0") else {
+                    throw HostError(message: "Invalid PDF page request.")
+                }
+                Self.pdfQueue.async {
+                    guard let bytes = Data(base64Encoded: content), let pdf = PDFDocument(data: bytes),
+                          !pdf.isLocked, page < pdf.pageCount, let sheet = pdf.page(at: page) else {
+                        DispatchQueue.main.async { self.reply(id, error: "This PDF page could not be opened.") }; return
+                    }
+                    let size = sheet.bounds(for: .cropBox).size
+                    guard size.width.isFinite, size.height.isFinite, min(size.width,size.height) > 0 else {
+                        DispatchQueue.main.async { self.reply(id, error: "Invalid PDF page size.") }; return
+                    }
+                    let scale = CGFloat(edge) / max(size.width,size.height)
+                    let target = CGSize(width: max(1,size.width*scale), height: max(1,size.height*scale))
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    format.opaque = true
+                    let image = UIGraphicsImageRenderer(size: target, format: format).image { context in
+                        UIColor.white.setFill(); context.fill(CGRect(origin: .zero, size: target))
+                        let cg = context.cgContext
+                        cg.translateBy(x: 0, y: target.height); cg.scaleBy(x: 1, y: -1)
+                        if let ref = sheet.pageRef {
+                            cg.concatenate(ref.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: target), rotate: 0, preserveAspectRatio: true))
+                            cg.drawPDFPage(ref)
+                        }
+                    }
+                    let result = image.jpegData(compressionQuality: 0.88)?.base64EncodedString()
+                    DispatchQueue.main.async {
+                        if let result { self.reply(id,value: ["pages":pdf.pageCount,"image":result]) }
+                        else { self.reply(id,error:"Cannot preview this PDF.") }
+                    }
+                }
+                return
             case "attachmentSize": value = try workspace().attachmentSize()
             case "appearance":
                 if let background = data["background"] as? String { applyAppearance(background, dark: data["dark"] as? Bool == true) }
@@ -397,6 +454,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "pick": try integrations.pick(data["purpose"] as? String ?? "attachment", reply: response(id)); return
+            case "shareCopy": try integrations.export(data, sharing: true, reply: response(id)); return
             case "export": try integrations.export(data, reply: response(id)); return
             case "calendarEvent": try integrations.calendar(data, reply: response(id)); return
             case "shareText", "shareImage": try integrations.share(data, reply: response(id)); return

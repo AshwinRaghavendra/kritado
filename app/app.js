@@ -16,7 +16,11 @@ import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} fr
 import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
 import { native, isAndroid, isIOS, isWindows } from './native.js';
 import {Journal, journalHasContent, journalKey, journalKind, withJournalRevision, MAX_ENTRIES_PER_DAY} from './journal.js';
+import {showMediaEditor,focusMediaCaret} from './journal-media-editor.js';
+import {showJournalViewer} from './journal-viewer.js';
+import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
+import {createSharing} from './sharing.js';
 import {createJournalBooks} from './books.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
@@ -40,8 +44,8 @@ const journal=new Journal(data.journal,(entry,staged=[])=>{
   if(!data.journal.has(entry.id))assertJournalRoom(entry.day);
   const upsert=staged.filter(file=>entry.attachments?.includes(file.id)&&!data.attachment.has(file.id))
     .map(({id,name,mime})=>put('attachment',{id,name,mime,draftFile:id}));
-  const removed=(data.journal.get(entry.id)?.attachments||[])
-    .filter(id=>!entry.attachments?.includes(id)&&!assetUsed(id,'',entry.id)).map(id=>remove('attachment',id));
+  const removed=mediaFileIds(data.journal.get(entry.id))
+    .filter(id=>!mediaFileIds(entry).includes(id)&&!assetUsed(id,'',entry.id)).map(id=>remove('attachment',id));
   return commit([...upsert,put('journal',entry)],removed);
 },id=>{journalDraftChanged(id);paintJournalStatus(id);});
 let journalReturn=null, journalRollover=false, journalShowAdded=false;
@@ -79,7 +83,14 @@ const preferences = () => {
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
 const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
-const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,
+const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,datedCount:day=>journal.datedCount(day),
+  afterImport(format,id){
+    state.mode='day';state.rail=false;
+    if(format==='kritado-list'){state.scope=id;render();}
+    else if(format==='kritado-book'){state.scope='journal';showBook(id);}
+    else openJournal(data.journal.get(id).day,id);
+  }});
+const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,sharing,
   openChapter:entry=>openJournal(entry.day,entry.id),
   exportBook:async(book,text)=>{
     const name=book.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,100).trim();
@@ -95,6 +106,14 @@ const scopeTitle = () => ({
   all:'Today', deadlines:'All tasks', inbox:'Inbox', unscheduled:'Unscheduled', completed:'Completed', trash:'Trash', journal:'Journal'
 }[state.scope] || listName(state.scope));
 const groupOf = t => t.section || '';
+function listOrder(sort,today){
+  if(sort==='manual')return manualSort;
+  if(sort==='title')return nameSort;
+  if(sort==='created')return (a,b)=>b.created-a.created||a.id.localeCompare(b.id);
+  if(sort==='today')return (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b);
+  if(sort==='due')return (a,b)=>(deadline(a)||'z').localeCompare(deadline(b)||'z')||sortTasks(a,b);
+  return sortTasks;
+}
 const manualSort = (a,b) => (a.rank || Number.MAX_SAFE_INTEGER) - (b.rank || Number.MAX_SAFE_INTEGER) || a.created - b.created || a.id.localeCompare(b.id);
 const nameSort = (a,b) => a.title.localeCompare(b.title);
 const deadline = t => t.due + (t.dueTime ? 'T'+t.dueTime : '');
@@ -320,6 +339,7 @@ function openDraft(key) {
 }
 
 const systemDark=matchMedia('(prefers-color-scheme: dark)');
+let nativeThemeKey="";
 function applyTheme() {
   const saved=preferences();
   const form=$('sheet').open?($('settings-form')||settingsOrigin?.form):null;
@@ -337,10 +357,14 @@ function applyTheme() {
     form.querySelector('#settings-palette-name').textContent=APP_PALETTES[appearance.palette];
     form.querySelector('#settings-appearance-value').textContent=APP_PALETTES[appearance.palette]+' · '+UI_FONTS[appearance.font];
   }
-  if(isIOS)void native('appearance',{
-    background:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
-    dark:appearance.theme==='dark'
-  }).catch(()=>{});
+  if(isIOS||isAndroid){
+    const background=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    const key=appearance.theme+background;
+    if(nativeThemeKey!==key){
+      nativeThemeKey=key;
+      void native('appearance',{background,dark:appearance.theme==='dark'}).catch(()=>{if(nativeThemeKey===key)nativeThemeKey='';});
+    }
+  }
 }
 systemDark.addEventListener('change',applyTheme);
 
@@ -367,7 +391,7 @@ function dialog(content, focus, settingsRoute, nested=false) {
   const sheet = $('sheet');
   settingsOrigin=settingsRoute&&sheet.open?settingsRouteOrigin(settingsRoute,nested):null;
   if (!sheet.open) sheetReturn = document.activeElement;
-  for(const photo of $('sheet-content').querySelectorAll('[data-photo]'))journalMediaObserver?.unobserve(photo);
+  for(const photo of $('sheet-content').querySelectorAll('[data-photo],[data-pdf]'))journalMediaObserver?.unobserve(photo);
   $('sheet-content').innerHTML = content;
   fillSettingsHints($('sheet-content'));
   if(settingsOrigin){
@@ -378,6 +402,7 @@ function dialog(content, focus, settingsRoute, nested=false) {
   sheet.classList.toggle('task-editor', Boolean($('task-form')));
   sheet.classList.toggle('welcome-sheet', Boolean($('welcome-flow')));
   if (!sheet.open) sheet.showModal();
+  observeJournalMedia($('sheet-content'));
   syncBackNavigation();
   applyTheme();
   const target=$(focus||'sheet-title'), originalFocus=document.activeElement;
@@ -405,7 +430,7 @@ $('sheet').addEventListener('close', () => {
     settingsOrigin=null;
     libraryCapture=null;
     importDraft=null;
-    if($('backup-password')||$('recover-results')||$('recover-item')||$('follow-up-lines')||$('follow-up-review'))$('sheet-content').replaceChildren();
+    if($('backup-password')||$('recover-results')||$('recover-item')||$('follow-up-lines')||$('follow-up-review')||$('copy-panel'))$('sheet-content').replaceChildren();
   }
   syncBackNavigation();applyTheme();stopMedia();clearInterval(focusInterval);focusInterval=0;
   if($('sheet').open)return;
@@ -430,7 +455,7 @@ async function work(fn) {
   finally {
     state.busy=false;
     for(const event of pendingLaunch.splice(0))handleLaunch(event);
-    nextCalendarShare();
+    nextCalendarShare();nextSharedCopy();
     checkDay();
     if(missedDirty)refreshMissed();
   }
@@ -616,10 +641,10 @@ function renderHeading() {
     ? fmt(state.date, today ? { weekday:'long', month:'long', day:'numeric' } : { month:'long', day:'numeric', year:'numeric' })
     : data.list.has(state.scope) && state.mode !== 'day' ? rangeLabel() : '';
   const titleDot=listDot(listColor(state.scope));
-  $('calendar-heading').innerHTML='<div class="heading-main"><h1 tabindex="-1">'+escape(title)+titleDot+'</h1>'+
+  $('calendar-heading').innerHTML='<div class="heading-main'+(title==='Today'?' today-heading':'')+'"><h1 tabindex="-1">'+escape(title)+titleDot+'</h1>'+
     (dateLine?'<p class="heading-date">'+escape(dateLine)+'</p>':'')+'</div>'+(inCalendar()?calendarPaging(state.mode,true):'');
 }
-const calendarMarkers=[['plan','Planned or selected'],['due','Due'],['done','Completed'],['reminder-marker','Reminder'],['repeat-marker','Repeat preview'],['journal-marker','Journal entry']];
+const calendarMarkers=[['plan','Planned or selected'],['due','Due'],['done','Completed'],['reminder-marker','Reminder'],['repeat-marker','Repeating task or preview'],['journal-marker','Journal entry']];
 function dateButton(key,cells,forecast,month,useColors,visibleMarkers,outside=false) {
   const showJournal=state.calendarLayer!=='tasks';
   const c=cells.get(key);
@@ -639,13 +664,16 @@ function dateButton(key,cells,forecast,month,useColors,visibleMarkers,outside=fa
     visibleMarkers.add(type);
     return '<i class="marker '+type+' '+color+'"></i>';
   }
+  const dated=[...(c?.due||[]),...(c?.plan||[]),...(c?.reminders||[])];
+  const repeatMarker=projected.length||(month&&dated.some(task=>task.repeat&&task.repeat!=='none'));
   const markers='<span class="date-markers" aria-hidden="true">'+[...planMarks].map(color=>marker('plan',color)).join('')+
-    (d?marker('due'):'')+(done?marker('done'):'')+(c?.reminders?.length?marker('reminder-marker'):'')+(projected.length?marker('repeat-marker'):'')+(entries?marker('journal-marker'):'')+'</span>';
-  const first=c?.plan[0]||c?.due[0]||c?.reminders?.[0];
+    (d?marker('due'):'')+(done?marker('done'):'')+(c?.reminders?.length?marker('reminder-marker'):'')+(repeatMarker?marker('repeat-marker'):'')+(entries?marker('journal-marker'):'')+'</span>';
+  const first=month?dated.find(task=>!task.repeat||task.repeat==='none'):
+    c?.plan[0]||c?.due[0]||c?.reminders?.[0];
   const drag=state.mode==='week'&&first?.planned===key?' draggable="true" data-calendar-plan="'+escape(first.id)+'"':'';
   const journalCount=entries===1?'1 entry':entries+' entries';
   const preview=first?'<span'+drag+' class="cell-preview">'+escape(first.title)+'</span>'
-    : projected.length?'<span class="cell-preview projected">'+escape(projected[0].title)+'</span>'
+    : !month&&projected.length?'<span class="cell-preview projected">'+escape(projected[0].title)+'</span>'
     : !month&&entries?'<span class="cell-preview">'+journalCount+'</span>':'';
   return '<button class="date-cell '+(month?'month-cell ':'')+(outside?'outside ':'')+(selectedDay?'chosen ':'')+(current?'current':'')+
     '" aria-label="'+escape(longDate(key)+(p?', '+p+' planned or selected':'')+(d?', '+d+' due':'')+(done?', '+done+' completed':'')+(projected.length?', '+projected.length+' repeat previews':'')+(c?.reminders?.length?', '+c.reminders.length+' reminders':'')+(entries?', '+entries+(entries===1?' journal entry':' journal entries'):''))+
@@ -685,7 +713,10 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null) {
   const list=data.list.get(t.listId);
   const meta=[];
   if(list&&state.scope!==t.listId&&!(context==='agenda'&&groupToday())) meta.push('<span class="task-list">'+listDot(listColor(t.listId))+escape(list.name)+'</span>');
-  if(t.due&&!t.completed) meta.push('<span class="'+(overdue(t)?'late':'')+'">'+(overdue(t)?'Overdue · ':'Due ')+escape(showDate(t.due)+(t.dueTime?' · '+formatClock(t.due,t.dueTime):''))+'</span>');
+  const todayRow=context==='agenda'&&state.scope==='all'&&state.date===now()&&!inCalendar();
+  const groupedDue=todayRow&&!groupToday()&&t.due===state.date&&!overdue(t);
+  if(groupedDue&&t.dueTime)meta.push('<span>Due '+escape(formatClock(t.due,t.dueTime))+'</span>');
+  if(t.due&&!t.completed&&!groupedDue) meta.push('<span class="'+(overdue(t)?'late':'')+'">'+(overdue(t)?'Overdue · ':'Due ')+escape(showDate(t.due)+(t.dueTime?' · '+formatClock(t.due,t.dueTime):''))+'</span>');
   if(t.plannedTime && !t.completed) meta.push('<span>'+escape(formatClock(t.planned,t.plannedTime,t.duration))+'</span>');
   else if(t.duration&&!t.completed) meta.push('<span>'+t.duration+' min</span>');
   if(t.checkBack&&scopedActive(t))meta.push('<span>Waiting · Check back '+escape(showDate(t.checkBack))+'</span>');
@@ -696,10 +727,10 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null) {
   if(!inlineChild&&t.parentId&&data.task.has(t.parentId)) meta.push('<span>Subtask of '+escape(data.task.get(t.parentId).title)+'</span>');
   if(t.planned && (!t.completed && (context==='search' || inlineChild || state.scope==='inbox' || (state.mode==='day' && data.list.has(state.scope))))) meta.push('<span>Plan '+escape(showDate(t.planned))+'</span>');
   if(t.steps.length&&!scopedActive(t)) meta.push('<span>'+t.steps.filter(s=>s.done).length+'/'+t.steps.length+' steps</span>');
-  if(t.repeat!=='none') meta.push('<span>'+(t.repeatPaused?'Repeat paused':'Repeats')+'</span>');
+  if(t.repeat!=='none'&&(!todayRow||t.repeatPaused)) meta.push('<span>'+(t.repeatPaused?'Repeat paused':'Repeats')+'</span>');
   if(t.skipped) meta.push('<span>Skipped</span>');
   if(t.completed) meta.push('<span>Done '+escape(showDate(dayKey(new Date(t.completed))))+'</span>');
-  if(t.tags.length) meta.push('<span>'+escape(t.tags.slice(0,2).map(tag=>'#'+tag).join(' '))+'</span>');
+  if(t.tags.length&&!todayRow) meta.push('<span>'+escape(t.tags.slice(0,2).map(tag=>'#'+tag).join(' '))+'</span>');
   const active=scopedActive(t), showDetails=active&&(!inlineChild||inTree)&&context!=='search'&&(t.steps.length||children.length);
   const planning=active&&context==='agenda';
   const expanded=showDetails&&expandedSteps.has(t.id);
@@ -894,6 +925,8 @@ function renderAgenda(visible,forecast) {
     ((todayMenu||isList||state.scope==='inbox')&&(isAndroid||isWindows)||isList&&isIOS)?'<button data-action="widget">Task list widget</button>':'',
     todayMenu&&(isAndroid||isIOS)?'<button data-action="pin-capture-widget" data-id="task">Add task widget</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
+    isList||state.scope==='inbox'?'<button data-action="share-list-copy">Share editable list</button>':'',
+    isList||state.scope==='inbox'||todayMenu?'<button data-action="import-list-copy">Import editable list</button>':'',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
     state.scope!=='trash' ? '<button data-action="share">Share tasks</button>' : '',
     activeView ? '<button data-action="add-date">Add a task with details</button>' : ''
@@ -923,10 +956,7 @@ function renderAgenda(visible,forecast) {
     const completed=roots.filter(t=>t.completed&&!t.deleted).sort((a,b)=>b.completed-a.completed);
     const list = data.list.get(state.scope), sort = list?.sort;
     const today=now();
-    const order = sort === 'created' ? (a,b)=>b.created-a.created||a.id.localeCompare(b.id) :
-      sort === 'today' ? (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b) :
-      sort === 'manual' ? manualSort : sort === 'title' ? nameSort :
-      sort === 'due' ? (a,b) => (deadline(a) || 'z').localeCompare(deadline(b) || 'z') || sortTasks(a,b) : sortTasks;
+    const order=listOrder(sort,today);
     const groups = new Map([['',[]],...(list?.sections || []).map(s => [s.id,[]])]);
     for(const children of tree.children.values())children.sort(order);
     for (const t of roots.filter(scopedActive).sort(order)) (groups.get(groupOf(t)) || groups.get('')).push(t);
@@ -1088,7 +1118,7 @@ function renderJournalDayTimeline(host,action) {
   const entries=journal.entries(state.date).filter(entry=>data.journal.has(entry.id)&&journalHasContent(entry));
   const previews=preferences().journalPreviews;
   const rows=entries.map(entry=>{
-    const title=entry.title||journalKind(entry), body=entry.body;
+    const title=entry.title||journalKind(entry), body=mediaText(entry,attachmentLabel);
     return '<article class="journal-timeline-row"><time title="'+escape(recordedAt(entry))+'">'+escape(recordClock(entry))+'</time>'+
       '<button class="journal-timeline-entry" data-action="journal-view-entry" data-id="'+escape(entry.id)+'"><strong>'+escape(title)+'</strong>'+
       (previews&&body?'<span class="journal-preview">'+escape(journalExcerpt(body,''))+'</span>':'')+'</button></article>';
@@ -1118,7 +1148,7 @@ function renderCalendarStream(visible,forecast) {
       escape(task?formatClock(state.date,clock):recordClock(record))+'</time>':'')+
       '<span class="stream-kind">'+escape(task?(record.completed?'Completed':'Task')+' · '+listName(record.listId):'Journal')+'</span></div><div class="stream-item">'+
       '<button class="stream-title" data-action="'+(task?'task':'journal-view-entry')+'" data-id="'+escape(record.id)+'">'+escape(title)+'</button>'+
-      (!task&&previews&&record.body?'<span class="journal-preview">'+escape(journalExcerpt(record.body,''))+'</span>':'')+
+      (!task&&previews&&record.body?'<span class="journal-preview">'+escape(journalExcerpt(mediaText(record,attachmentLabel),''))+'</span>':'')+
       relatedButtons+moreLinks+'</div>'+(task?'<button class="check" data-action="complete" data-id="'+escape(record.id)+'" aria-label="'+
       escape((record.completed?'Reopen ':'Complete ')+title)+'"><span aria-hidden="true">'+(record.completed?icon('check'):'')+'</span></button>':'')+'</article>';
   }
@@ -1157,8 +1187,8 @@ function focusJournalEntry(id) {
   const field=$('journal-field-'+id);
   if(!field)return;
   const card=field.closest('.journal-card');
-  const target=field.hidden?card.querySelector('.journal-read-title:not(:empty)')||card.querySelector('.journal-page-scroll'):field;
-  target.focus({preventScroll:true});
+  if(!field.hidden){focusMediaCaret(field);return;}
+  (card.querySelector('.journal-read-title:not(:empty)')||card.querySelector('.journal-page-scroll')).focus({preventScroll:true});
 }
 
 // Anchor the plain-text caret to the line in view when a reader picks Edit.
@@ -1325,7 +1355,7 @@ function renderJournal(all) {
   const date=state.date, host=$('journal-entries');
   const activeDay=host.dataset.day===date;
   if(!activeDay){
-    for(const photo of host.querySelectorAll('[data-photo]'))journalMediaObserver?.unobserve(photo);
+    for(const photo of host.querySelectorAll('[data-photo],[data-pdf]'))journalMediaObserver?.unobserve(photo);
     host.replaceChildren();
     host.dataset.day=date;
     lastJournalField='';
@@ -1342,7 +1372,7 @@ function renderJournal(all) {
   $('journal-rollover').hidden=!journalRollover;
   const previous=host.firstElementChild;
   if(previous&&previous.dataset.id!==journalEntryId){
-    for(const photo of previous.querySelectorAll('[data-photo]'))journalMediaObserver?.unobserve(photo);
+    for(const photo of previous.querySelectorAll('[data-photo],[data-pdf]'))journalMediaObserver?.unobserve(photo);
     previous.remove();
   }
   if(selected){
@@ -1363,16 +1393,16 @@ function renderJournal(all) {
         '<h2 class="journal-read-title" tabindex="-1"></h2></header>'+
         '<div class="journal-reading journal-rich" hidden></div><div class="journal-writing-field"><textarea class="journal-text" id="'+fieldId+'" data-journal-id="'+escape(id)+'" maxlength="'+MAX_JOURNAL_BODY+
         '" rows="7" enterkeyhint="enter" autocapitalize="sentences" aria-label="Entry body" aria-describedby="'+fieldId+'-status"></textarea></div>'+
-        '<nav class="book-reading-nav" aria-label="Chapter navigation" hidden></nav>'+
+        '<div class="journal-segments" hidden></div><nav class="book-reading-nav" aria-label="Chapter navigation" hidden></nav>'+
         '<div class="journal-entry-metadata" hidden></div><div class="journal-linked" hidden></div>'+
         '<div class="journal-entry-media" hidden></div><p class="hint journal-limit" hidden>Journal entries can hold up to 40,000 characters.</p></div>'+
         '<div class="journal-actions journal-card-footer">'+
+        (installedApp?'<button type="button" class="quiet" data-action="journal-add-file" data-id="'+escape(id)+'">Insert</button>':'')+
         '<details class="action-disclosure journal-writing-tools" id="journal-writing-actions"><summary>Writing tools</summary><div class="journal-tool-palette">'+
         '<div class="journal-editor-tools" aria-label="Text styling"><details class="editor-disclosure"><summary>Format</summary><div>'+journalFormatButtons(id)+'</div></details>'+
         '<button type="button" class="quiet" data-action="journal-preview" data-id="'+escape(id)+'">Preview</button></div>'+
         '<div class="journal-compose-tools journal-actions"><button type="button" class="quiet" data-action="journal-details" data-id="'+escape(id)+'">Tags</button>'+
         '<button type="button" class="quiet" data-action="journal-link-task" data-id="'+escape(id)+'">Link task</button>'+
-        (installedApp?'<button type="button" class="quiet" data-action="journal-add-file" data-id="'+escape(id)+'">Attach</button>':'')+
         '<button type="button" class="quiet" data-action="journal-template">Use a template</button>'+
         '<button type="button" class="quiet" data-action="journal-insert" hidden>Insert completed tasks</button></div></div></details>'+
         '<button type="button" class="quiet" data-action="journal-history" data-id="'+escape(id)+'">Version history</button>'+
@@ -1380,7 +1410,7 @@ function renderJournal(all) {
       card.querySelector('textarea').value=journal.text(id);
     }
     refreshJournalMarkup(card.querySelector('.journal-label'),escape(longDate(entry.day)+' · '+journalKind(entry))+
-      ' · <time>'+escape(recordClock(entry,true))+'</time>');
+      ' · <time>'+escape(recordClock(entry))+'</time>');
     const title=card.querySelector('.journal-title-field');
     if(title.value!==journal.title(id))title.value=journal.title(id);
     const field=card.querySelector('textarea');
@@ -1437,8 +1467,7 @@ function paintJournalStatus(id) {
   const stamp=entry?.updated||entry?.created;
   let saved=isWindows||isAndroid||isIOS?'Saved on this device':'Saved in this demo';
   if(status==='saved'&&stamp){
-    const at=new Date(stamp), today=dayKey(at)===now();
-    saved+=' · '+at.toLocaleString(undefined,{...(today?{}:{year:'numeric',month:'short',day:'numeric'}),hour:'numeric',minute:'2-digit'});
+    const at=new Date(stamp);
     label.title=at.toLocaleString(undefined,{dateStyle:'full',timeStyle:'long'});
   }else label.removeAttribute('title');
   const message={empty:'New entry',dirty:'Unsaved changes',saving:'Saving…',failed:'Save failed. Your edits are still here.',
@@ -1598,7 +1627,7 @@ async function changeJournalTrash(id,action) {
   if(!saved)return;
   if(action==='journal-purge'){
     if(saved.deleted&&confirm('Permanently delete this journal entry? This cannot be undone.')){
-      const files=(saved.attachments||[]).filter(file=>!assetUsed(file,'',id));
+      const files=mediaFileIds(saved).filter(file=>!assetUsed(file,'',id));
       const booksToUpdate=[];
       for(const book of data.book.values())if(Object.hasOwn(book.entries||{},id)){
         const entries={...book.entries};
@@ -1632,12 +1661,23 @@ function previewAudio(asset){
   if(asset.mime!=='audio/webm')return false;
   try{checkedAttachment(asset);return true;}catch{return false;}
 }
+function observeJournalMedia(root){
+  for(const target of root.querySelectorAll('[data-photo]:not([data-attempted]),[data-pdf]:not([data-attempted])'))journalMediaObserver?.observe(target);
+}
 const journalMediaObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(records=>{
   for(const {target,isIntersecting} of records){
     if(!isIntersecting)continue;
     journalMediaObserver.unobserve(target);
     target.dataset.attempted='true';
-    void journalReadAsset(target.dataset.photo).then(asset=>{
+    if(target.dataset.pdf){
+      void native('pdfPage',{id:target.dataset.pdf,page:0,edge:320}).then(result=>{
+        if(!target.isConnected)return;
+        const img=target.querySelector('img');img.src='data:image/jpeg;base64,'+result.image;img.hidden=false;
+        target.querySelector('span').textContent='PDF · '+result.pages+(result.pages===1?' page':' pages');
+      }).catch(()=>{});
+      continue;
+    }
+    void journalReadAsset(target.dataset.photo,target.closest('[data-entry]')?.dataset.entry).then(asset=>{
       const src=previewImage(asset);
       const photo=target.querySelector('img');
       if(src&&target.isConnected&&photo){photo.src=src;photo.hidden=false;}
@@ -1647,11 +1687,11 @@ const journalMediaObserver=typeof IntersectionObserver==='function'?new Intersec
 
 function refreshJournalMarkup(node,markup) {
   if(node.journalMarkup!==markup){
-    for(const photo of node.querySelectorAll('[data-photo]'))journalMediaObserver?.unobserve(photo);
+    for(const photo of node.querySelectorAll('[data-photo],[data-pdf]'))journalMediaObserver?.unobserve(photo);
     node.journalMarkup=markup;
     node.innerHTML=markup;
   }
-  for(const photo of node.querySelectorAll('[data-photo]:not([data-attempted])'))journalMediaObserver?.observe(photo);
+  observeJournalMedia(node);
 }
 
 function alignJournalToolbar() {
@@ -1742,7 +1782,7 @@ function renderJournalLibrary() {
       rows.push('<article class="journal-timeline-row"><time datetime="'+entry.day+'">'+escape(fmt(entry.day,{day:'numeric',weekday:'short'}))+'<small>'+escape(recordClock(entry))+'</small></time>'+
         '<button type="button" class="journal-timeline-entry" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
         '<strong>'+escape(entry.title||journalKind(entry))+'</strong>'+
-        (entry.body?'<span class="journal-preview">'+escape(journalExcerpt(entry.body,''))+'</span>':'')+
+        (entry.body?'<span class="journal-preview">'+escape(journalExcerpt(mediaText(entry,attachmentLabel),''))+'</span>':'')+
         (entry.tags?.length||entry.attachments?.length?'<span class="journal-timeline-meta">'+
         escape([...(entry.tags||[]),entry.attachments?.length?entry.attachments.length+' attached':''].filter(Boolean).join(' · '))+'</span>':'')+
         '</button></article>');
@@ -1755,12 +1795,20 @@ function renderJournalLibrary() {
     '<p class="group-empty">'+escape(empty)+'</p>')+(seen>libraryLimit?'<button type="button" class="outline" data-action="journal-library-more">Show more</button>':''));
 }
 
+function journalPlacement(key,entry){
+  const file=journalFileInfo(key,entry.id);
+  return file?journalFileTile(file,entry):'<span class="journal-file-missing" role="status">Waiting for attachment</span>';
+}
+function journalMediaHtml(entry){
+  return mediaParts(entry.body,entry.attachments).map(part=>part.id?journalPlacement(part.id,entry):
+    part.text?journalBodyHtml(part.text,entry.formatted):'').join('');
+}
 function journalFileTile(file,entry) {
-  const photo=imageTypes.has(file.mime), type=photo?'Photo':file.mime==='audio/webm'?'Voice note':'File';
+  const photo=imageTypes.has(file.mime), type=photo?'Photo':file.mime==='audio/webm'?'Voice note':file.mime==='application/pdf'?'PDF':'File';
   if(!installedApp)return '<span class="journal-file-name">'+escape(file.name)+'</span>';
   return '<button type="button" class="journal-file-tile" data-action="journal-file" data-id="'+escape(file.id)+'" data-entry="'+escape(entry.id)+'">'+
     (photo?'<div class="journal-photo" data-photo="'+escape(file.id)+'"><span aria-hidden="true">Photo</span><img alt="" hidden decoding="async"></div>':
-      '<span class="journal-file-type">'+type+'</span>')+
+      type==='PDF'?'<div class="journal-photo pdf-cover" data-pdf="'+escape(file.id)+'"><span>PDF</span><img alt="" hidden decoding="async"></div>':'<span class="journal-file-type">'+type+'</span>')+
     '<span class="journal-file-name">'+escape(file.name)+'</span></button>';
 }
 
@@ -1771,9 +1819,13 @@ function updateJournalDetails(card,entry) {
   card.querySelector('.journal-title-field').hidden=!editing;
   card.querySelector('.journal-editor-tools').hidden=!editing;
   card.querySelector('[data-action=journal-history]').hidden=!data.journal.has(entry.id);
+  const insert=card.querySelector('[data-action=journal-add-file]');if(insert)insert.hidden=!editing;
+  const parts=mediaParts(entry.body,entry.attachments),placed=new Set(parts.filter(p=>p.id).map(p=>p.id));
+  const getTile=key=>journalPlacement(key,entry);
+  showMediaEditor(card,entry,editing,getTile,observeJournalMedia,journalInput);
   if(!output.hidden){
     card.querySelector('.journal-read-title').textContent=entry.title||'';
-    refreshJournalMarkup(output,journalBodyHtml(entry.body,entry.formatted));
+    refreshJournalMarkup(output,parts.map(p=>p.id?getTile(p.id):p.text?journalBodyHtml(p.text,entry.formatted):'').join(''));
   }
   const metadata=card.querySelector('.journal-entry-metadata');
   const tags=entry.tags||[];
@@ -1781,9 +1833,9 @@ function updateJournalDetails(card,entry) {
   refreshJournalMarkup(metadata,tags.length?'<div class="journal-entry-tags"><span>Tags</span>'+tags.map(tag=>editing?
     '<span>#'+escape(tag)+'</span>':'<button class="quiet" data-action="journal-tag" data-id="'+escape(tag)+'" aria-label="Show entries tagged '+escape(tag)+'">#'+escape(tag)+'</button>').join('')+'</div>':'');
   const media=card.querySelector('.journal-entry-media');
-  const tiles=(entry.attachments||[]).map(key=>journalFileInfo(key,entry.id)).filter(Boolean);
+  const tiles=(entry.attachments||[]).filter(key=>!placed.has(key));
   media.hidden=!tiles.length;
-  refreshJournalMarkup(media,tiles.map(file=>journalFileTile(file,entry)).join(''));
+  refreshJournalMarkup(media,tiles.map(getTile).join(''));
 }
 
 const journalFormats=[
@@ -1813,7 +1865,7 @@ function applyJournalFormat(id,style) {
   if(!card||journalEditingId!==id||!journalFormats.some(item=>item[0]===style))return;
   const {body,caret}=formatSelection(field,style);
   if(!journal.input(id,body,journal.title(id),true))return;
-  field.value=body;field.focus();field.setSelectionRange(caret,caret);
+  field.value=body;updateJournalDetails(card,journal.editing(id));field.setSelectionRange(caret,caret);focusMediaCaret(field);
   card.querySelector('.journal-limit').hidden=body.length<MAX_JOURNAL_BODY;
 }
 
@@ -1847,17 +1899,25 @@ function journalFileSheet(id) {
   if(!installedApp||journalEditingId!==id)return;
   const entry=journal.editing(id);
   if(!entry||entry.deleted)return;
-  dialog(sheetHeader('Entry attachments')+'<section id="journal-file-controls" data-entry="'+escape(id)+'">'+
+  dialog(sheetHeader('Insert into entry')+'<section id="journal-file-controls" data-entry="'+escape(id)+'">'+
     '<div class="journal-actions"><button type="button" class="outline" data-action="journal-pick-file" data-id="'+escape(id)+'">Choose file</button>'+
     '<button type="button" class="quiet" data-action="journal-pick-photo" data-id="'+escape(id)+'">Choose photo</button>'+
     (!isIOS?'<button type="button" class="quiet" data-action="journal-capture-photo" data-id="'+escape(id)+'">Take photo</button>'+
     '<button type="button" class="quiet" data-action="journal-record-audio" data-id="'+escape(id)+'">Record audio</button>':'')+'</div>'+
     '<p class="hint">Up to 5 MB per file.</p>'+formError()+
     ((entry.attachments||[]).length?'<div class="journal-entry-media">'+entry.attachments.map(key=>journalFileInfo(key,id))
-      .filter(Boolean).map(file=>journalFileTile(file,entry)).join('')+'</div>':'')+'</section>','sheet-title');
-  for(const photo of $('journal-file-controls').querySelectorAll('[data-photo]'))journalMediaObserver?.observe(photo);
+      .filter(Boolean).map(file=>'<div>'+journalFileTile(file,entry)+((imageTypes.has(file.mime)||file.mime==='application/pdf')?'<button type="button" class="quiet" data-action="journal-place-file" data-id="'+escape(file.id)+'" data-entry="'+escape(id)+'">Place at cursor</button>':'')+'</div>').join('')+'</div>':'')+'</section>','sheet-title');
+  observeJournalMedia($('journal-file-controls'));
 }
 
+function placeJournalFile(entryId,fileId){
+  const field=$('journal-field-'+entryId),body=journal.text(entryId);
+  const base=body.split('\n').filter(line=>line!==mediaToken(fileId)).join('\n');
+  const prefix=body.slice(0,field.selectionStart).split('\n').filter(line=>line!==mediaToken(fileId)).join('\n');
+  const next=insertMedia(base,fileId,Math.min(prefix.length,base.length));
+  if(!journal.input(entryId,next))throw Error('There is no space left in this entry for an inline attachment.');
+  render();
+}
 async function addJournalAsset(id,asset,isCurrent) {
   if(!isCurrent())return;
   const file=checkedAttachment(asset), entry=journal.editing(id);
@@ -1871,6 +1931,11 @@ async function addJournalAsset(id,asset,isCurrent) {
     throw new Error('Reopen the entry and check its attachments.');
   }
   const descriptor={id:file.id,name:file.name,mime:file.mime};
+  const inline=imageTypes.has(file.mime)||file.mime==='application/pdf';
+  const offset=$('journal-field-'+id)?.selectionStart??current.body.length;
+  const body=inline?insertMedia(current.body,file.id,offset):current.body;
+  if(body.length>MAX_JOURNAL_BODY){await native('draftFileRemove',{id:file.id});throw Error('This entry is full. Shorten the text before inserting a file.');}
+  if(inline)journal.input(id,body);
   changeJournalMetadata(id,'attachments',[...ids,file.id],[...(journal.pending.get(id)?.stagedFiles||[]),descriptor]);
   const recoverable=await checkpointJournalDrafts()||await draftWrites;
   if(isCurrent())notify(recoverable?'File added to draft':'Draft recovery is unavailable. Save this entry before closing Kritado.');
@@ -1878,16 +1943,21 @@ async function addJournalAsset(id,asset,isCurrent) {
 
 function assetUsed(id, skipTask='', skipEntry='') {
   return tasks().some(task=>task.id!==skipTask&&task.attachments?.includes(id))||
-    [...data.journal.values()].some(entry=>entry.id!==skipEntry&&entry.attachments?.includes(id));
+    [...data.journal.values()].some(entry=>entry.id!==skipEntry&&mediaFileIds(entry).includes(id));
 }
 
 async function openJournalAsset(id,entryId) {
+  const entry=journal.editing(entryId);
+  if(!entry||!mediaFileIds(entry).includes(id))throw Error('This file is unavailable in this entry.');
+  const file=journalFileInfo(id,entryId);
+  const viewer={file,entryId,editing:journalEditingId===entryId,saved:data.attachment.has(id),dialog,sheetHeader,escape,native};
+  if(file?.mime==='application/pdf'){showJournalViewer(viewer);return;}
   const asset=await journalReadAsset(id,entryId);
   if(!asset)throw new Error('The file could not be found.');
   const photo=previewImage(asset), audio=previewAudio(asset);
+  if(photo){showJournalViewer({...viewer,photo});return;}
   dialog(sheetHeader(asset.name)+
-    (photo?'<img class="attachment-preview" alt="'+escape(asset.name)+'" src="'+photo+'">':
-      audio?'<audio class="capture-media" id="journal-voice" controls></audio>':'')+
+    (audio?'<audio class="capture-media" id="journal-voice" controls></audio>':'')+
     '<div class="form-actions">'+(journalEditingId===entryId?'<button type="button" class="quiet danger" data-action="journal-remove-file" data-id="'+escape(id)+
     '" data-entry="'+escape(entryId)+'">Remove attachment</button>':'')+(data.attachment.has(id)?'<button type="button" class="primary" data-action="attachment-save" data-id="'+
     escape(id)+'">Save file</button>':'')+'</div>','sheet-title');
@@ -2008,7 +2078,7 @@ function renderJournalSearch() {
     hits.length===61?'Showing the first 60 entries':hits.length===1?'1 entry':hits.length+' entries';
   const previews=preferences().journalPreviews;
   $('journal-search-results').innerHTML=hits.slice(0,60).map(entry=>{
-    const excerpt=previews?journalExcerpt(entry.body,query.value):'';
+    const excerpt=previews?journalExcerpt(mediaText(entry,attachmentLabel),query.value):'';
     return '<button type="button" class="journal-result" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
       '<strong>'+escape(entry.title||longDate(entry.day))+'</strong><small>'+escape((entry.title?showDate(entry.day)+' · ':'')+journalKind(entry)+' · '+recordClock(entry,true))+
       '</small>'+(excerpt?'<span class="journal-preview">'+escape(excerpt)+'</span>':'')+'</button>';
@@ -2049,7 +2119,7 @@ async function exportJournal(form) {
     }
   }
   const text=ext==='html'?journalHtml(entries,journalKind,attachmentLabel,id=>sources.get(id)):
-    journalText(entries,ext==='md',journalKind,entry=>journalDetailsText(entry,attachmentLabel));
+    journalText(entries.map(entry=>({...entry,body:mediaText(entry,attachmentLabel)})),ext==='md',journalKind,entry=>journalDetailsText(entry,attachmentLabel));
   if(await native('export',{name:'kritado-journal-'+start+'-to-'+end+'.'+ext,text})){
     if(currentSheet(form))closeSheet();
     notify('Journal export saved');
@@ -2073,6 +2143,7 @@ async function openJournalEntryMenu(id,selection) {
     (entry.created?'<p class="hint record-stamp">Recorded '+escape(recordedAt(entry))+'</p>':'')+
     '<div class="journal-actions"><button type="submit" class="outline">Change date</button>'+
     '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">Add to book</button>'+
+    '<button type="button" class="quiet" data-action="share-entry-copy" data-id="'+escape(id)+'" data-selection="'+escape(journalEditingId===id?'':selection)+'">Share a copy</button>'+
     (preferences().home==='both'?'<button type="button" class="quiet" data-action="journal-create-task" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create follow-up task</button>':'')+
     (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">Create tasks from lines</button>':'')+
     (installedApp?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">Sticky note</button>':'')+
@@ -2089,7 +2160,8 @@ function openJournalHistory(id) {
     const date=new Date(version.at||entry.updated||entry.created), title=version.title??entry.title;
     // A late edit to a diary page can leave every revision with the same opening.
     // Show the earlier wording near its first difference from the following save.
-    const body=version.body, newer=index?versions[index-1].body:body;
+    const plain=v=>mediaText({...entry,...v},attachmentLabel);
+    const body=plain(version), newer=index?plain(versions[index-1]):body;
     let difference=0;
     if(body!==newer)while(difference<Math.min(body.length,newer.length)&&body[difference]===newer[difference])difference++;
     let start=difference>85?difference-40:0;
@@ -2117,7 +2189,8 @@ function openJournalHistory(id) {
     if(!row.open||!preview||preview.hasChildNodes())return;
     const version=versions[Number(row.dataset.version)], title=version.title??entry.title;
     preview.innerHTML=(title?'<h4>'+escape(title)+'</h4>':'')+
-      (version.body?journalBodyHtml(version.body,version.formatted??entry.formatted):'<p class="hint">Empty body</p>');
+      (version.body?journalMediaHtml({...entry,...version}):'<p class="hint">Empty body</p>');
+    observeJournalMedia(preview);
   },true);
   host.onclick=event=>{
     const button=event.target.closest('button[data-restore-version]');
@@ -2141,7 +2214,7 @@ function openJournalHistory(id) {
         if(current!==entry||journal.pending.get(id)!==discard)
           throw new Error('This entry changed. Reopen version history to review the latest writing.');
         const next=withJournalRevision(current,version);
-        if(next!==current)await commit([put('journal',next)]);
+        if(next!==current)await journal.writeEntry(next);
         if(!currentSheet(button))return;
         if(discard)journal.discardDraft(id);
         journalEditingId='';render();
@@ -2431,6 +2504,22 @@ function releaseShare(key){
   }
   else if(isIOS||isWindows)void native('discardShared',{id}).catch(()=>{});
 }
+const receivedCopies=[];
+let activeCopy='';
+function nextSharedCopy(){
+  if(!state.ready||state.busy||activeCopy||!receivedCopies.length||document.querySelector('dialog[open]')||journalEditingId&&journal.pending.has(journalEditingId))return;
+  const event=receivedCopies.shift();
+  activeCopy=event.id;
+  void work(async()=>{
+    try{
+      await sharing.openReceived(()=>isWindows?native('readSharedCopy',{id:event.id}):event.text);
+    }finally{
+      if(isWindows)await native('discardSharedCopy',{id:event.id});
+      else if(isAndroid)acknowledgeAndroidShare(event.id);
+      activeCopy='';
+    }
+  });
+}
 function nextCalendarShare(){
   if(reviewingCalendar||state.busy||!state.ready||!calendarShares.length||($('sheet').open&&!welcomeIsOpen()))return;
   const next=calendarShares.shift();
@@ -2447,7 +2536,7 @@ function nextCalendarShare(){
 $('sheet').addEventListener('close',()=>{
   if($('sheet').open)return;
   if(reviewingCalendar?.receipt)releaseShare('share:'+reviewingCalendar.receipt);
-  reviewingCalendar=null;nextCalendarShare();
+  reviewingCalendar=null;nextCalendarShare();nextSharedCopy();
 });
 function receiveContent(event){
   const file=sharedDraftFile(event.file);
@@ -3564,7 +3653,7 @@ function showSettingsDetail(detail){
 function openSettings() {
   const pref=preferences();
   dialog(settingsTrail+sheetHeader('Settings')+'<form id="settings-form"><div class="settings-home">'+homeField(pref.home)+'</div>'+
-    settingsSection('appearance','Appearance')+'<div class="settings-fields"><fieldset class="color-field"><legend>Color theme <span id="settings-palette-name"></span></legend><div class="palettes">'+
+    settingsSection('appearance','Appearance')+'<div class="settings-fields"><div class="appearance-preview"><strong>Water the balcony herbs</strong><small>Due today · 5 PM</small><p>The first two leaves opened this morning.</p></div><fieldset class="color-field"><legend>Color theme <span id="settings-palette-name"></span></legend><div class="palettes">'+
     Object.entries(APP_PALETTES).map(([key,name])=>'<label class="palette-choice" data-palette="'+key+'" title="'+escape(name)+'">'+
       '<input type="radio" name="palette" value="'+key+'"'+checked(key===pref.palette)+'>'+
       '<span class="palette-swatch" aria-hidden="true"></span><span class="sr-only">'+escape(name)+'</span></label>').join('')+'</div></fieldset>'+
@@ -4092,6 +4181,23 @@ function onAction(e){
       if(!inCalendar())state.calendarLayer='tasks';
       state.calendarDetail=false;state.mode=id;state.followToday=id==='day'&&state.date===now();
       state.limit=50;render();return;
+    case 'share-entry-copy':sharing.shareEntry(journalSource(id),b.dataset.selection||'');return;
+    case 'share-list-copy':{
+      const list=data.list.get(state.scope)||{name:'Inbox',id:'',sections:[]};
+      const groups=new Map([['',0],...(list.sections||[]).map((s,i)=>[s.id,i+1])]);
+      const order=listOrder(list.sort,now());
+      const rows=tasks().filter(t=>t.listId===list.id&&!t.deleted&&!t.skipped);
+      const {parents,children}=listHierarchy(rows);
+      const roots=rows.filter(t=>!parents.has(t.id)).sort((a,b)=>Number(!!a.completed)-Number(!!b.completed)||
+        (a.completed&&b.completed?b.completed-a.completed:0)||(groups.get(a.section)||0)-(groups.get(b.section)||0)||order(a,b));
+      const ordered=[],pending=roots.reverse();
+      while(pending.length){
+        const row=pending.pop();ordered.push(row);
+        for(const child of (children.get(row.id)||[]).sort(order).reverse())pending.push(child);
+      }
+      sharing.shareList(list,ordered,parents);return;
+    }
+    case 'import-list-copy':sharing.openImport('list');return;
     case 'workspace-today':todayFilter='all';state.mode='day';state.scope='all';state.rail=false;setDate(now(),true);return;
     case 'open-calendar':showCalendar();return;
     case 'calendar-grid':showCalendarGrid();return;
@@ -4161,7 +4267,7 @@ function onAction(e){
     case 'journal-history':openJournalHistory(id);return;
     case 'journal-preview':
       dialog(sheetHeader('Preview')+'<div class="journal-rich">'+
-        (journal.title(id)?'<h3>'+escape(journal.title(id))+'</h3>':'')+journalBodyHtml(journal.text(id),journal.formatted(id))+'</div>');return;
+        (journal.title(id)?'<h3>'+escape(journal.title(id))+'</h3>':'')+journalMediaHtml(journal.editing(id))+'</div>');return;
     case 'journal-add-file':journalFileSheet(id);return;
     case 'journal-template-edit':editJournalTemplate(id);return;
     case 'journal-template-copy':{
@@ -4629,15 +4735,21 @@ function onAction(e){
         if(!file||!source||!currentSheet(source))break;
         if(photo&&!previewImage(file))throw new Error('Choose a PNG, JPEG, or WebP photo under 5 MB.');
         await addJournalAsset(id,{...file,id:crypto.randomUUID()},()=>currentSheet(source));
-        if(source&&currentSheet(source))journalFileSheet(id);
+        if(source&&currentSheet(source))closeSheet();
         break;
       }
       case 'journal-capture-photo':await startMedia('photo',id);break;
       case 'journal-record-audio':await startMedia('audio',id);break;
       case 'journal-file':await openJournalAsset(id,b.dataset.entry);break;
+      case 'journal-place-file':{
+        if(journalEditingId!==b.dataset.entry||!journal.editing(b.dataset.entry)?.attachments?.includes(id))break;
+        placeJournalFile(b.dataset.entry,id);closeSheet();break;
+      }
       case 'journal-remove-file':{
         const entryId=b.dataset.entry;
         const ids=journal.editing(entryId)?.attachments||[];
+        if(journalEditingId!==entryId||!ids.includes(id))break;
+        journal.input(entryId,journal.text(entryId).split('\n').filter(line=>line!==mediaToken(id)).join('\n'));
         changeJournalMetadata(entryId,'attachments',ids.filter(file=>file!==id),
           (journal.pending.get(entryId)?.stagedFiles||[]).filter(file=>file.id!==id));
         await checkpointJournalDrafts();
@@ -4807,7 +4919,7 @@ function journalSelection(id) {
   const field=$('journal-field-'+id);
   if(!field)return '';
   const selection=window.getSelection(), reading=field.closest('.journal-card').querySelector('.journal-reading');
-  const excerpt=!field.hidden?field.value.slice(field.selectionStart,field.selectionEnd):
+  const excerpt=field.getClientRects().length?field.value.slice(field.selectionStart,field.selectionEnd):
     selection&&reading.contains(selection.anchorNode)&&reading.contains(selection.focusNode)?selection.toString():'';
   return excerpt.trim().slice(0,MAX_JOURNAL_BODY);
 }
@@ -4860,7 +4972,12 @@ document.addEventListener('change',e=>{
     photos.closest('label').hidden=e.target.form.elements.format.value!=='html';
   }
   if(e.target.form?.id==='journal-search-form'&&e.target.name!=='query')renderJournalSearch();
-  if(e.target.form?.id==='settings-form')applyTheme();
+  if(e.target.form?.id==='settings-form'){
+    if(e.target.name==='palette'&&e.target.value==='nakshatra'){
+      const fonts=e.target.form.elements.fontFamily;fonts.value='tiro';fonts.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    applyTheme();
+  }
   if(e.target.form?.id==='plan-form')previewPlan();
   if(e.target.form?.id==='event-form'){
     if(e.target.name==='preset')updateEventPreset(calendarTask);
@@ -5139,6 +5256,14 @@ function handleLaunch(event){
   if(!state.ready){state.launch=event;return;}
   if(['today','writeJournal','quickAdd','showTask','showJournalEntry','showJournalTag','sharedFile','sharedContent','openWidget','openFocus'].includes(event.event)&&
     guardJournalEdits(()=>handleLaunch(event)))return;
+  if(event.event==='sharedCopy'){
+    if(!event.id||activeCopy===event.id||receivedCopies.some(copy=>copy.id===event.id))return;
+    if(receivedCopies.length>=2){notify('Finish the open copies, then open this file again.');return;}
+    receivedCopies.push(event);
+    if($('sheet').open)notify('Your shared copy will open when you close this view.');
+    if(!guardJournalEdits(nextSharedCopy))nextSharedCopy();
+    return;
+  }
   if(event.event==='sharedInbox'&&isWindows){
     void native('sharedInbox').then(rows=>rows.forEach(handleLaunch)).catch(announceError);return;
   }
