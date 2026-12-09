@@ -49,7 +49,7 @@ final class Occurrences {
         ZonedDateTime created=Instant.ofEpochMilli(stamp).atZone(ZoneId.systemDefault());
         String zone=created.getZone().getId();
         JSONObject next=new JSONObject(task.toString()).put("id",nextId).put("series",series).put("seed",seed.toString())
-            .put("anchor",anchor).put("occurrence",occurrence+1).put("completed",0).put("deleted",0).put("skipped",0).put("nextId","")
+            .put("anchor",anchor).put("occurrence",occurrence+1).put("completed",0).put("completedLocal",(Object)null).put("deleted",0).put("skipped",0).put("nextId","")
             .put("rank",0).put("agendaRank",0).put("agendaOrderDay","").put("dailySelection","").put("dismissedDay","").put("calendarSource","").put("occurrenceSchedule",JSONObject.NULL).put("history",new JSONArray()).put("focusMinutes",0).put("created",stamp)
             .put("calendarStart",JSONObject.NULL)
             .put("createdZone",new JSONObject().put("name",zone.matches("[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*")?zone:"").put("offsetMinutes",created.getOffset().getTotalSeconds()/60))

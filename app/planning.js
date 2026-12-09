@@ -1,3 +1,4 @@
+import {completionDay} from './record-time.js';
 import {dayKey,shiftDay} from './model.js';
 
 const byDeadline = (a,b) => a.due.localeCompare(b.due) ||
@@ -10,7 +11,7 @@ export function overview(rows, today, weekStart) {
   for(const task of rows) {
     if(task.deleted||task.skipped) continue;
     if(task.completed) {
-      const day=dayKey(new Date(task.completed));
+      const day=completionDay(task);
       if(day>=weekStart&&day<=today) completed.push(task);
       continue;
     }

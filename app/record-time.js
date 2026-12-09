@@ -36,3 +36,15 @@ export function recordedAt(record){
   const local=new Date(record.created+zone.offsetMinutes*60000).toISOString().slice(0,-1);
   return local+offsetText(zone.offsetMinutes)+(zone.name?' ['+zone.name+']':'');
 }
+
+// Keep the original civil time alongside the completion instant. UTC provides a
+// stable historical date when an older record has no recorded offset.
+export function completionFields(stamp){
+  if(!stamp)return {completed:0,completedLocal:null};
+  const offset=-new Date(stamp).getTimezoneOffset();
+  return {completed:stamp,completedLocal:new Date(stamp+offset*60000).toISOString().slice(0,-1)+offsetText(offset)};
+}
+export function completionTime(task){
+  return task.completedLocal&&Date.parse(task.completedLocal)===task.completed?task.completedLocal:new Date(task.completed).toISOString();
+}
+export const completionDay=task=>completionTime(task).slice(0,10);

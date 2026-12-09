@@ -11,7 +11,8 @@
 </head>
 <body>
 <!-- kritado-ui-icons -->
-<div class="shell">
+<span id="startup-status" class="sr-only" role="status">Opening your workspace…</span>
+<div class="shell" inert aria-busy="true">
   <aside class="rail" id="rail" aria-label="Workspace navigation">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</div>
     <div class="drawer-header"><h2>Lists</h2><button type="button" class="icon drawer-close" data-action="toggle-rail" aria-label="Close lists"><svg class="ui-icon icon-x" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-x"></use></svg></button></div>
@@ -102,7 +103,6 @@
             <div class="journal-writing">
               <section id="journal-day-timeline" aria-label="Entries on selected day"></section>
               <div id="journal-entries"></div>
-              <p class="hint" id="journal-day-limit" hidden>You can write up to 20 entries on a date.</p>
             </div>
             <details class="journal-day-tasks"><summary>Tasks for this day</summary><aside id="journal-context" aria-labelledby="journal-context-heading"></aside></details>
           </div>

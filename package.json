@@ -17,5 +17,8 @@
     "build:ios": "node scripts/ios.mjs",
     "archive:ios": "node scripts/ios.mjs --archive",
     "ios": "node scripts/ios.mjs --run"
+  },
+  "devDependencies": {
+    "playwright-core": "1.60.0"
   }
 }

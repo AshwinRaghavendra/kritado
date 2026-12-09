@@ -228,7 +228,7 @@ namespace Kritado {
                             if(kind=="task")IndexAlarms(id,val);
                         }
                     }
-                    if(checkedAttachment&&AttachmentSize()>40*1024*1024)throw new ArgumentException("Workspace attachments exceed the size limit.");
+                    if(checkedAttachment&&AttachmentSize()>96*1024*1024)throw new ArgumentException("Workspace attachment storage is full. Export a backup, then remove unused files.");
                     if(txn!=null)SyncUpdate(txn);
                     Execute("COMMIT");
                 } catch { Execute("ROLLBACK");throw; }

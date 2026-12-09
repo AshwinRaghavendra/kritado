@@ -115,6 +115,7 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/sticky_journal"/>
         </receiver>
+        <receiver android:name=".ShareCleanup" android:exported="false" />
         <provider android:name=".ShareProvider" android:authorities="app.kritado.planner.share" android:exported="false" android:grantUriPermissions="true"/>
     </application>
 </manifest>

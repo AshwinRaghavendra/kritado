@@ -1,3 +1,5 @@
+import CommonCrypto
+import CryptoKit
 import OSLog
 import UIKit
 import WebKit
@@ -329,6 +331,16 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 try workspace().commit(data)
                 if Store.affectsReminders(data) { refreshReminders() }
                 value = true
+            case "backupSeal", "backupOpen":
+                Self.recoveryQueue.async {
+                    do {
+                        let result = try backupCipher(command, data)
+                        DispatchQueue.main.async { self.reply(id, value: result) }
+                    } catch {
+                        DispatchQueue.main.async { self.reply(id, error: "Could not protect or unlock the backup. Check the passphrase and file.") }
+                    }
+                }
+                return
             case "recovery":
                 Self.recoveryQueue.async {
                     do {
@@ -513,4 +525,35 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if let error { payload["error"] = error }
         web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('kritado-ios-reply', {detail: reply}))", arguments: ["reply": payload], in: nil, in: .page, completionHandler: nil)
     }
+}
+
+// Same portable format as backup.js. Authenticate the complete versioned header.
+private func backupCipher(_ command: String, _ data: [String: Any]) throws -> String {
+    let limit = 128 * 1024 * 1024
+    guard let password = data["password"] as? String, password.utf8.count <= 4096,
+          let encodedHeader = data["header"] as? String, encodedHeader.count == 48,
+          let header = Data(base64Encoded: encodedHeader), header.count == 36,
+          header.prefix(7) == Data("KRITADO".utf8), [1, 2].contains(header[7]),
+          let encoded = data["body"] as? String, encoded.utf8.count <= ((limit + 2) / 3) * 4,
+          let body = Data(base64Encoded: encoded), body.count <= limit - header.count else {
+        throw HostError(message: "Invalid protected backup.")
+    }
+    var derived = [UInt8](repeating: 0, count: 32)
+    let salt = Array(header[8..<24])
+    let status = password.withCString { pointer in
+        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pointer, password.utf8.count,
+                             salt, salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                             600_000, &derived, 32)
+    }
+    guard status == kCCSuccess else { throw HostError(message: "Could not derive the backup key.") }
+    let key = SymmetricKey(data: derived)
+    let nonce = try AES.GCM.Nonce(data: header.suffix(12))
+    if command == "backupSeal" {
+        guard body.count <= limit - header.count - 16 else { throw HostError(message: "Backup is too large.") }
+        let box = try AES.GCM.seal(body, using: key, nonce: nonce, authenticating: header)
+        return (box.ciphertext + box.tag).base64EncodedString()
+    }
+    guard body.count >= 16 else { throw HostError(message: "Backup is incomplete.") }
+    let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: body.dropLast(16), tag: body.suffix(16))
+    return try AES.GCM.open(box, using: key, authenticating: header).base64EncodedString()
 }

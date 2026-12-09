@@ -1,7 +1,7 @@
 // Offline wire-compatibility fixture for the custom WebKit origin. The native
 // half is simulated with OpenSSL here; the Apple runtime checks are in ios-verification.md.
 import assert from 'node:assert/strict';
-import {createHash,createCipheriv,createDecipheriv,randomBytes,webcrypto} from 'node:crypto';
+import {pbkdf2Sync,createHash,createCipheriv,createDecipheriv,randomBytes,webcrypto} from 'node:crypto';
 
 const events=new EventTarget();
 globalThis.addEventListener=events.addEventListener.bind(events);
@@ -9,7 +9,17 @@ globalThis.webkit={messageHandlers:{kritado:{postMessage({id,command,data}) {
   let value,error;
   try{
     if(command==='syncDigest')value=createHash('sha256').update(Buffer.from(data.bytes,'base64')).digest('base64');
-    else{
+    else if(command==='backupSeal'||command==='backupOpen'){
+      const header=Buffer.from(data.header,'base64'),body=Buffer.from(data.body,'base64');
+      const key=pbkdf2Sync(data.password,header.subarray(8,24),600000,32,'sha256'),iv=header.subarray(24);
+      if(command==='backupSeal'){
+        const cipher=createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(header);
+        value=Buffer.concat([cipher.update(body),cipher.final(),cipher.getAuthTag()]).toString('base64');
+      }else{
+        const cipher=createDecipheriv('aes-256-gcm',key,iv);cipher.setAAD(header);cipher.setAuthTag(body.subarray(-16));
+        value=Buffer.concat([cipher.update(body.subarray(0,-16)),cipher.final()]).toString('base64');
+      }
+    }else{
       const key=Buffer.from(data.key,'base64'),aad=Buffer.from('Kritado 2/'+data.workspace+'/'+data.name);
       if(command==='syncSeal'){
         const nonce=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,nonce);
@@ -65,3 +75,14 @@ for(const todo of [false,true]){
   assert.equal(tokens.access_token,'fixture');
 }
 console.log('Verified the iOS bridge fixture against WebCrypto wire format, SHA-256 chunks, PKCE and separate consent scopes.');
+
+const {protectBackup,unlockBackup}=await import('../app/backup.js');
+const contents='नित्य स्तोत्र · Chapter 1 📘',password='my practice passphrase';
+runtimeCrypto(webcrypto);
+const fromWindows=await protectBackup(contents,password);
+runtimeCrypto(secureRandomOnly);
+assert.equal(await unlockBackup(fromWindows,password),contents);
+await assert.rejects(unlockBackup(fromWindows,'other practice passphrase'),/unlock/);
+const fromApple=await protectBackup(contents,password);
+runtimeCrypto(webcrypto);
+assert.equal(await unlockBackup(fromApple,password),contents);

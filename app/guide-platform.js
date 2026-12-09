@@ -261,7 +261,7 @@ export const platformLessons = [
     steps: [
       'In Settings → Backups and imports → Restore backup, select the file. For a protected backup, enter its export passphrase. Review the counts.',
       'Choose Recover one item. Search and preview its text and attachments. If a copy already exists, keep both or explicitly replace the local item.',
-      'For a full replacement, export your current work first. If sync is connected, finish syncing and disconnect this device. Expand Replace entire workspace and confirm only if you want to replace the records and clear editor drafts.'
+      'Save or discard editor drafts before a full replacement. Export a protected copy, finish syncing and disconnect this device. Review the backup before choosing Replace workspace.'
     ]
   },
   {

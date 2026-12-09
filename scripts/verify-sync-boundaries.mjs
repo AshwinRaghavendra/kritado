@@ -161,6 +161,15 @@ assert.equal(retryCalls,1);assert.deepEqual([...partial.seen],[validName]);
 assert.deepEqual(partial.records.map(r=>r.kind),['task']);
 cloudFiles.set(filename,await cipher.seal(filename,'YWJj'));
 await syncTasks(partialSync);
+const limited=reader();
+const quotaTest={...partialSync,call:limited.call,commitRecords:txn=>{
+  if(txn.upsert.some(row=>row.kind==='attachment'))throw Error('Workspace attachment storage is full.');
+  return limited.call('commit',txn);
+}};
+await assert.rejects(syncTasks(quotaTest),/agenda.txt/);
+assert.ok(limited.seen.has(validName)&&!limited.seen.has(name));
+await syncTasks({...quotaTest,commitRecords:txn=>limited.call('commit',txn)});
+assert.ok(limited.seen.has(name));
 assert.deepEqual([...partial.seen],[validName,name]);
 assert.deepEqual(partial.records.at(-1).value,{id:'file',name:'agenda.txt',mime:'text/plain',content:'YWJj'});
 let sent=[];

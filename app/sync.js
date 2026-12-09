@@ -56,7 +56,7 @@ const skeletons={
   settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
 };
 const optionalFields={
-  task:['createdZone','calendarStart','checkBack'],
+  task:['createdZone','completedLocal','calendarStart','checkBack'],
   journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
   template:['list','items','prompt'],settings:['journalTemplates']
 };
@@ -381,7 +381,14 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
         if(serialized.length>1500000)throw Error('Sync record metadata exceeds its size limit.');
         shadows.push({key,shadow:serialized});
       }
-      await save(s,{clock:Math.max(clock,s.clock),seen:name,shadows,received},upsert,drop);
+      try{
+        await save(s,{clock:Math.max(clock,s.clock),seen:name,shadows,received},upsert,drop);
+      }catch(error){
+        const file=upsert.find(row=>row.kind==='attachment');
+        if(!file||!/^Workspace attachment(s exceed the size limit| storage is full)/.test(error.message))throw error;
+        // The native transaction rolled back. Leave the file unseen so it can be retried.
+        rejected??=Error('Free attachment space and sync again to receive '+file.value.name+'.');
+      }
     }
   }
   if(missing||rejected)drive.retryListing?.();

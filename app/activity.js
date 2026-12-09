@@ -1,3 +1,4 @@
+import {completionDay,completionTime} from './record-time.js';
 import {calendarIndex,dayKey,shiftDay} from './model.js';
 
 function localClock(timestamp){
@@ -5,8 +6,7 @@ function localClock(timestamp){
   return String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
 }
 
-// A calendar entry belongs to its chosen journal day. Keep its original wall
-// clock when traveling, just as the journal reader does.
+// Historical actions keep their recorded local day and clock when traveling.
 export function calendarStream(day,tasks,entries){
   const cell=calendarIndex(tasks,true).get(day);
   const items=[];
@@ -14,7 +14,7 @@ export function calendarStream(day,tasks,entries){
     const unique=new Set([...cell.plan,...cell.due,...cell.done,...(cell.reminders||[])]);
     for(const task of unique){
       const reminders=[task.reminder,...(task.extraReminders||[])].filter(value=>value?.slice(0,10)===day).sort();
-      const clock=task.completed?localClock(task.completed):(task.planned===day&&task.plannedTime)||
+      const clock=task.completed?completionTime(task).slice(11,16):(task.planned===day&&task.plannedTime)||
         (task.due===day&&task.dueTime)||reminders[0]?.slice(11,16)||'';
       items.push({kind:'task',record:task,clock});
     }
@@ -40,7 +40,7 @@ export function activityDays(today,tasks,entries){
   for(const task of tasks){
     if(task.deleted||task.skipped)continue;
     if(task.created)days.get(dayKey(new Date(task.created)))?.created.push(task);
-    if(task.completed)days.get(dayKey(new Date(task.completed)))?.completed.push(task);
+    if(task.completed)days.get(completionDay(task))?.completed.push(task);
   }
   for(const entry of entries){
     if(!entry.deleted)days.get(entry.day)?.entries.push(entry);

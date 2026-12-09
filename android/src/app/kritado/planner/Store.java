@@ -111,8 +111,13 @@ final class Store extends SQLiteOpenHelper {
         return kind;
     }
     Set<String> commit(JSONObject input) throws JSONException {
+        return commit(input,null);
+    }
+    Set<String> commit(JSONObject input,BackupTransfer staged) throws JSONException {
         JSONArray inserts = input.getJSONArray("upsert"), deletes = input.getJSONArray("drop");
-        if (inserts.length() > 100000 || deletes.length() > 100000) throw new IllegalArgumentException("Too many records.");
+        if(staged!=null&&(!input.optBoolean("replace")||inserts.length()!=0||input.has("syncTxn")))throw new IllegalArgumentException("Invalid staged restore.");
+        int insertCount=staged==null?inserts.length():staged.count;
+        if (insertCount > 100000 || deletes.length() > 100000) throw new IllegalArgumentException("Too many records.");
         SQLiteDatabase db = getWritableDatabase();
         boolean replacing=input.optBoolean("replace");
         String keptDrafts=replacing?input.optString("drafts","[]"):null;
@@ -145,8 +150,8 @@ final class Store extends SQLiteOpenHelper {
                 }
             }
             boolean checkedAttachment = false;
-            for (int i = 0; i < inserts.length(); i++) {
-                JSONObject insert = inserts.getJSONObject(i), value = insert.getJSONObject("value");
+            for (int i = 0; i < insertCount; i++) {
+                JSONObject insert = staged==null?inserts.getJSONObject(i):staged.next(), value = insert.getJSONObject("value");
                 String kind = kind(insert.getString("kind")), id = id(value.getString("id"));
                 changed.add(kind);
                 if(kind.equals("journal")&&value.optLong("deleted")!=0)db.delete("sticky_widgets","entryId=?",new String[]{id});
@@ -183,7 +188,7 @@ final class Store extends SQLiteOpenHelper {
                 }
             }
             if(txn!=null)SyncStore.update(db,txn);
-            if (checkedAttachment && attachmentSize() > 40 * 1024 * 1024) throw new IllegalArgumentException("Workspace attachments exceed the size limit.");
+            if (checkedAttachment && attachmentSize() > 96 * 1024 * 1024) throw new IllegalArgumentException("Workspace attachment storage is full. Export a backup, then remove unused files.");
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         if(replacing)LocalDrafts.afterCommit(app,keptDrafts,true);
@@ -281,7 +286,8 @@ final class Store extends SQLiteOpenHelper {
             if(!open(task))return false;
             long stamp=System.currentTimeMillis();
             JSONObject next=Occurrences.next(task,java.time.LocalDate.now(),stamp);
-            task.put("completed",stamp).put("nextId",next==null?"":next.getString("id"));
+            String completedLocal=java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX",java.util.Locale.ROOT));
+            task.put("completed",stamp).put("completedLocal",completedLocal).put("nextId",next==null?"":next.getString("id"));
             JSONArray upsert=new JSONArray().put(new JSONObject().put("kind","task").put("value",task));
             if(next!=null&&readTask(db,next.getString("id"))==null)upsert.put(new JSONObject().put("kind","task").put("value",next));
             commit(new JSONObject().put("upsert",upsert).put("drop",new JSONArray()));
@@ -302,25 +308,27 @@ final class Store extends SQLiteOpenHelper {
             return c.moveToFirst()? c.getLong(0) : 0;
         }
     }
-    JSONArray load(boolean content) throws JSONException {
-        if(!content)return readRecords(false);
-        // Attachment bytes are read in chunks. Pin one database snapshot for the full backup.
+    JSONArray load() throws JSONException {
+        return readRecords(null);
+    }
+    void snapshot(BackupTransfer transfer) throws JSONException {
         SQLiteDatabase db=getReadableDatabase();
         if(android.os.Build.VERSION.SDK_INT>=35)db.beginTransactionReadOnly();
         else db.beginTransactionNonExclusive();
         try{
-            JSONArray snapshot=readRecords(true);
+            readRecords(transfer);
             db.setTransactionSuccessful();
-            return snapshot;
         }finally{db.endTransaction();}
     }
-    private JSONArray readRecords(boolean content) throws JSONException {
+    private JSONArray readRecords(BackupTransfer transfer) throws JSONException {
         JSONArray records=new JSONArray();
-        try (Cursor c=getReadableDatabase().rawQuery("SELECT kind,id,payload FROM records",null)) {
-            while(c.moveToNext()) {
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT kind,id,payload FROM records",null)){
+            while(c.moveToNext()){
                 JSONObject value=new JSONObject(c.getString(2));
-                if(content&&"attachment".equals(c.getString(0))) value.put("content",attachmentContent(c.getString(1)));
-                records.put(new JSONObject().put("kind",c.getString(0)).put("value",value));
+                String kind=c.getString(0);
+                if(transfer!=null&&"attachment".equals(kind))value.put("content",attachmentContent(c.getString(1)));
+                JSONObject row=new JSONObject().put("kind",kind).put("value",value);
+                if(transfer==null)records.put(row);else transfer.add(row);
             }
         }
         return records;

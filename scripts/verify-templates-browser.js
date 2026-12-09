@@ -9,6 +9,7 @@ export default async page=>{
     "export function trialRecords(){return [{kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}}]}"}));
   await page.goto(new URL('./sample.html',page.url()).href);
   await page.setViewportSize({width:1200,height:850});
+  await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
   await action('add').click();
   await button('Templates').click();
   await button('Customize Prepare for a meeting').click();

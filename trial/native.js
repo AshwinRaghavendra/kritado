@@ -2,16 +2,28 @@
 import {trialRecords} from './trial-workspace.js';
 export const isAndroid=false,isWindows=false,isIOS=false;
 let store,drafts='[]';
+const staged=new Map();
 const key=(kind,id)=>kind+'/'+id;
 const unsupported=()=>{throw Error('This feature uses the installed app. The browser trial keeps its data in this tab.');};
 export async function native(command,data={}){
   if(!store)store=new Map(trialRecords().map(row=>[key(row.kind,row.value.id),row]));
   switch(command){
     case 'load':case 'all':return structuredClone([...store.values()]);
+    case 'draftFilePut':staged.set(data.id,data.content);return true;
+    case 'draftFileRemove':staged.delete(data.id);return true;
+    case 'attachmentSize':return [...store.values()].reduce((sum,row)=>sum+(row.kind==='attachment'?(row.value.content?.length||0):0),0);
     case 'commit':{
       const next=new Map(data.replace?[]:store);
       for(const {kind,id} of data.drop||[])next.delete(key(kind,id));
-      for(const row of data.upsert||[])next.set(key(row.kind,row.value.id),structuredClone(row));
+      for(const record of data.upsert||[]){
+        const row=structuredClone(record);
+        if(row.kind==='attachment'&&row.value.draftFile){
+          const content=staged.get(row.value.draftFile);
+          if(!content)throw Error('Draft attachment is unavailable.');
+          row.value.content=content;delete row.value.draftFile;
+        }
+        next.set(key(row.kind,row.value.id),row);
+      }
       if(data.replace)drafts=data.drafts??'[]';
       store=next;return true;
     }
