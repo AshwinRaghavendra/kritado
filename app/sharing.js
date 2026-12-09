@@ -2,7 +2,6 @@ import {$,escape,formError} from './ui.js';
 import {dayKey,validDay} from './model.js';
 import {mediaParts} from './journal-media.js';
 import {journalBodyHtml} from './journal-format.js';
-import {MAX_ENTRIES_PER_DAY} from './journal.js';
 import {COPY_LIMIT,copyTypes,importRecords,markdownBook,pack,parseCopy,readableCopy,validateCopy} from './shared-copy.js';
 import {cleanImage,pageNumbers} from './share-media.js';
 
@@ -99,7 +98,7 @@ function fieldChange(item,el){
   else item[key]=el.type==='checkbox'?el.checked:el.value;
 }
 
-export function createSharing({data,native,installed,dialog,sheetHeader,closeSheet,work,notify,commit,afterImport,datedCount}){
+export function createSharing({data,native,installed,dialog,sheetHeader,closeSheet,work,notify,commit,afterImport}){
   function panel(title,html){
     dialog(sheetHeader(title)+'<div id="copy-panel" class="copy-panel">'+html+formError()+'</div>');
     return $('copy-panel');
@@ -321,12 +320,7 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
       void work(async()=>{
         const indices=[...root.querySelectorAll('[data-field=include]')].flatMap((el,i)=>el.checked?[i]:[]);
         const day=root.querySelector('[data-day]')?.value||dayKey();
-        const counts=new Map();
-        if(doc.chapters)for(const i of indices){
-          const date=doc.chapters[i].day||day,count=(counts.get(date)??datedCount(date))+1;
-          if(!validDay(date)||count>MAX_ENTRIES_PER_DAY)throw Error('A journal day holds up to 20 entries. Choose dates under Review chapter or select fewer chapters.');
-          counts.set(date,count);
-        }
+        if(doc.chapters&&indices.some(i=>!validDay(doc.chapters[i].day||day)))throw Error('Choose a valid entry date.');
         const result=importRecords(doc,indices,root.querySelector('[data-field=name]').value.trim(),day);
         await commit(result.rows);
         if(isOpen(root)){closeSheet();afterImport(doc.format,result.id);}

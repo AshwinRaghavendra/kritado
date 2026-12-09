@@ -15,7 +15,9 @@ test('inline placement preserves both paragraphs and only resolves owned referen
   assert.equal(article.split('<figure>').length,2);
   assert.ok(article.indexOf('First')<article.indexOf('<figure>')&&article.indexOf('<figure>')<article.indexOf('After'));
   assert.equal(mediaText(entry,name),'First\n[The drawing.png]\nAfter');
-  assert.ok(bookMarkdown({name:'Diary',entries:{a:1}},new Map([['a',entry]]),name).includes(mediaText(entry,name)));
+  const exported=bookMarkdown({name:'Diary',entries:{a:1}},new Map([['a',entry]]));
+  assert.ok(exported.includes('[Attachment]'));
+  assert.ok(!exported.includes(name()));
 });
 
 test('restoring an earlier placement keeps each original available to the versions that use it',()=>{

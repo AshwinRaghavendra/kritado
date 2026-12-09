@@ -17,7 +17,8 @@ export default async page=>{
       await page.goto(sample);
       const select=page.locator('#welcome-flow [name=home]');
       await select.selectOption(home);
-      await browse.click();
+      if(!await browse.isVisible())await sheet.getByText('Explore the guide',{exact:true}).click();
+    await browse.click();
       await guide.waitFor({state:'visible'});
       for(const [group,available] of [['tasks',home!=='journal'],['journal',home!=='tasks'],['platform',true]]){
         const groupButton=guide.locator('[data-section="'+group+'"]');
@@ -65,6 +66,7 @@ export default async page=>{
     await page.locator('[data-action=settings]:visible').first().click();
     await sheet.locator('[data-panel=help]>summary').click();
     const before=await rows();
+    if(!await browse.isVisible())await sheet.getByText('Explore the guide',{exact:true}).click();
     await browse.click();
     await search.fill('recitation');
     await topic('journal-books').click();

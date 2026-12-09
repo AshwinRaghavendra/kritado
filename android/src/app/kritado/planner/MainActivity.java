@@ -53,6 +53,7 @@ public final class MainActivity extends Activity {
     private boolean shareQueueFull;
     private boolean ready;
     private android.print.PrintJob checklistJob;
+    private final BackupTransfer.Pool transfers=new BackupTransfer.Pool();
     private PendingFile pendingFile;
     private int signInTicket;
     private String signInState;
@@ -396,14 +397,40 @@ public final class MainActivity extends Activity {
                         case "syncChunk":reply(id,SyncStore.chunk(store.getWritableDatabase(),d));break;
                         case "syncRead":reply(id,SyncStore.read(store.getWritableDatabase(),d));break;
                         case "syncDisconnect":SyncStore.disconnect(store.getWritableDatabase());reply(id,true);break;
-                        case "load": reply(id,store.load(false));break;
+                        case "load": reply(id,store.load());break;
                         case "readDrafts":reply(id,LocalDrafts.read(this));break;
                         case "draftFilePut":DraftFiles.put(this,d.getString("id"),d.getString("content"));reply(id,true);break;
                         case "draftFileRead":reply(id,DraftFiles.read(this,d.getString("id")));break;
                         case "draftFileRemove":DraftFiles.remove(this,d.getString("id"));reply(id,true);break;
                         case "writeDrafts":LocalDrafts.write(this,d.getString("drafts"));reply(id,true);break;
-                        case "recovery":reply(id,RecoveryPoints.run(this,d));break;
-                        case "all": reply(id,store.load(true));break;
+                        case "recovery":reply(id,RecoveryPoints.run(this,d,transfers));break;
+                        case "backupSnapshot":{
+                            BackupTransfer t=transfers.create(this,"snapshot");
+                            try{store.snapshot(t);t.file.seek(0);reply(id,new JSONObject().put("token",t.token).put("count",t.count));}
+                            catch(Exception error){transfers.end(t.token);throw error;}
+                            break;
+                        }
+                        case "backupRows":reply(id,transfers.get(d.getString("token"),"snapshot").page());break;
+                        case "backupBegin":{
+                            String purpose=d.getString("purpose");
+                            if(!"restore".equals(purpose)&&!"document".equals(purpose))throw new IOException("Invalid backup transfer.");
+                            reply(id,transfers.create(this,purpose).token);break;
+                        }
+                        case "backupAppendRows":{
+                            BackupTransfer t=transfers.get(d.getString("token"),"restore");
+                            JSONArray rows=d.getJSONArray("rows");
+                            if(rows.length()>250)throw new IOException("Too many backup rows in one page.");
+                            for(int i=0;i<rows.length();i++)t.add(rows.getJSONObject(i));
+                            reply(id,true);break;
+                        }
+                        case "backupAppendBytes":{
+                            String chunk=d.getString("chunk");
+                            if(chunk.length()>1024*1024)throw new IOException("Backup page exceeds the limit.");
+                            transfers.get(d.getString("token"),"document").append(Base64.decode(chunk,Base64.NO_WRAP));
+                            reply(id,true);break;
+                        }
+                        case "backupReadBytes":reply(id,transfers.get(d.getString("token"),"picked").documentPage());break;
+                        case "backupEnd":transfers.end(d.getString("token"));reply(id,true);break;
                         case "appearance":{
                             final int ticket=id;
                             final String color=d.getString("background");
@@ -443,7 +470,12 @@ public final class MainActivity extends Activity {
                             IncomingShare.discard(MainActivity.this,d.getString("id"));reply(id,true);break;
                         case "commit":
                             java.util.List<String> staged=IncomingShare.prepareCommit(MainActivity.this,d);
-                            java.util.Set<String> changed=store.commit(d);
+                            BackupTransfer restoreTransfer=d.has("restoreToken")?transfers.get(d.getString("restoreToken"),"restore"):null;
+                            if(restoreTransfer!=null){
+                                if(restoreTransfer.count!=d.getInt("restoreCount"))throw new IOException("Backup transfer is incomplete.");
+                                restoreTransfer.file.seek(0);
+                            }
+                            java.util.Set<String> changed=store.commit(d,restoreTransfer);
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
                             if(changed.contains("journal")||changed.contains("settings")){
                                 StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
@@ -501,10 +533,15 @@ public final class MainActivity extends Activity {
                         }
                         case "export": {
                             final int ticket=id;
-                            String name=exportName(d.getString("name"),d.has("base64"));
+                            boolean fileTransfer=d.has("documentToken");
+                            String name=exportName(d.getString("name"),fileTransfer?d.getBoolean("binary"):d.has("base64"));
+                            if(fileTransfer){
+                                BackupTransfer file=transfers.get(d.getString("documentToken"),"document");
+                                runOnUiThread(()->save(ticket,name,null,file));break;
+                            }
                             byte[] bytes=d.has("base64")?Base64.decode(d.getString("base64"),Base64.DEFAULT):d.getString("text").getBytes(StandardCharsets.UTF_8);
                             if(bytes.length>Store.BACKUP_LIMIT)throw new IOException("The export is larger than the supported file limit.");
-                            runOnUiThread(() -> save(ticket,name,bytes));break;
+                            runOnUiThread(() -> save(ticket,name,bytes,null));break;
                         }
                         case "printChecklist": {
                             final int ticket=id;
@@ -681,7 +718,7 @@ public final class MainActivity extends Activity {
     private void pick(int id, String purpose){
         boolean backup="backup".equals(purpose), todo="microsoftTodo".equals(purpose), tasks="tasks".equals(purpose)||"calendar".equals(purpose), photo="photo".equals(purpose);
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
-        pendingFile=new PendingFile(id,"sharedCopy".equals(purpose)?16*1024*1024:todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null);
+        pendingFile=new PendingFile(id,"sharedCopy".equals(purpose)?16*1024*1024:todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null,null);
         if(photo&&Build.VERSION.SDK_INT>=33){
             Intent photos=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*");
             try{startActivityForResult(photos,21);return;}catch(android.content.ActivityNotFoundException ignored){}
@@ -690,9 +727,9 @@ public final class MainActivity extends Activity {
         if(backup||todo)i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
         try{startActivityForResult(i,21);}catch(Exception e){pendingFile=null;fail(id,"The file picker is unavailable.");}
     }
-    private void save(int id,String name,byte[] bytes){
+    private void save(int id,String name,byte[] bytes,BackupTransfer transfer){
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
-        pendingFile=new PendingFile(id,0,bytes);
+        pendingFile=new PendingFile(id,0,bytes,transfer);
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(name.matches(".*\\.kritado(book|entry|list)")?"application/vnd.kritado.copy":name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".csv")?"text/csv":name.endsWith(".ics")?"text/calendar":name.endsWith(".txt")?"text/plain":name.endsWith(".md")?"text/markdown":name.endsWith(".html")?"text/html":"application/octet-stream")
             .putExtra(Intent.EXTRA_TITLE,name);
@@ -710,7 +747,7 @@ public final class MainActivity extends Activity {
                 if(code==22){
                     try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){
                         if(stream==null)throw new IOException();
-                        stream.write(p.bytes);
+                        if(p.transfer!=null)p.transfer.copyTo(stream);else stream.write(p.bytes);
                     }
                     reply(p.id,true);
                 }else{
@@ -721,6 +758,20 @@ public final class MainActivity extends Activity {
                             name=cleanName(c.getString(0));
                             if(!c.isNull(1)&&c.getLong(1)>p.limit)throw new IOException("The file is larger than the supported limit.");
                         }
+                    }
+                    if(p.limit==Store.BACKUP_LIMIT){
+                        BackupTransfer file=transfers.create(this,"picked");
+                        try(InputStream in=getContentResolver().openInputStream(uri)){
+                            if(in==null)throw new IOException("Could not read the file.");
+                            byte[] buf=new byte[65536];int n;
+                            while((n=in.read(buf))!=-1){
+                                if(file.file.length()+n>p.limit)throw new IOException("The file exceeds the backup limit.");
+                                file.file.write(buf,0,n);
+                            }
+                            file.file.seek(0);
+                            reply(p.id,new JSONObject().put("name",name).put("mime",mime).put("documentToken",file.token).put("size",file.file.length()));
+                        }catch(Exception error){transfers.end(file.token);throw error;}
+                        return;
                     }
                     try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
                         if(in==null)throw new IOException();
@@ -798,10 +849,10 @@ public final class MainActivity extends Activity {
         if(speech!=null){speech.destroy();speech=null;}
         if(mediaRequest!=null){mediaRequest.deny();mediaRequest=null;}
         if(active.get()==this)active.clear();
-        web.destroy();worker.shutdown();super.onDestroy();
+        web.destroy();worker.execute(transfers::close);worker.shutdown();super.onDestroy();
     }
     private static final class PendingFile{
-        final int id,limit;final byte[] bytes;
-        PendingFile(int id,int limit,byte[] bytes){this.id=id;this.limit=limit;this.bytes=bytes;}
+        final int id,limit;final byte[] bytes;final BackupTransfer transfer;
+        PendingFile(int id,int limit,byte[] bytes,BackupTransfer transfer){this.id=id;this.limit=limit;this.bytes=bytes;this.transfer=transfer;}
     }
 }

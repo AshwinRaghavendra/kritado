@@ -3,10 +3,28 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  windows-build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Compile the unsigned Windows test application
+        run: npm run build:windows -- --test
   check:
+    needs: windows-build
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Require a successful native build
+        if: needs.windows-build.result != 'success'
+        run: exit 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
@@ -30,5 +48,11 @@ jobs:
           package-manager-cache: false
       - name: Run offline regression and source tree checks
         run: npm test
+      - name: Install pinned browser test tools
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright-core install --with-deps chromium
+      - name: Exercise the shared application in Chromium
+        run: npm run test:browser
       - name: Check release dependencies for published advisories
         run: npm run audit:release

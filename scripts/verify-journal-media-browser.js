@@ -11,7 +11,6 @@ export default async function run(page){
       .replace('switch(command){',[
         'switch(command){',
         "case 'pick':return {name:'Field notes.pdf',mime:'application/pdf',content:btoa('%PDF-1.4\\n%%EOF')};",
-        "case 'draftFilePut':case 'draftFileRemove':return true;",
         "case 'pdfPage':{(window.testPdfPages??=[]).push(data.page);const canvas=document.createElement('canvas');canvas.width=120;canvas.height=180;return {pages:2,image:canvas.toDataURL('image/jpeg').split(',')[1]};}"
       ].join('\n'));
     await route.fulfill({contentType:'text/javascript',body:bridge});
@@ -75,7 +74,13 @@ export default async function run(page){
   await panel.getByLabel('Pages to send as images').fill('2');
   await page.evaluate(()=>window.testPdfPages=[]);
   await panel.locator('[data-copy=preview]').click();
-  await panel.locator('img').evaluate(el=>el.decode());
+  // The preview loads on scroll. Verify the rendered page at its original size.
+  const preview=panel.getByRole('img',{name:'Shared image'});
+  await preview.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{
+    const image=document.querySelector('#copy-panel img[data-image]');
+    return image?.complete&&image.naturalWidth===120&&image.naturalHeight===180;
+  });
   assert.deepEqual(await page.evaluate(()=>window.testPdfPages),[1]);
   const saved=page.waitForEvent('download');
   await panel.locator('[data-copy=save]').click();

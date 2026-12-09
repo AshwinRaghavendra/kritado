@@ -42,7 +42,7 @@ From the repository root, choose your platform.
 
 For Android, set `ANDROID_HOME` and `JAVA_HOME` to your SDK and JDK installations. With multiple Android devices connected, run `npm run android -- <device-id>`. To build without launching, use `npm run build:windows`, `npm run build:android` or `npm run build:ios`.
 
-For browser regression tests, install the optional test tools once with `npm install --no-save --package-lock=false playwright-core` and `npx playwright-core install chromium`. Run `npm run test:browser` to exercise every browser suite against a disposable local demo. To use installed Microsoft Edge, set `KRITADO_BROWSER_CHANNEL` to `msedge`.
+For browser regression tests, run `npm ci`, `npx --no-install playwright-core install chromium` and `npm run test:browser`. These tests use disposable workspaces. For an offline 72 MiB backup and sync-file check, run `node scripts/check-media-library.mjs`.
 
 To test Journal and Books on the Mac, follow the [iPhone simulator walkthrough](docs/ios-journal-books.md).
 

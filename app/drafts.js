@@ -94,7 +94,9 @@ export function readEditor(form) {
     form.elements.plannedTime.value===form.elements.plannedTime.defaultValue){
     delete values.planned;delete values.plannedTime;
   }
-  return {values,steps};
+  const changes=form.taskChanges;
+  return changes&&(changes.files.length||changes.removed.length||changes.children.length)
+    ?{values,steps,changes:structuredClone(changes)}:{values,steps};
 }
 
 export function writeEditor(form, draft, updateSections) {

@@ -14,13 +14,13 @@ export function chaptersInBook(journals,book){
   return orderedIds(book.entries||{}).map(id=>journals.get(id)).filter(entry=>entry&&!entry.deleted);
 }
 
-export function bookMarkdown(book,journals,name=()=>null){
+export function bookMarkdown(book,journals){
   const heading=s=>s.replace(/[\r\n]+/g,' ').replace(/[\\`*_\[\]<>#]/g,char=>'\\'+char);
   function* parts(){
     yield '# '+heading(book.name)+'\n';
     for(const chapter of chaptersInBook(journals,book)){
       yield '\n## '+heading(chapterTitle(chapter))+'\n\n';
-      yield mediaText(chapter,name);
+      yield mediaText(chapter,()=>null);
       yield '\n';
     }
   }
@@ -227,7 +227,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(!book){open();return;}
     if(bookAction==='shelf'){open();return;}
     if(bookAction==='share'){sharing.shareBook(book,chaptersInBook(data.journal,book));return;}
-    if(bookAction==='export'){void work(()=>exportBook(book,bookMarkdown(book,data.journal,id=>data.attachment.get(id)?.name)));return;}
+    if(bookAction==='export'){void work(()=>exportBook(book,bookMarkdown(book,data.journal)));return;}
     if(bookAction==='rename'){nameForm(book);return;}
     if(bookAction==='delete'){
       dialog(sheetHeader('Delete book?')+'<p>Delete <strong>'+escape(book.name)+'</strong> from your shelf? Its journal entries and attachments stay in your journal and in any other books.</p>'+

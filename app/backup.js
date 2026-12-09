@@ -10,6 +10,20 @@ const decoder = new TextDecoder('utf-8',{fatal:true});
 export function protectedBackup(bytes) {
   return magic.subarray(0,7).every((value,index)=>bytes[index]===value);
 }
+async function backupCipher(mode,bytes,password,header){
+  if(!crypto.subtle){
+    if(!globalThis.webkit?.messageHandlers?.kritado)throw Error('Protected backups require secure encryption on this device.');
+    const {native}=await import('./native.js');
+    const result=await native(mode==='seal'?'backupSeal':'backupOpen',{password,header:base64Bytes(header),body:base64Bytes(bytes)});
+    if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(result);
+    const binary=atob(result),decoded=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++)decoded[i]=binary.charCodeAt(i);
+    return decoded;
+  }
+  const key=await backupKey(password,header.subarray(8,24));
+  const parameters={name:'AES-GCM',iv:header.subarray(24),additionalData:header};
+  return new Uint8Array(await (mode==='seal'?crypto.subtle.encrypt(parameters,key,bytes):crypto.subtle.decrypt(parameters,key,bytes)));
+}
 async function backupKey(password,salt) {
   const material=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveKey']);
   return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
@@ -69,8 +83,7 @@ export async function protectBackup(text,password) {
   header.set(magic);
   if(payload!==bytes)header[7]=2;
   crypto.getRandomValues(header.subarray(8));
-  const key=await backupKey(password,header.subarray(8,24));
-  const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv:header.subarray(24),additionalData:header},key,payload);
+  const sealed=await backupCipher('seal',payload,password,header);
   const output=new Uint8Array(headerSize+sealed.byteLength);
   output.set(header);output.set(new Uint8Array(sealed),headerSize);
   return output;
@@ -78,10 +91,10 @@ export async function protectBackup(text,password) {
 export async function unlockBackup(bytes,password) {
   if(!protectedBackup(bytes)||![1,2].includes(bytes[7]))throw new Error('Unsupported protected backup version.');
   if(bytes.length<headerSize+16||bytes.length>MAX_BACKUP_FILE)throw new Error('Invalid protected backup size.');
-  const header=bytes.subarray(0,headerSize),key=await backupKey(password,header.subarray(8,24));
+  const header=bytes.subarray(0,headerSize);
   try {
-    const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:header.subarray(24),additionalData:header},key,bytes.subarray(headerSize));
-    return bytes[7]===2?expandText(new Uint8Array(raw)):decoder.decode(raw);
+    const raw=await backupCipher('open',bytes.subarray(headerSize),password,header);
+    return bytes[7]===2?await expandText(raw):decoder.decode(raw);
   } catch { throw new Error('Could not unlock this backup. Check the passphrase and file.'); }
 }
 export function base64Bytes(bytes){

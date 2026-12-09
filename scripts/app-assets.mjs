@@ -8,7 +8,7 @@ export function installAppAssets(root, destination) {
     'fonts/CormorantGaramond-Italic.ttf','fonts/CormorantGaramond-OFL.txt','fonts/TiroSanskrit.ttf','fonts/TiroSanskrit-OFL.txt','kritado-mark.svg','Lucide-LICENSE.txt','fonts/UbuntuSans.ttf','fonts/UbuntuSans-LICENCE.txt','fonts/NOTICE.txt',
     'fonts/Atkinson.ttf','fonts/Atkinson-OFL.txt','fonts/NotoSerif.ttf','fonts/NotoSerif-OFL.txt',
     'app.js','ms-todo.js','ms-todo-panel.js','agenda.js','record-time.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js','journal-media.js','sharing.js','shared-copy.js','share-media.js','journal-media-editor.js','journal-viewer.js','sync-crypto.js',
-    'sync.js','sync-files.js','icloud.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js','activity.js','books.js','inbox-review.js','follow-ups.js','item-restore.js','feature-guide.js','settings-help.js','guide-tasks.js','guide-journal.js','guide-platform.js'];
+    'sync.js','sync-files.js','icloud.js','onedrive.js','sync-ui.js','sync-config.js','workspace.js','task-editor.js','android-backup.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js','activity.js','books.js','inbox-review.js','follow-ups.js','item-restore.js','feature-guide.js','settings-help.js','guide-tasks.js','guide-journal.js','guide-platform.js'];
   for(const asset of assets)copyFileSync(join(root,'app',asset),join(destination,asset));
   copyFileSync(join(root,'LICENSE'),join(destination,'Kritado-LICENSE.txt'));
   copyFileSync(join(root,'NOTICE'),join(destination,'Kritado-NOTICE.txt'));

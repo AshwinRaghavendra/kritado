@@ -1,4 +1,4 @@
-import {captureZone,readZone} from './record-time.js';
+import {captureZone,readZone,completionDay} from './record-time.js';
 import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, currentRecord, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -9,7 +9,7 @@ export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color :
 export const MAX_BACKUP = 256 * 1024 * 1024;
 export const MAX_BACKUP_FILE = 128 * 1024 * 1024;
 export const MAX_FILE = 5 * 1024 * 1024;
-const MAX_BACKUP_BASE64 = 40 * 1024 * 1024;
+const MAX_BACKUP_BASE64 = 96 * 1024 * 1024;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const momentPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const idPattern = /^[A-Za-z0-9:_-]{1,100}$/;
@@ -243,7 +243,7 @@ export function nextOccurrence(task, today = dayKey()) {
   const series = task.series || task.id;
   return makeTask(task.title, {
     ...task, ...(task.checkBack!==undefined?{checkBack:''}:{}), id: series + ':' + (task.occurrence + 1), series, seed, anchor,
-    occurrence: task.occurrence + 1, completed: 0, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
+    occurrence: task.occurrence + 1, completed: 0, completedLocal:null, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
     created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', calendarStart:null, occurrenceSchedule:null, dailySelection:'', dismissedDay:'',
     planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,
     due: schedule.due ? shiftDay(schedule.due, days) : '',
@@ -469,6 +469,7 @@ function validateBackup(data,individualSyncRecord) {
         anchor:Math.min(31,Math.max(0,Math.trunc(value.anchor)||0)), series:key(value.series), seed:day(value.seed),
         occurrence:Math.max(0,Math.min(10000000,Math.trunc(value.occurrence)||0)),
         created:timestamp(value.created),completed:timestamp(value.completed),deleted:timestamp(value.deleted), nextId:key(value.nextId),
+        ...(typeof value.completedLocal==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})$/.test(value.completedLocal)&&Number.isFinite(Date.parse(value.completedLocal))?{completedLocal:value.completedLocal}:{}),
         ...(value.createdZone!=null?{createdZone:readZone(value.createdZone)}:{}),
         ...details, repeatUntil:day(value.repeatUntil),
         history:details.history.map(h => ({...h, planned:day(h.planned), due:day(h.due)}))
@@ -586,7 +587,7 @@ export function calendarIndex(tasks, personalDates=false) {
   }
   for (const task of tasks) {
     if (task.deleted || task.skipped) continue;
-    if (task.completed) entry(dayKey(new Date(task.completed))).done.push(task);
+    if (task.completed) entry(completionDay(task)).done.push(task);
     else {
       if(task.planned) entry(task.planned).plan.push(task);
       if(task.due) entry(task.due).due.push(task);

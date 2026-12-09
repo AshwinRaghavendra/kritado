@@ -1,7 +1,6 @@
 import {makeJournal} from './model.js';
 import {journalHistory, MAX_JOURNAL_BODY} from './phase1.js';
 
-export const MAX_ENTRIES_PER_DAY=20;
 const chronological=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
 export const journalKey=value=>value.normalize('NFKC').toLowerCase();
 export const journalHasContent=entry=>Boolean(entry.body.trim()||entry.title||entry.tags?.length||

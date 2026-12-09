@@ -1,3 +1,4 @@
+import {taskChanges,taskFileIds,stageTaskFile,taskEditTransaction} from './task-editor.js';
 import {reviewInbox} from './inbox-review.js';
 import {reviewFollowUps} from './follow-ups.js';
 import {openItemRestore} from './item-restore.js';
@@ -6,7 +7,7 @@ import {createPlanningPanel} from './planning-panel.js';
 import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
-import {recordClock,recordedAt} from './record-time.js';
+import {recordClock,recordedAt,completionDay,completionFields} from './record-time.js';
 import {calendarStream,activityDays} from './activity.js';
 import {$,escape,fmt,longDate,now,weekDayFormat,formatClock,formError,icon} from './ui.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
@@ -15,7 +16,7 @@ import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} from './backup.js';
 import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
 import { native, isAndroid, isIOS, isWindows } from './native.js';
-import {Journal, journalHasContent, journalKey, journalKind, withJournalRevision, MAX_ENTRIES_PER_DAY} from './journal.js';
+import {Journal, journalHasContent, journalKey, journalKind, withJournalRevision} from './journal.js';
 import {showMediaEditor,focusMediaCaret} from './journal-media-editor.js';
 import {showJournalViewer} from './journal-viewer.js';
 import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
@@ -41,7 +42,6 @@ const calendarWeekStart = date => {
 };
 const state = { date:now(), day:now(), followToday:true, mode:'day', scope:'all', rail:false, calendarLayer:'tasks', calendarDetail:false, inlineDraft:'', inlineDue:'', inlineList:null, inlineLiteral:false, inlineFields:[], limit:50, busy:false, ready:false };
 const journal=new Journal(data.journal,(entry,staged=[])=>{
-  if(!data.journal.has(entry.id))assertJournalRoom(entry.day);
   const upsert=staged.filter(file=>entry.attachments?.includes(file.id)&&!data.attachment.has(file.id))
     .map(({id,name,mime})=>put('attachment',{id,name,mime,draftFile:id}));
   const removed=mediaFileIds(data.journal.get(entry.id))
@@ -83,7 +83,7 @@ const preferences = () => {
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
 const planner=createPlanningPanel({tasks,lists:()=>[...data.list.values()].filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader});
-const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,datedCount:day=>journal.datedCount(day),
+const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
   afterImport(format,id){
     state.mode='day';state.rail=false;
     if(format==='kritado-list'){state.scope=id;render();}
@@ -250,7 +250,13 @@ function storeDraft(id, draft) {
   const previous=drafts.get(id);
   if(draft)drafts.set(id,draft);
   else drafts.delete(id);
-  if(draft||previous)persistDrafts();
+  if(draft||previous){
+    const saved=persistDrafts();
+    const retired=previous?.snapshot?.changes?.files?.filter(file=>!draft?.snapshot?.changes?.files?.some(f=>f.id===file.id))||[];
+    if(retired.length)void saved.then(async ok=>{
+      if(ok)for(const file of retired)await native('draftFileRemove',{id:file.id}).catch(()=>{});
+    });
+  }
 }
 function stashEditor() {
   if(!editor?.form.isConnected)return;
@@ -268,6 +274,7 @@ function mountEditor(form, key, label, incoming=false) {
   if(saved?.values) {
     writeEditor(form,saved,updateSections);
     if(form.id==='task-form') {
+      if(saved.changes)form.taskChanges=structuredClone(saved.changes);
       $('step-rows').innerHTML=(Array.isArray(saved.steps)?saved.steps:[]).filter(step=>typeof step?.text==='string').slice(0,200).map(stepRow).join('');
     }
     editor.last=JSON.stringify(readEditor(form));
@@ -729,7 +736,7 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null) {
   if(t.steps.length&&!scopedActive(t)) meta.push('<span>'+t.steps.filter(s=>s.done).length+'/'+t.steps.length+' steps</span>');
   if(t.repeat!=='none'&&(!todayRow||t.repeatPaused)) meta.push('<span>'+(t.repeatPaused?'Repeat paused':'Repeats')+'</span>');
   if(t.skipped) meta.push('<span>Skipped</span>');
-  if(t.completed) meta.push('<span>Done '+escape(showDate(dayKey(new Date(t.completed))))+'</span>');
+  if(t.completed) meta.push('<span>Done '+escape(showDate(completionDay(t)))+'</span>');
   if(t.tags.length&&!todayRow) meta.push('<span>'+escape(t.tags.slice(0,2).map(tag=>'#'+tag).join(' '))+'</span>');
   const active=scopedActive(t), showDetails=active&&(!inlineChild||inTree)&&context!=='search'&&(t.steps.length||children.length);
   const planning=active&&context==='agenda';
@@ -867,7 +874,10 @@ function todayAttention(groups){
   const filters=Object.entries(attentionLabels).map(([key,label])=>
     '<button type="button" data-action="today-filter" data-id="'+key+'" aria-label="'+label+' · '+groups[key].length+'" aria-pressed="'+(todayFilter===key)+'" aria-controls="agenda-content">'+
     '<strong>'+groups[key].length+'</strong><span>'+label+'</span></button>').join('');
-  return '<div class="today-counts" role="group" aria-label="Today task filters">'+filters+'</div><div class="today-choices">'+
+  const hits=Object.keys(attentionLabels).flatMap(key=>groups[key]);
+  const distinct=new Set(hits.map(task=>task.id)).size;
+  const overlap=hits.length>distinct?'<p class="hint">'+distinct+' distinct tasks. Some appear in two or more filters.</p>':'';
+  return '<div class="today-counts" role="group" aria-label="Today task filters">'+filters+'</div>'+overlap+'<div class="today-choices">'+
     (todayFilter!=='all'?'<button class="quiet" data-action="today-filter" data-id="all">Show all</button>':'')+
     '<button class="quiet" data-action="suggest-today">Choose tasks</button></div>';
 }
@@ -902,7 +912,7 @@ function renderAgenda(visible,forecast) {
       (rows.length>slice.length?'<button class="quiet more" data-action="more">Show more</button>':'')+'</div>';
   }
   const date=state.date;
-  const done=state.scope==='all'||state.scope==='completed'?visible.filter(t=>!t.deleted&&t.completed&&dayKey(new Date(t.completed))===date).sort((a,b)=>b.completed-a.completed):[];
+  const done=state.scope==='all'||state.scope==='completed'?visible.filter(t=>!t.deleted&&t.completed&&completionDay(t)===date).sort((a,b)=>b.completed-a.completed):[];
   const activeView = state.scope !== 'completed' && state.scope !== 'trash';
   selectInlineContext(activeView);
   const context = state.scope === 'all' && date !== now() ? 'Plan for ' + showDate(date) : 'Add a task';
@@ -943,8 +953,8 @@ function renderAgenda(visible,forecast) {
   } else if(state.scope==='completed'){
     const completed=visible.filter(t=>t.completed&&!t.deleted).sort((a,b)=>b.completed-a.completed);
     content=section('On this date',done,'No tasks completed on this date.')+
-      (completed.some(t=>dayKey(new Date(t.completed))!==date)
-        ? section('Other dates',completed.filter(t=>dayKey(new Date(t.completed))!==date),'') : '');
+      (completed.some(t=>completionDay(t)!==date)
+        ? section('Other dates',completed.filter(t=>completionDay(t)!==date),'') : '');
   } else if(state.scope==='deadlines'){
     const open=visible.filter(scopedActive).sort(deadlineOrder);
     content=section('By due date',open.filter(t=>t.due),'No tasks with a deadline.')+
@@ -1124,7 +1134,7 @@ function renderJournalDayTimeline(host,action) {
       (previews&&body?'<span class="journal-preview">'+escape(journalExcerpt(body,''))+'</span>':'')+'</button></article>';
   });
   refreshJournalMarkup(host,'<div class="calendar-journal-heading"><h2>Journal entries</h2>'+
-    (entries.length<MAX_ENTRIES_PER_DAY?'<button class="quiet journal-write-action" data-action="'+action+'">Write entry</button>':'')+'</div>'+
+    '<button class="quiet journal-write-action" data-action="'+action+'">Write entry</button>'+'</div>'+
     (rows.length?'<div class="journal-timeline">'+rows.join('')+'</div>':'<p class="group-empty">No entries on this day.</p>'));
 }
 function renderCalendarJournal() {
@@ -1155,7 +1165,7 @@ function renderCalendarStream(visible,forecast) {
   const group=(title,rows)=>rows.length?'<section class="stream-group"><h3>'+title+'</h3>'+rows.slice(0,state.limit).map(streamRow).join('')+
     (rows.length>state.limit?'<button class="quiet" data-action="more">Show more '+title.toLowerCase()+'</button>':'')+'</section>':'';
   const create='<div class="stream-actions"><button class="quiet" data-action="add-date">Add task</button>'+
-    (entries.length<MAX_ENTRIES_PER_DAY?'<button class="quiet" data-action="calendar-write">Write entry</button>':'')+'</div>';
+    '<button class="quiet" data-action="calendar-write">Write entry</button>'+'</div>';
   refreshJournalMarkup($('calendar-day-stream'),create+group('Tasks',items.filter(item=>item.kind==='task'))+
     (forecast.length?'<section class="stream-group"><h3>Repeat previews</h3>'+forecast.slice(0,state.limit).map(t=>'<button class="stream-title" data-action="task" data-id="'+
       escape(t.id)+'">'+escape(t.title)+(t.tentative?' · estimated':'')+'</button>').join('')+(forecast.length>state.limit?'<button class="quiet" data-action="more">Show more repeat previews</button>':'')+'</section>':'')+
@@ -1261,7 +1271,6 @@ function startWriting(day=state.scope==='journal'&&journalView!=='day'?now():sta
   const entries=journal.entries(day);
   let entry=entries.find(row=>row.type==='entry'&&!data.journal.has(row.id)&&!journal.pending.has(row.id)&&!journalHasContent(row));
   if(!entry){
-    if(entries.length>=MAX_ENTRIES_PER_DAY){notify('This day already has '+MAX_ENTRIES_PER_DAY+' entries. Choose an existing entry to continue.');return;}
     entry=journal.start(day);
   }
   openJournal(day,entry.id);
@@ -1368,7 +1377,6 @@ function renderJournal(all) {
   dayTimeline.hidden=writing;
   if(!writing)renderJournalDayTimeline(dayTimeline,'start-writing');
   host.hidden=!writing;
-  $('journal-day-limit').hidden=writing||entries.length<MAX_ENTRIES_PER_DAY;
   $('journal-rollover').hidden=!journalRollover;
   const previous=host.firstElementChild;
   if(previous&&previous.dataset.id!==journalEntryId){
@@ -1411,6 +1419,7 @@ function renderJournal(all) {
     }
     refreshJournalMarkup(card.querySelector('.journal-label'),escape(longDate(entry.day)+' · '+journalKind(entry))+
       ' · <time>'+escape(recordClock(entry))+'</time>');
+    card.querySelector('[data-action=journal-history]').textContent='Version history ('+(entry.history?.length||0)+')';
     const title=card.querySelector('.journal-title-field');
     if(title.value!==journal.title(id))title.value=journal.title(id);
     const field=card.querySelector('textarea');
@@ -1437,7 +1446,7 @@ function renderJournal(all) {
   const added=[];
   for(const task of all){
     if(task.deleted)continue;
-    if(task.completed&&dayKey(new Date(task.completed))===date)journalCompleted.push(task);
+    if(task.completed&&completionDay(task)===date)journalCompleted.push(task);
     if(task.created&&dayKey(new Date(task.created))===date)added.push(task);
   }
   if(insertCompleted)insertCompleted.hidden=!journalCompleted.length;
@@ -1502,7 +1511,6 @@ async function saveJournalEditor(id,keepWriting=false) {
     const draft=journal.pending.get(id);
     if(!draft)return false;
     const day=draft.entry.day;
-    assertJournalRoom(day);
     const copy=journal.start(day);
     const {body,title,formatted}=draft, metadata=journal.editing(id);
     journal.input(copy.id,body,title,formatted);
@@ -1641,7 +1649,6 @@ async function changeJournalTrash(id,action) {
   }
   const deleting=action==='journal-delete';
   if(Boolean(saved.deleted)===deleting)return;
-  if(!deleting)assertJournalRoom(saved.day);
   const stamp=Date.now();
   const updated={...saved,updated:stamp,deleted:deleting?stamp:0};
   await commit([put('journal',updated)]);
@@ -1904,9 +1911,10 @@ function journalFileSheet(id) {
     '<button type="button" class="quiet" data-action="journal-pick-photo" data-id="'+escape(id)+'">Choose photo</button>'+
     (!isIOS?'<button type="button" class="quiet" data-action="journal-capture-photo" data-id="'+escape(id)+'">Take photo</button>'+
     '<button type="button" class="quiet" data-action="journal-record-audio" data-id="'+escape(id)+'">Record audio</button>':'')+'</div>'+
-    '<p class="hint">Up to 5 MB per file.</p>'+formError()+
+    '<p class="hint" data-media-usage>5 MiB per file · 72 MiB shared by tasks and journal.</p>'+formError()+
     ((entry.attachments||[]).length?'<div class="journal-entry-media">'+entry.attachments.map(key=>journalFileInfo(key,id))
       .filter(Boolean).map(file=>'<div>'+journalFileTile(file,entry)+((imageTypes.has(file.mime)||file.mime==='application/pdf')?'<button type="button" class="quiet" data-action="journal-place-file" data-id="'+escape(file.id)+'" data-entry="'+escape(id)+'">Place at cursor</button>':'')+'</div>').join('')+'</div>':'')+'</section>','sheet-title');
+  showMediaUsage();
   observeJournalMedia($('journal-file-controls'));
 }
 
@@ -2263,7 +2271,6 @@ async function createJournalTask(form) {
       const original=data.task.get(origin);
       if(!original||original.deleted)throw new Error('This task is unavailable.');
       let entry=reviewEntry(day,kind);
-      if(!entry||!data.journal.has(entry.id))assertJournalRoom(day);
       if(!entry)entry=makeJournal(day,{type:kind});
       await write(addJournalTask(entry,origin));
     });
@@ -2301,9 +2308,6 @@ function addJournalTask(entry,id) {
   return {...entry,taskIds:[...ids,id],updated:Date.now()};
 }
 
-function assertJournalRoom(day) {
-  if(journal.datedCount(day)>=MAX_ENTRIES_PER_DAY)throw new Error('That date already has 20 journal entries.');
-}
 
 function resetJournalReview() {
   reviewMode='';reviewLimit=15;reviewDismissed.clear();
@@ -2327,7 +2331,7 @@ function renderJournalReview(all=tasks()) {
   const planned=all.filter(t=>scopedActive(t)&&t.planned>=first&&t.planned<=last&&!reviewDismissed.has(t.id)).sort(planSort);
   const completed=all.filter(t=>{
     if(t.deleted||!t.completed)return false;
-    const day=dayKey(new Date(t.completed));
+    const day=completionDay(t);
     return day>=first&&day<=last;
   }).sort((a,b)=>b.completed-a.completed);
   panel.innerHTML='<button type="button" class="quiet calendar-back" data-action="journal-close-review">Back to day</button>'+
@@ -2594,7 +2598,7 @@ async function saveSharedContent(form){
   const id=key.slice('share:'.length);
   if(task)changes.push(put('task',makeTask(title,{id,listId:preferences().defaultList||'',notes:body,attachments})));
   else{
-    const day=now();assertJournalRoom(day);
+    const day=now();
     changes.push(put('journal',makeJournal(day,{id:'j:'+id,title,body,attachments,tags:f.destination.value==='note'?['saved-note']:[]})));
   }
   await commit(changes);
@@ -2890,8 +2894,6 @@ function openTask(id, showJournal=false) {
   const t=localPlan(saved);
   const d=taskDetails(t);
   const repeatLabels={none:'Never',daily:'Daily',weekdays:'Weekdays',weekly:'Weekly',monthly:'Monthly',yearly:'Yearly'};
-  const fileRows=t.attachments.map(a=>data.attachment.get(a)).filter(Boolean).map(a=>
-    '<div class="file-row"><button type="button" class="quiet" data-action="attachment-open" data-id="'+escape(a.id)+'">'+escape(a.name)+'</button><button type="button" class="quiet" data-action="attachment-remove" data-id="'+escape(a.id)+'" aria-label="Remove '+escape(a.name)+'">'+icon('x')+'</button></div>').join('');
   const steps=t.steps.map((s,i)=>stepRow(s,i)).join('');
   dialog(sheetHeader(t.deleted?'Task in Trash':t.completed?'Completed task':'Edit task')+
     '<form id="task-form" class="task-fields" data-id="'+escape(t.id)+'"><label class="sr-only" for="task-title">Task title</label>'+
@@ -2934,13 +2936,13 @@ function openTask(id, showJournal=false) {
     '<details><summary>Subtasks</summary>'+
     (d.parentId&&data.task.has(d.parentId)?'<p>Subtask of <button type="button" class="quiet" data-action="task" data-id="'+escape(d.parentId)+'">'+escape(data.task.get(d.parentId).title)+'</button></p>':'')+
     '<ul class="detail-list">'+tasks().filter(child=>child.parentId===t.id&&!child.deleted).map(child=>'<li><button type="button" class="quiet" data-action="task" data-id="'+escape(child.id)+'">'+(child.completed?icon('check')+'<span class="sr-only">Completed </span>':'')+escape(child.title)+'</button></li>').join('')+
-    '</ul><button type="button" class="outline" data-action="subtask-add">Add subtask</button>'+
+    '</ul><div id="pending-subtasks"></div><button type="button" class="outline" data-action="subtask-add">Add subtask</button>'+
     (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+'</details>'+
     '</div></details><details class="detail-extra task-disclosure"'+(showJournal?' open':'')+'><summary>Files and task actions</summary><div class="detail-extra-fields">'+
     '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">'+icon('plus')+'Attach file</button></div>'+
     '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
     '<button type="button" class="quiet" data-action="capture-photo">Take photo</button>':'')+
-    '<button type="button" class="quiet" data-action="pick-photo">Choose photo</button></div>'+fileRows+'</div>'+
+    '<button type="button" class="quiet" data-action="pick-photo">Choose photo</button></div><p class="hint" data-media-usage>5 MiB per file · 72 MiB shared by tasks and journal.</p><div id="task-files"></div></div>'+
     (preferences().home==='tasks'&&!showJournal?'':taskJournal(t,showJournal))+notesExportOptions(id)+taskHistory(t)+
     (t.created?'<p class="hint record-stamp">Created '+escape(recordedAt(t))+'</p>':'')+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
@@ -2951,6 +2953,8 @@ function openTask(id, showJournal=false) {
   if(saved.calendarStart)form.dataset.importedStart='true';
   updateSections(form,d.section);
   mountEditor(form,'task:'+t.id,t.title);
+  paintTaskChanges(form);
+  showMediaUsage();
   $('task-checklist').open=Boolean($('step-rows').children.length);
   const alertRows=$('task-alerts'), addReminder=$('add-task-reminder');
   const reminders=[...alertRows.querySelectorAll('input')];
@@ -3166,9 +3170,8 @@ async function saveMedia(blob, name, mime, session) {
     if(mediaSession===session)journalFileSheet(session.entryId);
     return;
   }
-  const task=session.task, previous=data.task.get(task.id);
-  await commit([put('attachment',attach),put('task',{...auditEdit(previous,task),attachments:[...task.attachments,attach.id]})]);
-  finishEditor('task:'+task.id);openTask(task.id);notify('Capture attached');
+  openTask(session.task.id,true);
+  await stageEditorFile($('task-form'),attach);
 }
 async function startMedia(kind,entryId='') {
   const form=entryId?$('journal-file-controls'):$('task-form');
@@ -3228,12 +3231,12 @@ async function finishMedia() {
 function openFocus(taskId='') {
   const pref=preferences(), focus=pref.focus;
   const start=calendarWeekStart(now());
-  const week=tasks().filter(t=>!t.deleted&&t.completed&&dayKey(new Date(t.completed))>=start&&dayKey(new Date(t.completed))<=now());
+  const week=tasks().filter(t=>!t.deleted&&t.completed&&completionDay(t)>=start&&completionDay(t)<=now());
   const habits=new Map();
   for (const t of tasks().filter(t=>t.habit&&!t.deleted&&!t.skipped)) {
     const id=t.series||t.id;
     if (!habits.has(id)) habits.set(id,{name:t.title,days:new Set()});
-    if (t.completed) habits.get(id).days.add(dayKey(new Date(t.completed)));
+    if (t.completed) habits.get(id).days.add(completionDay(t));
   }
   clearInterval(focusInterval);
   dialog(sheetHeader('Focus and review')+
@@ -3309,18 +3312,18 @@ function showWelcome() {
   if(welcomeStep<0){
     const taskLabel=data.task.size?'Add a task':'Add my first task';
     const journalLabel=data.journal.size?'Write an entry':'Write my first entry';
-    dialog(sheetHeader('Welcome to Kritado')+'<div id="welcome-flow">'+homeField(welcomeHome)+
+    dialog(sheetHeader('Welcome to Kritado')+'<div id="welcome-flow">'+homeField(welcomeHome,true)+
       '<div class="welcome-start">'+
       (welcomeHome==='journal'?'':'<button type="button" class="primary" data-action="welcome-task">'+taskLabel+'</button>')+
       (welcomeHome==='tasks'?'':'<button type="button" class="'+(welcomeHome==='journal'?'primary':'quiet')+
         '" data-action="welcome-journal">'+journalLabel+'</button>')+'</div>'+formError()+
-      '<footer class="welcome-actions"><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button><button type="button" class="quiet welcome-skip" data-action="welcome-next">Try an example</button>'+
+      '<footer class="welcome-actions"><details><summary>Explore the guide</summary><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button><button type="button" class="quiet welcome-skip" data-action="welcome-next">Try an example</button></details>'+
       '<button type="button" class="quiet" data-action="welcome-finish">Skip guide</button></footer></div>',undefined,'welcome-open');
     return;
   }
   const steps=activeWelcomeSteps(welcomeHome),step=steps[welcomeStep], last=welcomeStep===steps.length-1;
   dialog(sheetHeader(step.title,'Step '+(welcomeStep+1)+' of '+steps.length)+
-    '<div id="welcome-flow">'+(welcomeStep===0?homeField(welcomeHome):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
+    '<div id="welcome-flow">'+(welcomeStep===0?homeField(welcomeHome,true):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
     '<section class="welcome-example" aria-label="Practice example"><div class="welcome-example-label">'+
     icon(welcomeHome==='journal'||welcomeHome==='both'&&last?'notebook-pen':'calendar-days')+'<span id="welcome-practice-note">Practice only. This example won’t change your workspace.</span></div>'+
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
@@ -3388,9 +3391,10 @@ function applyHome(){
   journalReturn=null;journalEntrySource=null;journalEntryId='';journalEditingId='';resetJournalReview();journalView='timeline';
   Object.assign(state,{scope:preferences().home==='journal'?'journal':'all',mode:'day',date:now(),followToday:true,rail:false});
 }
-function homeField(value){
-  return '<label>Home workspace<select name="home">'+[['both','Tasks + Journal'],['tasks','Tasks'],['journal','Journal']].map(([key,label])=>
-    '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+'</select></label>';
+function homeField(value,welcome=false){
+  return '<label>Home workspace<select name="home"'+(welcome?' aria-describedby="home-explanation"':'')+'>'+(welcome?'<optgroup label="Choose what opens first">':'')+[['both','Tasks + Journal'],['tasks','Tasks'],['journal','Journal']].map(([key,label])=>
+    '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+(welcome?'</optgroup>':'')+'</select></label>'+
+    (welcome?'<p id="home-explanation" class="hint">Choose what opens first. Change it anytime in Settings.</p>':'');
 }
 let syncRenderFrame=0;
 const backupSavedActions=new WeakMap();
@@ -3731,7 +3735,7 @@ function shareSelection(form) {
     scope==='all'?'Tasks · '+showDate(day):name;
   const all=tasks().map(localPlan);
   const selected=['all','deadlines'].includes(scope)?all:all.filter(task=>scope==='unscheduled'?!task.planned&&!task.due:task.listId===scope);
-  const rows=completed?selected.filter(task=>!task.deleted&&task.completed&&dayKey(new Date(task.completed))===day).sort(sortTasks):
+  const rows=completed?selected.filter(task=>!task.deleted&&task.completed&&completionDay(task)===day).sort(sortTasks):
     scope==='all'?Object.values(openDayTasks(all,day)).flat():selected.filter(scopedActive).sort(scope==='deadlines'?deadlineOrder:sortTasks);
   return {title,rows:rows.map(({title,completed})=>({title,completed}))};
 }
@@ -3890,7 +3894,10 @@ async function importBackup(isCurrent){
   }
   previewRestore(file.name,readBackup(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
 }
+function affectedRestoreDrafts(){return drafts.size-retainedOnRestore(drafts).size;}
 function previewRestore(name,parsed,route='import',nested=false){
+  flushDrafts();
+  const affected=affectedRestoreDrafts();
   const tasks=parsed.filter(r=>r.kind==='task').length,lists=parsed.filter(r=>r.kind==='list').length;
   const bookCount=parsed.filter(row=>row.kind==='book').length;
   dialog(sheetHeader('Restore backup','REVIEW')+'<p>'+tasks+
@@ -3898,11 +3905,12 @@ function previewRestore(name,parsed,route='import',nested=false){
     '<p>Journal entries: '+parsed.filter(r=>r.kind==='journal').length+'</p>'+
     (bookCount?'<p>Books: '+bookCount+'</p>':'')+
     '<button type="button" class="primary" data-action="recover-item">Recover one item</button>'+
-    '<details><summary>Replace entire workspace</summary><p class="restore-notice">Replacing the workspace discards existing tasks, entries and editor drafts on this device.</p>'+
-    '<p class="hint">Export your current workspace first if you may need it again.</p>'+
+    '<details><summary>Replace entire workspace</summary><p class="restore-notice">This replaces the saved records on this device.</p>'+
+    (affected?'<p>'+affected+' unsaved editor '+(affected===1?'draft':'drafts')+'. Save or discard before replacing.</p><button type="button" data-action="drafts">Review drafts</button>':'')+
+    '<p class="hint">A protected copy contains saved records. Save any drafts you want to include.</p>'+
     '<p class="hint">If cloud sync is connected, sync your pending edits and disconnect this device before replacing the workspace.</p>'+formError()+
     '<details><summary>Save a protected copy of the current workspace</summary>'+backupPasswordForm()+'</details>'+
-    '<div class="form-actions"><button type="button" class="primary" data-action="import-confirm">Replace workspace</button></div></details>','sheet-title',route,nested);
+    '<div class="form-actions"><button type="button" class="primary" data-action="import-confirm"'+(affected?' disabled':'')+'>Replace workspace</button></div></details>','sheet-title',route,nested);
   importDraft=parsed;
 }
 async function reload(fromHome=false){
@@ -3916,7 +3924,7 @@ async function toggleComplete(id){
   const t=data.task.get(id);if(!t||t.deleted||t.skipped)return;
   if(t.completed){
     const next=t.nextId&&data.task.get(t.nextId);
-    const day=next?.createdZone?recordedAt(next).slice(0,10):dayKey(new Date(t.completed));
+    const day=next?.createdZone?recordedAt(next).slice(0,10):completionDay(t);
     const original=next&&next.created===t.completed&&nextOccurrence(t,day);
     let safe=false;
     if(original){
@@ -3925,7 +3933,7 @@ async function toggleComplete(id){
       else delete original.createdZone;
       safe=disposableOccurrence(original,data.task,data.journal);
     }
-    const updated={...t,completed:0,nextId:''};
+    const updated={...t,...completionFields(0),nextId:''};
     await commit([put('task',updated)],safe?[remove('task',next.id)]:[]);
     notify('Task reopened');return;
   }
@@ -3934,7 +3942,7 @@ async function toggleComplete(id){
 async function advanceTask(t,skip){
   const stamp=Date.now(), candidate=nextOccurrence(t);
   const next=candidate&&!data.task.has(candidate.id)?{...candidate,created:stamp}:null;
-  const after={...t,completed:skip?0:stamp,skipped:skip?stamp:0,nextId:next?.id||candidate?.id||''};
+  const after={...t,...completionFields(skip?0:stamp),skipped:skip?stamp:0,nextId:next?.id||candidate?.id||''};
   await commit([put('task',after),...(next?[put('task',next)]:[])]);
   notify(skip?'Occurrence skipped':next?'Done · next occurrence scheduled':'Task completed',async ()=>{
     const restored=undoTaskChange(t,after,data.task.get(t.id));
@@ -4000,17 +4008,34 @@ async function applyRepeatCleanup(exportOnly){
     notify(current.length+' restored');
   });
 }
+function showMediaUsage(){
+  const hint=document.querySelector('#sheet [data-media-usage]');
+  if(!hint)return;
+  native('attachmentSize').then(chars=>{
+    if(!Number.isFinite(chars)||!hint.isConnected)return;
+    const used=chars*0.75/(1024*1024);
+    hint.textContent=used.toFixed(1)+' of 72 MiB used · 5 MiB per file.'+
+      (used>=60?' Export a backup, then remove unused attachments to free space.':'');
+  }).catch(()=>{});
+}
+function paintTaskChanges(form){
+  const changes=taskChanges(form),task=data.task.get(form.dataset.id);
+  $('task-files').innerHTML=taskFileIds(task,changes).map(id=>{
+    const staged=changes.files.find(file=>file.id===id), name=staged?.name||data.attachment.get(id)?.name||'Attachment';
+    return '<div class="file-row">'+(staged?'<span>'+escape(name)+' · Added to draft</span>':'<button type="button" class="quiet" data-action="attachment-open" data-id="'+escape(id)+'">'+escape(name)+'</button>')+
+      '<button type="button" class="quiet" data-action="attachment-remove" data-id="'+escape(id)+'" aria-label="Remove '+escape(name)+'">'+icon('x')+'</button></div>';
+  }).join('');
+  $('pending-subtasks').innerHTML=changes.children.map(child=>'<div class="file-row"><span>'+escape(child.title)+'</span><button type="button" class="quiet" data-action="remove-pending-child" data-id="'+escape(child.id)+'" aria-label="Remove '+escape(child.title)+'">'+icon('x')+'</button></div>').join('');
+}
+function taskChangesChanged(form){paintTaskChanges(form);stashEditor();}
+async function stageEditorFile(form,file){
+  await stageTaskFile(form,data.task.get(form.dataset.id),file,{native,current:currentSheet,changed:()=>taskChangesChanged(form)});
+}
 async function addAttachment(purpose='attachment') {
-  const form=$('task-form'), task=data.task.get(form.dataset.id);
-  const revised=fieldsFromForm(form,task);if(!revised.title)throw new Error('Enter a task title first.');
-  if(task.attachments.length>=25)throw new Error('This task already has 25 attachments.');
-  const file=await native('pick',{purpose});if(!file)return;
+  const form=$('task-form'), file=await native('pick',{purpose});
+  if(!file||!currentSheet(form))return;
   if(purpose==='photo'&&!canPreviewImage(file.mime,file.content))throw new Error('Choose a supported PNG, JPEG, or WebP photo under 5 MB.');
-  const current=await native('attachmentSize');
-  if(current+file.content.length>40*1024*1024)throw new Error('The workspace attachment limit is about 30 MB.');
-  const attach={id:crypto.randomUUID(),...file};
-  await commit([put('attachment',attach),put('task',{...revised,attachments:[...task.attachments,attach.id]})]);
-  finishEditor('task:'+task.id);openTask(task.id);notify('File attached');
+  await stageEditorFile(form,{...file,id:crypto.randomUUID()});
 }
 async function attachmentChoice(id){
   const attachment=await native('asset',{id});
@@ -4061,7 +4086,7 @@ async function editBatch(form){
     else if(operation==='done'){
       const next=nextOccurrence(t);
       if(next&&!data.task.has(next.id))nextItems.set(next.id,{...next,created:stamp});
-      result={...t,completed:stamp,nextId:next?.id||''};
+      result={...t,...completionFields(stamp),nextId:next?.id||''};
     }else throw new Error('Select a valid action.');
     changes.push(put('task',result));
   }
@@ -4302,7 +4327,6 @@ function onAction(e){
         return;
       }
       const rows=journal.entries(state.date);
-      if(rows.length>=MAX_ENTRIES_PER_DAY){notify('That date already has 20 journal entries');return;}
       const entry=journal.start(state.date);
       journal.input(entry.id,template);openJournal(state.date,entry.id,true);return;
     }
@@ -4335,7 +4359,6 @@ function onAction(e){
     case 'journal-review-write':{
       const day=reviewPeriod().first;
       const existing=reviewEntry(day,reviewMode);
-      if(!existing&&journal.entries(day).length>=MAX_ENTRIES_PER_DAY){notify('That date already has 20 journal entries');return;}
       openJournal(day,(existing||journal.start(day,{type:reviewMode})).id,true);
       return;
     }
@@ -4514,7 +4537,8 @@ function onAction(e){
         const form=$('task-form'), t=data.task.get(form.dataset.id), updated=fieldsFromForm(form,t);
         if(!scopedActive(t)||updated.repeat==='none'||!updated.title)break;
         if(updated.repeatPaused)throw new Error('Resume the repeat before skipping it.');
-        await advanceTask(auditEdit(t,updated),true);finishEditor('task:'+t.id);closeSheet();break;
+        stashEditor();if(drafts.has('task:'+t.id))throw Error('Save or cancel your edits before skipping this occurrence.');
+        await advanceTask(t,true);finishEditor('task:'+t.id);closeSheet();break;
       }
       case 'restore-edit':{
         const task=data.task.get($('task-form')?.dataset.id), version=task?.history?.[Number(id)];
@@ -4540,8 +4564,10 @@ function onAction(e){
         if(!revised.title)throw new Error('Enter a task title first.');
         const title=prompt('Subtask title')?.trim().slice(0,500);
         if(!title)break;
-        const child=makeTask(title,{listId:revised.listId,section:revised.section,parentId:revised.id});
-        await commit([put('task',auditEdit(task,revised)),put('task',child)]);finishEditor('task:'+task.id);openTask(child.id);notify('Subtask added');break;
+        const changes=taskChanges(form);
+        if(changes.children.length>=200)throw Error('Save these subtasks before adding more.');
+        changes.children.push({id:crypto.randomUUID(),title});
+        taskChangesChanged(form);break;
       }
       case 'remove-filter':{
         await commit([put('settings',{...preferences(),filters:preferences().filters.filter(f=>f.id!==id)})]);closeSheet();break;
@@ -4658,7 +4684,7 @@ function onAction(e){
       case 'duplicate':{
         const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
         if(!t.title)throw new Error('Enter a title before duplicating.');
-        const copy=makeTask(t.title,{...t,id:crypto.randomUUID(),created:Date.now(),calendarStart:null,calendarSource:'',occurrenceSchedule:null,agendaRank:0,agendaOrderDay:'',dailySelection:'',dismissedDay:'',completed:0,deleted:0,series:'',seed:'',occurrence:0,nextId:'',steps:t.steps.map(s=>({...s,done:false}))});
+        const copy=makeTask(t.title,{...t,id:crypto.randomUUID(),created:Date.now(),calendarStart:null,calendarSource:'',occurrenceSchedule:null,agendaRank:0,agendaOrderDay:'',dailySelection:'',dismissedDay:'',...completionFields(0),deleted:0,series:'',seed:'',occurrence:0,nextId:'',steps:t.steps.map(s=>({...s,done:false}))});
         await commit([put('task',copy)]);openTask(copy.id);notify('Task duplicated');break;
       }
       case 'open-link':await native('openLink',{url:id});break;
@@ -4677,12 +4703,13 @@ function onAction(e){
       }
       case 'attachment-open':await attachmentChoice(id);break;
       case 'attachment-save':{const a=await native('asset',{id});if(a)await native('export',attachmentExport(a));break;}
+      case 'remove-pending-child':
       case 'attachment-remove':{
-        const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
-        if(!t.title)throw new Error('Enter a title first.');
-        const shared=assetUsed(id,t.id);
-        await commit([put('task',{...t,attachments:t.attachments.filter(a=>a!==id)})],shared?[]:[remove('attachment',id)]);
-        finishEditor('task:'+t.id);openTask(t.id);notify('Attachment removed');break;
+        const form=$('task-form'),changes=taskChanges(form);
+        if(action==='remove-pending-child')changes.children=changes.children.filter(child=>child.id!==id);
+        else if(changes.files.some(file=>file.id===id))changes.files=changes.files.filter(file=>file.id!==id);
+        else if(!changes.removed.includes(id))changes.removed.push(id);
+        taskChangesChanged(form);break;
       }
       case 'print-checklist':await printChecklist();break;
       case 'save-checklist-pdf':await printChecklist('save');break;
@@ -4823,7 +4850,6 @@ function onAction(e){
         openItemRestore(records,{data,work,dialog,sheetHeader,closeSheet,notify,readFile:id=>native('asset',{id}),
           verify:({kind,value},current,mode)=>{
             if(mode==='replace'&&(drafts.has(kind+':'+value.id)||journal.pending.has(value.id)))throw Error('Save or discard the existing draft first, or keep both copies.');
-            if(kind==='journal'&&(mode==='copy'||!current||current.deleted||current.day!==value.day))assertJournalRoom(value.day);
           },commit});break;
       }
       case 'import-confirm':{
@@ -4835,11 +4861,11 @@ function onAction(e){
         // Serialize replacement with draft checkpoints. A share arriving during the
         // native transaction is checkpointed after the retired edits have been removed.
         const restore=draftWrites.then(async()=>{
+          if(affectedRestoreDrafts())throw Error('Save or discard editor drafts before replacing the workspace.');
           const kept=retainedOnRestore(drafts);
           await native('commit',{replace:true,upsert:records,drop:[],drafts:encodeDrafts(kept)});
           journal.blank.clear();journal.pending.clear();changedJournalDrafts.clear();
           clearTimeout(journalDraftTimer);journalDraftTimer=0;
-          for(const key of drafts.keys())if(key.startsWith('task:')||key.startsWith('journal:'))drafts.delete(key);
           storageWarning=false;draftButton();
         });
         draftWrites=restore.then(()=>true,()=>false);
@@ -5138,7 +5164,6 @@ document.addEventListener('submit',e=>{
       if(!validDay(day))throw new Error('Choose a valid entry date.');
       await updateJournalEntry(id,entry=>{
         if(entry.day===day)return;
-        assertJournalRoom(day);
         return commit([put('journal',{...entry,day,updated:Date.now()})]);
       });
       if(currentSheet(form))openJournal(day,id);
@@ -5150,7 +5175,6 @@ document.addEventListener('submit',e=>{
       if(!body.trim()||body.length>MAX_JOURNAL_BODY)throw new Error('Enter a note up to 40,000 characters.');
       const entry=makeJournal(day,{body,type:'taskNote',taskIds:[id]});
       await journal.enqueue(()=>{
-        assertJournalRoom(day);
         return commit([put('journal',entry)]);
       });
       if(currentSheet(form))openTask(id,true);
@@ -5212,8 +5236,8 @@ document.addEventListener('submit',e=>{
       if(!t.title)throw new Error('Enter a task title.');
       if(t.reminder&&!localMoment(t.reminder))throw new Error('Choose a valid reminder date and time.');
       if(!canParent(t.id,t.parentId,data.task))throw new Error('This task has an invalid parent.');
-      const updated=auditEdit(previous,t.listId===previous.listId&&t.section===previous.section?t:{...t,rank:0});
-      await commit([put('task',updated)]);
+      const saved=taskEditTransaction(previous,t.listId===previous.listId&&t.section===previous.section?t:{...t,rank:0},taskChanges(form),id=>assetUsed(id,t.id));
+      await commit(saved.upsert,saved.drop);
       const stillEditing=editor?.form===form;
       finishEditor('task:'+t.id);if(stillEditing)closeSheet();notify('Task saved');
       if((t.reminder&&t.reminder!==previous.reminder)||(t.extraReminders.length&&JSON.stringify(t.extraReminders)!==JSON.stringify(previous.extraReminders)))await native('notifications');
@@ -5341,6 +5365,9 @@ addEventListener('focus',()=>{checkDay();refreshMissed();});
 setInterval(()=>{if(!document.hidden){refreshTodayDeadlines();refreshMissed();recovery.tick();}},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)recovery.tick();});
 async function boot(){
+  const shell=document.querySelector('.shell');
+  shell.inert=true;shell.setAttribute('aria-busy','true');
+  $('startup-status').textContent='Opening your workspace…';
   $('agenda').replaceChildren($('loading-template').content.cloneNode(true));
   try{
     await openProtectedDrafts();
@@ -5359,6 +5386,9 @@ async function boot(){
   }catch(error){
     $('agenda').innerHTML='<div class="load-error"><h2>Could not open Kritado</h2><p>'+escape(error.message)+'</p><button class="primary" data-action="retry">Try again</button></div>';
     state.ready=false;
+  }finally{
+    shell.inert=false;shell.removeAttribute('aria-busy');
+    $('startup-status').textContent=state.ready?'':'Could not open Kritado. Choose Try again.';
   }
 }
 boot();

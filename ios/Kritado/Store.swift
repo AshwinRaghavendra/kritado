@@ -344,8 +344,8 @@ final class Store {
                     reloadSticky = sqlite3_changes(db) > 0 || reloadSticky
                 }
             }
-            if hasAttachments, try attachmentSize() > 40 * 1024 * 1024 {
-                throw HostError(message: "Workspace attachments exceed the size limit.")
+            if hasAttachments, try attachmentSize() > 96 * 1024 * 1024 {
+                throw HostError(message: "Workspace attachment storage is full. Export a backup, then remove unused files.")
             }
             if !tag.isEmpty && !replace { reloadTag = try refreshTagPreview() }
             if listsChanged && hasSticky && !replace { reloadLists = try refreshListWidgets() }
