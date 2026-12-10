@@ -12,7 +12,8 @@ globalThis.chrome={webview:{
   postMessage({id,command,data}){
     transport.push(command);
     let value;
-    if(command==='oneDriveRead')value=connection;
+    if(command==='googleDriveCapability')value=false;
+    else if(command==='oneDriveRead')value=connection;
     else if(command==='oneDriveSave')connection=data.value;
     else if(command==='oneDriveSignIn')value={access_token:'fixture',expires_in:3600};
     else if(command==='oneDriveHttp'){
@@ -285,7 +286,7 @@ try{
   await panel.action('sync-connect');assert.equal(transport.length,before);
   const restarted=oneDriveSettings({dialog(){},header(){return '';},escape:s=>s,canApply:()=>true,onApplied(){assert.fail();}});
   await restarted.action('sync-open');
-  assert.deepEqual(transport.slice(before),['oneDriveRead','syncDisconnect','oneDriveSave']);
+  assert.deepEqual(transport.slice(before),['googleDriveCapability','oneDriveRead','syncDisconnect','oneDriveSave']);
   assert.equal(connection,'');assert.equal(jobs.size,0);assert.equal(status.textContent,'Sync is off.');
 }finally{
   Date.now=wall;globalThis.setTimeout=originalTimer;globalThis.clearTimeout=originalClear;

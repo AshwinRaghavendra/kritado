@@ -21,10 +21,14 @@ android {
     }
     sourceSets.main {
         manifest.srcFile new File(inputsDir, 'GradleManifest.xml')
-        java.srcDirs = [new File(repo, 'android/src')]
+        java.srcDirs = [new File(repo, 'android/src'), new File(repo, 'android/play')]
         res.srcDirs = [new File(inputsDir, 'res')]
         assets.srcDirs = [new File(inputsDir, 'assets')]
     }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
 }
 
 tasks.register('validateKritadoBundle', JavaExec) {

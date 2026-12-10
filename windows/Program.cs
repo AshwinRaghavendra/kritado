@@ -109,6 +109,8 @@ namespace Kritado {
         private DateTime keepAlertUntil;
         private object pendingActivation;
         private readonly OneDriveAccount oneDrive;
+        private readonly GoogleDrive googleDrive;
+        private readonly System.Threading.SemaphoreSlim googleLock=new System.Threading.SemaphoreSlim(1,1);
         private bool signingIn;
         private readonly AppFonts appFonts;
         internal Planner(string profile,string launch,string taskId,AppFonts fonts,bool wake){
@@ -116,6 +118,7 @@ namespace Kritado {
             presentTestReminders=wake||Environment.GetEnvironmentVariable("KRITADO_TEST_REMINDERS")=="1";
 #endif
             oneDrive=new OneDriveAccount(profile);
+            googleDrive=new GoogleDrive(profile);
             workspaceProfile=profile;wakeOnly=wake;
             scheduledWake=new ReminderWake(profile);
             if(wake){WindowState=FormWindowState.Minimized;ShowInTaskbar=false;}
@@ -332,6 +335,22 @@ namespace Kritado {
                 if(id<=0)return;
                 var data=Store.Object(request["data"]);
                 string command=Store.Read(request,"command");
+                if(command=="googleDriveAuthorize"||command=="googleDriveRequest"||command=="googleDriveDisconnect"){
+                    await googleLock.WaitAsync();
+                    try{
+                        object result=await Task.Run<object>(()=>{
+                            if(command=="googleDriveRequest")return googleDrive.Request(data);
+                            if(command=="googleDriveAuthorize")googleDrive.Authorize(Store.Flag(data,"interactive"));
+                            else googleDrive.Disconnect();
+                            return true;
+                        });
+                        Reply(new{id=id,ok=true,value=result});
+                    }finally{
+                        googleLock.Release();
+                        if(command=="googleDriveAuthorize"&&Store.Flag(data,"interactive")&&!IsDisposed)Reveal();
+                    }
+                    return;
+                }
                 if(command=="oneDriveHttp"||command=="microsoftTodoRead"){
                     var response=await Task.Run(()=>OneDriveHttp.Send(data,command=="microsoftTodoRead"));Reply(new{id=id,ok=true,value=response});return;
                 }
@@ -354,6 +373,7 @@ namespace Kritado {
                 working=true;ownsQueue=true;
                 object value;
                 switch(command){
+                    case "googleDriveCapability":value=googleDrive.Available;break;
                     case "ready":
                         if(!ready&&!wakeOnly){
                             var pinned=await Task.Run(()=>store.PinnedJournals());

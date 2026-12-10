@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>@TITLE@ · Kritado</title>
+  <style>
+    :root { color-scheme:light dark; font-family:"Segoe UI",system-ui,sans-serif; color:#16293b; background:#fafbfd; }
+    body { margin:0; min-height:100vh; min-height:100svh; display:grid; place-items:center; }
+    main { width:min(28rem,calc(100% - 3rem)); padding:3rem 0; }
+    .brand { display:flex; align-items:center; gap:.65rem; font-size:1.2rem; font-weight:650; }
+    svg { width:2.3rem; height:2.3rem; }
+    h1 { font-size:clamp(2rem,5vw,2.8rem); font-weight:620; letter-spacing:-.04em; line-height:1.12; margin:2.25rem 0 .75rem; }
+    p { max-width:35ch; font-size:1.1rem; line-height:1.55; color:#4b6073; margin:0; }
+    @media(prefers-color-scheme:dark){:root{background:#151e28;color:#edf3fa}p{color:#b3c2d1}}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><span aria-hidden="true">@MARK@</span>Kritado</div>
+    <h1>@TITLE@</h1>
+    <p>@MESSAGE@</p>
+  </main>
+  <script nonce="@NONCE@">window.close();</script>
+</body>
+</html>

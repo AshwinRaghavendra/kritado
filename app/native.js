@@ -47,7 +47,7 @@ export function native(command,data={}) {
     if(command==='export')return import('./android-backup.js').then(m=>m.androidExport(request,data));
     if(command==='pick'&&data.purpose==='backup')return import('./android-backup.js').then(m=>m.androidPickBackup(request,data));
   }
-  if(!windows||['oneDriveHttp','oneDriveSignIn','microsoftTodoRead','microsoftTodoSignIn'].includes(command))return request(command,data);
+  if(!windows||['googleDriveRequest','googleDriveAuthorize','oneDriveHttp','oneDriveSignIn','microsoftTodoRead','microsoftTodoSignIn'].includes(command))return request(command,data);
   const next=windowsQueue.then(async()=>{
     if(command!=='load')return request(command,data);
     const rows=await request('workspaceRows',{});
@@ -65,7 +65,7 @@ async function request(command,data) {
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error('The app did not respond in time. Reopen Kritado before trying again.'));
-    }, ['oneDriveSignIn','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'backupSeal', 'backupOpen', 'backupSnapshot', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
+    }, ['oneDriveSignIn','googleDriveAuthorize','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'backupSeal', 'backupOpen', 'backupSnapshot', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
     pending.set(id, { resolve, reject, timeout });
     try {
       const message = { id, command, data };
