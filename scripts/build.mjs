@@ -113,13 +113,24 @@ function windows(stage) {
   });
   const winmd=newest(join(sdk,'UnionMetadata'),'Windows.winmd');
   if(!winmd||contracts.some(ref=>!ref))throw new Error('Install the Windows 10 or 11 SDK with Windows Runtime metadata to build Kritado.');
+  const googleResources=[];
+  const returnPage=join(stage,'google-sign-in.html');
+  writeFileSync(returnPage,readFileSync(join(root,'windows','google-sign-in.html'),'utf8').replace('@MARK@',()=>readFileSync(brand,'utf8')));
+  googleResources.push('/resource:'+returnPage+',kritado.google-return');
+  if(process.env.KRITADO_GOOGLE_DESKTOP_CONFIG){
+    const client=JSON.parse(readFileSync(process.env.KRITADO_GOOGLE_DESKTOP_CONFIG,'utf8')).installed;
+    if(!client||!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(client.client_id)||typeof client.client_secret!=='string'||!client.client_secret)throw Error('Expected a Google installed desktop client configuration.');
+    const resource=join(stage,'google-desktop.json');
+    writeFileSync(resource,JSON.stringify({client_id:client.client_id,client_secret:client.client_secret}));
+    googleResources.push('/resource:'+resource+',kritado.google-desktop');
+  }
   const versionInfo=join(stage,'AssemblyInfo.cs');
   writeFileSync(versionInfo,'[assembly: System.Reflection.AssemblyFileVersion("'+windowsVersion+'")]\n'+
     '[assembly: System.Reflection.AssemblyInformationalVersion("'+version+'")]\n');
   run(join(framework,'csc.exe'),[
     '/nologo','/target:winexe','/platform:x64','/optimize+', '/out:'+join(bin,'Kritado.exe'),
     '/win32icon:'+icon,'/resource:'+webManifest+',kritado.web-assets',
-    ...(testing?['/define:TESTING']:[]),
+    ...googleResources,'/reference:System.Web.dll',...(testing?['/define:TESTING']:[]),
     '/reference:'+winmd,...contracts.map(ref=>'/reference:'+ref),...['System.Runtime','System.Runtime.InteropServices.WindowsRuntime','System.Runtime.WindowsRuntime'].map(name=>'/reference:'+join(framework,name+'.dll')),
     ...['WindowsBase','PresentationCore','PresentationFramework'].map(name=>'/reference:'+join(framework,'WPF',name+'.dll')),
     '/reference:'+join(framework,'WPF','System.Speech.dll'),'/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Security.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
@@ -208,7 +219,7 @@ function android(stage) {
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
     '--version-name',version,'--version-code',buildNumber,
     ...(testing?['--debug-mode']:[]),resources]);
-  run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java')]);
+  run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java'),...sources(join(android,'local'),'.java')]);
   const classesJar=join(build,'classes.jar');
   run(j('jar'),['--create','--file',classesJar,'-C',classes,'.']);
   run(j('java'),['-cp',join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--lib',jar,'--min-api','26','--output',dex,classesJar]);

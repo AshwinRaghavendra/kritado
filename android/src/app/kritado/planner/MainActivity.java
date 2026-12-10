@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // External content providers can take arbitrarily long to return. Keep workspace writes independent.
     private final ExecutorService shareReader=Executors.newSingleThreadExecutor();
+    private final GoogleGrant googleGrant=new GoogleGrant(this);
     private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
     private WebView web;
     private WebMessagePort channel;
@@ -379,6 +380,20 @@ public final class MainActivity extends Activity {
                     JSONObject d=req.getJSONObject("data");
                     Store store=Store.get(MainActivity.this);
                     switch(req.getString("command")) {
+                        case "googleDriveCapability":reply(id,googleGrant.available());break;
+                        case "googleDriveAuthorize":{
+                            final int ticket=id;runOnUiThread(()->googleGrant.authorize(ticket,d.optBoolean("interactive")));break;
+                        }
+                        case "googleDriveDisconnect":googleGrant.clear();reply(id,true);break;
+                        case "googleDriveRequest":{
+                            final int ticket=id;syncNetwork.execute(()->{
+                                try{
+                                    JSONObject response=GoogleDriveHttp.send(d,googleGrant.token());
+                                    if(response.getInt("status")==401)googleGrant.clear();
+                                    reply(ticket,response);
+                                }catch(Exception e){fail(ticket,"Google Drive request failed. Your changes are saved on this device.");}
+                            });break;
+                        }
                         case "oneDriveRead":reply(id,OneDriveAccount.read(this));break;
                         case "oneDriveSave":OneDriveAccount.save(this,d.getString("value"));reply(id,true);break;
                         case "oneDriveCancel":{
@@ -737,6 +752,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent i){
         super.onActivityResult(code,result,i);
+        if(code==91){googleGrant.result(result,i);return;}
         if((code!=21&&code!=22)||pendingFile==null)return;
         PendingFile p=pendingFile;pendingFile=null;
         if(result!=RESULT_OK||i==null||i.getData()==null){reply(p.id,null);return;}
@@ -835,10 +851,10 @@ public final class MainActivity extends Activity {
             if(channel!=null&&(HOST+"index.html").equals(web.getUrl()))channel.postMessage(new WebMessage(payload));
         });
     }
-    private void reply(int id,Object value){
+    void reply(int id,Object value){
         try{emit(new JSONObject().put("id",id).put("ok",true).put("value",value==null?JSONObject.NULL:value));}catch(JSONException ignored){}
     }
-    private void fail(int id,String error){
+    void fail(int id,String error){
         try{emit(new JSONObject().put("id",id).put("ok",false).put("error",error==null?"The operation failed.":error));}catch(JSONException ignored){}
     }
     @Override protected void onDestroy(){

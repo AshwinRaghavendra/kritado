@@ -111,13 +111,13 @@ export default async page=>{
     check((await description(choices)).includes(fontHelp),'Desktop picker did not explain the selected setting');
     await settingsIndex();
     await checkQuietHours();
-    await sheet.getByRole('button',{name:'OneDrive sync',exact:true}).click();
-    await sheet.getByRole('heading',{name:'OneDrive sync',exact:true}).waitFor();
+    await sheet.getByRole('button',{name:'Workspace sync',exact:true}).click();
+    await sheet.getByRole('heading',{name:'Workspace sync',exact:true}).waitFor();
     const cadence=sheet.getByRole('combobox',{name:'Sync on this device',exact:true});
     const files=sheet.getByRole('combobox',{name:'Files for a new workspace',exact:true});
     check(/15 seconds/i.test(await description(cadence)),'Missing always-visible sync cadence guidance');
     check(/UTF-8/i.test(await description(files)),'Missing always-visible attachment policy guidance');
-    return 'Verified always-visible Settings and OneDrive help, workspace filtering, font picker navigation, phone and desktop layouts, Save and Cancel.';
+    return 'Verified always-visible Settings and workspace sync help, workspace filtering, font picker navigation, phone and desktop layouts, Save and Cancel.';
   }finally{
     await page.unroute(workspaceRoute);
   }

@@ -127,7 +127,7 @@ export function graphDrive(client,initial,onRefresh,request=native){
 
 export async function openCloud(drive,bound,requestTextOnly=false){
   const service=drive.service||'OneDrive';
-  const recovery=drive.service==='iCloud'?'Keep a protected backup and check the original Apple Account.':'Restore the original workspace file from OneDrive history.';
+  const recovery=service==='Google Drive'?'Use a protected backup if the original Google workspace is unavailable.':drive.service==='iCloud'?'Keep a protected backup and check the original Apple Account.':'Restore the original workspace file from OneDrive history.';
   const folder=await drive.identity();
   if(bound&&bound.folder!==folder)throw Error(`Sign in with the ${service} account originally connected to this device.`);
   let body=await drive.get(marker);
@@ -153,6 +153,7 @@ export async function openCloud(drive,bound,requestTextOnly=false){
   if(bound&&Boolean(bound.textOnly)!==textOnly)throw Error('The workspace file policy changed. Restore its original marker before syncing.');
   if(!textOnly&&requestTextOnly)throw Error(`This ${service} workspace allows media. A text-only connection requires a text-only workspace.`);
   const keyHash=base64Bytes(await syncDigest(bytes64(data.key)));
+  drive.bindGeneration?.(data.id,body);
   const cipher=await batchCipher(data.key,data.id);
   const keyError=`Could not verify the workspace recovery key. ${recovery}`;
   if(bound?.keyHash){

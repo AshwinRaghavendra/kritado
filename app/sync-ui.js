@@ -1,6 +1,7 @@
 import {native,isAndroid,isIOS} from './native.js';
 import {syncTasks,compactSync} from './sync.js';
 import {androidSignIn,graphDrive,openCloud} from './onedrive.js';
+import {googleDrive} from './google-drive.js';
 import {iCloudDrive} from './icloud.js';
 import {oneDriveClientId} from './sync-config.js';
 
@@ -9,9 +10,9 @@ const cadences=new Map([['automatic',15000],['minute',60000],['five',300000],['m
 
 export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBeforeReset}){
   const mobileAuth=isAndroid||isIOS;
-  let available=!isIOS;
+  let available=!isIOS,googleAvailable=false;
   let config=null,session=null,timer=0,dueAt=0,signingIn=false,unreadable=false,busy=false,retryAt=0,status='Sync is off.';
-  let applying=null,disconnecting=false;
+  let applying=null,disconnecting=false,googleSigning=false;
   let cadence=localStorage.getItem(cadenceKey);
   if(!cadences.has(cadence))cadence='automatic';
   let inheritedLink=false,restoredCloud=null,backupReset=false;
@@ -27,7 +28,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
     clearTimeout(timer);timer=0;dueAt=0;
   }
   function schedule(delay=cadence==='automatic'?1500:cadences.get(cadence)){
-    if(!config?.fullWorkspace||cadence==='manual'||document.hidden||navigator.onLine===false)return;
+    if(!config?.fullWorkspace||config.reset||cadence==='manual'||document.hidden||navigator.onLine===false)return;
     if(busy){followUp=true;return;}
     const when=Math.max(Date.now()+delay,retryAt);
     if(timer&&dueAt<=when)return;
@@ -37,12 +38,14 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   function open(){
     const old=localStorage.getItem(legacy);
     const apple=config?.provider==='icloud'||Boolean(restoredCloud);
-    const title=isIOS?'Workspace sync':'OneDrive sync';
-    dialog(header(title,'WORKSPACE')+'<div id="onedrive-panel">'+(apple?
+    const google=config?.provider==='google';
+    const title='Workspace sync';
+    dialog(header(title,'WORKSPACE')+'<div id="onedrive-panel">'+(google?'<p>Your tasks, journal, books and supported files sync to a private app folder in your Google Drive. The folder also holds the recovery key.</p>':apple?
       '<p>Sync this workspace between iPhone and iPad using the same Apple Account. Your sync records and recovery key are stored in your private iCloud database.</p>':
       isIOS&&!config&&!inheritedLink?
       '<p>Use iCloud between iPhone and iPad, or OneDrive to include Windows and Android. Both sync tasks, lists, journals, books, supported files, templates and preferences.</p>'+
       '<p class="hint">Your chosen account holds the encrypted workspace and its recovery key.</p>':
+      googleAvailable&&!config?'<p>Choose OneDrive or Google Drive to sync between Windows and Android. Use the same provider and account on both devices. Its app folder holds your encrypted data and recovery key.</p>':
       '<p>Sync tasks, lists, journal entries, books, attachments, templates and preferences to your personal OneDrive. Sign in with the same Microsoft account to restore your workspace.</p>'+
       '<p class="hint">Anyone with access to the OneDrive app folder can recover its contents, including private journal text and files.</p>')+
       (config?.bound?'<p>Workspace files · '+(config.bound.textOnly?'UTF-8 text only':'Supported attachments')+'</p>':
@@ -54,10 +57,10 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
         .map(([value,label])=>'<option value="'+value+'"'+(value===cadence?' selected':'')+'>'+label+'</option>').join('')+
       '</select></label><p class="hint" id="onedrive-cadence-help" data-setting-hint="onedrive-cadence"></p>'+
       '<p id="onedrive-status" class="hint" role="status">'+escape(status)+'</p><div class="settings-controls">'+
-      (disconnecting?'<button class="primary" data-action="sync-disconnect">Finish disconnecting</button>':signingIn&&mobileAuth?'<button class="outline" data-action="sync-cancel">Cancel sign-in</button>':old&&!config?'<button class="outline" data-action="sync-disconnect">Disconnect preview workspace</button>':
+      (googleSigning?'<span role="status">Waiting for Google…</span>':config?.reset?'<button class="primary" data-action="sync-google-reset-resume">Resume clearing Google Drive</button>':disconnecting?'<button class="primary" data-action="sync-disconnect">Finish disconnecting</button>':signingIn&&mobileAuth?'<button class="outline" data-action="sync-cancel">Cancel sign-in</button>':old&&!config?'<button class="outline" data-action="sync-disconnect">Disconnect preview workspace</button>':
       config&&!config.fullWorkspace?'<button class="primary" data-action="sync-expand">Enable full workspace sync</button><button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
-      (config||unreadable)?'<button class="primary" data-action="sync-now">Sync now</button>'+(config?.fullWorkspace&&!apple?'<button class="quiet" data-action="sync-clean">Clean up sync history</button>':'')+(apple?'':'<button class="outline" data-action="sync-connect">Sign in again</button>')+'<button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
-      (isIOS&&(!inheritedLink||restoredCloud)?'<button class="primary" data-action="sync-icloud">'+(restoredCloud?'Reconnect iCloud':'Connect iCloud')+'</button>' :'')+(restoredCloud?'':'<button class="outline" data-action="sync-connect">Connect OneDrive</button>')+(inheritedLink?'<button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':''))+(backupReset?'<button class="outline" data-action="sync-backup-reset">Save protected backup and reset connection</button>':'')+'</div></div>');
+      (config||unreadable)?'<button class="primary" data-action="sync-now">Sync now</button>'+(config?.fullWorkspace&&!apple?'<button class="quiet" data-action="sync-clean">Clean up sync history</button>':'')+(apple?'':'<button class="outline" data-action="'+(google?'sync-google':'sync-connect')+'">Sign in again</button>')+(google?'<button class="quiet" data-action="sync-google-reset">Clear Google Drive workspace…</button>':'')+'<button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':
+      (isIOS&&(!inheritedLink||restoredCloud)?'<button class="primary" data-action="sync-icloud">'+(restoredCloud?'Reconnect iCloud':'Connect iCloud')+'</button>' :'')+(restoredCloud?'':'<button class="outline" data-action="sync-connect">Connect OneDrive</button>')+(googleAvailable&&!isIOS&&!inheritedLink?'<button class="outline" data-action="sync-google">Connect Google Drive</button>':'')+(inheritedLink?'<button class="quiet" data-action="sync-disconnect">Disconnect this device</button>':''))+(backupReset?'<button class="outline" data-action="sync-backup-reset">Save protected backup and reset connection</button>':'')+'</div></div>');
     document.querySelector('#onedrive-cadence').onchange=event=>{
       const value=event.target.value;
       if(!cadences.has(value))return;
@@ -85,6 +88,19 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       inheritedLink=true;restoredCloud=cloud.bound;
       await save(next);
       config=next;inheritedLink=false;restoredCloud=null;session=cloud;drive.bind(cloud.workspace);
+      if(visible())open();
+      return;
+    }
+    if(provider==='google'||config?.provider==='google'){
+      if(!googleAvailable)throw Error('Google Drive is unavailable in this installation.');
+      googleSigning=interactive;
+      if(interactive){show('Finish signing in with Google, then return to Kritado.');if(visible())open();}
+      try{await native('googleDriveAuthorize',{interactive});}finally{googleSigning=false;if(visible())open();}
+      const drive=googleDrive(native);
+      const cloud=await openCloud(drive,config?.bound,!config?.bound&&requestTextOnly);
+      const next={provider:'google',bound:cloud.bound,fullWorkspace:true};
+      await native('syncRead',{workspace:cloud.workspace,keys:[],names:[]});
+      await save(next);config=next;session=cloud;unreadable=false;
       if(visible())open();
       return;
     }
@@ -125,7 +141,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       (result.next?' Choose Clean up again to continue.':''));
   }
   async function run(interactive=false,expand=false,manual=false,cleanup=false,provider){
-    if(busy||disconnecting||(!interactive&&!expand&&!config?.fullWorkspace))return;
+    if(busy||disconnecting||config?.reset||(!interactive&&!expand&&!config?.fullWorkspace))return;
     if(navigator.onLine===false){show('Changes are saved on this device. Reconnect to sync.');return;}
     if(!interactive&&!expand&&Date.now()<retryAt){
       if(manual)show('Try syncing again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');
@@ -145,25 +161,60 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       if(config?.provider==='icloud')return;
       try{await clean(false);}catch(error){show('Workspace synced. History cleanup will retry. '+error.message);retryAt=Date.now()+(error.retryAfter||60)*1000;}
     }catch(error){
+      if(config?.provider==='google')session=null;
       show(error.message);retryAt=Date.now()+(error.retryAfter||15)*1000;
     }finally{
       busy=false;schedule(followUp&&cadence==='automatic'?1500:cadences.get(cadence));
     }
   }
-  async function finishDisconnect(alreadyUnlinked=false){
+  async function clearGoogle(resume){
+    if(busy||disconnecting||config?.provider!=='google'||!googleAvailable)return;
+    if(!resume){
+      const bound=config.bound;
+      saveBeforeReset(async()=>{
+        open();
+        if(config?.bound?.id!==bound.id||config.bound.folder!==bound.folder||config.reset)return;
+        if(busy){show('Backup saved. Let the current sync finish, then choose Clear Google Drive workspace again.');return;}
+        if(!confirm('Permanently clear this workspace from Google Drive? Other devices will stop syncing it. Your local records and protected backup will stay.'))return;
+        await clearGoogle(true);
+      });
+      return;
+    }
+    busy=true;stopTimer();
+    try{
+      const drive=googleDrive(native);
+      await native('googleDriveAuthorize',{interactive:true});
+      if(!config.reset){
+        const cloud=await openCloud(drive,config.bound);
+        const reset=await drive.prepareReset(cloud.bound);
+        const next={...config,reset};
+        await save(next);config=next;session=null;
+      }
+      if(visible())open();
+      show('Clearing the Google Drive workspace…');
+      while(!await drive.resumeReset(config.reset))show('Removing the remaining files from Google Drive…');
+      await save({provider:'google',disconnecting:true});
+      await finishDisconnect(false,true);
+      if(!disconnecting)show('Google Drive workspace cleared. Your records are on this device.');
+    }catch(error){session=null;show(error.message);}finally{busy=false;if(visible())open();schedule();}
+  }
+  async function finishDisconnect(alreadyUnlinked=false,google=config?.provider==='google'){
     // A persisted, token-free marker makes both local cleanup steps restartable.
-    disconnecting=true;config=null;session=null;stopTimer();retryAt=0;
+    disconnecting=true;config=google?{provider:'google',disconnecting:true}:{disconnecting:true};
+    session=null;stopTimer();retryAt=0;
     try{
       if(!alreadyUnlinked)await native('syncDisconnect');
+      if(google)await native('googleDriveDisconnect');
       await native('oneDriveSave',{value:''});
     }catch{
       show('Sync is off. Choose Finish disconnecting to clear the local connection.');
       return;
     }
-    localStorage.removeItem(legacy);inheritedLink=false;restoredCloud=null;unreadable=false;disconnecting=false;backupReset=false;show('Sync is off.');
+    config=null;localStorage.removeItem(legacy);inheritedLink=false;restoredCloud=null;unreadable=false;disconnecting=false;backupReset=false;show('Sync is off.');
   }
   const initialized=(async()=>{
     if(isIOS){available=await native('oneDriveCapability').catch(()=>false);if(!available)return;}
+    if(!isIOS)googleAvailable=await native('googleDriveCapability').catch(()=>false)===true;
     const raw=await native('oneDriveRead');
     if(!raw&&isIOS){
       const link=await native('syncLinkInfo');
@@ -177,7 +228,8 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
     if(raw){
       config=JSON.parse(raw);
       if(config.disconnecting){await finishDisconnect();return;}
-      show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming '+(config.provider==='icloud'?'iCloud':'OneDrive')+' sync…'):'Review the expanded workspace before resuming sync.');schedule(0);
+      if(config.reset&&config.provider==='google'){show('Google Drive reset is unfinished. Choose Resume clearing Google Drive.');return;}
+      show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming '+(config.provider==='icloud'?'iCloud':config.provider==='google'?'Google Drive':'OneDrive')+' sync…'):'Review the expanded workspace before resuming sync.');schedule(0);
     }
   })().catch(()=>{unreadable=true;show('The saved cloud connection could not be opened. Reconnect to continue.');});
   async function action(name,isCurrent=()=>true){
@@ -201,7 +253,17 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
         if(!confirm('Connect to your private iCloud workspace? Saved tasks, journals and files on this device will merge with the workspace in your Apple Account.')){show('Sync is off.');return;}
         await run(true,false,false,false,'icloud');return;
       }
+      if(name==='sync-google-reset'||name==='sync-google-reset-resume'){
+        if(name==='sync-google-reset-resume'&&!config?.reset)return;
+        await clearGoogle(Boolean(config?.reset));return;
+      }
+      if(name==='sync-google'){
+        if(!googleAvailable||config&&config.provider!=='google'||inheritedLink||unreadable||busy||config?.reset)return;
+        if(!config&&!confirm('Connect to Google Drive and merge the records saved on this device with the workspace in the account you choose? Its app folder will hold your encrypted data and recovery key.'))return;
+        session=null;await run(true,false,false,false,'google');return;
+      }
       if(name==='sync-connect'){
+        if(config?.provider==='google')return;
         if(config?.provider==='icloud'||restoredCloud)return;
         if(!config&&!confirm('Connect this workspace to OneDrive? Anyone with access to the OneDrive app folder can recover your journal, tasks and files.'))return;
         await run(true);return;
@@ -235,7 +297,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
             }
             // With no database binding, iOS also clears leftover credentials on next launch.
           }
-          if(!isIOS&&!disconnecting)await save({disconnecting:true});
+          if(!isIOS&&!disconnecting)await save({disconnecting:true,...(config?.provider==='google'?{provider:'google'}:{})});
           await finishDisconnect(isIOS&&!disconnecting);if(visible())open();
         }finally{busy=false;}
       }
@@ -246,5 +308,5 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   addEventListener('focus',()=>schedule(0));
   addEventListener('kritado-native',event=>{if(event.detail?.event==='resumed')schedule(0);});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTimer();else schedule(0);});
-  return {action,schedule(){if(config?.fullWorkspace)show('Saved on this device. Sync pending.');schedule();},afterCommit};
+  return {action,schedule(){if(config?.fullWorkspace&&!config.reset)show('Saved on this device. Sync pending.');schedule();},afterCommit};
 }

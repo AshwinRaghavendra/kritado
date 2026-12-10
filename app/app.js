@@ -3686,7 +3686,7 @@ function openSettings() {
     (isWindows?'<button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
-    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">'+(isIOS?'Workspace sync':'OneDrive sync')+'</button>'+
+    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">Workspace sync</button>'+
     settingsSection('backups','Backups and imports')+'<div class="settings-fields">'+
       '<button type="button" class="quiet" data-action="recovery-open">Recovery points</button>'+
     '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+

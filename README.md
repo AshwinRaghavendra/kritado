@@ -17,7 +17,7 @@ In the app, open **Settings → Help & privacy → Browse feature guide** and se
 | Workspace sync | Availability |
 | --- | --- |
 | OneDrive | The public app source supports a personal Microsoft account on Windows, Android, iPhone and iPad. |
-| Google Drive | Windows and Android development builds only. The public source and the store packages built from it offer OneDrive on those platforms. |
+| Google Drive | Available in Windows builds configured for Google sign-in and Android builds with Google Play services. Connect the same Google account on both devices. Older store versions may offer only OneDrive. |
 | iCloud | Provisioned iOS builds offer optional workspace sync between iPhone and iPad using the same Apple Account. |
 
 To keep a snapshot you can return to after edits or deletions, save a **protected backup**. To recover a single task or journal entry, preview the backup and choose **Recover one item**. On iPhone or iPad you can keep the file in iCloud Drive using Files. [Transfer and recovery](docs/iphone-sync-and-restore.md)
