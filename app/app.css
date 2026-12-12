@@ -1510,6 +1510,7 @@ dialog.task-editor::backdrop { background:var(--bg); }
   .calendar-switch #calendar-range button { min-width:44px; padding-inline:4px; }
   #day-actions>summary { min-height:44px; padding-inline:2px; }
   #today-attention { gap:0 8px; margin-bottom:4px; }
+  #today-attention>.hint { flex:1 1 10rem; }
   .today-counts { column-gap:10px; }
   .today-choices .quiet { font-size:.82rem; }
 }
