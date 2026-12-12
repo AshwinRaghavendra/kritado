@@ -81,7 +81,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         default:
             if url.host == "list" && url.scheme == "kritado-capture" {
                 let id = String(url.path.dropFirst())
-                guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil else { return false }
+                guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil,
+                      !StickyPreview.taskLists(id: id).isEmpty else { return false }
                 host.deliverLaunch(["event": "openWidget", "source": "list/" + id])
                 return true
             }

@@ -1,4 +1,30 @@
+import CryptoKit
 import UserNotifications
+
+// Keep notification titles and task IDs out of the device-local delivery cache.
+private func deliveryKey(_ key: String) -> String {
+    Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
+}
+
+private extension Workspace {
+    func deliveryHistory(previous: [String: Date]?, observed: [String: Date], replacing: Bool) -> [String: Date] {
+        let url = URL.cachesDirectory.appending(path: "kritado-delivered.json")
+        let saved = previous ?? (try? JSONDecoder().decode([String: Date].self, from: Data(contentsOf: url))) ?? [:]
+        let cutoff = Date().addingTimeInterval(-86400)
+        var recent = replacing ? [:] : saved.merging(observed, uniquingKeysWith: max).filter { $0.value > cutoff }
+        if recent.count > 512 {
+            recent = Dictionary(uniqueKeysWithValues: recent.sorted { $0.value > $1.value }.prefix(512).map { ($0.key, $0.value) })
+        }
+        if replacing || recent != saved {
+            if recent.isEmpty {
+                try? FileManager.default.removeItem(at: url)
+            } else {
+                try? JSONEncoder().encode(recent).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+        }
+        return recent
+    }
+}
 
 @MainActor
 final class Reminders: NSObject {
@@ -6,7 +32,8 @@ final class Reminders: NSObject {
     private let workspace: Workspace
     private var refreshing = false
     private var needsRefresh = false
-    private var recentlyDelivered: [String: Date] = [:]
+    private var recentlyDelivered: [String: Date]?
+    private var replacingWorkspace = false
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -29,7 +56,7 @@ final class Reminders: NSObject {
 
     func schedule(replacing: Bool = false) {
         if replacing {
-            recentlyDelivered.removeAll()
+            replacingWorkspace = true
             center.removeAllPendingNotificationRequests()
             center.removeAllDeliveredNotifications()
         }
@@ -70,14 +97,18 @@ final class Reminders: NSObject {
             guard let id = request.content.userInfo["taskID"] as? String, active[id] == request.content.title else { return request.identifier }
             return nil
         }
-        // Revoking a visible title must not turn a delivered reminder into a
-        // new alert when the quiet-hours setting changes during this session.
-        let cutoff = Date().addingTimeInterval(-86400)
-        recentlyDelivered = recentlyDelivered.filter { $0.value > cutoff }
-        for alert in delivered where alert.date > cutoff {
-            if let key = taskKey(alert.request) { recentlyDelivered[key] = alert.date }
+        // Remember only confirmed deliveries, even after a title is withdrawn
+        // or Notification Center is cleared and the app restarts.
+        var observed = [String: Date]()
+        for alert in delivered {
+            if let key = taskKey(alert.request) { observed[deliveryKey(key)] = alert.date }
         }
         center.removeDeliveredNotifications(withIdentifiers: obsolete)
+        let replacing = replacingWorkspace
+        replacingWorkspace = false
+        let recent = await workspace.deliveryHistory(previous: recentlyDelivered, observed: observed, replacing: replacing)
+        recentlyDelivered = recent
+        guard !needsRefresh else { return }
         guard await enabled() else {
             center.removeAllPendingNotificationRequests()
             return
@@ -87,17 +118,20 @@ final class Reminders: NSObject {
         let oldByID = Dictionary(uniqueKeysWithValues: owned.map { ($0.identifier, $0) })
         let capacity = max(0, 64 - (pending.count - owned.count))
         let pendingTasks = Set(owned.compactMap(taskKey))
-        let deliveredTasks = Set(recentlyDelivered.keys)
+        let deliveredTasks = Set(recent.keys)
         let requests = Array(desiredRequests(records: records, settings: settings, pendingTasks: pendingTasks, deliveredTasks: deliveredTasks).prefix(capacity))
-        let desired = Set(requests.map(\.identifier))
-        center.removePendingNotificationRequests(withIdentifiers: owned.map(\.identifier).filter { !desired.contains($0) })
-        for request in requests {
-            if needsRefresh { return }
+        let unchanged = Set(requests.compactMap { request -> String? in
             let old = oldByID[request.identifier]
-            if old?.content.title != request.content.title || old?.content.body != request.content.body ||
-                old?.content.userInfo["taskID"] as? String != request.content.userInfo["taskID"] as? String {
-                try await center.add(request)
-            }
+            guard old?.content.title == request.content.title, old?.content.body == request.content.body,
+                old?.content.userInfo["taskID"] as? String == request.content.userInfo["taskID"] as? String else { return nil }
+            return request.identifier
+        })
+        // Withdraw obsolete titles before any replacement can fail.
+        center.removePendingNotificationRequests(withIdentifiers: owned.map(\.identifier).filter { !unchanged.contains($0) })
+        for request in requests where !unchanged.contains(request.identifier) {
+            if needsRefresh { return }
+            do { try await center.add(request) }
+            catch { NSLog("Kritado could not queue a local notification.") }
         }
     }
 
@@ -148,7 +182,8 @@ final class Reminders: NSObject {
                 // A first sync can deliver an alarm during the quiet interval.
                 // Pausing notifications must not resurrect older reminders.
                 let recent = date > now.addingTimeInterval(-86400)
-                guard !deliveredTasks.contains(key), (at > now && recent) || pendingTasks.contains(key) else { continue }
+                guard (at > now && recent) || pendingTasks.contains(key) else { continue }
+                if !deliveredTasks.isEmpty && deliveredTasks.contains(deliveryKey(key)) { continue }
                 add(id: "\(base):\(Int64(at.timeIntervalSince1970))",
                     title: hideTitle ? "Task reminder" : task["title"] as? String ?? "Task reminder",
                     body: "Kritado reminder", at: max(at, now.addingTimeInterval(1)), taskID: id)

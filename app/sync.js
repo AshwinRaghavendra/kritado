@@ -536,7 +536,7 @@ async function repairHistory(state,call,read,save){
 // - A deletion supersedes older content, including versions and link metadata.
 //   Keep newer out-of-order changes for a possible explicit recreation.
 // - Rescan a missing object once. Never report complete with unresolved work.
-//   Isolate oversized remote changes so unrelated records can still arrive.
+//   A failed iCloud page must stay retryable without blocking later changes.
 // Local mutations and their dirty IDs commit together in each host. A sync decision
 // can commit only against the revision it read, including native widget changes.
 export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,commitRecords=data=>call('commit',data),onProgress=()=>{},canApply=()=>true,resolveConflicts}){
@@ -568,6 +568,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   }
   await flush(await compareOnLink(await read(),read,save,transport,resolveConflicts));
   let rejected=null,missing=false,retryable=null,checkHistory=false;
+  const needsRescan=()=>missing||retryable||(drive.service==='iCloud'&&rejected);
   async function pull(incremental){
     for await(const names of drive.pages(incremental)){
       const candidates=names.filter(n=>batchName.test(n));
@@ -678,15 +679,16 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
           rejected??=Error('Free attachment space and sync again to receive '+file.value.name+'.');
         }
       }
-      // Closing the CloudKit iterator early leaves its checkpoint untouched. A
-      // read-only pass can then find a correction on a later page.
-      if(incremental&&drive.service==='iCloud'&&(missing||retryable))break;
+      // CloudKit cannot checkpoint a page with an unseen batch. Stop before
+      // checkpointing, then read later pages without advancing the cursor.
+      if(incremental&&drive.service==='iCloud'&&needsRescan())break;
     }
   }
   await pull(true);
-  if(missing||retryable){
+  if(needsRescan()){
     drive.retryListing?.();
     missing=false;retryable=null;
+    if(drive.service==='iCloud')rejected=null;
     await pull(false);
     if(missing)rejected??=Error('Sync incomplete. A cloud change is still unavailable. Choose Sync now to retry.');
     if(retryable)rejected??=retryable;

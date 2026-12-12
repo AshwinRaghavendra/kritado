@@ -127,10 +127,6 @@ struct TaskListChoice: AppEntity {
 }
 
 struct TaskListQuery: EntityQuery {
-    func defaultResult() async -> TaskListChoice? {
-        let lists = StickyPreview.taskLists()
-        return lists.count == 1 ? TaskListChoice(lists[0]) : nil
-    }
     func suggestedEntities() async throws -> [TaskListChoice] {
         StickyPreview.taskLists().map(TaskListChoice.init)
     }
@@ -152,15 +148,15 @@ private struct TaskListEntry: TimelineEntry {
 private struct TaskListProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> TaskListEntry { TaskListEntry(list: nil) }
     func snapshot(for configuration: TaskListIntent, in context: Context) async -> TaskListEntry {
-        if let choice = configuration.list {
-            return TaskListEntry(list: StickyPreview.taskLists(id: choice.id).first)
-        }
-        let lists = StickyPreview.taskLists()
-        return TaskListEntry(list: lists.count == 1 ? lists[0] : nil)
+        if context.isPreview { return TaskListEntry(list: nil) }
+        return entry(for: configuration)
     }
     func timeline(for configuration: TaskListIntent, in context: Context) async -> Timeline<TaskListEntry> {
-        let entry = await snapshot(for: configuration, in: context)
-        return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(3600)))
+        Timeline(entries: [entry(for: configuration)], policy: .after(Date().addingTimeInterval(3600)))
+    }
+    private func entry(for configuration: TaskListIntent) -> TaskListEntry {
+        // WidgetKit may clear a selection when the configured list is revoked.
+        TaskListEntry(list: configuration.list.flatMap { StickyPreview.taskLists(id: $0.id).first })
     }
 }
 
