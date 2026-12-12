@@ -42,7 +42,7 @@ From the repository root, choose your platform.
 
 For Android, set `ANDROID_HOME` and `JAVA_HOME` to your SDK and JDK installations. With multiple Android devices connected, run `npm run android -- <device-id>`. To build without launching, use `npm run build:windows`, `npm run build:android` or `npm run build:ios`.
 
-For browser regression tests, run `npm ci`, `npx --no-install playwright-core install chromium` and `npm run test:browser`. These tests use disposable workspaces. For an offline 72 MiB backup and sync-file check, run `node scripts/check-media-library.mjs`.
+For browser regression tests, run `npm ci`, `npx --no-install playwright-core install chromium` and `npm run test:browser`. These tests use disposable workspaces. The [reliability checks](docs/reliability.md) cover reconnecting, recovering edits, native storage and a synthetic 72 MiB media round trip.
 
 To test Journal and Books on the Mac, follow the [iPhone simulator walkthrough](docs/ios-journal-books.md).
 

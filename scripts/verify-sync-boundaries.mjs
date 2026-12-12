@@ -13,6 +13,7 @@ globalThis.chrome={webview:{
     transport.push(command);
     let value;
     if(command==='googleDriveCapability')value=false;
+    else if(command==='syncLinkInfo')value=null;
     else if(command==='oneDriveRead')value=connection;
     else if(command==='oneDriveSave')connection=data.value;
     else if(command==='oneDriveSignIn')value={access_token:'fixture',expires_in:3600};
@@ -133,10 +134,11 @@ const recoveringDrive=graphDrive('',{access_token:'fixture',expires_in:3600},()=
 });
 await recoveringDrive.identity();
 const recovery={workspace:marker.id,cipher,drive:recoveringDrive,call:recovered.call};
-await syncTasks(recovery);assert.equal(recovered.seen.size,0);
+await assert.rejects(syncTasks(recovery),/Sync incomplete/);assert.equal(recovered.seen.size,0);
+assert.equal(listings,2,'Retry a missing listed batch once before reporting incomplete.');
 available=true;
 await syncTasks(recovery);await syncTasks(recovery);
-assert.equal(listings,2);assert.deepEqual([...recovered.seen],[validName]);
+assert.equal(listings,3);assert.deepEqual([...recovered.seen],[validName]);
 
 for(const [filename,textOnly,reason] of [['agenda.pdf',true,/refused/],['agenda.txt',false,/metadata is invalid/]]){
   const result=reader(),inspected=[],manifest={chars:4,parts:['file3-'+'0'.repeat(64)+'.bin']};

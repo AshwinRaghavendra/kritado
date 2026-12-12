@@ -920,6 +920,10 @@ dialog:has(#settings-path) {
   .writing-entry .journal-save-bar .journal-status { order:0; text-align:start; }
 }
 #journal-leave { max-width:30rem; }
+#sync-review { max-width:min(94vw,32rem); overflow-wrap:anywhere; }
+#sync-review .form-actions { display:grid; grid-template-columns:1fr; }
+#sync-review button { min-height:46px; white-space:normal; }
+#sync-review ul { padding-inline-start:1.2rem; }
 #journal-leave h2 { margin:0 0 8px; }
 #journal-leave-error:empty { display:none; }
 .journal-card .journal-label { color:var(--muted); font-size:.82rem; font-weight:600; overflow-wrap:anywhere; }
@@ -1495,6 +1499,19 @@ dialog.task-editor::backdrop { background:var(--bg); }
   .reader-scroll { flex:1; min-height:0; }
   .reader-tools button,.journal-viewer .form-actions button { min-height:48px; }
   .today-counts { gap:.25rem 1rem; }
+}
+
+/* Keep the first task in reach even with larger type and a short screen.
+   The date, filters and capture row still wrap at accessibility text sizes. */
+@media(max-width:390px) {
+  .calendar-heading:has(.today-heading) { margin-bottom:4px; }
+  .calendar-switch:has(#day-actions:not([hidden])) { column-gap:4px; margin-bottom:6px; }
+  .calendar-switch #calendar-range { gap:0; }
+  .calendar-switch #calendar-range button { min-width:44px; padding-inline:4px; }
+  #day-actions>summary { min-height:44px; padding-inline:2px; }
+  #today-attention { gap:0 8px; margin-bottom:4px; }
+  .today-counts { column-gap:10px; }
+  .today-choices .quiet { font-size:.82rem; }
 }
 
 @media(max-width:690px) {

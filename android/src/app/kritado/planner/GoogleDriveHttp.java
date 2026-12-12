@@ -20,8 +20,12 @@ final class GoogleDriveHttp {
             case "identity":path="about?fields=user(permissionId)";break;
             case "start":path="changes/startPageToken";break;
             case "changes":path="changes?spaces=appDataFolder&fields=nextPageToken,newStartPageToken,changes(file(id,name,trashed))"+next;break;
-            case "reserve":path="files/generateIds?count=1&space=appDataFolder";break;
-            case "list":path="files?spaces=appDataFolder&pageSize=200&fields=nextPageToken,files(id,name,trashed)&q="+Uri.encode("trashed = false"+(name.isEmpty()?"":" and name = '"+name+"'"))+next;break;
+            case "reserve":{
+                Object count=d.has("count")?d.get("count"):Integer.valueOf(1);
+                if(!(count instanceof Integer)||(Integer)count<1||(Integer)count>16)throw new IOException("Invalid Drive reservation size.");
+                path="files/generateIds?count="+count+"&space=appDataFolder";break;
+            }
+            case "list":path="files?spaces=appDataFolder&pageSize=200&fields=nextPageToken,files(id,name,trashed,createdTime)&q="+Uri.encode("trashed = false"+(name.isEmpty()?"":" and name = '"+name+"'"))+next;break;
             case "read":if(id.isEmpty())throw new IOException();path="files/"+id+"?alt=media";break;
             case "remove":{
                 if(id.isEmpty()||name.isEmpty())throw new IOException("Missing Google Drive file identity.");

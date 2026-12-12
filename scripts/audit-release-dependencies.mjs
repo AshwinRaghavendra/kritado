@@ -24,7 +24,7 @@ for(const [scope,ecosystem,packages] of [
   ['Windows packages','NuGet',windows],['Android build plugin','Maven',inventory.build],
   ['Android app runtime','Maven',inventory.runtime],['Gradle distribution libraries','Maven',inventory.gradle]
 ]){
-  if(!Array.isArray(packages)||(!packages.length&&packages!==inventory.runtime))throw Error('Incomplete inventory for '+scope);
+  if(!Array.isArray(packages)||!packages.length)throw Error('Incomplete inventory for '+scope);
   let findings=0;
   for(let i=0;i<packages.length;i+=100){
     const batch=packages.slice(i,i+100);

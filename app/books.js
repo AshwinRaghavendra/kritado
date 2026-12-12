@@ -2,10 +2,16 @@ import {$,escape,fmt,formError,icon} from './ui.js';
 import {boundedText,MAX_BOOK_ENTRIES} from './phase1.js';
 
 import {mediaText} from './journal-media.js';
+import {chapterMarker,heading} from './shared-copy.js';
 
 const rankStep=1024;
 const compareId=(a,b)=>a<b?-1:a>b?1:0;
-const chapterTitle=entry=>entry.title?.trim()||entry.body?.trim().split('\n',1)[0].slice(0,120)||'Untitled entry';
+export function chapterTitle(entry){
+  if(entry.title?.trim())return entry.title.trim();
+  const body=mediaText(entry,()=>null);
+  const title=body.replace(/^\[Attachment\]\s*/gm,'').trim().split('\n',1)[0].slice(0,120);
+  return title||(entry.attachments?.length?'Attached media':'Untitled entry');
+}
 const orderedIds=entries=>Object.keys(entries).sort((a,b)=>entries[a]-entries[b]||compareId(a,b));
 const normalizedRanks=ids=>Object.fromEntries(ids.map((id,index)=>[id,(index+1)*rankStep]));
 const sortedBooks=books=>[...books.values()].sort((a,b)=>a.name.localeCompare(b.name)||compareId(a.id,b.id));
@@ -15,11 +21,12 @@ export function chaptersInBook(journals,book){
 }
 
 export function bookMarkdown(book,journals){
-  const heading=s=>s.replace(/[\r\n]+/g,' ').replace(/[\\`*_\[\]<>#]/g,char=>'\\'+char);
+  const chapters=chaptersInBook(journals,book);
+  const marker=chapterMarker(chapters.map(entry=>entry.body||''));
   function* parts(){
     yield '# '+heading(book.name)+'\n';
-    for(const chapter of chaptersInBook(journals,book)){
-      yield '\n## '+heading(chapterTitle(chapter))+'\n\n';
+    for(const chapter of chapters){
+      yield '\n'+marker+'## '+heading(chapterTitle(chapter))+'\n\n';
       yield mediaText(chapter,()=>null);
       yield '\n';
     }

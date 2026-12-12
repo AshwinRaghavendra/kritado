@@ -2,6 +2,7 @@ package app.kritado.planner;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.util.Base64;
@@ -53,10 +54,14 @@ final class IncomingShare {
             return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
         }
     }
-    static synchronized JSONObject stage(Context app, Uri uri, String requestedType,String id) throws IOException,JSONException {
+    static synchronized void stage(Context app,Uri uri,String requestedType,JSONObject event)throws Exception{
         if(!externalContent(app,uri))throw new IOException("Share an image or PDF from a file or photo app.");
+        String id=event.getString("id");
         File target=file(app,id),folder=target.getParentFile();
-        if(target.isFile())return describe(target,id,null,requestedType);
+        if(target.isFile()){
+            ShareReceipts.keep(app,event.put("file",describe(target,id,null,requestedType)));
+            return;
+        }
         if(app.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             !=android.content.pm.PackageManager.PERMISSION_GRANTED)throw new IOException("The sharing app did not grant permission to read this file.");
         String name=null;
@@ -77,7 +82,7 @@ final class IncomingShare {
         File temp=File.createTempFile("draft-",".part",folder);
         try{
             int size=0;
-            try(InputStream in=app.getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(temp)){
+            try(InputStream in=app.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(temp)){
                 if(in==null)throw new IOException("The shared file could not be opened.");
                 byte[] buffer=new byte[32768];int read;
                 while((read=in.read(buffer))!=-1){
@@ -86,10 +91,15 @@ final class IncomingShare {
                     if(retained+size>MAX_STAGED_BYTES)throw new IOException("Save or discard a shared draft to make room for this file.");
                     out.write(buffer,0,read);
                 }
+                out.getFD().sync();
             }
-            JSONObject descriptor=describe(temp,id,name,requestedType);
-            if(!temp.renameTo(target))throw new IOException("Could not keep the shared file for this draft.");
-            return descriptor;
+            event.put("file",describe(temp,id,name,requestedType));
+            // Publish the pair together. Never hold this lock while reading another app's stream.
+            synchronized(ShareReceipts.class){
+                if(!temp.renameTo(target))throw new IOException("Could not keep the shared file for this draft.");
+                try{ShareReceipts.keep(app,event);}
+                catch(Exception failure){target.delete();throw failure;}
+            }
         }finally{if(temp.isFile())temp.delete();}
     }
     private static JSONObject describe(File file,String id,String name,String requestedType) throws IOException,JSONException {
@@ -129,8 +139,51 @@ final class IncomingShare {
         return staged;
     }
     static void discard(Context app,String id) throws IOException {
-        File file=file(app,id);
-        if(file.isFile())file.delete();
+        ShareReceipts.handled(app,id);
+        java.nio.file.Files.deleteIfExists(file(app,id).toPath());
+    }
+    static java.util.Set<String> replacementSnapshot(Context app,String drafts)throws JSONException{
+        new JSONArray(drafts);
+        java.util.Set<String> ids=new java.util.HashSet<>();
+        synchronized(ShareReceipts.class){
+            try{
+                for(File receipt:ShareReceipts.pending(app))ids.add(receipt.getName());
+                File[] staged=directory(app).listFiles();
+                if(staged==null)throw new IOException("Cannot list shared items.");
+                for(File file:staged){
+                    String name=file.getName();
+                    if(name.endsWith(".bin"))ids.add(name.substring(0,name.length()-4));
+                }
+            }catch(IOException error){throw new IllegalStateException("Cannot check pending shares.",error);}
+        }
+        ids.removeIf(drafts::contains);
+        return ids;
+    }
+    // The deletion queue commits with the replacement. If the process stopped
+    // after commit, finish only that exact snapshot before replaying shares.
+    static void finishReplacement(Context app,SQLiteDatabase db)throws IOException{
+        List<String> ids=new ArrayList<>();
+        try(Cursor c=db.rawQuery("SELECT id FROM removed_shares",null)){
+            while(c.moveToNext())ids.add(c.getString(0));
+        }
+        for(String id:ids){
+            discard(app,id);
+            db.delete("removed_shares","id=?",new String[]{id});
+        }
+    }
+    static synchronized void pruneOrphans(Context app,String drafts)throws IOException,JSONException{
+        // Never infer that a missing, locked or damaged draft store means empty.
+        if(drafts==null)return;
+        new JSONArray(drafts);
+        File[] files=directory(app).listFiles();
+        if(files==null)return;
+        long cutoff=System.currentTimeMillis()-86400000L;
+        for(File file:files){
+            String name=file.getName();
+            if(!name.endsWith(".bin")||file.lastModified()>=cutoff)continue;
+            String id=name.substring(0,name.length()-4);
+            if(!drafts.contains(id)&&!ShareReceipts.retained(app,id))file.delete();
+        }
     }
     private static File directory(Context app) throws IOException {
         File folder=new File(app.getFilesDir(),"incoming-shares");

@@ -15,6 +15,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
     static final String COMPLETE="app.kritado.COMPLETE_LOCAL", SNOOZE="app.kritado.SNOOZE_LOCAL";
     private static final String CHANNEL="task_reminders", FOCUS_CHANNEL="focus_sessions";
     private static final DateTimeFormatter FORMAT=DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm",Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter UTC=new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter(Locale.ROOT);
+    static String utc(Instant instant){return UTC.format(instant);}
 
     static String missedCutoff(){return LocalDateTime.now().minusDays(1).format(FORMAT);}
     static boolean notificationsEnabled(NotificationManager manager){
@@ -44,6 +46,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
                     }else store.snooze(id,LocalDateTime.now().plusMinutes(10).format(FORMAT));
                     app.getSystemService(NotificationManager.class).cancel(id,1);
                 }
+                if(Intent.ACTION_TIMEZONE_CHANGED.equals(type)||Intent.ACTION_TIME_CHANGED.equals(type))AgendaWidget.requestRefresh(app);
                 refresh(app);
             }catch(Exception error){android.util.Log.w("Kritado","Reminder action failed: "+error.getClass().getSimpleName());}
             finally{pending.finish();}
@@ -60,19 +63,28 @@ public final class ReminderReceiver extends BroadcastReceiver {
             PendingIntent alarm=PendingIntent.getBroadcast(app,51,new Intent(app,ReminderReceiver.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             alarms.cancel(alarm);
             JSONObject settings=store.settings();
+            boolean privateTitle=settings.optBoolean("reminderPrivacy");
+            if(privateTitle){
+                for(android.service.notification.StatusBarNotification notice:nm.getActiveNotifications()){
+                    if(notice.getId()==1&&notice.getTag()!=null&&!"Task reminder".equals(notice.getNotification().extras.getString(Notification.EXTRA_TITLE)))
+                        nm.cancel(notice.getTag(),notice.getId());
+                }
+            }
             refreshFocus(app,alarms,nm,settings.optJSONObject("focus"));
             if(!notificationsEnabled(nm))return;
-            boolean privateTitle=settings.optBoolean("reminderPrivacy");
             LocalDateTime now=LocalDateTime.now();
             LocalDateTime defer=quietUntil(now,settings);
             if(defer!=null){schedule(alarms,alarm,epoch(defer));return;}
             long next=Long.MAX_VALUE;
             int sent=0;
-            try(Cursor c=store.reminderCursor(now.minusDays(1).format(FORMAT))){
+            LocalDateTime oldest=now.minusDays(1);
+            for(boolean absolute:new boolean[]{false,true}){
+              String after=absolute?utc(oldest.atZone(ZoneId.systemDefault()).toInstant()):oldest.format(FORMAT);
+              try(Cursor c=store.reminderCursor(after,absolute)){
                 while(c.moveToNext()){
                     String id=c.getString(0), date=c.getString(2);
-                    if(!validMoment(date))continue;
-                    long epoch=epoch(LocalDateTime.parse(date,FORMAT));
+                    if(!absolute&&!validMoment(date))continue;
+                    long epoch=absolute?Instant.parse(date).toEpochMilli():epoch(LocalDateTime.parse(date,FORMAT));
                     if(epoch>System.currentTimeMillis()){next=Math.min(epoch,next);break;}
                     if(sent>=12){next=Math.min(System.currentTimeMillis()+45000,next);break;}
                     JSONObject task=new JSONObject(c.getString(1));
@@ -87,6 +99,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
                         .addAction(new Notification.Action.Builder(null,"Complete",action(app,COMPLETE,id)).build()).build());
                     store.delivered(id+"|"+date);sent++;
                 }
+              }
             }
             if(next!=Long.MAX_VALUE)schedule(alarms,alarm,next);
         }catch(Exception e){android.util.Log.w("Kritado","Could not schedule reminders: "+e.getClass().getSimpleName());}

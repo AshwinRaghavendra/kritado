@@ -22,6 +22,11 @@ public final class AgendaWidget extends AppWidgetProvider {
     static void configure(Context context,int id,String key,boolean showOverdue){
         settings(context).edit().putString(Integer.toString(id),key).putBoolean("overdue/"+id,showOverdue).apply();
     }
+    static void workspaceReplaced(Context context){
+        AppWidgetManager manager=AppWidgetManager.getInstance(context);
+        for(int id:manager.getAppWidgetIds(new ComponentName(context,AgendaWidget.class)))
+            if(!"today".equals(savedSource(context,id)))configure(context,id,"",true);
+    }
     @Override public void onDeleted(Context context,int[] ids){
         SharedPreferences.Editor editor=settings(context).edit();
         for(int id:ids)editor.remove(Integer.toString(id)).remove("overdue/"+id);
@@ -61,13 +66,19 @@ public final class AgendaWidget extends AppWidgetProvider {
                 case "atkinson":layout=R.layout.agenda_widget_atkinson;rowLayout=R.layout.agenda_widget_row_atkinson;break;
             }
             String today=LocalDate.now().toString();
-            Map<String,List<JSONObject>> selections=new HashMap<>();
+            Map<String,Store.WidgetSelection> selections=new HashMap<>();
+            Map<Integer,Store.WidgetSelection> widgets=new HashMap<>();
             for(int id:ids){
                 WidgetSource source=catalog.source(savedSource(context,id));
                 boolean showOverdue=!"today".equals(source.key)||showsOverdue(context,id);
                 String selection=showOverdue?source.key:"today/hide-overdue";
-                List<JSONObject> tasks=selections.get(selection);
-                if(tasks==null){tasks=store.widgetTasks(today,source,catalog,MAX_ROWS+1,showOverdue);selections.put(selection,tasks);}
+                widgets.put(id,selections.computeIfAbsent(selection,key->new Store.WidgetSelection(source,showOverdue)));
+            }
+            selections.remove("");
+            store.widgetTasks(today,selections.values(),catalog,MAX_ROWS+1);
+            for(int id:ids){
+                WidgetSource source=widgets.get(id).source;
+                List<JSONObject> tasks=widgets.get(id).rows;
                 RemoteViews view=new RemoteViews(context.getPackageName(),layout);
                 view.setTextViewText(R.id.widget_title,source.title);
                 int height=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,196);
@@ -89,7 +100,7 @@ public final class AgendaWidget extends AppWidgetProvider {
                     view.addView(R.id.widget_rows,line);
                 }
                 view.setViewVisibility(R.id.widget_empty,tasks.isEmpty()?View.VISIBLE:View.GONE);
-                view.setTextViewText(R.id.widget_empty,"today".equals(source.key)?"No open tasks for today.":"No matching tasks.");
+                view.setTextViewText(R.id.widget_empty,source==WidgetSource.MISSING?"Tap to choose a list.":"today".equals(source.key)?"No open tasks for today.":"No matching tasks.");
                 Intent open=new Intent(context,MainActivity.class).setAction("app.kritado.OPEN_WIDGET")
                     .putExtra("source",source.key).setData(Uri.parse("kritado://widget/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 Intent add=new Intent(context,MainActivity.class).setAction("app.kritado.QUICK_ADD");
@@ -100,7 +111,13 @@ public final class AgendaWidget extends AppWidgetProvider {
                 Intent config=new Intent(context,WidgetConfigActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);
                 view.setOnClickPendingIntent(R.id.widget_root,openList);
                 view.setOnClickPendingIntent(R.id.widget_add,PendingIntent.getActivity(context,4,add,PendingIntent.FLAG_IMMUTABLE));
-                view.setOnClickPendingIntent(R.id.widget_settings,PendingIntent.getActivity(context,id,config,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
+                PendingIntent configure=PendingIntent.getActivity(context,id,config,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+                view.setOnClickPendingIntent(R.id.widget_settings,configure);
+                if(source==WidgetSource.MISSING){
+                    view.setOnClickPendingIntent(R.id.widget_root,configure);
+                    view.setOnClickPendingIntent(R.id.widget_title,configure);
+                    view.setContentDescription(R.id.widget_title,"Choose a list for this widget");
+                }
                 manager.updateAppWidget(id,view);
             }
         }catch(Exception e){android.util.Log.w("Kritado","Could not refresh widget: "+e.getClass().getSimpleName());}

@@ -3,12 +3,13 @@ import UserNotifications
 @MainActor
 final class Reminders: NSObject {
     private let center = UNUserNotificationCenter.current()
-    private let store: Store
+    private let workspace: Workspace
     private var refreshing = false
     private var needsRefresh = false
+    private var recentlyDelivered: [String: Date] = [:]
 
-    init(store: Store) {
-        self.store = store
+    init(workspace: Workspace) {
+        self.workspace = workspace
         super.init()
     }
 
@@ -26,7 +27,12 @@ final class Reminders: NSObject {
         return status == .authorized || status == .provisional || status == .ephemeral
     }
 
-    func schedule() {
+    func schedule(replacing: Bool = false) {
+        if replacing {
+            recentlyDelivered.removeAll()
+            center.removeAllPendingNotificationRequests()
+            center.removeAllDeliveredNotifications()
+        }
         needsRefresh = true
         guard !refreshing else { return }
         refreshing = true
@@ -41,22 +47,52 @@ final class Reminders: NSObject {
     }
 
     private func refresh() async throws {
-        guard await enabled() else { return }
+        // Quiet hours and vacation can change the last component of an ID
+        // without changing which reminder it represents.
+        func taskKey(_ request: UNNotificationRequest) -> String? {
+            let id = request.identifier
+            guard id.hasPrefix("kritado:task:"), let last = id.lastIndex(of: ":") else { return nil }
+            return String(id[..<last])
+        }
+        let delivered = await center.deliveredNotifications()
+        let records = try await workspace.perform { try $0.reminderRecords() }
+        guard !needsRefresh else { return }
+        let settings = records.first { $0["kind"] as? String == "settings" }?["value"] as? [String: Any] ?? [:]
+        let hideTitle = settings["reminderPrivacy"] as? Bool == true
+        var active = [String: String]()
+        for row in records where row["kind"] as? String == "task" {
+            guard let task = row["value"] as? [String: Any], let id = task["id"] as? String else { continue }
+            active[id] = hideTitle ? "Task reminder" : task["title"] as? String ?? "Task reminder"
+        }
+        let obsolete = delivered.compactMap { alert -> String? in
+            let request = alert.request
+            guard request.identifier.hasPrefix("kritado:task:") else { return nil }
+            guard let id = request.content.userInfo["taskID"] as? String, active[id] == request.content.title else { return request.identifier }
+            return nil
+        }
+        // Revoking a visible title must not turn a delivered reminder into a
+        // new alert when the quiet-hours setting changes during this session.
+        let cutoff = Date().addingTimeInterval(-86400)
+        recentlyDelivered = recentlyDelivered.filter { $0.value > cutoff }
+        for alert in delivered where alert.date > cutoff {
+            if let key = taskKey(alert.request) { recentlyDelivered[key] = alert.date }
+        }
+        center.removeDeliveredNotifications(withIdentifiers: obsolete)
+        guard await enabled() else {
+            center.removeAllPendingNotificationRequests()
+            return
+        }
         let pending = await center.pendingNotificationRequests()
         let owned = pending.filter { $0.identifier.hasPrefix("kritado:") }
         let oldByID = Dictionary(uniqueKeysWithValues: owned.map { ($0.identifier, $0) })
         let capacity = max(0, 64 - (pending.count - owned.count))
-        // The last component is the effective delivery time. Quiet hours or
-        // vacation can change it while a past-due reminder is still pending.
-        let pendingTasks = Set(owned.compactMap { request -> String? in
-            let id = request.identifier
-            guard id.hasPrefix("kritado:task:"), let last = id.lastIndex(of: ":") else { return nil }
-            return String(id[..<last])
-        })
-        let requests = Array(try desiredRequests(pendingTasks: pendingTasks).prefix(capacity))
+        let pendingTasks = Set(owned.compactMap(taskKey))
+        let deliveredTasks = Set(recentlyDelivered.keys)
+        let requests = Array(desiredRequests(records: records, settings: settings, pendingTasks: pendingTasks, deliveredTasks: deliveredTasks).prefix(capacity))
         let desired = Set(requests.map(\.identifier))
         center.removePendingNotificationRequests(withIdentifiers: owned.map(\.identifier).filter { !desired.contains($0) })
         for request in requests {
+            if needsRefresh { return }
             let old = oldByID[request.identifier]
             if old?.content.title != request.content.title || old?.content.body != request.content.body ||
                 old?.content.userInfo["taskID"] as? String != request.content.userInfo["taskID"] as? String {
@@ -65,15 +101,13 @@ final class Reminders: NSObject {
         }
     }
 
-    private func desiredRequests(pendingTasks: Set<String>) throws -> [UNNotificationRequest] {
+    private func desiredRequests(records: [[String: Any]], settings: [String: Any], pendingTasks: Set<String>, deliveredTasks: Set<String>) -> [UNNotificationRequest] {
         let now = Date()
         let calendar = Calendar.current
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
-        let records = try store.reminderRecords()
-        let settings = records.first { $0["kind"] as? String == "settings" }?["value"] as? [String: Any] ?? [:]
         let hideTitle = settings["reminderPrivacy"] as? Bool == true
         var pauseEnd: Date?
         if let vacation = settings["vacationUntil"] as? String,
@@ -98,11 +132,23 @@ final class Reminders: NSObject {
         for row in records where row["kind"] as? String == "task" {
             guard let task = row["value"] as? [String: Any], let id = task["id"] as? String else { continue }
             let dates = Set([task["reminder"] as? String ?? ""] + (task["extraReminders"] as? [String] ?? []))
+            let imported = task["calendarAlarms"] as? [[String: Any]] ?? []
             for raw in dates {
-                guard raw.count == 16, let date = formatter.date(from: raw), formatter.string(from: date) == raw else { continue }
+                guard raw.count == 16 else { continue }
+                let date: Date
+                if let stamp = imported.first(where: { $0["local"] as? String == raw })?["instant"] as? NSNumber {
+                    date = Date(timeIntervalSince1970: stamp.doubleValue / 1000)
+                } else {
+                    guard let local = formatter.date(from: raw), formatter.string(from: local) == raw else { continue }
+                    date = local
+                }
                 let at = quietEnd(after: max(date, pauseEnd ?? date), settings: settings, calendar: calendar)
                 let base = "task:\(id):\(raw)"
-                guard date > now || pendingTasks.contains("kritado:" + base) else { continue }
+                let key = "kritado:" + base
+                // A first sync can deliver an alarm during the quiet interval.
+                // Pausing notifications must not resurrect older reminders.
+                let recent = date > now.addingTimeInterval(-86400)
+                guard !deliveredTasks.contains(key), (at > now && recent) || pendingTasks.contains(key) else { continue }
                 add(id: "\(base):\(Int64(at.timeIntervalSince1970))",
                     title: hideTitle ? "Task reminder" : task["title"] as? String ?? "Task reminder",
                     body: "Kritado reminder", at: max(at, now.addingTimeInterval(1)), taskID: id)

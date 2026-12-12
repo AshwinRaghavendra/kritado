@@ -21,10 +21,10 @@ export default async page=>{
   const backup={format:'kritado',version:1,records:[
     {kind:'task',value:{id:'call',title:'Earlier call',notes:'From backup',attachments:['qa-file']}},
     {kind:'attachment',value:{id:'qa-file',name:'details.txt',mime:'text/plain',content:'aGVsbG8='}}]};
-  // Substitute only the native file picker. All validation, review and commits use the app.
+  // Simulate the installed host and file picker. Validation, review and commits use the app.
   await page.route('**/native.js',async route=>{
     const response=await route.fetch(),body=await response.text();
-    await route.fulfill({response,body:body.replace("case 'load':","case 'pick':return "+JSON.stringify({name:'qa.json',content:Buffer.from(JSON.stringify(backup)).toString('base64')})+";case 'load':")});
+    await route.fulfill({response,body:body.replace('isAndroid=false','isAndroid=true').replace("case 'load':","case 'pick':return "+JSON.stringify({name:'qa.json',content:Buffer.from(JSON.stringify(backup)).toString('base64')})+";case 'load':")});
   });
   await page.goto(url);
   await page.getByRole('heading',{name:'Today',exact:true}).waitFor();

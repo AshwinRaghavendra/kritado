@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {googleDrive} from '../app/google-drive.js';
+
 let receive,bridge;
 globalThis.chrome={webview:{
   addEventListener(_,callback){receive=callback;},
@@ -8,64 +8,9 @@ globalThis.chrome={webview:{
       value=>receive({data:{id,ok:true,value}}),error=>receive({data:{id,ok:false,error:error.message}}));
   }
 }};
-const {openCloud}=await import('../app/onedrive.js');
-const {syncTasks,compactSync}=await import('../app/sync.js');
+const {driveFixture}=await import('./fixtures/drive.mjs');
 const {makeTask}=await import('../app/model.js');
-const objects=[],events=[],writes=[],prefix='qa-'+crypto.randomUUID()+'-';
-let lost=false,expire=false,account='tester',failRemove='',beforeCreate=null;
-function device(namespace=prefix){
-  const reservations=new Map(),actor=crypto.randomUUID(),seen=new Set(),values=new Map(),shadows=new Map(),dirty=new Set();
-  let pending='',clock=0,offline=false;
-  const service=async(command,d)=>{
-    assert.equal(command,'googleDriveRequest');
-    if(offline)throw Error('offline');
-    const result=(value,status=200)=>({status,body:JSON.stringify(value)});
-    switch(d.op){
-      case 'identity':return result({user:{permissionId:account}});
-      case 'reserve':return result({ids:[crypto.randomUUID()]});
-      case 'list':{
-        const matches=objects.filter(f=>!d.name||d.name===f.name),start=Number(d.token)||0,end=start+4;
-        return result({files:matches.slice(start,end),nextPageToken:end<matches.length?String(end):undefined});
-      }
-      case 'read':{
-        const file=objects.find(f=>f.id===d.id);
-        return file?{status:200,body:file.body}:result({},404);
-      }
-      case 'remove':{
-        if(d.name===failRemove){failRemove='';throw Error('Interrupted deletion');}
-        const index=objects.findIndex(f=>f.id===d.id);
-        if(index<0)return result({},404);
-        assert.equal(objects[index].name,d.name);
-        objects.splice(index,1);events.push({removed:true});
-        return result(null,204);
-      }
-      case 'start':return result({startPageToken:String(events.length)});
-      case 'changes':
-        if(expire){expire=false;return result({},410);}
-        return result({changes:events.slice(Number(d.token)),newStartPageToken:String(events.length)});
-      case 'create':
-        assert.ok(d.name.startsWith(namespace));assert.ok(!objects.some(f=>f.id===d.id));
-        if(beforeCreate){const hook=beforeCreate;beforeCreate=null;await hook();}
-        objects.push({name:d.name,id:d.id,body:d.body});events.push({file:objects.at(-1)});writes.push(d.name);
-        if(lost){lost=false;throw Error('Acknowledgment lost');}
-        return result({id:d.id},201);
-      default:throw Error('Unexpected Drive operation');
-    }
-  };
-  const drive=googleDrive(service,namespace,{getItem:k=>reservations.get(k),setItem:(k,v)=>reservations.set(k,v),removeItem:k=>reservations.delete(k)});
-  const call=async(cmd,d)=>{
-    if(cmd==='load')return [...values.values()].map(value=>({kind:'task',value}));
-    if(cmd==='syncRead')return {actor,clock,rev:0,pending,dirty:[...dirty],seen:d.names.filter(n=>seen.has(n)),rows:[...new Set([...d.keys,...dirty])].map(key=>({key,value:values.get(key),shadow:shadows.get(key)}))};
-    assert.equal(cmd,'commit');const t=d.syncTxn;clock=t.clock;pending=t.pending;if(t.seen)seen.add(t.seen);
-    for(const r of t.shadows){shadows.set(r.key,r.shadow);dirty.delete(r.key);}
-    for(const r of d.upsert)values.set(r.kind+'/'+r.value.id,r.value);
-  };
-  let cloud;
-  return {drive,values,service,call,get bound(){return cloud.bound;},
-    async sync(){cloud??=await openCloud(drive);await syncTasks({...cloud,call});},
-    clean(){return compactSync({...cloud,call},Infinity,true);},
-    edit(t){values.set('task/'+t.id,t);dirty.add('task/'+t.id);},setOffline(value){offline=value;}};
-}
+const {device,objects,writes,prefix,faults}=driveFixture();
 const windows=device(),android=device(),id='appointment',key='task/'+id;
 windows.edit(makeTask('Confirm appointment',{id,notes:'Original'}));
 await windows.sync();await android.sync();
@@ -75,8 +20,8 @@ windows.edit({...windows.values.get(key),notes:'Morning appointment'});
 await assert.rejects(windows.sync(),/offline/);
 android.edit({...android.values.get(key),completed:1771000000000});await android.sync();
 assert.equal(android.values.get(key).notes,'Original');assert.equal(windows.values.get(key).completed,0);
-windows.setOffline(false);lost=true;await assert.rejects(windows.sync(),/Acknowledgment lost/);
-expire=true;await windows.sync();await android.sync();
+windows.setOffline(false);faults.lost=true;await assert.rejects(windows.sync(),/Acknowledgment lost/);
+faults.expire=true;await windows.sync();await android.sync();
 for(const d of [windows,android]){
   assert.equal(d.values.get(key).notes,'Morning appointment');assert.equal(d.values.get(key).completed,1771000000000);
 }
@@ -84,7 +29,8 @@ assert.equal(writes.length,new Set(writes).size);
 assert.ok(objects.every(f=>!f.body.includes('appointment')));
 const marker=objects.find(f=>f.name.endsWith('kritado-workspace-v2.bin'));
 objects.push({...marker,id:crypto.randomUUID()});
-await assert.rejects(windows.sync(),/Conflicting Google Drive files/);
+await windows.sync(); // Identical marker copies are safe.
+assert.equal(windows.values.get(key).notes,'Morning appointment');
 objects.pop();
 
 // Keep an offline replica behind while the writer supersedes and prunes batches.
@@ -111,10 +57,10 @@ const others=['qa-'+crypto.randomUUID()+'-g-'+ticket.generation+'-'+chunk.slice(
 const extraChunks=Array.from({length:102},(_,i)=>stem+'file3-'+i.toString(16).padStart(64,'0')+'.bin');
 for(const name of [chunk,...extraChunks,...others])objects.push({name,id:crypto.randomUUID(),body:'opaque'});
 const beforeReset=structuredClone(objects);
-account='other-account';
+faults.account='other-account';
 await assert.rejects(windows.drive.resumeReset(ticket),/Google account/);
-assert.deepEqual(objects,beforeReset);account='tester';
-failRemove=chunk;
+assert.deepEqual(objects,beforeReset);faults.account='tester';
+faults.failRemove=chunk;
 await assert.rejects(windows.drive.resumeReset(ticket),/Interrupted deletion/);
 assert(!objects.some(f=>f.id===ticket.markerId));
 assert.equal(windows.values.get(key).notes,'Revision 6');
@@ -140,7 +86,7 @@ assert.deepEqual(objects,afterReset);
 const secondTicket=await replacement.drive.prepareReset(replacement.bound);
 const racing=device();await racing.sync();
 racing.edit({...racing.values.get('task/new'),notes:'Unsynced locally'});
-beforeCreate=async()=>{while(!await replacement.drive.resumeReset(secondTicket)){}};
+faults.beforeCreate=async()=>{while(!await replacement.drive.resumeReset(secondTicket)){}};
 await assert.rejects(racing.sync(),/reset while this device was uploading/);
 assert.equal(racing.values.get('task/new').notes,'Unsynced locally');
 assert.deepEqual(objects.map(f=>f.name).sort(),others.slice().sort());
@@ -158,6 +104,8 @@ globalThis.confirm=()=>approved;
 bridge=async(cmd,d)=>{
   switch(cmd){
     case 'googleDriveCapability':case 'googleDriveAuthorize':return true;
+    case 'syncLinkInfo':return null;
+    case 'googleDriveCommit':case 'googleDriveCancel':return true;
     case 'oneDriveRead':return saved;
     case 'oneDriveSave':saved=d.value;return true;
     case 'workspaceRows':return [...local.values.values()].map(value=>['task',JSON.stringify(value)]);

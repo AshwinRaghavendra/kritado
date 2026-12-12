@@ -179,9 +179,12 @@ namespace Kritado {
                 Execute("BEGIN IMMEDIATE");
                 try {
                     object rawTxn;var txn=d.TryGetValue("syncTxn",out rawTxn)?Object(rawTxn):null;
-                    if(txn!=null && Query("SELECT 1 FROM sync_control WHERE rev=? AND workspace=?",Convert.ToString(txn["rev"]),Read(txn,"workspace")).Count==0)
-                        throw new ArgumentException("Sync state changed. Retry.");
-                    if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect OneDrive before replacing this workspace.");
+                    if(txn!=null){
+                        var control=Query("SELECT actor FROM sync_control WHERE rev=? AND workspace=?",Convert.ToString(txn["rev"]),Read(txn,"workspace"));
+                        if(control.Count==0||txn.ContainsKey("cleanupActor")&&Read(txn,"cleanupActor")!=control[0][0])
+                            throw new ArgumentException("Sync state changed. Retry.");
+                    }
+                    if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect cloud sync before replacing this workspace.");
                     if(Flag(d,"replace")){
                         WriteDrafts(d.ContainsKey("drafts")?Read(d,"drafts"):"[]");
                         Execute("DELETE FROM draft_files");
@@ -291,25 +294,34 @@ namespace Kritado {
         private static bool Open(Dictionary<string,object> task){
             return Number(task,"completed")==0&&Number(task,"deleted")==0&&Number(task,"skipped")==0;
         }
-        private void AddAlarm(string id,string at,bool snooze){
+        private const string UtcPattern="yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
+        private static string UtcAlarm(DateTime at){
+            return at.ToUniversalTime().ToString(UtcPattern,System.Globalization.CultureInfo.InvariantCulture);
+        }
+        private void AddAlarm(string id,string at,Dictionary<string,object> task){
             DateTime parsed;
-            if(DateTimeAt(at,out parsed))Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed) VALUES(?,?,?)",id,at,snooze?"1":"0");
+            if(!DateTimeAt(at,out parsed))return;
+            if(task!=null){
+                var absolute=CalendarTimes.Alarm(task,at);
+                if(absolute.HasValue)at=UtcAlarm(absolute.Value.UtcDateTime);
+            }
+            Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed) VALUES(?,?,?)",id,at,task==null?"1":"0");
         }
         private void IndexAlarms(string id,Dictionary<string,object> task){
             bool open=Open(task);
             Execute(open?"DELETE FROM alarms WHERE taskId=? AND snoozed=0":"DELETE FROM alarms WHERE taskId=?",id);
             if(!open)return;
-            AddAlarm(id,Read(task,"reminder"),false);
+            AddAlarm(id,Read(task,"reminder"),task);
             object values;
             if(task.TryGetValue("extraReminders",out values)){
                 var extra=values as IList;
-                if(extra!=null)for(int i=0;i<Math.Min(extra.Count,4);i++)AddAlarm(id,extra[i] as string??"",false);
+                if(extra!=null)for(int i=0;i<Math.Min(extra.Count,4);i++)AddAlarm(id,extra[i] as string??"",task);
             }
         }
         internal void Snooze(string id){
             lock(mutex){
                 var tasks=Query("SELECT payload FROM records WHERE kind='task' AND id=?",Id(id));
-                if(tasks.Count>0&&Open(DecodeRecord(tasks[0][0])))AddAlarm(id,Minute(DateTime.Now.AddMinutes(10)),true);
+                if(tasks.Count>0&&Open(DecodeRecord(tasks[0][0])))AddAlarm(id,Minute(DateTime.Now.AddMinutes(10)),null);
             }
         }
         internal string FontPreference(){
@@ -330,40 +342,53 @@ namespace Kritado {
                     if(filter==null)continue;
                     string id=Read(filter,"id"), name=Read(filter,"name"), listId=Read(filter,"listId");
                     if(id==""||name=="")continue;
-                    if(listId!="inbox"&&!lists.ContainsKey(listId))listId="";
-                    sources.Add(new WidgetSource("filter/"+id,"Filter · "+name,listId,Read(filter,"status"),Flag(filter,"important"),Read(filter,"query"),minutes:(int)Number(filter,"minutes"),includeUnknown:Flag(filter,"includeUnknown")));
+                    if(listId!=""&&listId!="inbox"&&!lists.ContainsKey(listId))continue;
+                    sources.Add(new WidgetSource("filter/"+id,"Filter · "+name,listId,Read(filter,"status"),Flag(filter,"important"),Read(filter,"query"),carryPlans:Read(preferences,"carry")!="hide",minutes:(int)Number(filter,"minutes"),includeUnknown:Flag(filter,"includeUnknown")));
                 }
             }
             return sources;
         }
-        internal WidgetData WidgetTasks(string sourceKey,bool showOverdue=true) {
+        internal WidgetData WidgetTasks(string sourceKey,bool showOverdue=true,Func<bool> cancelled=null) {
+            var lists=new Dictionary<string,string>();
+            List<WidgetSource> sources;
             lock(mutex) {
-                var lists=new Dictionary<string,string>();
+                if(disposed)throw new IOException("The workspace has closed.");
                 foreach(var row in Query("SELECT id,payload FROM records WHERE kind='list' ORDER BY id")){
                     lists[row[0]]=Read(DecodeRecord(row[1]),"name");
                 }
-                var sources=WidgetSources(lists);
-                var source=sources.Find(option=>option.Key==sourceKey)??sources[0];
-                const int rowLimit=12;
-                var tasks=new List<Reminder>();
-                var date=DateTime.Today;
-                string today=date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-                string nextWeek=date.AddDays(7).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-                using(var statement=new Statement(this,"SELECT payload FROM records WHERE kind='task' ORDER BY id")){
-                    foreach(var row in statement.ReadRows(new string[0])) {
-                        var task=DecodeRecord(row[0]);
-                        if(Number(task,"deleted")!=0||Number(task,"skipped")!=0)continue;
-                        bool done=Number(task,"completed")!=0;
-                        if(!source.Matches(task,lists,today,nextWeek,done,showOverdue))continue;
-                        var item=new Reminder{Id=Read(task,"id"),Title=Read(task,"title"),Completed=done,Priority=Flag(task,"priority"),
-                            Due=Read(task,"due"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
-                        var index=tasks.FindIndex(existing=>CompareWidgetTasks(item,existing)<0);
-                        if(index<0&&tasks.Count<rowLimit)tasks.Add(item);
-                        else if(index>=0)tasks.Insert(index,item);
-                        if(tasks.Count>rowLimit)tasks.RemoveAt(rowLimit);
-                    }
+                sources=WidgetSources(lists);
+            }
+            var source=sources.Find(option=>option.Key==sourceKey);
+            var tasks=new List<Reminder>();
+            var result=new WidgetData{Sources=sources,Selected=source==null?"":source.Key,Tasks=tasks};
+            if(source==null)return result;
+            const int rowLimit=12;
+            var date=DateTime.Today;
+            string today=date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+            string nextWeek=date.AddDays(7).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+            // Decrypt small pages away from the writer lock. A newer refresh supersedes this one.
+            var reader=Json();
+            string last="";
+            for(;;){
+                List<string[]> rows;
+                lock(mutex){
+                    if(disposed||cancelled!=null&&cancelled())return result;
+                    rows=Query("SELECT id,payload FROM records WHERE kind='task' AND id>? ORDER BY id LIMIT 64",last);
                 }
-                return new WidgetData{Sources=sources,Selected=source.Key,Tasks=tasks};
+                if(rows.Count==0)return result;
+                foreach(var row in rows){
+                    last=row[0];
+                    var task=Object(reader.DeserializeObject(LocalProtection.Decrypt(row[1])));
+                    if(Number(task,"deleted")!=0||Number(task,"skipped")!=0)continue;
+                    bool done=Number(task,"completed")!=0;
+                    if(!source.Matches(task,lists,today,nextWeek,done,showOverdue))continue;
+                    var item=new Reminder{Id=Read(task,"id"),Title=Read(task,"title"),Completed=done,Priority=Flag(task,"priority"),
+                        Due=Read(task,"due"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
+                    var index=tasks.FindIndex(existing=>CompareWidgetTasks(item,existing)<0);
+                    if(index<0&&tasks.Count<rowLimit)tasks.Add(item);
+                    else if(index>=0)tasks.Insert(index,item);
+                    if(tasks.Count>rowLimit)tasks.RemoveAt(rowLimit);
+                }
             }
         }
         private static int CompareWidgetTasks(Reminder a,Reminder b){
@@ -381,10 +406,11 @@ namespace Kritado {
         internal int AttachmentSize() {
             lock(mutex) return Int32.Parse(Query("SELECT coalesce(sum(contentSize),0) FROM records WHERE kind='attachment'")[0][0]);
         }
+        private const string LocalAlarm="CASE WHEN length(at)=16 THEN at ELSE strftime('%Y-%m-%dT%H:%M',at,'localtime') END";
         internal List<object> MissedReminders() {
             lock(mutex) {
                 var reminders=new List<object>();
-                foreach(var row in Query("SELECT a.taskId,r.payload,max(a.at),count(*) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at<? AND d.token IS NULL GROUP BY a.taskId ORDER BY max(a.at) DESC,a.taskId LIMIT 50",
+                foreach(var row in Query("SELECT a.taskId,r.payload,max("+LocalAlarm+") AS latest,count(*) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE "+LocalAlarm+"<? AND d.token IS NULL GROUP BY a.taskId ORDER BY latest DESC,a.taskId LIMIT 50",
                     Minute(DateTime.Now.AddDays(-1)))) {
                     var task=DecodeRecord(row[1]);
                     reminders.Add(new {id=row[0],title=Read(task,"title"),at=row[2],count=Int32.Parse(row[3])});
@@ -393,7 +419,7 @@ namespace Kritado {
             }
         }
         internal void DismissMissed(string taskId){
-            lock(mutex)Execute("INSERT OR IGNORE INTO delivered(token) SELECT taskId||'|'||at FROM alarms WHERE taskId=? AND at<?",Id(taskId),Minute(DateTime.Now.AddDays(-1)));
+            lock(mutex)Execute("INSERT OR IGNORE INTO delivered(token) SELECT taskId||'|'||at FROM alarms WHERE taskId=? AND "+LocalAlarm+"<?",Id(taskId),Minute(DateTime.Now.AddDays(-1)));
         }
         internal bool WakeEnabled(){
             lock(mutex)return Query("SELECT 1 FROM local_state WHERE name='reminderWake'").Count!=0;
@@ -406,11 +432,17 @@ namespace Kritado {
                 DateTime now=DateTime.Now;
                 var prefs=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
                 var settings=prefs.Count>0?DecodeRecord(prefs[0][0]):new Dictionary<string,object>();
-                var rows=Query("SELECT a.at FROM alarms a LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND d.token IS NULL ORDER BY a.at LIMIT 1",Minute(now.AddDays(-1)));
                 DateTime? next=null;
-                DateTime at;
-                if(rows.Count>0&&DateTimeAt(rows[0][0],out at)){
-                    if(at<now)at=now;
+                foreach(bool absolute in new[]{false,true}){
+                    string kind=absolute?"length(a.at)>16":"length(a.at)=16";
+                    var oldest=now.AddDays(-1);
+                    var rows=Query("SELECT a.at FROM alarms a LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND "+kind+" AND d.token IS NULL ORDER BY a.at LIMIT 1",absolute?UtcAlarm(oldest):Minute(oldest));
+                    if(rows.Count==0)continue;
+                    DateTime at;
+                    if(absolute){
+                        if(!DateTime.TryParseExact(rows[0][0],UtcPattern,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal,out at))continue;
+                    }else if(!DateTimeAt(rows[0][0],out at))continue;
+                    if(at.ToUniversalTime()<now.ToUniversalTime())at=now;
                     DateTime until;
                     if(DateTime.TryParseExact(Read(settings,"vacationUntil"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out until)&&at.Date<=until&&until<DateTime.MaxValue.Date)at=until.AddDays(1);
                     TimeSpan end;
@@ -418,7 +450,7 @@ namespace Kritado {
                         var resume=at.Date+end;
                         at=resume<=at?resume.AddDays(1):resume;
                     }
-                    next=at;
+                    if(!next.HasValue||at.ToUniversalTime()<next.Value.ToUniversalTime())next=at;
                 }
                 object raw;
                 if(settings.TryGetValue("focus",out raw)&&raw is Dictionary<string,object>){
@@ -431,21 +463,29 @@ namespace Kritado {
                 return next;
             }
         }
-        internal Reminder TakeDue() {
+        internal List<Reminder> TakeDue() {
             lock(mutex) {
                 DateTime now=DateTime.Now;
                 var preferences=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
                 var settings=preferences.Count>0?DecodeRecord(preferences[0][0]):new Dictionary<string,object>();
                 if(Quiet(settings,now))return null;
-                var rows=Query("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at BETWEEN ? AND ? AND d.token IS NULL ORDER BY a.at LIMIT 1",
-                    Minute(now.AddDays(-1)),Minute(now));
+                var rows=Query("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE ((length(a.at)=16 AND a.at BETWEEN ? AND ?) OR (length(a.at)>16 AND a.at BETWEEN ? AND ?)) AND d.token IS NULL ORDER BY a.at LIMIT 64",
+                    Minute(now.AddDays(-1)),Minute(now),UtcAlarm(now.AddDays(-1)),UtcAlarm(now));
                 if(rows.Count==0)return null;
-                var row=rows[0];var task=DecodeRecord(row[1]);
                 bool hidden=Flag(settings,"reminderPrivacy");
-                Execute("INSERT OR IGNORE INTO delivered(token) VALUES(?)",row[0]+"|"+row[2]);
-                Execute("DELETE FROM alarms WHERE snoozed=1 AND taskId=? AND at=?",row[0],row[2]);
-                Execute("DELETE FROM delivered WHERE substr(token,instr(token,'|')+1)<? AND NOT EXISTS(SELECT 1 FROM records WHERE kind='task' AND id=substr(token,1,instr(token,'|')-1))",Minute(now.AddDays(-7)));
-                return new Reminder{Id=row[0],Title=hidden?"Task reminder":Read(task,"title")};
+                var due=new List<Reminder>();
+                var seen=new HashSet<string>();
+                Execute("BEGIN IMMEDIATE");
+                try{
+                    foreach(var row in rows){
+                        if(seen.Add(row[0]))due.Add(new Reminder{Id=row[0],Title=hidden?"Task reminder":Read(DecodeRecord(row[1]),"title")});
+                        Execute("INSERT OR IGNORE INTO delivered(token) VALUES(?)",row[0]+"|"+row[2]);
+                        Execute("DELETE FROM alarms WHERE snoozed=1 AND taskId=? AND at=?",row[0],row[2]);
+                    }
+                    Execute("DELETE FROM delivered WHERE substr(token,instr(token,'|')+1)<? AND NOT EXISTS(SELECT 1 FROM records WHERE kind='task' AND id=substr(token,1,instr(token,'|')-1))",Minute(now.AddDays(-7)));
+                    Execute("COMMIT");
+                }catch{Execute("ROLLBACK");throw;}
+                return due;
             }
         }
         internal string TakeFocusAlert(){
@@ -474,14 +514,20 @@ namespace Kritado {
             TimeSpan now=date.TimeOfDay;
             return start<end?now>=start&&now<end:now>=start||now<end;
         }
-        internal sealed class Reminder { internal string Id,Title,Due; internal bool Completed,Priority,Picked; internal double Created; }
+        internal sealed class Reminder {
+            internal string Id,Title,Due;
+            internal bool Completed,Priority,Picked;
+            internal double Created;
+            public override string ToString(){return Title;}
+        }
         private void Execute(string sql,params string[] values) { using(var stmt=new Statement(this,sql))stmt.Run(values); }
         private List<string[]> Query(string sql,params string[] values) {
             using(var stmt=new Statement(this,sql))return stmt.Rows(values);
         }
         private static byte[] Utf8(string text){return Encoding.UTF8.GetBytes(text+"\0");}
         private void Check(int rc){ if(rc!=0)throw new IOException("Local storage could not complete the operation (SQLite "+rc+")."); }
-        public void Dispose(){lock(mutex)Native.sqlite3_close(db);}
+        private bool disposed;
+        public void Dispose(){lock(mutex){disposed=true;Native.sqlite3_close(db);}}
 
         private sealed class Statement : IDisposable {
             private readonly Store owner;private readonly IntPtr statement;

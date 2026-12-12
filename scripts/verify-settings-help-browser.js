@@ -80,7 +80,8 @@ export default async page=>{
     }
     await checkQuietHours();
     await panel('backups');
-    check(await description(sheet.getByRole('button',{name:'Save protected backup',exact:true})),'Backup action has no explanation');
+    check(await sheet.getByText(/You can download a readable copy/).isVisible(),'Trial backup limitations are not visible');
+    check(await sheet.getByRole('button',{name:'Export readable backup'}).isVisible(),'Trial should retain readable export');
     check(await sheet.evaluate(node=>node.scrollWidth<=node.clientWidth),'Settings overflow horizontally at 320px');
     await settingsIndex();
     await panel('help');
@@ -111,6 +112,23 @@ export default async page=>{
     check((await description(choices)).includes(fontHelp),'Desktop picker did not explain the selected setting');
     await settingsIndex();
     await checkQuietHours();
+    await sheet.getByRole('button',{name:'Workspace sync',exact:true}).click();
+    await sheet.getByRole('heading',{name:'Workspace sync',exact:true}).waitFor();
+    check(await sheet.getByText(/Sync is available in the installed app/).isVisible(),'Sample workspace offered unavailable sign-in');
+    check(await sheet.locator('[data-action=sync-connect]').count()===0,'Sample must not offer sign-in');
+    // Repeat with an installed host so the real settings and their explanations stay covered.
+    await page.route('**/native.js',async route=>{
+      const js=await (await route.fetch()).text();
+      await route.fulfill({contentType:'text/javascript',body:js.replace('isAndroid=false','isAndroid=true')});
+    });
+    await page.reload();
+    await sheet.locator('[data-action=welcome-finish]').click();
+    await sheet.waitFor({state:'hidden'});
+    await page.setViewportSize({width:320,height:720});
+    await settings();
+    await panel('backups');
+    check(await description(sheet.getByRole('button',{name:'Save protected backup',exact:true})),'Backup action has no explanation');
+    await settingsIndex();
     await sheet.getByRole('button',{name:'Workspace sync',exact:true}).click();
     await sheet.getByRole('heading',{name:'Workspace sync',exact:true}).waitFor();
     const cadence=sheet.getByRole('combobox',{name:'Sync on this device',exact:true});

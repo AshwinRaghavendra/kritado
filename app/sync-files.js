@@ -74,9 +74,7 @@ function normalize(asset){
   const value=checkedAttachment(asset);
   return readBackup(JSON.stringify({format:'kritado',version:1,records:[{kind:'attachment',value}]}),true)[0].value;
 }
-export async function uploadFile(id,{drive,cipher,call,onProgress,textOnly}){
-  const asset=await call('asset',{id});
-  if(!asset)throw Error('Attachment changed during sync. Retry.');
+export async function manifestFor(asset,textOnly=false){
   let checked;
   try{
     if(textOnly&&fileType(asset.name,asset.mime)!=='text/plain')throw Error('Text-only workspace.');
@@ -85,15 +83,36 @@ export async function uploadFile(id,{drive,cipher,call,onProgress,textOnly}){
   catch{throw new UnsupportedLocalFile('Replace or remove the unsupported attachment '+String(asset.name).slice(0,180)+'.');}
   const {name,mime,content}=checked,parts=[];
   for(let start=0;start<content.length;start+=chunkChars){
-    onProgress('Uploading '+name+' · part '+(parts.length+1)+' of '+Math.ceil(content.length/chunkChars));
-    const part=content.slice(start,start+chunkChars),filename=await nameFor(part);
-    parts.push(filename);
-    if(await call('syncChunk',{name:filename,direction:'sent'}))continue;
-    await drive.create(filename,await cipher.seal(filename,part),async existing=>
-      await cipher.open(filename,existing)===part);
-    await call('syncChunk',{name:filename,direction:'sent',body:'sent'});
+    parts.push(await nameFor(content.slice(start,start+chunkChars)));
   }
   return {name,mime,file:{chars:content.length,parts}};
+}
+export async function uploadFile(id,{drive,cipher,call,onProgress,textOnly}){
+  const asset=await call('asset',{id});
+  if(!asset)throw Error('Attachment changed during sync. Retry.');
+  const manifest=await manifestFor(asset,textOnly),{parts}=manifest.file;
+  const missing=[];
+  for(const name of new Set(parts)){
+    if(!await call('syncChunk',{name,direction:'sent'}))missing.push(name);
+  }
+  async function send(filename,create){
+    const index=parts.indexOf(filename);
+    onProgress('Uploading '+manifest.name+' · part '+(index+1)+' of '+parts.length);
+    const part=asset.content.slice(index*chunkChars,(index+1)*chunkChars);
+    await create(filename,await cipher.seal(filename,part),async existing=>
+      await cipher.open(filename,existing)===part);
+  }
+  const checkpoint=name=>call('syncChunk',{name,direction:'sent',body:'sent'});
+  if(missing.length&&drive.uploadChunks){
+    await drive.uploadChunks(missing,send);
+    for(const name of missing)await checkpoint(name);
+  }else{
+    for(const name of missing){
+      await send(name,drive.create.bind(drive));
+      await checkpoint(name);
+    }
+  }
+  return manifest;
 }
 export function checkManifest(file){
   if(!Number.isSafeInteger(file?.chars)||file.chars<=0||file.chars>Math.ceil(MAX_FILE/3)*4||file.chars%4||

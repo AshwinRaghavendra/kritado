@@ -87,7 +87,21 @@ export function parseCopy(raw){
   try{doc=JSON.parse(raw);}catch{throw Error('This file is not a readable Kritado copy.');}
   return validateCopy(doc);
 }
-const heading=text=>text.replace(/[\r\n]+/g,' ').replace(/[\\\x60*_[\]<>#]/g,c=>'\\'+c);
+export const heading=text=>text.replace(/[\r\n]+/g,' ').replace(/[\\\x60*_[\]<>#]/g,c=>'\\'+c);
+// Ordinary books stay plain Markdown. Mark ambiguous chapter boundaries
+// without changing the writer's own headings or code examples.
+export function chapterMarker(texts){
+  const used=new Set();
+  let needed=false;
+  for(const text of texts){
+    if(/^ {0,3}(?:#{1,2}[ \t]|\x60{3}|~{3})/m.test(text))needed=true;
+    for(const match of text.matchAll(/^<!-- kritado-chapter-(\d+) -->$/gm))used.add(match[1]);
+  }
+  if(!needed&&!used.size)return '';
+  let n=1;
+  while(used.has(String(n)))n++;
+  return '<!-- kritado-chapter-'+n+' -->\n';
+}
 export function readableCopy(doc,markdown=false){
   // A compact package may reference one image many times. Bound its expanded Markdown before joining it.
   if(markdown&&doc.images){
@@ -98,6 +112,7 @@ export function readableCopy(doc,markdown=false){
     }
   }
   const lines=[markdown?'# '+heading(doc.title):doc.title,''];
+  const marker=markdown&&doc.chapters?chapterMarker(doc.chapters.flatMap(c=>c.parts.map(p=>p.text||''))):'';
   if(doc.tasks){
     for(const task of doc.tasks){
       lines.push((markdown?'- [ ] ':'☐ ')+task.title);
@@ -109,7 +124,7 @@ export function readableCopy(doc,markdown=false){
     }
   }else for(const [index,ch] of doc.chapters.entries()){
     const title=ch.title||'Chapter '+(index+1);
-    lines.push(markdown?'## '+heading(title):title,'');
+    lines.push(markdown?marker+'## '+heading(title):title,'');
     if(ch.day)lines.push(ch.day,'');
     if(ch.tags?.length)lines.push(ch.tags.map(tag=>'#'+tag).join(' '),'');
     lines.push(ch.parts.map(part=>{
@@ -128,8 +143,11 @@ export function markdownBook(raw,fileTitle,level='auto'){
   let lineCount=1;
   for(let i=0;i<raw.length;i++)if((raw[i]==='\n'||raw[i]==='\r'&&raw[i+1]!=='\n')&&++lineCount>120000)throw Error('Choose a Markdown file with fewer lines.');
   const lines=raw.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
+  const boundary=/^# .+/.test(lines[0])&&!lines[1]&&/^<!-- kritado-chapter-\d+ -->$/.test(lines[2])&&
+    /^## .+/.test(lines[3])?lines[2]:null;
   const headings=new Map();let fence='';
   for(const [i,line] of lines.entries()){
+    if(boundary&&level==='auto'&&i!==0&&lines[i-1]!==boundary)continue;
     const marker=/^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
     if(marker){
       if(!fence)fence=marker[1];
@@ -165,6 +183,7 @@ export function markdownBook(raw,fileTitle,level='auto'){
   }
   for(const [i,line] of lines.entries()){
     if(cover&&i===first)continue;
+    if(line===boundary)continue;
     const h=headings.get(i);
     if(h&&h.level===split){finish();name=h.title;body=[];started=true;}
     else body.push(line);

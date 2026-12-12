@@ -56,5 +56,10 @@
     & :is(.calendar-heading,.books-heading)::after { position:absolute; inset-inline-start:0; inset-block-end:0; }
     & .appearance-preview::after { margin-block-start:.5rem; }
     & .heading-date { margin-block-start:.2rem; }
+    @media(max-width:390px) {
+      & .calendar-heading:has(.today-heading) { padding-block-end:0; }
+      & .calendar-heading:has(.today-heading)::after { display:none; }
+      & .calendar-heading>.heading-main.today-heading { --mandala-size:2rem; }
+    }
   }
 }

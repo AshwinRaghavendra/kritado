@@ -14,6 +14,7 @@ namespace Kritado {
         private readonly CheckBox overdue=new CheckBox{Text="Show overdue tasks",AutoSize=true,Visible=false};
         private readonly FlowLayoutPanel rows=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=290,AutoSize=true};
         private string signature;
+        private bool hasSource;
 
         internal ChecklistWindow(Action add,Action<string> complete,Action<string> open,Action<string> changeSource,Action openSource,
             bool showOverdue,Action<bool> changeOverdue) {
@@ -31,10 +32,16 @@ namespace Kritado {
             overdue.Checked=showOverdue;overdue.CheckedChanged+=(s,e)=>changeOverdue(overdue.Checked);body.Controls.Add(overdue);
             var actions=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=Padding.Empty};
             var addTask=Button("Add task",()=>this.add(),WidgetMark.Add);addTask.Width=139;
-            var openList=Button("Open in Kritado",openSource);openList.Width=139;
+            var openList=Button("Open in Kritado",()=>{if(hasSource)openSource();else sources.DroppedDown=true;});openList.Width=139;
             actions.Controls.Add(addTask);actions.Controls.Add(openList);body.Controls.Add(actions);
             body.Controls.Add(rows);
             Controls.Add(body);
+        }
+        internal void ClearPreview(){
+            hasSource=false;
+            signature=null;
+            sources.Items.Clear();
+            while(rows.Controls.Count>0)rows.Controls[0].Dispose();
         }
         internal void ShowTasks(Store.WidgetData data) {
             string next=String.Join("\n",data.Sources.ConvertAll(x=>x.Key+"\u0000"+x.Label));
@@ -46,12 +53,13 @@ namespace Kritado {
                 signature=next;
             }
             sources.SelectedIndex=data.Sources.FindIndex(source=>source.Key==data.Selected);
+            hasSource=sources.SelectedIndex>=0;
             overdue.Visible=data.Selected=="today";
             var tasks=data.Tasks;
             body.SuspendLayout();
             try {
                 while(rows.Controls.Count>0)rows.Controls[0].Dispose();
-                if(tasks.Count==0)rows.Controls.Add(new Label{Text=data.Selected=="today"?"No open tasks for today.":"No matching tasks.",AutoSize=true,Margin=new Padding(4,12,0,0)});
+                if(tasks.Count==0)rows.Controls.Add(new Label{Text=!hasSource?"Choose a list":data.Selected=="today"?"No open tasks for today.":"No matching tasks.",AutoSize=true,Margin=new Padding(4,12,0,0)});
                 foreach(var task in tasks) {
                     var button=Button(task.Title,()=>{if(task.Completed)open(task.Id);else complete(task.Id);},
                         task.Completed?WidgetMark.Complete:WidgetMark.Incomplete);
@@ -94,21 +102,53 @@ namespace Kritado {
 
     internal sealed class ReminderWindow : Form {
         private readonly Timer dismiss=new Timer{Interval=30000};
+        private readonly ListBox items=new ListBox{AccessibleName="Due tasks",BorderStyle=BorderStyle.None,HorizontalScrollbar=true,IntegralHeight=false};
         protected override bool ShowWithoutActivation {get{return true;}}
-        internal ReminderWindow(Store.Reminder reminder,Action open,Action snooze,Action complete) {
+        internal ReminderWindow(List<Store.Reminder> due,Action<Store.Reminder> open,Action<Store.Reminder> snooze,Action<Store.Reminder> complete) {
             Text="Kritado reminder";TopMost=true;ShowInTaskbar=false;
             FormBorderStyle=FormBorderStyle.FixedToolWindow;StartPosition=FormStartPosition.Manual;
             var area=Screen.PrimaryScreen.WorkingArea;
-            ClientSize=new Size(367,112);Location=new Point(area.Right-385,area.Bottom-165);
-            var title=new Label{Text=reminder.Title,AutoEllipsis=true,Left=12,Top=12,Width=342,Height=39};
-            Controls.Add(title);
+            int height=112+Math.Min(7,due.Count-1)*24;
+            ClientSize=new Size(367,height);Location=new Point(area.Right-385,area.Bottom-height-53);
+            items.SetBounds(12,12,342,height-73);
+            foreach(var task in due)items.Items.Add(task);
+            items.SelectedIndex=0;
+            items.DoubleClick+=(s,e)=>InvokeSelected(open);
+            Controls.Add(items);
             Add("Open",12,open);Add("Snooze 10 min",114,snooze);Add("Complete",244,complete);
             dismiss.Tick+=(s,e)=>Close();dismiss.Start();
         }
-        private void Add(string name,int x,Action run){
-            var button=new Button{Text=name,Left=x,Top=58,Width=104,Height=36};
-            button.Click+=(s,e)=>{Close();run();};
+        private void Add(string name,int x,Action<Store.Reminder> run){
+            var button=new Button{Text=name,Left=x,Top=ClientSize.Height-54,Width=104,Height=36};
+            button.Click+=(s,e)=>InvokeSelected(run);
             Controls.Add(button);
+        }
+        private void InvokeSelected(Action<Store.Reminder> run){
+            int index=items.SelectedIndex;
+            if(index<0)return;
+            var selected=(Store.Reminder)items.Items[index];
+            items.Items.RemoveAt(index);
+            if(items.Items.Count==0)Close();
+            else items.SelectedIndex=Math.Min(index,items.Items.Count-1);
+            run(selected);
+        }
+        internal void Reconcile(Dictionary<string,object> changes){
+            if(Store.Flag(changes,"replace")){Close();return;}
+            foreach(string kind in new[]{"upsert","drop"}){
+                foreach(object raw in (System.Collections.IList)changes[kind]){
+                    var row=Store.Object(raw);
+                    var value=kind=="drop"?row:Store.Object(row["value"]);
+                    if(Store.Read(row,"kind")=="settings"&&Store.Flag(value,"reminderPrivacy")){Close();return;}
+                    if(Store.Read(row,"kind")!="task")continue;
+                    for(int i=items.Items.Count-1;i>=0;i--){
+                        var task=(Store.Reminder)items.Items[i];
+                        if(task.Id!=Store.Read(value,"id"))continue;
+                        if(kind=="drop"||Store.Number(value,"completed")!=0||Store.Number(value,"deleted")!=0||Store.Number(value,"skipped")!=0)items.Items.RemoveAt(i);
+                    }
+                }
+            }
+            if(items.Items.Count==0)Close();
+            else if(items.SelectedIndex<0)items.SelectedIndex=0;
         }
         protected override void Dispose(bool disposing){if(disposing)dismiss.Dispose();base.Dispose(disposing);}
     }

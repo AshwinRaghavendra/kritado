@@ -130,7 +130,7 @@ export async function openCloud(drive,bound,requestTextOnly=false){
   const recovery=service==='Google Drive'?'Use a protected backup if the original Google workspace is unavailable.':drive.service==='iCloud'?'Keep a protected backup and check the original Apple Account.':'Restore the original workspace file from OneDrive history.';
   const folder=await drive.identity();
   if(bound&&bound.folder!==folder)throw Error(`Sign in with the ${service} account originally connected to this device.`);
-  let body=await drive.get(marker);
+  let body=await drive.get(marker,bound);
   let createdKey;
   if(body===null){
     if(bound)throw Error(`The ${service} workspace marker is missing. ${recovery}`);

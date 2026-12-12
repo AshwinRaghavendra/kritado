@@ -42,7 +42,7 @@ final class OneDriveAccount {
         store.load(null);
         SecretKey key=(SecretKey)store.getKey(ALIAS,null);
         if(key!=null)return key;
-        if(!create)throw new IllegalStateException("Sign in again to reconnect OneDrive.");
+        if(!create)throw new IllegalStateException("Sign in again to reconnect cloud sync.");
         KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
@@ -58,7 +58,7 @@ final class OneDriveAccount {
         return new String(cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
     }
     static void save(Context ctx,String value)throws Exception{
-        if(value.length()>65536)throw new IllegalArgumentException("Invalid OneDrive connection.");
+        if(value.length()>65536)throw new IllegalArgumentException("Invalid cloud connection.");
         SharedPreferences.Editor edit=prefs(ctx).edit();
         if(value.isEmpty())edit.remove("connection");
         else{
@@ -67,6 +67,6 @@ final class OneDriveAccount {
             edit.putString("connection",Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+"."+
                 Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP));
         }
-        if(!edit.commit())throw new java.io.IOException("Could not save the OneDrive connection.");
+        if(!edit.commit())throw new java.io.IOException("Could not save the cloud connection.");
     }
 }

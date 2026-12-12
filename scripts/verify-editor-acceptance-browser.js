@@ -4,7 +4,7 @@ export default async function run(page){
   const sample=new URL('./sample.html',page.url()).href;
   await page.route('**/native.js',async route=>{
     const js=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:js.replace('switch(command){',
+    await route.fulfill({contentType:'text/javascript',body:js.replace('isAndroid=false','isAndroid=true').replace('switch(command){',
       "switch(command){case 'pick':if(data.purpose==='backup')return {name:'Empty.json',content:btoa(JSON.stringify({format:'kritado',version:1,records:[]}))};return {name:'Receipt.txt',mime:'text/plain',content:btoa('Train fare')};")});
   });
   await page.setViewportSize({width:390,height:844});
@@ -71,6 +71,7 @@ export default async function run(page){
   await sheet.getByRole('button',{name:'Review drafts'}).click();
   assert.ok(await sheet.getByText(initial.title,{exact:false}).count());
   assert.deepEqual(await saved(),committed);
+  await page.unroute('**/native.js');
   await page.goto(sample);
 
   await page.setViewportSize({width:1280,height:850});

@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // External content providers can take arbitrarily long to return. Keep workspace writes independent.
     private final ExecutorService shareReader=Executors.newSingleThreadExecutor();
+    private final java.util.Set<String> sharedThisSession=new java.util.HashSet<>();
     private final GoogleGrant googleGrant=new GoogleGrant(this);
     private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
     private WebView web;
@@ -311,6 +312,9 @@ public final class MainActivity extends Activity {
         readingShares++;
         shareReader.execute(()->{
             try{
+                if(sharedThisSession.contains(receipt)){runOnUiThread(()->readingShares--);return;}
+                JSONObject saved=ShareReceipts.read(this,receipt);
+                if(saved!=null){sharedThisSession.add(receipt);shareEvent(saved);return;}
                 JSONObject event=new JSONObject().put("event","sharedContent").put("id",receipt);
                 if(subject!=null)event.put("subject",subject.substring(0,Math.min(500,subject.length())));
                 if(caption!=null&&caption.length()>2*1024*1024)throw new IOException("Choose a shorter text excerpt.");
@@ -319,8 +323,9 @@ public final class MainActivity extends Activity {
                 if(uri!=null&&("application/vnd.kritado.copy".equals(type)||genericCopy)){
                     event.put("event","sharedCopy").put("text",IncomingShare.readText(this,uri,16*1024*1024));
                 }else if(uri!=null&&IncomingShare.accepts(type)){
-                    JSONObject file=IncomingShare.stage(this,uri,type,receipt);
-                    event.put("file",file).put("text",caption==null?"":caption);
+                    try{IncomingShare.pruneOrphans(this,LocalDrafts.read(this));}
+                    catch(Exception deferred){android.util.Log.w("Kritado","Shared draft cleanup deferred.");}
+                    IncomingShare.stage(this,uri,type,event.put("text",caption==null?"":caption));
                 }else if(uri!=null&&(type.startsWith("text/")||type.equals("message/rfc822")||type.equals("application/ics"))){
                     event.put("mime",type).put("text",IncomingShare.readText(this,uri));
                 }else if(caption!=null||html!=null){
@@ -328,6 +333,10 @@ public final class MainActivity extends Activity {
                     if(body.length()>2*1024*1024)throw new IOException("Choose a shorter text excerpt.");
                     event.put("mime",caption==null?"text/html":type.equals("text/html")&&html!=null?"text/plain":type).put("text",body);
                 }else throw new IOException("Share text, a link, a calendar event, an email, a photo, or a PDF.");
+                if("sharedContent".equals(event.optString("event"))){
+                    if(!event.has("file"))ShareReceipts.keep(this,event);
+                    sharedThisSession.add(receipt);
+                }
                 shareEvent(event);
             }catch(Exception error){
                 try{shareEvent(new JSONObject().put("event","shareError").put("message",
@@ -342,6 +351,21 @@ public final class MainActivity extends Activity {
             if(isDestroyed()||isFinishing())return;
             if(ready)emit(event);else pendingShares.addLast(event);
         });
+    }
+    private void replayShares(){
+        try{
+            IncomingShare.finishReplacement(this,Store.get(this).getWritableDatabase());
+            for(File file:ShareReceipts.pending(this)){
+                String id=file.getName();
+                if(sharedThisSession.contains(id))continue;
+                try{
+                    JSONObject pending=ShareReceipts.read(this,id);
+                    if(pending!=null){sharedThisSession.add(id);emit(pending);}
+                }catch(Exception failure){
+                    emit(new JSONObject().put("event","shareError").put("message","Could not recover one shared item."));
+                }
+            }
+        }catch(Exception failure){android.util.Log.w("Kritado","Pending shares could not be checked.");}
     }
 
     private static WebResourceResponse blocked() {
@@ -410,6 +434,7 @@ public final class MainActivity extends Activity {
                             });break;
                         }
                         case "syncChunk":reply(id,SyncStore.chunk(store.getWritableDatabase(),d));break;
+                        case "syncLinkInfo":reply(id,SyncStore.scalar(store.getReadableDatabase(),"SELECT workspace FROM sync_control"));break;
                         case "syncRead":reply(id,SyncStore.read(store.getWritableDatabase(),d));break;
                         case "syncDisconnect":SyncStore.disconnect(store.getWritableDatabase());reply(id,true);break;
                         case "load": reply(id,store.load());break;
@@ -469,7 +494,9 @@ public final class MainActivity extends Activity {
                             WidgetSource source=catalog.source(d.optString("source"));
                             JSONArray widgetRows=new JSONArray();
                             int previewLimit=Math.max(1,Math.min(256,d.optInt("limit",3)));
-                            for(JSONObject task:store.widgetTasks(java.time.LocalDate.now().toString(),source,catalog,previewLimit,d.optBoolean("showOverdue",true)))
+                            Store.WidgetSelection preview=new Store.WidgetSelection(source,d.optBoolean("showOverdue",true));
+                            store.widgetTasks(java.time.LocalDate.now().toString(),java.util.Collections.singleton(preview),catalog,previewLimit);
+                            for(JSONObject task:preview.rows)
                                 widgetRows.put(new JSONObject().put("id",task.optString("id")).put("completed",task.optLong("completed")!=0));
                             reply(id,new JSONObject().put("source",source.key).put("rows",widgetRows));break;
                         case "dismissMissed":
@@ -478,6 +505,7 @@ public final class MainActivity extends Activity {
                         case "attachmentSize": reply(id,store.attachmentSize());break;
                         case "shareHandled":{
                             final String receipt=d.getString("id");final int ticket=id;
+                            ShareReceipts.handled(this,receipt);
                             runOnUiThread(()->{if(receipt.equals(shareReceipt))shareHandled=true;reply(ticket,true);});
                             break;
                         }
@@ -500,7 +528,7 @@ public final class MainActivity extends Activity {
                             boolean scheduleChanged=changed.contains("alarms")||changed.contains("settings");
                             if(!tasksChanged&&!scheduleChanged&&!changed.contains("list"))break;
                             android.app.NotificationManager notificationManager=getSystemService(android.app.NotificationManager.class);
-                            if(d.optBoolean("replace"))notificationManager.cancelAll();
+                            if(d.optBoolean("replace")){notificationManager.cancelAll();AgendaWidget.workspaceReplaced(this);}
                             else if(tasksChanged)cancelFinishedReminders(notificationManager,d);
                             if(scheduleChanged)ReminderReceiver.refresh(MainActivity.this);
                             AgendaWidget.requestRefresh(MainActivity.this);
@@ -536,6 +564,7 @@ public final class MainActivity extends Activity {
                             runOnUiThread(() -> {
                                 ready=true;reply(ticket,takeLaunch());
                                 while(!pendingShares.isEmpty())emit(pendingShares.removeFirst());
+                                if(!shareReader.isShutdown())shareReader.execute(MainActivity.this::replayShares);
                             });break;
                         }
                         case "notifications": {

@@ -14,7 +14,7 @@ namespace Kritado {
         const string Scope="https://www.googleapis.com/auth/drive.appdata";
         readonly string cache;
         readonly Dictionary<string,object> client;
-        string access="";
+        string access="",pendingRefresh="";
         DateTime expires;
         internal GoogleDrive(string profile){
             cache=Path.Combine(profile,"google-drive.bin");
@@ -114,6 +114,8 @@ namespace Kritado {
         internal void Authorize(bool interactive){
             if(!Available)throw new IOException("This build needs a Google desktop client.");
             if(!interactive&&access!=""&&DateTime.UtcNow<expires)return;
+            if(!interactive&&pendingRefresh!="")throw new IOException("This Google sign-in expired. Sign in again.");
+            if(interactive)CancelAuthorization();
             var fields=new Dictionary<string,string>{{"client_id",Store.Read(client,"client_id")},{"client_secret",Store.Read(client,"client_secret")}};
             if(interactive){
                 var listener=new TcpListener(IPAddress.Loopback,0);listener.ExclusiveAddressUse=true;listener.Start();
@@ -132,10 +134,25 @@ namespace Kritado {
             var data=Store.Object(Store.Json().DeserializeObject(res.body));
             string refresh=Store.Read(data,"refresh_token"),token=Store.Read(data,"access_token");
             if(String.IsNullOrEmpty(token)||interactive&&String.IsNullOrEmpty(refresh))throw new IOException("Google authorization is incomplete. Sign in again.");
-            if(refresh!=""){string tmp=cache+".new";File.WriteAllText(tmp,LocalProtection.Encrypt(refresh));if(File.Exists(cache))File.Replace(tmp,cache,null);else File.Move(tmp,cache);}
+            // An interactive grant is provisional until the workspace and account match.
+            if(interactive)pendingRefresh=refresh;
+            else if(refresh!="")SaveRefresh(refresh);
             access=token;expires=DateTime.UtcNow.AddSeconds(Math.Max(0,Convert.ToInt32(data["expires_in"])-90));
         }
-        internal void Disconnect(){access="";File.Delete(cache);File.Delete(cache+".new");}
+        void SaveRefresh(string refresh){
+            string tmp=cache+".new";
+            try{
+                File.WriteAllText(tmp,LocalProtection.Encrypt(refresh));
+                if(File.Exists(cache))File.Replace(tmp,cache,null);else File.Move(tmp,cache);
+            }finally{File.Delete(tmp);}
+        }
+        internal void CommitAuthorization(){
+            if(pendingRefresh=="")throw new IOException("Sign in to Google Drive again.");
+            SaveRefresh(pendingRefresh);
+            pendingRefresh="";
+        }
+        internal void CancelAuthorization(){pendingRefresh="";access="";expires=DateTime.MinValue;}
+        internal void Disconnect(){CancelAuthorization();File.Delete(cache);File.Delete(cache+".new");}
         static string Valid(string value,string pattern){if(!Regex.IsMatch(value,pattern,RegexOptions.CultureInvariant))throw new ArgumentException("Invalid Google Drive request.");return value;}
         internal object Request(Dictionary<string,object> d){
             string op=Store.Read(d,"op"),name=Store.Read(d,"name"),id=Store.Read(d,"id"),page=Store.Read(d,"token"),body=null,type=null;
@@ -147,8 +164,13 @@ namespace Kritado {
                 case "identity":path="about?fields=user(permissionId)";break;
                 case "start":path="changes/startPageToken";break;
                 case "changes":path="changes?spaces=appDataFolder&fields=nextPageToken,newStartPageToken,changes(file(id,name,trashed))"+next;break;
-                case "reserve":path="files/generateIds?count=1&space=appDataFolder";break;
-                case "list":path="files?spaces=appDataFolder&pageSize=200&fields=nextPageToken,files(id,name,trashed)&q="+Uri.EscapeDataString("trashed = false"+(name==""?"":" and name = '"+name+"'"))+next;break;
+                case "reserve":{
+                    object count;
+                    if(!d.TryGetValue("count",out count))count=1;
+                    if(!(count is int)||(int)count<1||(int)count>16)throw new ArgumentException("Invalid Drive reservation size.");
+                    path="files/generateIds?count="+count+"&space=appDataFolder";break;
+                }
+                case "list":path="files?spaces=appDataFolder&pageSize=200&fields=nextPageToken,files(id,name,trashed,createdTime)&q="+Uri.EscapeDataString("trashed = false"+(name==""?"":" and name = '"+name+"'"))+next;break;
                 case "read":if(id=="")throw new ArgumentException();path="files/"+id+"?alt=media";break;
                 case "remove":{
                     if(id==""||name=="")throw new ArgumentException("Missing Google Drive file identity.");

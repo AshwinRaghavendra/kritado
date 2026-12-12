@@ -10,19 +10,29 @@ final class SyncStore {
     private static final String RECORD_KEY="(?:task|list|journal|book|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}";
     private static final String BATCH_FILE="k[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}[.]bin";
     private static final String CHUNK_FILE="file3-[a-f0-9]{64}[.]bin";
+    private static void collectLinks(JSONObject row,Set<String> ids){
+        JSONArray links=row==null?null:row.optJSONArray("attachments");
+        if(links!=null)for(int i=0;i<links.length();i++)ids.add(links.optString(i));
+    }
     static JSONObject read(SQLiteDatabase db,JSONObject request)throws JSONException{
         db.beginTransactionNonExclusive();
         try{
             String workspace=request.getString("workspace");
-            if(workspace.isEmpty()||workspace.length()>512)throw new IllegalArgumentException("Invalid OneDrive workspace.");
+            if(workspace.isEmpty()||workspace.length()>512)throw new IllegalArgumentException("Invalid cloud workspace.");
             if(scalar(db,"SELECT workspace FROM sync_control")==null){
+                if(request.has("cleanupAfter"))throw new IllegalArgumentException("Sync connection changed.");
                 db.execSQL("INSERT INTO sync_control(singleton,workspace,actor) VALUES(1,?,?)",new Object[]{workspace,java.util.UUID.randomUUID().toString()});
             }
             JSONObject result=new JSONObject();
             try(Cursor c=db.rawQuery("SELECT workspace,actor,rev,clock,pending FROM sync_control",null)){
                 c.moveToFirst();
-                if(!workspace.equals(c.getString(0)))throw new IllegalArgumentException("This device is linked to another OneDrive workspace.");
+                if(!workspace.equals(c.getString(0)))throw new IllegalArgumentException("This device is linked to another cloud workspace.");
                 result.put("actor",c.getString(1)).put("rev",c.getLong(2)).put("clock",c.getLong(3)).put("pending",c.getString(4));
+            }
+            if(request.has("cleanupAfter")){
+                result.put("cleanup",readOrphans(db,request.getString("cleanupAfter")));
+                db.setTransactionSuccessful();
+                return result;
             }
             if(scalar(db,"SELECT workspace FROM sync_scope WHERE workspace=?",workspace)==null){
                 db.execSQL("INSERT OR IGNORE INTO sync_dirty(k) SELECT kind||'/'||id FROM records");
@@ -44,10 +54,13 @@ final class SyncStore {
                 String[] parts=key.split("/");
                 String value=scalar(db,"SELECT payload FROM records WHERE kind=? AND id=?",parts);
                 JSONObject record=value==null?null:new JSONObject(value);
-                JSONArray links=record==null?null:record.optJSONArray("attachments"),blockedLinks=new JSONArray();
-                if(excluded!=null&&links!=null)for(int i=0;i<links.length();i++){
-                    String id=links.optString(i);
-                    if(scalar(db,"SELECT 1 FROM sync_excluded WHERE id=?",id)!=null)blockedLinks.put(id);
+                JSONArray blockedLinks=new JSONArray();
+                if(excluded!=null&&record!=null){
+                    Set<String> links=new LinkedHashSet<>();
+                    collectLinks(record,links);
+                    JSONArray history="journal".equals(parts[0])?record.optJSONArray("history"):null;
+                    if(history!=null)for(int i=0;i<history.length();i++)collectLinks(history.optJSONObject(i),links);
+                    for(String id:links)if(scalar(db,"SELECT 1 FROM sync_excluded WHERE id=?",id)!=null)blockedLinks.put(id);
                 }
                 rows.put(new JSONObject().put("key",key).put("value",record==null?JSONObject.NULL:record).put("blockedLinks",blockedLinks).put("shadow",scalar(db,"SELECT value FROM sync_shadow WHERE k=?",key)));
             }
@@ -58,6 +71,20 @@ final class SyncStore {
             }
             db.setTransactionSuccessful();return result.put("rows",rows).put("dirty",dirty).put("seen",seen);
         }finally{db.endTransaction();}
+    }
+    private static JSONObject readOrphans(SQLiteDatabase db,String after)throws JSONException{
+        if(!after.isEmpty()&&!after.matches(RECORD_KEY))throw new IllegalArgumentException("Invalid sync cursor.");
+        JSONArray rows=new JSONArray();
+        String sql="SELECT s.k, CASE WHEN NOT EXISTS(SELECT 1 FROM sync_dirty d WHERE d.k=s.k) "+
+            "AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind=substr(s.k,1,instr(s.k,'/')-1) AND r.id=substr(s.k,instr(s.k,'/')+1)) "+
+            "THEN s.value END FROM sync_shadow s WHERE s.k>? ORDER BY s.k LIMIT 20";
+        try(Cursor c=db.rawQuery(sql,new String[]{after})){
+            while(c.moveToNext()){
+                after=c.getString(0);
+                if(!c.isNull(1))rows.put(new JSONObject().put("key",after).put("shadow",c.getString(1)));
+            }
+            return new JSONObject().put("rows",rows).put("after",c.getCount()==20?after:JSONObject.NULL);
+        }
     }
     static String scalar(SQLiteDatabase db,String sql,String... args){
         try(Cursor c=db.rawQuery(sql,args)){return c.moveToFirst()?c.getString(0):null;}
@@ -99,7 +126,7 @@ final class SyncStore {
             if(!key.matches(RECORD_KEY)||!(row.get("shadow") instanceof String)||shadow.length()>1500000)
                 throw new IllegalArgumentException("Invalid sync metadata.");
             db.execSQL("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",new Object[]{key,shadow});
-            db.delete("sync_dirty","k=?",new String[]{key});
+            if(!txn.optBoolean("keepDirty"))db.delete("sync_dirty","k=?",new String[]{key});
         }
         if(!seen.isEmpty()){
             db.delete("sync_chunks","name LIKE 'sent%'",null);

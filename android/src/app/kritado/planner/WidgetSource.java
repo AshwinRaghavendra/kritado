@@ -35,33 +35,33 @@ final class WidgetSource {
             if(filter==null)continue;
             String id=filter.optString("id"), name=filter.optString("name"), list=filter.optString("listId");
             if(id.isEmpty()||name.isEmpty())continue;
-            if(!"inbox".equals(list)&&!lists.containsKey(list))list="";
-            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query"),false,filter));
+            if(!list.isEmpty()&&!"inbox".equals(list)&&!lists.containsKey(list))continue;
+            choices.add(new WidgetSource("filter/"+id,"Filter · "+name,name,list,filter.optString("status"),filter.optBoolean("important"),filter.optString("query"),!"hide".equals(settings.optString("carry")),filter));
         }
         return choices;
     }
     boolean matches(JSONObject task,Map<String,String> lists,String today,String nextWeek,boolean showOverdue){
+        if(this==MISSING)return false;
         boolean done=task.optLong("completed")!=0;
         if(task.optLong("deleted")!=0||task.optLong("skipped")!=0||("open".equals(status)&&done)||("done".equals(status)&&!done)||
             (important&&!task.optBoolean("priority")))return false;
         String taskList=task.optString("listId");
         if(!listId.isEmpty()&&("inbox".equals(listId)?!taskList.isEmpty():!listId.equals(taskList)))return false;
-        String due=task.optString("due"),planned=task.optString("planned");
+        String due=task.optString("due"),planned=CalendarTimes.plannedDay(task);
         String checkBack=task.optString("checkBack");
         int duration=task.optInt("duration");
         if(minutes>0&&(done||(duration>0?duration>minutes:!includeUnknown)))return false;
         if("waiting".equals(status)&&(done||checkBack.isEmpty()))return false;
         if("planned".equals(status)&&(done||planned.isEmpty()&&due.isEmpty()))return false;
-        if("suggested".equals(status)&&(done||today.equals(task.optString("dailySelection"))||
-            planned.compareTo(today)>=0||
-            planned.isEmpty()&&due.compareTo(nextWeek)>0&&!task.optBoolean("priority")))return false;
+        if("suggested".equals(status)&&(done||today.equals(task.optString("dailySelection"))||today.equals(task.optString("dismissedDay"))||
+            planned.compareTo(today)>=0||!(!due.isEmpty()&&due.compareTo(nextWeek)<=0||due.isEmpty()&&planned.isEmpty()||!planned.isEmpty()&&carryPlans)))return false;
         if("today".equals(key)){
             if(!showOverdue&&!due.isEmpty()&&due.compareTo(today)<0)return false;
             if(!checkBack.isEmpty()&&checkBack.compareTo(today)<=0)return true;
             if(today.equals(task.optString("dailySelection"))||today.equals(planned)||!due.isEmpty()&&due.compareTo(today)<=0||
-                carryPlans&&!planned.isEmpty()&&planned.compareTo(today)<0||task.optString("reminder").startsWith(today))return true;
+                carryPlans&&!planned.isEmpty()&&planned.compareTo(today)<0||CalendarTimes.remindsOn(task,task.optString("reminder"),today))return true;
             JSONArray reminders=task.optJSONArray("extraReminders");
-            if(reminders!=null)for(int i=0;i<reminders.length();i++)if(reminders.optString(i).startsWith(today))return true;
+            if(reminders!=null)for(int i=0;i<reminders.length();i++)if(CalendarTimes.remindsOn(task,reminders.optString(i),today))return true;
             return false;
         }
         if(terms.length==0)return true;
@@ -76,7 +76,18 @@ final class WidgetSource {
         }
         String text=normalize(search.toString());
         String[] words=null;
+        java.util.Set<String> identifiers=null;
         for(String term:terms) {
+            if(NUMBER.matcher(term).find()){
+                if(!IDENTIFIER.matcher(term).matches()){if(text.contains(term))continue;return false;}
+                if(identifiers==null){
+                    identifiers=new java.util.HashSet<>();
+                    java.util.regex.Matcher matches=IDENTIFIER.matcher(text);
+                    while(matches.find())identifiers.add(matches.group());
+                }
+                if(!identifiers.contains(term))return false;
+                continue;
+            }
             if(text.contains(term))continue;
             if(term.length()<=3)return false;
             if(words==null)words=text.split("[^\\p{L}\\p{N}]+");
@@ -98,6 +109,9 @@ final class WidgetSource {
         return result!=0?result:Long.compare(a.optLong("created"),b.optLong("created"));
     }
     private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
+    private static final java.util.regex.Pattern NUMBER=java.util.regex.Pattern.compile("\\p{N}");
+    private static final java.util.regex.Pattern IDENTIFIER=java.util.regex.Pattern.compile("[\\p{L}\\p{M}\\p{N}_-]+");
+    static final WidgetSource MISSING=new WidgetSource("","","Choose a list","","",false,"",false,null);
     private static String normalize(String value){return MARKS.matcher(Normalizer.normalize(value,Normalizer.Form.NFD)).replaceAll("").toLowerCase(Locale.ROOT);}
     private static boolean oneEdit(String a,String b){
         if(Math.abs(a.length()-b.length())>1)return false;

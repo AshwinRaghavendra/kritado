@@ -1,5 +1,15 @@
 # Ways to use Kritado
 
+## When you go offline
+
+Leave sync connected. Keep working and reconnect to the internet when ready. If you chose manual sync, open **Settings → Workspace sync → Sync now**.
+
+If you disconnected a device and edited matching items, Kritado may ask which versions to keep when you reconnect. The choice applies to all the conflicts shown. **Pause sync** lets you save a protected backup and review both devices first. Choosing this device can restore items deleted elsewhere. Choosing the cloud applies those deletions here. When you're ready, choose **Sync now** to resume.
+
+After an interrupted sign-in, **Disconnect incomplete setup** releases the local connection so you can sign in again or restore a backup. If you disconnected during a Google Drive reset, some cloud files may remain. Use **Finish previous Google Drive cleanup** only if you still intend to erase that previous workspace.
+
+In a text-only workspace, photos and other unsupported media remain on the original device. Create a protected backup on that device to keep a copy with the media.
+
 ## What you can do today
 
 | When you want to… | Try this |

@@ -103,12 +103,25 @@ export function disposableOccurrence(expected,tasks,journals) {
   return true;
 }
 
-// Planning uses civil time unless the task still follows its imported calendar event.
+export function localMomentAt(instant){
+  const date=new Date(instant);
+  return dayKey(date)+'T'+date.toTimeString().slice(0,5);
+}
+
+// Imported instants are projected only for display. Unbound times stay local.
 export function localPlan(task){
   const source=task.calendarStart;
-  if(!source||source.local!==task.planned+'T'+task.plannedTime)return task;
-  const date=new Date(source.instant),planned=dayKey(date),plannedTime=date.toTimeString().slice(0,5);
-  return planned===task.planned&&plannedTime===task.plannedTime?task:{...task,planned,plannedTime};
+  let display=task;
+  if(source&&source.local===task.planned+'T'+task.plannedTime){
+    const local=localMomentAt(source.instant);
+    if(local!==source.local)display={...task,planned:local.slice(0,10),plannedTime:local.slice(11)};
+  }
+  if(!task.calendarAlarms?.length)return display;
+  const project=time=>{
+    const alarm=task.calendarAlarms.find(item=>item.local===time);
+    return alarm?localMomentAt(alarm.instant):time;
+  };
+  return {...display,reminder:project(task.reminder),extraReminders:(task.extraReminders||[]).map(project)};
 }
 
 export function makeJournal(day, fields = {}) {
@@ -144,7 +157,7 @@ function recognizeDate(text,today) {
 export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
   const fields=[];
   if(!text.trim()||/[\r\n]/.test(text.trim()))return {title:text.trim(),fields,tags:[]};
-  const token=/(?:^|\s)(@(?:"[^"\r\n]{1,70}"|[\p{L}\p{N}_-]{1,70})|#[\p{L}\p{N}_-]{1,50})(?=\s|$)/gu;
+  const token=/(?:^|\s)(@(?:"[^"\r\n]+"|[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)|#[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)(?=\s|$)/gu;
   const nameKey=value=>value.normalize('NFC').toLowerCase();
   const listNames=new Map();
   for(const list of lists) {
@@ -155,7 +168,8 @@ export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
   for(const match of text.matchAll(token)) {
     const source=match[1], end=match.index+match[0].length, start=end-source.length;
     if(source.startsWith('#')) {
-      if(tagCount<30){fields.push({kind:'tag',value:source.slice(1),start,end});tagCount++;}
+      const value=source.slice(1).normalize('NFC');
+      if(tagCount<30&&value.length<=50){fields.push({kind:'tag',value,start,end});tagCount++;}
     } else if(!hasList) {
       const id=listNames.get(nameKey(source.slice(1).replace(/^"|"$/g,'')));
       if(id){fields.push({kind:'list',value:id,start,end});hasList=true;}
@@ -187,7 +201,7 @@ export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
     field.literal=literals.has(field.key);
     if(field.literal)continue;
     title+=text.slice(cursor,field.start);cursor=field.end;
-    if(field.kind==='tag')attributes.tags.push(field.value);
+    if(field.kind==='tag'){if(!attributes.tags.includes(field.value))attributes.tags.push(field.value);}
     else attributes[field.kind]=field.value;
   }
   title=(title+text.slice(cursor)).replace(/\s{2,}/g,' ').trim();
@@ -222,11 +236,8 @@ function recurrenceBase(task,today) {
   return schedule.due||schedule.planned||schedule.reminder?.slice(0,10)||task.seed||today;
 }
 
-export function nextOccurrence(task, today = dayKey()) {
-  if (task.repeat === 'none' || task.repeatPaused || (task.repeatCount && task.occurrence + 1 >= task.repeatCount)) return null;
-  const base = recurrenceBase(task,today);
-  const from = task.repeatFrom === 'completion' ? today : base;
-  const anchor = task.repeatFrom === 'completion' ? dateOf(from).getDate() : (task.anchor || dateOf(base).getDate());
+function nextRepeatDate(task, from, today, anchor, occurrence, budget) {
+  if (task.repeat === 'none' || task.repeatPaused || (task.repeatCount && occurrence >= task.repeatCount)) return '';
   let seed = advance(from, task, anchor);
   if (task.missed === 'next' && task.repeatFrom !== 'completion' && seed && seed < today) {
     // Fast-forward stale daily schedules without allocating their missed tasks.
@@ -234,10 +245,22 @@ export function nextOccurrence(task, today = dayKey()) {
       const skip = Math.ceil(daysBetween(seed, today) / task.interval) * task.interval;
       seed = shiftDay(seed, skip);
     } else {
-      for (let i = 0; seed && seed < today && i < 40000; i++) seed = advance(seed, task, anchor);
+      for (let i=0;seed&&seed<today&&i<40000;i++){
+        if(budget&&budget.remaining--<=0)return '';
+        seed=advance(seed,task,anchor);
+      }
     }
   }
-  if (!validDay(seed) || (task.repeatUntil && seed > task.repeatUntil) || (task.series || task.id).length + String(task.occurrence + 1).length + 1 > 100) return null;
+  return validDay(seed) && (!task.repeatUntil || seed<=task.repeatUntil) &&
+    (task.series || task.id).length+String(occurrence).length+1<=100 ? seed : '';
+}
+
+export function nextOccurrence(task, today = dayKey()) {
+  const base = recurrenceBase(task,today);
+  const from = task.repeatFrom === 'completion' ? today : base;
+  const anchor = task.repeatFrom === 'completion' ? dateOf(from).getDate() : (task.anchor || dateOf(base).getDate());
+  const seed = nextRepeatDate(task,from,today,anchor,task.occurrence+1);
+  if(!seed)return null;
   const days = daysBetween(base, seed);
   const schedule = task.occurrenceSchedule || task;
   const series = task.series || task.id;
@@ -245,6 +268,7 @@ export function nextOccurrence(task, today = dayKey()) {
     ...task, ...(task.checkBack!==undefined?{checkBack:''}:{}), id: series + ':' + (task.occurrence + 1), series, seed, anchor,
     occurrence: task.occurrence + 1, completed: 0, completedLocal:null, deleted: 0, skipped: 0, nextId: '', rank: 0, history: [], focusMinutes: 0,
     created: Date.now(), agendaRank:0, agendaOrderDay:'', calendarSource:'', calendarStart:null, occurrenceSchedule:null, dailySelection:'', dismissedDay:'',
+    ...(task.calendarAlarms?{calendarAlarms:null}:{}),
     planned: schedule.planned ? shiftDay(schedule.planned, days) : seed,
     due: schedule.due ? shiftDay(schedule.due, days) : '',
     reminder: schedule.reminder ? shiftDay(schedule.reminder.slice(0, 10), days) + schedule.reminder.slice(10) : '',
@@ -258,7 +282,8 @@ export function moveOccurrence(task, day, scope='plan', shiftAlerts=false, today
   if (!validDay(day)) throw new Error('Choose a valid date.');
   const display=localPlan(task);
   if(scope==='plan'&&display.planned===day)return task;
-  task=display;
+  // Only shifted alerts detach from the imported instants.
+  task={...task,planned:display.planned,plannedTime:display.plannedTime};
   const isRepeat=task.repeat!=='none';
   const original=task.occurrenceSchedule||scheduleSnapshot(task);
   const base=scope==='plan'?(task.planned||day):(task.due||task.planned||task.reminder?.slice(0,10)||task.seed||today);
@@ -269,7 +294,10 @@ export function moveOccurrence(task, day, scope='plan', shiftAlerts=false, today
   else {
     moved.planned=task.planned?shifted(task.planned):task.due?'':day;
     moved.due=shifted(task.due);
-    if(shiftAlerts){moved.reminder=shifted(task.reminder);moved.extraReminders=(task.extraReminders||[]).map(shifted);}
+    if(shiftAlerts){
+      moved.reminder=shifted(display.reminder);moved.extraReminders=(display.extraReminders||[]).map(shifted);
+      delete moved.calendarAlarms;
+    }
   }
   if(moved.planned!==task.planned&&task.calendarStart)delete moved.calendarStart;
   if ([moved.planned,moved.due,moved.reminder,...(moved.extraReminders||[])].some(value=>value&&!validDay(value.slice(0,10))))
@@ -300,24 +328,22 @@ export function repeatForecast(tasks, first, last, today=dayKey()) {
     const current=series.get(id);
     if(!current||task.occurrence>current.occurrence)series.set(id,task);
   }
-  let remaining=16000;
+  const budget={remaining:16000};
   for(const task of series.values()) {
-    if(task.repeatPaused||remaining<=0)continue;
+    if(task.repeatPaused||budget.remaining<=0)continue;
     const scheduled=recurrenceBase(task,today);
-    if(scheduled>last||daysBetween(scheduled,start)>366)continue;
     const tentative=task.repeatFrom==='completion';
+    if(scheduled>last||(!tentative&&task.missed!=='next'&&daysBetween(scheduled,start)>366))continue;
     let date=scheduled;
     const anchor=task.anchor||dateOf(date).getDate();
-    for(let i=1,shown=0;remaining>0&&shown<31;i++) {
-      if(task.repeatCount&&task.occurrence+i>=task.repeatCount)break;
-      remaining--;
+    for(let i=1;budget.remaining>0;i++) {
+      budget.remaining--;
       const base=tentative&&date<today?today:date;
-      date=advance(base,task,tentative?dateOf(base).getDate():anchor);
-      if(!validDay(date)||date>last||(task.repeatUntil&&date>task.repeatUntil))break;
+      date=nextRepeatDate(task,base,today,tentative?dateOf(base).getDate():anchor,(task.occurrence||0)+i,budget);
+      if(!date||date>last)break;
       if(date<start)continue;
       if(!result.has(date))result.set(date,[]);
       result.get(date).push({id:task.id,title:task.title,tentative});
-      shown++;
     }
   }
   return result;
@@ -336,12 +362,22 @@ function oneEdit(a,b) {
   }
   return edits + Number(i<a.length || j<b.length) <= 1;
 }
+export const hasTaskReference = query => /\p{N}/u.test(query);
 export function matches(task, query, listName = '') {
   const text = normalize([task.title, listName, task.notes, ...task.tags, ...task.steps.map(s => s.text)].join(' '));
   const terms = normalize(query.trim()).split(/\s+/);
-  if (terms.every(term => text.includes(term))) return true;
-  const words = text.split(/[^\p{L}\p{N}]+/u);
-  return terms.every(term => text.includes(term) || (term.length > 3 && words.some(word => oneEdit(term,word))));
+  let words, identifiers;
+  return terms.every(term => {
+    if(hasTaskReference(term)){
+      identifiers??=new Set(text.match(/[\p{L}\p{M}\p{N}_-]+/gu));
+      if(/^[\p{L}\p{M}\p{N}_-]+$/u.test(term))return identifiers.has(term);
+      return text.includes(term);
+    }
+    if(text.includes(term))return true;
+    if(term.length<=3)return false;
+    words??=text.split(/[^\p{L}\p{M}\p{N}]+/u);
+    return words.some(word=>oneEdit(term,word));
+  });
 }
 
 function string(value, length) { return typeof value === 'string' ? value.slice(0,length) : ''; }

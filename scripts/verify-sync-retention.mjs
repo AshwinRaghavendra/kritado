@@ -120,4 +120,16 @@ for(status of [404,412,204])assert.equal(await graph.removeBatch(name(actor,1),'
 for(const n of ['foreign.txt','kritado-workspace-v2.bin','file3-'+'0'.repeat(64)+'.bin',name(actor,1).replace('k3-','k2-')])await assert.rejects(graph.removeBatch(n,'"rev"'));
 await assert.rejects(graph.removeBatch(name(actor,1),'*'));
 assert.equal(requests,3);
+
+// A verified deletion from the same writer covers older links and manifests.
+// Retention must never infer that chunk contents are unreferenced globally.
+const chunk='file3-'+'e'.repeat(64)+'.bin';
+files.set(chunk,'shared bytes');
+await put(actor,150,{key:'attachment/report',fields:{name:'report.txt',mime:'text/plain',file:{chars:4,parts:[chunk]}}});
+await put(actor,151,{key:'task/report',fields:{title:'Report'},links:[{id:'report',present:true}]});
+await put(actor,152,{key:'task/report',fields:null});
+await put(actor,153,{key:'attachment/report',fields:null});
+await compactSync(options,Infinity,true);
+assert(!files.has(name(actor,150))&&!files.has(name(actor,151)));
+assert(files.has(name(actor,152))&&files.has(name(actor,153))&&files.has(chunk));
 console.log('Verified bounded compaction, unchanged fresh restore, journal history, offline edits, tombstones and conditional Graph removal.');

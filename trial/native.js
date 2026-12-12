@@ -32,7 +32,7 @@ export async function native(command,data={}){
     case 'writeDrafts':drafts=data.drafts;return true;
     case 'missedReminders':case 'sharedInbox':case 'dismissMissed':return [];
     case 'googleDriveCapability':return false;
-    case 'appearance':case 'ready':case 'oneDriveRead':case 'readableBackupRead':return null;
+    case 'appearance':case 'ready':case 'oneDriveRead':case 'syncLinkInfo':case 'readableBackupRead':return null;
     case 'handleBack':case 'showKeyboard':return false;
     case 'journalWidgetTag':return '';
     case 'export':{

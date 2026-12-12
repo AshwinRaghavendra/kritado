@@ -86,12 +86,16 @@ extension Store {
               names.allSatisfy({ valid($0, batchFile) }) else { throw HostError(message: "Invalid sync page.") }
         return try syncTransaction {
             if try syncRows("SELECT 1 FROM sync_control").isEmpty {
+                guard request["cleanupAfter"] == nil else { throw HostError(message: "Sync connection changed.") }
                 try execute("INSERT INTO sync_control(singleton,workspace,actor) VALUES(1,?,?)", [space, UUID().uuidString.lowercased()])
                 try execute("INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records")
             }
             let control = try syncRows("SELECT workspace,actor,rev,clock,pending FROM sync_control")[0]
             guard control[0] == space, let revision = Int64(control[2]), let clock = Int64(control[3]) else {
                 throw HostError(message: "This device is linked to another cloud workspace.")
+            }
+            if let after = request["cleanupAfter"] as? String {
+                return ["actor": control[1], "rev": revision, "clock": clock, "pending": control[4], "cleanup": try readOrphans(after)]
             }
             let dirty = try syncRows("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20").map { $0[0] }
             var records: [[String: Any]] = []
@@ -103,7 +107,13 @@ extension Store {
                 var record: Any = NSNull()
                 if let value { record = try JSONSerialization.jsonObject(with: Data(value[0].utf8)) }
                 let shadow = try syncRows("SELECT value FROM sync_shadow WHERE k=?", [key]).first?.first
-                let blocked = try syncRows("SELECT j.value FROM records r,json_each(r.payload,'$.attachments') j JOIN sync_excluded x ON x.id=j.value WHERE r.kind=? AND r.id=?", parts).map { $0[0] }
+                let blocked = try syncRows("""
+                    SELECT j.value FROM records r,json_each(r.payload,'$.attachments') j JOIN sync_excluded x ON x.id=j.value
+                    WHERE r.kind=? AND r.id=?
+                    UNION
+                    SELECT j.value FROM records r,json_each(r.payload,'$.history') h,json_each(CASE WHEN h.type='object' THEN h.value ELSE '{}' END,'$.attachments') j
+                    JOIN sync_excluded x ON x.id=j.value WHERE r.kind='journal' AND r.kind=? AND r.id=?
+                    """, parts + parts).map { $0[0] }
                 records.append(["key": key, "value": record, "shadow": shadow as Any? ?? NSNull(), "blockedLinks": blocked])
             }
             let seen = try names.filter { try !syncRows("SELECT 1 FROM sync_seen WHERE name=?", [$0]).isEmpty }
@@ -113,9 +123,22 @@ extension Store {
         }
     }
 
+    private func readOrphans(_ after: String) throws -> [String: Any] {
+        guard after.isEmpty || valid(after, recordKey) else { throw HostError(message: "Invalid sync cursor.") }
+        let page = try syncRows("""
+            SELECT s.k, CASE WHEN NOT EXISTS(SELECT 1 FROM sync_dirty d WHERE d.k=s.k)
+            AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind=substr(s.k,1,instr(s.k,'/')-1) AND r.id=substr(s.k,instr(s.k,'/')+1))
+            THEN s.value END FROM sync_shadow s WHERE s.k>? ORDER BY s.k LIMIT 20
+            """, [after])
+        let rows = page.filter { !$0[1].isEmpty }.map { ["key": $0[0], "shadow": $0[1]] }
+        let next: Any = page.count == 20 ? page[19][0] as Any : NSNull()
+        return ["rows": rows, "after": next]
+    }
+
     func requireSyncRevision(_ txn: [String: Any]) throws {
         guard let rev = txn["rev"] as? Int64, let space = txn["workspace"] as? String,
-              try !syncRows("SELECT 1 FROM sync_control WHERE rev=? AND workspace=?", [String(rev), space]).isEmpty else {
+              let actor = try syncRows("SELECT actor FROM sync_control WHERE rev=? AND workspace=?", [String(rev), space]).first?.first,
+              txn["cleanupActor"] == nil || txn["cleanupActor"] as? String == actor else {
             throw HostError(message: "Workspace changed during sync. Try again.")
         }
     }
@@ -134,7 +157,7 @@ extension Store {
                 throw HostError(message: "Invalid sync metadata.")
             }
             try execute("INSERT OR REPLACE INTO sync_shadow VALUES(?,?)", [key, shadow])
-            try execute("DELETE FROM sync_dirty WHERE k=?", [key])
+            if txn["keepDirty"] as? Bool != true { try execute("DELETE FROM sync_dirty WHERE k=?", [key]) }
         }
         if !seen.isEmpty {
             try execute("INSERT OR IGNORE INTO sync_seen VALUES(?)", [seen])

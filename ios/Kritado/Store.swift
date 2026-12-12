@@ -7,6 +7,18 @@ struct HostError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// A single owner keeps SQLite statements and transactions ordered, including
+// widget writes and reminder reads. Large imports and decoding run off UIKit.
+actor Workspace {
+    private var store: Store?
+    func perform<T>(_ operation: (Store) throws -> T) throws -> T {
+        if let store { return try operation(store) }
+        let opened = try Store()
+        store = opened
+        return try operation(opened)
+    }
+}
+
 final class Store {
     private var db: OpaquePointer?
     private let kinds: Set<String> = ["task", "list", "template", "attachment", "settings", "journal", "book"]
@@ -65,7 +77,8 @@ final class Store {
         try readRecords("""
             SELECT kind,payload FROM records WHERE kind='settings'
             UNION ALL SELECT kind,json_object('id',id,'title',json_extract(payload,'$.title'),
-                'reminder',json_extract(payload,'$.reminder'),'extraReminders',json_extract(payload,'$.extraReminders'))
+                'reminder',json_extract(payload,'$.reminder'),'extraReminders',json_extract(payload,'$.extraReminders'),
+                'calendarAlarms',json_extract(payload,'$.calendarAlarms'))
             FROM records WHERE \(Self.activeReminder)
             """)
     }
@@ -331,8 +344,11 @@ final class Store {
                     hasAttachments = true
                 }
                 let bytes = try JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
-                guard bytes.count <= (kind == "attachment" ? 7_100_000 : kind == "journal" ? 760_000 : 240_000) else { throw HostError(message: "Record exceeds the size limit.") }
-                try execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", [kind, id, String(decoding: bytes, as: UTF8.self)])
+                let payload = String(decoding: bytes, as: UTF8.self)
+                // Match JS, Android and Windows for multilingual text. Encoded file limits remain byte based.
+                let fits = kind == "attachment" ? bytes.count <= 7_100_000 : payload.utf16.count <= (kind == "journal" ? 760_000 : 240_000)
+                guard fits else { throw HostError(message: "Record exceeds the size limit.") }
+                try execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", [kind, id, payload])
                 if hasSticky && kind == "journal" && !replace {
                     if !tag.isEmpty { try indexTagEntry(value, tag: tag) }
                     if let note = StickyPreview(record: value) {

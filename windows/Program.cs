@@ -99,7 +99,7 @@ namespace Kritado {
         private readonly string widgetPreference;
         private string widgetSource="today";
         private bool widgetShowOverdue=true;
-        private int widgetRevision;
+        private volatile int widgetRevision;
         private const int Hotkey=29;
 
         private readonly ReminderWake scheduledWake;
@@ -111,6 +111,7 @@ namespace Kritado {
         private readonly OneDriveAccount oneDrive;
         private readonly GoogleDrive googleDrive;
         private readonly System.Threading.SemaphoreSlim googleLock=new System.Threading.SemaphoreSlim(1,1);
+        private readonly System.Threading.SemaphoreSlim reminderGate=new System.Threading.SemaphoreSlim(1,1);
         private bool signingIn;
         private readonly AppFonts appFonts;
         internal Planner(string profile,string launch,string taskId,AppFonts fonts,bool wake){
@@ -134,7 +135,7 @@ namespace Kritado {
             try{
                 if(File.Exists(widgetPreference)&&new FileInfo(widgetPreference).Length<=180){
                     var lines=File.ReadAllLines(widgetPreference);
-                    if(lines.Length>0)widgetSource=lines[0];
+                    widgetSource=lines.Length>0?lines[0]:"missing";
                     widgetShowOverdue=lines.Length<2||lines[1]!="hide-overdue";
                 }
             }
@@ -290,7 +291,7 @@ namespace Kritado {
                     int revision=++widgetRevision;
                     string selected=widgetSource;
                     bool showOverdue=widgetShowOverdue;
-                    var rows=await Task.Run(()=>store.WidgetTasks(selected,showOverdue));
+                    var rows=await Task.Run(()=>store.WidgetTasks(selected,showOverdue,()=>widgetRevision!=revision));
                     if(revision==widgetRevision&&!IsDisposed&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible)checklist.ShowTasks(rows);
                 }
                 catch(IOException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
@@ -298,7 +299,11 @@ namespace Kritado {
         }
         private async void CheckReminders(object sender,EventArgs e){
             if(checking)return;checking=true;
+            // Keep presentation ordered with commits. Otherwise an already read
+            // title could surface just after a privacy change or replacement.
+            await reminderGate.WaitAsync();
             try{
+                if(IsDisposed)return;
                 if(widgetDay!=DateTime.Today)RefreshWidget();
 #if TESTING
                 if(!presentTestReminders){timer.Interval=60000;return;}
@@ -307,24 +312,25 @@ namespace Kritado {
                 if(IsDisposed)return;
                 if(focus!=null){keepAlertUntil=DateTime.Now.AddSeconds(30);latestFocus=true;tray.ShowBalloonTip(7000,focus,"Kritado",ToolTipIcon.Info);return;}
                 if(reminderWindow!=null&&!reminderWindow.IsDisposed)return;
-                var reminder=await Task.Run(()=>store.TakeDue());
+                var reminders=await Task.Run(()=>store.TakeDue());
                 if(IsDisposed)return;
-                if(reminder==null){
+                if(reminders==null){
                     if(wakeOnly&&DateTime.Now>=keepAlertUntil){exiting=true;Close();return;}
                     var next=await Task.Run(()=>store.NextAlert());
-                    if(!IsDisposed)timer.Interval=next.HasValue?(int)Math.Min(60000,Math.Max(1000,(next.Value-DateTime.Now).TotalMilliseconds+150)):60000;
+                    if(!IsDisposed)timer.Interval=next.HasValue?(int)Math.Min(60000,Math.Max(1000,(next.Value.ToUniversalTime()-DateTime.UtcNow).TotalMilliseconds+150)):60000;
                     return;
                 }
                 timer.Interval=3000;
-                latestFocus=false;latestReminder=reminder.Id;
-                string title=reminder.Title.Length>58?reminder.Title.Substring(0,57)+"…":reminder.Title;
-                tray.ShowBalloonTip(7000,title,"Kritado reminder",ToolTipIcon.Info);
-                reminderWindow=new ReminderWindow(reminder,()=>{Reveal();Emit(new{@event="showTask",id=reminder.Id});},
-                    ()=>{try{store.Snooze(reminder.Id);timer.Interval=1000;}catch(IOException){MessageBox.Show("Could not snooze the reminder.","Kritado");}},
-                    ()=>{if(wakeOnly)Reveal();Emit(new{@event="completeTask",id=reminder.Id});}){Font=Font,Icon=Icon};
+                latestFocus=false;latestReminder=reminders.Count==1?reminders[0].Id:null;
+                string title=reminders.Count==1?"Task reminder":reminders.Count+" task reminders";
+                // The tray history cannot be revoked. Keep names only in the app-owned popup.
+                tray.ShowBalloonTip(7000,title,"Open Kritado to review",ToolTipIcon.Info);
+                reminderWindow=new ReminderWindow(reminders,task=>{Reveal();Emit(new{@event="showTask",id=task.Id});},
+                    task=>{try{store.Snooze(task.Id);timer.Interval=1000;}catch(IOException){MessageBox.Show("Could not snooze the reminder.","Kritado");}},
+                    task=>{if(wakeOnly)Reveal();Emit(new{@event="completeTask",id=task.Id});}){Font=Font,Icon=Icon};
                 reminderWindow.Show();
             }catch(Exception error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
-            finally{checking=false;}
+            finally{reminderGate.Release();checking=false;}
         }
         private async void OnMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
             if(e.Source!=Origin||e.WebMessageAsJson.Length>Store.MessageLimit)return;
@@ -335,12 +341,15 @@ namespace Kritado {
                 if(id<=0)return;
                 var data=Store.Object(request["data"]);
                 string command=Store.Read(request,"command");
-                if(command=="googleDriveAuthorize"||command=="googleDriveRequest"||command=="googleDriveDisconnect"){
+                if(command=="googleDriveAuthorize"||command=="googleDriveRequest"||command=="googleDriveDisconnect"||
+                   command=="googleDriveCommit"||command=="googleDriveCancel"){
                     await googleLock.WaitAsync();
                     try{
                         object result=await Task.Run<object>(()=>{
                             if(command=="googleDriveRequest")return googleDrive.Request(data);
                             if(command=="googleDriveAuthorize")googleDrive.Authorize(Store.Flag(data,"interactive"));
+                            else if(command=="googleDriveCommit")googleDrive.CommitAuthorization();
+                            else if(command=="googleDriveCancel")googleDrive.CancelAuthorization();
                             else googleDrive.Disconnect();
                             return true;
                         });
@@ -385,6 +394,7 @@ namespace Kritado {
                     case "oneDriveRead":value=oneDrive.Read();break;
                     case "oneDriveSave":oneDrive.Save(Store.Read(data,"value"));value=true;break;
                     case "syncChunk":value=await Task.Run(()=>store.SyncChunk(data));break;
+                    case "syncLinkInfo":value=await Task.Run(()=>store.SyncLinkInfo());break;
                     case "syncRead":value=await Task.Run(()=>store.SyncRead(data));break;
                     case "syncDisconnect":await Task.Run(()=>store.SyncDisconnect());value=true;break;
                     case "recovery":value=await Task.Run(()=>RecoveryPoints.Run(workspaceProfile,data));break;
@@ -421,11 +431,18 @@ namespace Kritado {
                     case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id")));break;
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
                     case "commit":
-                        var changed=await Task.Run(()=>store.Commit(data));
+                        HashSet<string> changed;
+                        await reminderGate.WaitAsync();
+                        try{
+                            changed=await Task.Run(()=>store.Commit(data));
+                            if(reminderWindow!=null&&!reminderWindow.IsDisposed)reminderWindow.Reconcile(data);
+                        }finally{reminderGate.Release();}
                         if(changed.Contains("journal"))stickyNotes.Update(data);
                         bool reminderChange=changed.Contains("task")||changed.Contains("settings");
                         if(changed.Contains("settings"))ApplyTypography();
-                        if(reminderChange||changed.Contains("list"))RefreshWidget();
+                        if(Store.Flag(data,"replace")&&checklist!=null&&!checklist.IsDisposed)checklist.ClearPreview();
+                        if(Store.Flag(data,"replace")&&widgetSource!="today")ChangeWidgetSource("missing");
+                        else if(reminderChange||changed.Contains("list"))RefreshWidget();
                         if(reminderChange)timer.Interval=1000;
                         value=true;break;
                     case "journalWidgetTag":value=await Task.Run(()=>store.JournalWidgetTag());break;
