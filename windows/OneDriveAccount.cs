@@ -29,7 +29,7 @@ namespace Kritado {
         }
         internal string Read(){return ReadProtected(settingsPath);}
         internal void Save(string value){
-            if(value.Length>65536)throw new ArgumentException("Invalid OneDrive connection.");
+            if(value.Length>65536)throw new ArgumentException("Invalid cloud connection.");
             if(value.Length==0){client=null;SaveProtected(cachePath,null);}
             SaveProtected(settingsPath,value);
         }

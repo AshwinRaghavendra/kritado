@@ -81,7 +81,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         default:
             if url.host == "list" && url.scheme == "kritado-capture" {
                 let id = String(url.path.dropFirst())
-                guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil else { return false }
+                guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil,
+                      !StickyPreview.taskLists(id: id).isEmpty else { return false }
                 host.deliverLaunch(["event": "openWidget", "source": "list/" + id])
                 return true
             }
@@ -165,10 +166,10 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private static let recoveryQueue = DispatchQueue(label: "Kritado.recovery", qos: .utility)
     private var web: WKWebView!
     private var loadFailure: UIStackView?
-    private var store: Store?
+    private let workspace = Workspace()
     private lazy var integrations = Integrations(owner: self)
     private lazy var microsoft = MicrosoftConnection(owner: self)
-    private var reminders: Reminders?
+    private lazy var reminders = Reminders(workspace: workspace)
     private(set) var webReady = false
     private var pendingLaunch: [String: Any]?
 
@@ -178,15 +179,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 arguments: ["event": event], in: nil, in: .page, completionHandler: nil)
     }
 
-    func refreshReminders() { reminders?.schedule() }
-    private func workspace() throws -> Store {
-        if let store { return store }
-        let opened = try Store()
-        store = opened
-        reminders = Reminders(store: opened)
-        refreshReminders()
-        return opened
-    }
+    func refreshReminders() { reminders.schedule() }
     override func viewDidLoad() {
         super.viewDidLoad()
         let config = WKWebViewConfiguration()
@@ -294,6 +287,10 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
               message.frameInfo.securityOrigin.protocol == "kritado", message.frameInfo.securityOrigin.host == "app",
               let body = message.body as? [String: Any], let id = body["id"] as? Int, let command = body["command"] as? String else { return }
         let data = body["data"] as? [String: Any] ?? [:]
+        Task { await handle(command, id: id, data: data) }
+    }
+
+    private func handle(_ command: String, id: Int, data: [String: Any]) async {
         do {
             if command == "oneDriveCapability" || command == "microsoftTodoCapability" {
                 reply(id, value: true)
@@ -306,7 +303,9 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             let value: Any
             switch command {
-            case "load", "all": value = try workspace().records(content: command == "all")
+            case "load", "all":
+                value = try await workspace.perform { try $0.records(content: command == "all") }
+                if command == "load" { refreshReminders() }
             case "stickyNoteStatus":
                 guard let noteID = data["id"] as? String, StickyPreview.validID(noteID) else {
                     throw HostError(message: "Invalid journal entry.")
@@ -315,21 +314,24 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "journalWidgetTag": value = StickyPreview.readTag()?.label ?? ""
             case "setJournalWidgetTag":
                 guard let tag = data["tag"] as? String else { throw HostError(message: "Invalid journal tag.") }
-                try workspace().setJournalWidgetTag(tag)
+                try await workspace.perform { try $0.setJournalWidgetTag(tag) }
                 value = true
             case "listWidgetStatus": value = !StickyPreview.taskLists(id: data["id"] as? String ?? "").isEmpty
             case "setListWidget":
                 guard let listID = data["id"] as? String, let enabled = data["enabled"] as? Bool else { throw HostError(message: "Invalid list selection.") }
-                try workspace().setListWidget(id: listID, enabled: enabled)
+                try await workspace.perform { try $0.setListWidget(id: listID, enabled: enabled) }
                 value = true
             case "setStickyNote":
                 guard let noteID = data["id"] as? String, let enabled = data["enabled"] as? Bool else {
                     throw HostError(message: "Invalid widget selection.")
                 }
-                value = try workspace().setStickyNote(id: noteID, enabled: enabled)
+                value = try await workspace.perform { try $0.setStickyNote(id: noteID, enabled: enabled) }
             case "commit":
-                try workspace().commit(data)
-                if Store.affectsReminders(data) { refreshReminders() }
+                let refresh = try await workspace.perform { store in
+                    try store.commit(data)
+                    return Store.affectsReminders(data)
+                }
+                if refresh { reminders.schedule(replacing: data["replace"] as? Bool == true) }
                 value = true
             case "backupSeal", "backupOpen":
                 Self.recoveryQueue.async {
@@ -351,15 +353,15 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     }
                 }
                 return
-            case "readDrafts": value = try workspace().readDrafts()
-            case "draftFileRead": value = try workspace().readDraftFile(data["id"] as? String ?? "")
+            case "readDrafts": value = try await workspace.perform { try $0.readDrafts() }
+            case "draftFileRead": value = try await workspace.perform { try $0.readDraftFile(data["id"] as? String ?? "") }
             case "draftFilePut":
-                try workspace().putDraftFile(data["id"] as? String ?? "", data["content"] as? String ?? ""); value = true
+                try await workspace.perform { try $0.putDraftFile(data["id"] as? String ?? "", data["content"] as? String ?? "") }; value = true
             case "draftFileRemove":
-                try workspace().removeDraftFile(data["id"] as? String ?? ""); value = true
+                try await workspace.perform { try $0.removeDraftFile(data["id"] as? String ?? "") }; value = true
             case "writeDrafts":
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
-                try workspace().writeDrafts(drafts); value = true
+                try await workspace.perform { try $0.writeDrafts(drafts) }; value = true
             case "ready":
                 webReady = true
                 value = pendingLaunch as Any? ?? NSNull()
@@ -375,13 +377,14 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "iCloudCursor":
-                value = try workspace().cloudCursor(data)
-            case "syncLinkInfo": value = try workspace().syncRows("SELECT workspace FROM sync_control").first?.first as Any? ?? NSNull()
-            case "syncLinked": value = try !workspace().syncRows("SELECT 1 FROM sync_control").isEmpty
+                value = try await workspace.perform { try $0.cloudCursor(data) }
+            case "syncLinkInfo": value = try await workspace.perform { try $0.syncRows("SELECT workspace FROM sync_control").first?.first as Any? ?? NSNull() }
+            case "syncLinked": value = try await workspace.perform { try !$0.syncRows("SELECT 1 FROM sync_control").isEmpty }
             case "oneDriveRead":
                 // Keychain may survive uninstall. Only a previously linked database
                 // can resume a connection without a new interactive sign-in.
-                if try workspace().syncRows("SELECT 1 FROM sync_control").isEmpty { try MicrosoftConnection.save(""); value = NSNull() }
+                let unlinked = try await workspace.perform { try $0.syncRows("SELECT 1 FROM sync_control").isEmpty }
+                if unlinked { try MicrosoftConnection.save(""); value = NSNull() }
                 else { value = try MicrosoftConnection.read() }
             case "oneDriveSave":
                 guard let connection = data["value"] as? String else { throw HostError(message: "Invalid OneDrive connection.") }
@@ -396,16 +399,17 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "syncSeal", "syncOpen": value = try MicrosoftConnection.crypto(command, data)
-            case "syncRead": value = try workspace().readSync(data)
-            case "syncChunk": value = try workspace().syncChunk(data)
-            case "syncDisconnect": value = try workspace().disconnectSync(keepPending: data["keepPending"] as? Bool ?? false)
+            case "syncRead": value = try await workspace.perform { try $0.readSync(data) }
+            case "syncChunk": value = try await workspace.perform { try $0.syncChunk(data) }
+            case "syncDisconnect": value = try await workspace.perform { try $0.disconnectSync(keepPending: data["keepPending"] as? Bool ?? false) }
             case "missedReminders", "dismissMissed": value = [Any]()
-            case "asset": value = try workspace().asset(id: data["id"] as? String ?? "") as Any? ?? NSNull()
+            case "asset": value = try await workspace.perform { try $0.asset(id: data["id"] as? String ?? "") as Any? ?? NSNull() }
             case "pdfPage":
                 let fileID = data["id"] as? String ?? ""
-                let store = try workspace()
-                let saved = try store.asset(id: fileID)
-                let content = try (saved?["content"] as? String) ?? store.readDraftFile(fileID)
+                let content = try await workspace.perform { store in
+                    let saved = try store.asset(id: fileID)
+                    return try (saved?["content"] as? String) ?? store.readDraftFile(fileID)
+                }
                 guard let page = data["page"] as? Int, page >= 0,
                       let edge = data["edge"] as? Int, (64...1600).contains(edge),
                       content.utf8.count <= 6990508, content.hasPrefix("JVBERi0") else {
@@ -441,18 +445,12 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     }
                 }
                 return
-            case "attachmentSize": value = try workspace().attachmentSize()
+            case "attachmentSize": value = try await workspace.perform { try $0.attachmentSize() }
             case "appearance":
                 if let background = data["background"] as? String { applyAppearance(background, dark: data["dark"] as? Bool == true) }
                 value = true
             case "notifications":
-                _ = try workspace()
-                guard let reminders else { throw HostError(message: "Reminders are unavailable.") }
-                Task {
-                    do { reply(id, value: try await reminders.authorize()) }
-                    catch { reply(id, error: error.localizedDescription) }
-                }
-                return
+                value = try await reminders.authorize()
             case "copyText":
                 guard let text = data["text"] as? String, text.utf16.count <= 250000 else { throw HostError(message: "Choose less text to copy.") }
                 UIPasteboard.general.string = text

@@ -67,7 +67,7 @@ function replica(){
     async connect(bound){
       const cloud=await openCloud(drive,bound);
       drive.bind(cloud.workspace);
-      return {bound:cloud.bound,sync:()=>syncTasks({...cloud,call:request})};
+      return {bound:cloud.bound,sync:options=>syncTasks({...cloud,call:request,...options})};
     }};
 }
 const phone=replica(),ipad=replica();
@@ -101,9 +101,27 @@ phone.edit({day:'2026-12-07',type:'entry',body:'Setup',created:1,updated:2,delet
 phone.edit({name:'inventory.txt',mime:'text/plain',content},'attachment/inventory');
 await p.sync();
 const chunk=[...objects.keys()].find(n=>n.startsWith('file3-')),sealed=objects.get(chunk);
+// Each page holds three changes. A rejected early file must not hide later
+// independent edits, checkpoint past the file, or report success.
+for(let i=0;i<3;i++){
+  phone.edit({title:'Later task '+i},'task/later'+i);
+  await p.sync();
+}
 assert(sealed);objects.delete(chunk);
-await assert.rejects(q.sync(),/recover|attachment/i);
-objects.set(chunk,sealed);await q.sync();
+await assert.rejects(q.sync(),/attachment chunk is missing/);
+assert.equal(ipad.values.get('task/later2').title,'Later task 2');
+assert(!ipad.values.has('attachment/inventory'));
+const beforeRetry=ipad.cursor;
+objects.set(chunk,sealed);
+phone.edit({title:'Another edit'},'task/later2');await p.sync();
+await assert.rejects(q.sync({commitRecords:txn=>{
+  if(txn.upsert.some(row=>row.kind==='attachment'))throw Error('Workspace attachment storage is full.');
+  return ipad.request('commit',txn);
+}}),/Free attachment space/);
+assert.equal(ipad.values.get('task/later2').title,'Another edit');
+assert(!ipad.values.has('attachment/inventory'));
+assert.equal(ipad.cursor,beforeRetry);
+await q.sync();
 assert.equal(ipad.values.get('attachment/inventory').content,content);
 assert.deepEqual(ipad.values.get('book/'+book).entries,{[entry]:1024});
 assert.equal(ipad.values.get('journal/'+entry).body,'Setup');

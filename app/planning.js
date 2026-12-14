@@ -29,9 +29,15 @@ export function overview(rows, today, weekStart) {
   return {open,picks,deadlines,important,inbox,completed};
 }
 
+export const eligibleToday=(t,today)=>t.dailySelection!==today&&t.dismissedDay!==today&&(!t.planned||t.planned<today);
+
+export function suggestedForToday(t,today,horizon,carry){
+  return eligibleToday(t,today)&&Boolean((t.due&&t.due<=horizon)||(!t.due&&!t.planned)||(t.planned&&carry!=='hide'));
+}
+
 export function suggestions(facts,today,carry) {
   const chosen=[], seen=new Set();
-  const eligible=t=>!seen.has(t.id)&&t.dailySelection!==today&&t.dismissedDay!==today&&(!t.planned||t.planned<today);
+  const eligible=t=>!seen.has(t.id)&&eligibleToday(t,today);
   const add=(task,reason)=>{
     if(task){chosen.push({task,reason});seen.add(task.id);}
   };
@@ -47,7 +53,7 @@ export function suggestions(facts,today,carry) {
 }
 
 export function undatedChoices(tasks,today) {
-  const rows=tasks.filter(t=>!t.due&&!t.planned&&t.dailySelection!==today&&t.dismissedDay!==today).sort(oldest);
+  const rows=tasks.filter(t=>!t.due&&!t.planned&&eligibleToday(t,today)).sort(oldest);
   const mixed=[];
   for(let lo=0,hi=rows.length-1;lo<=hi;lo++,hi--){
     mixed.push(rows[lo]);

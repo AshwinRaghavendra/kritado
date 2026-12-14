@@ -1,4 +1,4 @@
-import {dayKey, shiftDay, validDay, dateOf} from './model.js';
+import {dayKey, shiftDay, validDay, dateOf,localMomentAt} from './model.js';
 import {boundedText,localMoment} from './phase1.js';
 export {boundedText as joinJournalExport};
 
@@ -18,8 +18,13 @@ export function calendarChoices(task) {
   }
   if(validDay(task.due))choices.push({key:'due',label:'Deadline',date:task.due,time:task.dueTime||'',length:30});
   const reminders=[...new Set([task.reminder,...(task.extraReminders||[])].filter(localMoment))];
-  reminders.forEach((time,index)=>choices.push({key:index?'reminder-'+index:'reminder',
-    label:reminders.length===1?'Reminder time':'Reminder · '+time.replace('T',' '),date:time.slice(0,10),time:time.slice(11),length:30}));
+  reminders.forEach((raw,index)=>{
+    const alarm=task.calendarAlarms?.find(item=>item.local===raw);
+    const time=alarm?localMomentAt(alarm.instant):raw;
+    choices.push({key:index?'reminder-'+index:'reminder',
+      label:reminders.length===1?'Reminder time':'Reminder · '+time.replace('T',' '),date:time.slice(0,10),time:time.slice(11),length:30,
+      ...(alarm?{instant:alarm.instant}:{})});
+  });
   choices.push({key:'custom',label:'Choose a date',date:dayKey(),time:'',length:30});
   return choices;
 }
@@ -34,7 +39,7 @@ export function eventDetails(task, fields) {
   const local=date+'T'+time;
   if(!localMoment(local)||!validDay(tomorrow))throw new Error('Choose a valid event date and time.');
   if(!allDay&&(!Number.isInteger(length)||length<1||length>1440))throw new Error('Set a duration from 1 minute to 24 hours.');
-  const preset=fields.preset==='plan'&&task.calendarStart?calendarChoices(task).find(item=>item.key==='plan'):null;
+  const preset=fields.preset?calendarChoices(task).find(item=>item.key===fields.preset):null;
   const sameInstant=!allDay&&preset?.instant!=null&&preset.date===date&&preset.time===time;
   const start=new Date(sameInstant?preset.instant:local), end=allDay?new Date(tomorrow+'T00:00'):new Date(start.getTime()+length*60000);
   const resultingTime=start.toTimeString().slice(0,5);
@@ -229,14 +234,13 @@ function calendarReminder(alarm,start,end){
   const minutes=durationMinutes(trigger);
   if(minutes===null){
     const at=sourceMoment(trigger,params);
-    return at?.time?at.day+'T'+at.time:'';
+    return at?.time?{local:at.day+'T'+at.time,...(at.zone?{instant:at.stamp}:{})}:null;
   }
   const base=/;RELATED=END(?:;|$)/i.test(params)?end:start;
   if(!base||Math.abs(minutes)>31*1440)return '';
   const stamp=base.stamp??new Date(base.day+'T00:00').getTime();
-  const at=new Date(stamp+minutes*60000);
-  const result=dayKey(at)+'T'+at.toTimeString().slice(0,5);
-  return localMoment(result)?result:'';
+  const instant=stamp+minutes*60000,local=localMomentAt(instant);
+  return localMoment(local)?{local,...(base.zone?{instant}:{})}:null;
 }
 function readCalendarRecord(kind,fields,alarms) {
   const textValue=key=>fields.get(key)?.[0].replace(/\\([nN,;\\])/g,(_,c)=>/[nN]/.test(c)?'\n':c)||'';
@@ -253,8 +257,11 @@ function readCalendarRecord(kind,fields,alarms) {
   const completed=moment('COMPLETED')?.stamp||0;
   const rule=fields.get('RRULE')?.[0];
   const repeat=fields.has('RDATE')||fields.has('EXDATE')||(due&&start&&due.day!==start.day)?null:calendarRepeat(rule,due||start);
-  const alerts=alarms.map(alarm=>calendarReminder(alarm,start||due,end||due));
-  const reminders=[...new Set(alerts.filter(Boolean))].sort();
+  const alarmEnd=end||due||(start?.time&&duration?{...start,stamp:start.stamp+duration*60000}:null);
+  const alerts=alarms.map(alarm=>calendarReminder(alarm,start||due,alarmEnd));
+  const byTime=new Map(alerts.filter(Boolean).map(alarm=>[alarm.local,alarm]));
+  const reminders=[...byTime.keys()].sort();
+  const calendarAlarms=reminders.slice(0,5).map(key=>byTime.get(key)).filter(alarm=>alarm.instant!=null);
   const unsupported=['RDATE','EXDATE','URL','ATTACH','LOCATION'].some(key=>fields.has(key))||
     (rule&&!repeat)||(span&&!duration)||alerts.some(at=>!at)||reminders.length>5||fields.has('EXCESS-ALARMS')||
     (fields.has('DTEND')&&!duration&&(!end||Boolean(start?.time)||end.day!==shiftDay(start?.day||end.day,1)))||
@@ -262,6 +269,7 @@ function readCalendarRecord(kind,fields,alarms) {
   const priority=fields.get('PRIORITY')?.[0];
   return {uid,unsupported:Boolean(unsupported),task:{title,notes,planned:start?.day||'',plannedTime:start?.time||'',duration,
     ...(start?.zone?{calendarStart:{instant:start.stamp,local:start.day+'T'+start.time,zone:start.zone}}:{}),
+    ...(calendarAlarms.length?{calendarAlarms}:{}),
     due:due?.day||'',dueTime:due?.time||'',completed,priority:/^[1-4]$/.test(priority||''),
     reminder:reminders[0]||'',extraReminders:reminders.slice(1,5),...repeat}};
 }

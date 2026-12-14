@@ -232,11 +232,11 @@ export const platformLessons = [
     ]
   },
   {
-    id: 'workspace-sync', title: 'Sync your workspace with OneDrive', requires: ['sync'],
+    id: 'workspace-sync', title: 'Sync your workspace across devices', requires: ['sync'],
     steps: [
-      'Open Settings → OneDrive sync (Workspace sync on iPhone and iPad). For a new workspace, choose supported attachments or UTF-8 text attachments only. Choose Connect OneDrive and use the same personal Microsoft account on each device. Keep its Kritado app folder private because it holds the recovery key alongside your encrypted data.',
+      'Open Settings → Workspace sync. OneDrive works across platforms. Supported Windows and Android builds also offer Google Drive. Choose the same provider and account on both devices. Its app folder holds your encrypted data and recovery key.',
       'Set Sync on this device to automatic, every minute, every five minutes or manual. Automatic sends saved edits and checks every 15 seconds while Kritado is open and online. Choose Sync now to see the current result.',
-      'Clean up sync history removes redundant changes. Disconnect this device stops its connection. Use Books-capable builds across a workspace that contains books.'
+      'Clean up sync history removes redundant changes. Disconnect this device keeps your cloud copy. To remove your Google Drive workspace, choose Clear Google Drive workspace, save a protected backup, then confirm. Local tasks and journals stay on this device.'
     ]
   },
   {

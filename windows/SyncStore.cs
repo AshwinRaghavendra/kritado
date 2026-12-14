@@ -8,17 +8,34 @@ namespace Kritado {
         private const string SyncRecordKey=@"\A(?:task|list|journal|book|attachment|settings|template)/[A-Za-z0-9:_-]{1,100}\z";
         private const string SyncBatchFile=@"\Ak[23]-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[1-9][0-9]{0,14}[.]bin\z";
         private const string SyncChunkFile=@"\Afile3-[a-f0-9]{64}[.]bin\z";
+        internal string SyncLinkInfo(){
+            lock(mutex){
+                var rows=Query("SELECT workspace FROM sync_control");
+                return rows.Count==0?null:rows[0][0];
+            }
+        }
+        private static void CollectLinks(Dictionary<string,object> row,HashSet<string> ids){
+            object values;
+            if(row!=null&&row.TryGetValue("attachments",out values)&&values is IList)
+                foreach(object raw in (IList)values)if(raw is string)ids.Add((string)raw);
+        }
         internal object SyncRead(Dictionary<string,object> request){
             lock(mutex){
                 Execute("BEGIN IMMEDIATE");
                 try{
                     var workspace=Read(request,"workspace");
-                    if(workspace.Length==0||workspace.Length>512)throw new ArgumentException("Invalid OneDrive workspace.");
+                    if(workspace.Length==0||workspace.Length>512)throw new ArgumentException("Invalid cloud workspace.");
                     if(Query("SELECT 1 FROM sync_control").Count==0){
+                        if(request.ContainsKey("cleanupAfter"))throw new ArgumentException("Sync connection changed.");
                         Execute("INSERT INTO sync_control(singleton,workspace,actor) VALUES(1,?,?)",workspace,Guid.NewGuid().ToString("D"));
                     }
                     var c=Query("SELECT workspace,actor,rev,clock,pending FROM sync_control")[0];
-                    if(c[0]!=workspace)throw new ArgumentException("This device is linked to another OneDrive workspace.");
+                    if(c[0]!=workspace)throw new ArgumentException("This device is linked to another cloud workspace.");
+                    if(request.ContainsKey("cleanupAfter")){
+                        var page=new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),cleanup=ReadOrphans(Read(request,"cleanupAfter"))};
+                        Execute("COMMIT");
+                        return page;
+                    }
                     if(Query("SELECT workspace FROM sync_scope WHERE workspace=?",workspace).Count==0){
                         Execute("INSERT OR IGNORE INTO sync_dirty(k) SELECT kind||'/'||id FROM records");
                         Execute("INSERT INTO sync_scope VALUES(?)",workspace);
@@ -37,9 +54,15 @@ namespace Kritado {
                         var data=Query("SELECT payload FROM records WHERE kind=? AND id=?",parts[0],Id(parts[1]));
                         var shadow=Query("SELECT value FROM sync_shadow WHERE k=?",key);
                         var value=data.Count==0?null:DecodeRecord(data[0][0]);
-                        var blockedLinks=new List<string>();object links;
-                        if(excluded.Count!=0&&value!=null&&value.TryGetValue("attachments",out links)&&links is IList)
-                            foreach(object raw in (IList)links){string id=raw as string;if(id!=null&&Query("SELECT 1 FROM sync_excluded WHERE id=?",id).Count!=0)blockedLinks.Add(id);}
+                        var blockedLinks=new List<string>();
+                        if(excluded.Count!=0&&value!=null){
+                            var links=new HashSet<string>();
+                            CollectLinks(value,links);
+                            object history;
+                            if(parts[0]=="journal"&&value.TryGetValue("history",out history)&&history is IList)
+                                foreach(object entry in (IList)history)CollectLinks(entry as Dictionary<string,object>,links);
+                            foreach(string id in links)if(Query("SELECT 1 FROM sync_excluded WHERE id=?",id).Count!=0)blockedLinks.Add(id);
+                        }
                         rows.Add(new {key=key,value=value,blockedLinks=blockedLinks,shadow=shadow.Count==0?null:LocalProtection.Decrypt(shadow[0][0])});
                     }
                     var seen=new List<string>();
@@ -47,10 +70,21 @@ namespace Kritado {
                         if(!Regex.IsMatch(name,SyncBatchFile))throw new ArgumentException("Invalid sync batch name.");
                         if(Query("SELECT 1 FROM sync_seen WHERE name=?",name).Count!=0)seen.Add(name);
                     }
+                    var result=new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen,excludedFile=excludedFile};
                     Execute("COMMIT");
-                    return new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen,excludedFile=excludedFile};
+                    return result;
                 }catch{Execute("ROLLBACK");throw;}
             }
+        }
+        private object ReadOrphans(string after){
+            if(after!=""&&!Regex.IsMatch(after,SyncRecordKey))throw new ArgumentException("Invalid sync cursor.");
+            // Limit the number of keys visited even when every shadow is still live.
+            var page=Query(@"SELECT s.k, CASE WHEN NOT EXISTS(SELECT 1 FROM sync_dirty d WHERE d.k=s.k)
+                AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind=substr(s.k,1,instr(s.k,'/')-1) AND r.id=substr(s.k,instr(s.k,'/')+1))
+                THEN s.value END FROM sync_shadow s WHERE s.k>? ORDER BY s.k LIMIT 20",after);
+            var rows=new List<object>();
+            foreach(var row in page)if(row[1]!=null)rows.Add(new {key=row[0],shadow=LocalProtection.Decrypt(row[1])});
+            return new {rows=rows,after=page.Count==20?page[19][0]:null};
         }
         internal void SyncDisconnect(){
             lock(mutex){
@@ -97,7 +131,7 @@ namespace Kritado {
                 var row=Object(raw);string key=Read(row,"key");var shadow=row["shadow"] as string;
                 if(!Regex.IsMatch(key,SyncRecordKey)||shadow==null||shadow.Length>1500000)throw new ArgumentException("Invalid sync metadata.");
                 Execute("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",key,LocalProtection.Encrypt(shadow));
-                Execute("DELETE FROM sync_dirty WHERE k=?",key);
+                if(!Flag(txn,"keepDirty"))Execute("DELETE FROM sync_dirty WHERE k=?",key);
             }
             if(name!=""){Execute("INSERT OR IGNORE INTO sync_seen VALUES(?)",name);Execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'");}
             if(received!=null)foreach(string part in received){

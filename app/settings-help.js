@@ -18,6 +18,7 @@ export function setupSettingsHelp(form){
     let matches=[...form.querySelectorAll(selector)];
     if(matches[0]?.type==='radio')matches=[matches[0].closest('fieldset')];
     matches.forEach((el,index)=>{
+      if(el.tagName==='BUTTON'&&el.hidden)return;
       const control=el.tagName==='SELECT'?el.previousElementSibling:el;
       const row=control.closest('label')||control;
       const note=makeNote(control,term.nextElementSibling,'setting-note-'+(name||action||id)+(index?'-'+index:''));

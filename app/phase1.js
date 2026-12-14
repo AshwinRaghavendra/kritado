@@ -24,6 +24,7 @@ export const taskDetails = value => ({
   dailySelection: dateOnly(value.dailySelection), dismissedDay: dateOnly(value.dismissedDay),
   calendarSource: typeof value.calendarSource === 'string' && /^[a-f0-9]{64}$/.test(value.calendarSource) ? value.calendarSource : '',
   ...(value.calendarStart?{calendarStart:calendarStart(value.calendarStart)}:{}),
+  ...(value.calendarAlarms!=null?{calendarAlarms:calendarAlarms(value.calendarAlarms)}:{}),
   occurrenceSchedule: value.occurrenceSchedule && typeof value.occurrenceSchedule === 'object' ? scheduleSnapshot(value.occurrenceSchedule) : null,
   section: text(value.section, 60), rank: integer(value.rank, 2000000000),
   repeatDays: Array.isArray(value.repeatDays) ? [...new Set(value.repeatDays.filter(n => Number.isInteger(n) && n >= 1 && n <= 7))] : [],
@@ -156,6 +157,17 @@ function calendarStart(source){
     typeof source.zone!=='string'||!source.zone.length||source.zone.length>80||
     !/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(source.zone))throw Error('Invalid imported calendar start.');
   return {instant:source.instant,local:source.local,zone:source.zone};
+}
+function calendarAlarms(values){
+  if(!Array.isArray(values)||values.length>5)throw Error('Invalid imported calendar reminders.');
+  const seen=new Set();
+  return values.map(value=>{
+    const {local,instant}=value||{};
+    if(!localMoment(local)||seen.has(local)||!Number.isSafeInteger(instant)||
+      Math.abs(Date.parse(local+':00Z')-instant)>86400000)throw Error('Invalid imported calendar reminder.');
+    seen.add(local);
+    return {local,instant};
+  });
 }
 export const scheduleSnapshot = value => ({
   planned:dateOnly(value.planned), due:dateOnly(value.due),

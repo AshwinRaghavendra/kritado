@@ -36,6 +36,7 @@ final class Store extends SQLiteOpenHelper {
     @Override public void onOpen(SQLiteDatabase db){
         super.onOpen(db);
         db.execSQL("CREATE TABLE IF NOT EXISTS editing_drafts(part INTEGER PRIMARY KEY,payload BLOB NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS removed_shares(id TEXT PRIMARY KEY NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget(tag TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)");
@@ -121,16 +122,22 @@ final class Store extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         boolean replacing=input.optBoolean("replace");
         String keptDrafts=replacing?input.optString("drafts","[]"):null;
+        Set<String> retiredShares=replacing?IncomingShare.replacementSnapshot(app,keptDrafts):null;
         Set<String> changed=replacing?new HashSet<>(KINDS):new HashSet<>();
         Set<String> indexedIds=replacing?new HashSet<>():null;
         db.beginTransactionNonExclusive();
         try(SQLiteStatement save=db.compileStatement("INSERT OR REPLACE INTO records(kind,id,payload,content,reminder) VALUES(?,?,?,?,?)")) {
             JSONObject txn=input.optJSONObject("syncTxn");
-            if(txn!=null&&SyncStore.scalar(db,"SELECT workspace FROM sync_control WHERE rev=? AND workspace=?",txn.getString("rev"),txn.getString("workspace"))==null)
-                throw new IllegalArgumentException("Sync state changed. Retry.");
-            if(replacing&&SyncStore.scalar(db,"SELECT workspace FROM sync_control")!=null)throw new IllegalArgumentException("Disconnect OneDrive before replacing this workspace.");
+            if(txn!=null){
+                String actor=SyncStore.scalar(db,"SELECT actor FROM sync_control WHERE rev=? AND workspace=?",txn.getString("rev"),txn.getString("workspace"));
+                if(actor==null||txn.has("cleanupActor")&&!actor.equals(txn.getString("cleanupActor")))
+                    throw new IllegalArgumentException("Sync state changed. Retry.");
+            }
+            if(replacing&&SyncStore.scalar(db,"SELECT workspace FROM sync_control")!=null)throw new IllegalArgumentException("Disconnect cloud sync before replacing this workspace.");
             if (replacing) {
                 LocalDrafts.replace(db,keptDrafts);
+                db.delete("removed_shares",null,null);
+                for(String id:retiredShares)db.execSQL("INSERT INTO removed_shares(id) VALUES(?)",new Object[]{id});
                 db.delete("tag_widget",null,null);db.delete("tag_widget_entries",null,null);
                 db.delete("sticky_widgets",null,null);
                 db.delete("records", null, null);db.delete("alarms",null,null);db.delete("delivered",null,null);
@@ -191,7 +198,13 @@ final class Store extends SQLiteOpenHelper {
             if (checkedAttachment && attachmentSize() > 96 * 1024 * 1024) throw new IllegalArgumentException("Workspace attachment storage is full. Export a backup, then remove unused files.");
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
-        if(replacing)LocalDrafts.afterCommit(app,keptDrafts,true);
+        if(replacing){
+            LocalDrafts.afterCommit(app,keptDrafts,true);
+            try{IncomingShare.finishReplacement(app,db);}
+            catch(java.io.IOException|android.database.SQLException deferred){
+                android.util.Log.w("Kritado","Old shared files will be cleared on the next launch.");
+            }
+        }
         return changed;
     }
     static String tag(SQLiteDatabase db){
@@ -265,17 +278,19 @@ final class Store extends SQLiteOpenHelper {
         boolean open=open(task);
         boolean changed=reindex&&db.delete("alarms",open?"taskId=? AND snoozed=0":"taskId=?",new String[]{id})>0;
         if(!open)return changed;
-        if(addAlarm(db,id,task.optString("reminder"),false))changed=true;
+        if(addAlarm(db,id,task.optString("reminder"),task))changed=true;
         JSONArray extras=task.optJSONArray("extraReminders");
         if(extras!=null)for(int i=0;i<Math.min(extras.length(),4);i++){
-            if(addAlarm(db,id,extras.optString(i),false))changed=true;
+            if(addAlarm(db,id,extras.optString(i),task))changed=true;
         }
         return changed;
     }
-    private static boolean addAlarm(SQLiteDatabase db,String id,String at,boolean snoozed){
+    private static boolean addAlarm(SQLiteDatabase db,String id,String at,JSONObject task){
         if(!ReminderReceiver.validMoment(at))return false;
+        java.time.Instant absolute=task==null?null:CalendarTimes.alarm(task,at);
+        if(absolute!=null)at=ReminderReceiver.utc(absolute);
         ContentValues record=new ContentValues();
-        record.put("taskId",id);record.put("at",at);record.put("snoozed",snoozed?1:0);
+        record.put("taskId",id);record.put("at",at);record.put("snoozed",task==null?1:0);
         return db.insertWithOnConflict("alarms",null,record,SQLiteDatabase.CONFLICT_IGNORE)>=0;
     }
     boolean complete(String taskId) throws JSONException {
@@ -299,7 +314,7 @@ final class Store extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransactionNonExclusive();
         try{
-            if(open(readTask(db,id(taskId))))addAlarm(db,taskId,at,true);
+            if(open(readTask(db,id(taskId))))addAlarm(db,taskId,at,null);
             db.setTransactionSuccessful();
         } finally {db.endTransaction();}
     }
@@ -400,7 +415,7 @@ final class Store extends SQLiteOpenHelper {
         }
         WidgetSource source(String key){
             for(WidgetSource source:sources)if(source.key.equals(key))return source;
-            return sources.get(0);
+            return WidgetSource.MISSING;
         }
     }
     WidgetCatalog widgetCatalog() throws JSONException {
@@ -410,29 +425,40 @@ final class Store extends SQLiteOpenHelper {
         }
         return new WidgetCatalog(lists,settings());
     }
-    java.util.List<JSONObject> widgetTasks(String today,WidgetSource source,WidgetCatalog catalog,int limit,boolean showOverdue) throws JSONException{
-        java.util.List<JSONObject> out=new java.util.ArrayList<>();
+    static final class WidgetSelection {
+        final WidgetSource source;
+        final boolean showOverdue;
+        final java.util.List<JSONObject> rows=new java.util.ArrayList<>();
+        WidgetSelection(WidgetSource source,boolean showOverdue){this.source=source;this.showOverdue=showOverdue;}
+    }
+    void widgetTasks(String today,java.util.Collection<WidgetSelection> selections,WidgetCatalog catalog,int limit) throws JSONException{
+        if(selections.isEmpty())return;
         String nextWeek=java.time.LocalDate.parse(today).plusDays(7).toString();
         try(Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='task' ORDER BY id",null)){
             while(c.moveToNext()){
                 JSONObject task=new JSONObject(c.getString(0));
-                if(!source.matches(task,catalog.lists,today,nextWeek,showOverdue))continue;
-                int pos=0;
-                while(pos<out.size()&&source.compare(task,out.get(pos),today)>=0)pos++;
-                if(pos<limit)out.add(pos,task);
-                if(out.size()>limit)out.remove(limit);
+                for(WidgetSelection selection:selections){
+                    WidgetSource source=selection.source;
+                    if(!source.matches(task,catalog.lists,today,nextWeek,selection.showOverdue))continue;
+                    java.util.List<JSONObject> out=selection.rows;
+                    int pos=0;
+                    while(pos<out.size()&&source.compare(task,out.get(pos),today)>=0)pos++;
+                    if(pos<limit)out.add(pos,task);
+                    if(out.size()>limit)out.remove(limit);
+                }
             }
         }
-        return out;
     }
     JSONObject settings() throws JSONException {
         try (Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='settings' AND id='preferences'",null)) {
             return c.moveToFirst()?new JSONObject(c.getString(0)):new JSONObject();
         }
     }
+    // Native index keys are local minutes or ISO UTC instants. Only the missed list needs display dates.
+    private static final String LOCAL_ALARM="CASE WHEN length(at)=16 THEN at ELSE strftime('%Y-%m-%dT%H:%M',at,'localtime') END";
     JSONArray missedReminders(String cutoff) throws JSONException {
         JSONArray result=new JSONArray();
-        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT a.taskId,r.payload,max(a.at),count(*) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at<? AND d.token IS NULL GROUP BY a.taskId ORDER BY max(a.at) DESC,a.taskId LIMIT 50",new String[]{cutoff})){
+        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT a.taskId,r.payload,max("+LOCAL_ALARM+") AS latest,count(*) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE "+LOCAL_ALARM+"<? AND d.token IS NULL GROUP BY a.taskId ORDER BY latest DESC,a.taskId LIMIT 50",new String[]{cutoff})){
             while(cursor.moveToNext()){
                 JSONObject task=new JSONObject(cursor.getString(1));
                 result.put(new JSONObject().put("id",cursor.getString(0)).put("title",task.optString("title"))
@@ -442,10 +468,11 @@ final class Store extends SQLiteOpenHelper {
         return result;
     }
     void dismissMissed(String taskId,String cutoff) {
-        getWritableDatabase().execSQL("INSERT OR IGNORE INTO delivered(token) SELECT taskId||'|'||at FROM alarms WHERE taskId=? AND at<?",new String[]{id(taskId),cutoff});
+        getWritableDatabase().execSQL("INSERT OR IGNORE INTO delivered(token) SELECT taskId||'|'||at FROM alarms WHERE taskId=? AND "+LOCAL_ALARM+"<?",new String[]{id(taskId),cutoff});
     }
-    Cursor reminderCursor(String oldest) {
-        return getReadableDatabase().rawQuery("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND d.token IS NULL ORDER BY a.at LIMIT 32",new String[]{oldest});
+    Cursor reminderCursor(String oldest,boolean absolute) {
+        String kind=absolute?"length(a.at)>16":"length(a.at)=16";
+        return getReadableDatabase().rawQuery("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND "+kind+" AND d.token IS NULL ORDER BY a.at LIMIT 32",new String[]{oldest});
     }
     void delivered(String token) {
         ContentValues cv=new ContentValues();cv.put("token",token);

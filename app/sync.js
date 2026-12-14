@@ -1,5 +1,5 @@
-import {retiredFields,journalHistory,MAX_JOURNAL_BODY,validBookId,bookEntryRanks} from './phase1.js';
-import {uploadFile,downloadFile,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
+import {retiredFields,journalHistory,MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES,validBookId,bookEntryRanks} from './phase1.js';
+import {uploadFile,downloadFile,manifestFor,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
 import {readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
@@ -7,6 +7,8 @@ import {appleBatchCipher} from './sync-crypto.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const mediaId=new RegExp('^'+uuid+'$');
+const recordTooLarge=/^(?:Record exceeds the size limit|One record is too long|Invalid sync metadata)\./;
 export const batchName=new RegExp('^k[23]-('+uuid+')-([1-9][0-9]{0,14})[.]bin$');
 const recordKey=/^(task|list|journal|book|attachment|template|settings)\/[a-zA-Z0-9:_-]{1,100}$/;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -56,7 +58,7 @@ const skeletons={
   settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
 };
 const optionalFields={
-  task:['createdZone','completedLocal','calendarStart','checkBack'],
+  task:['createdZone','completedLocal','calendarStart','calendarAlarms','checkBack'],
   journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
   template:['list','items','prompt'],settings:['journalTemplates']
 };
@@ -109,27 +111,121 @@ function complete(kind,value){
   if(kind==='settings')return Object.keys(value).length>0;
   return Boolean(value.name)&&(kind!=='attachment'||Boolean(value.file));
 }
+// Inline file markers are reserved only on a line of their own. Never strip an
+// attachment from the saved record when preparing its portable representation.
+const mediaLine=/^\[\[file:([A-Za-z0-9:_-]{1,100})\]\]$/gm;
+function withoutMedia(value,excluded){
+  if(!value||!excluded.size)return value;
+  const clean={...value};
+  if(value.attachments)clean.attachments=value.attachments.filter(id=>!excluded.has(id));
+  if(typeof value.body==='string')clean.body=value.body.replace(mediaLine,(token,id)=>excluded.has(id)?'':token);
+  if(Array.isArray(value.history)&&typeof value.body==='string')clean.history=value.history.map(v=>withoutMedia(v,excluded));
+  return clean;
+}
+function withDeviceMedia(normalized,row){
+  const local=row.value,blocked=new Set(row.blockedLinks);
+  if(!local||!blocked.size)return normalized;
+  const original=withoutMedia(local,blocked);
+  const localFiles=(local.attachments||[]).filter(id=>blocked.has(id));
+  if(localFiles.length){
+    normalized.attachments=sameValue(original.attachments,normalized.attachments||[])?local.attachments:
+      [...new Set([...(normalized.attachments||[]),...localFiles])];
+    if(normalized.attachments.length>25)throw Error('The merged attachments exceed the limit. Move a file to another item and sync again.');
+  }
+  if(typeof local.body!=='string')return normalized;
+  const history=normalized.history||[];
+  for(const version of local.history||[]){
+    if(!version.attachments?.some(id=>blocked.has(id)))continue;
+    const clean=withoutMedia(version,blocked);
+    const index=history.findIndex(other=>other.at===version.at&&other.body===clean.body);
+    if(index===-1)history.push(version);
+    else history[index]=version;
+  }
+  if(original.body===normalized.body)normalized.body=local.body;
+  else if(original.body!==local.body){
+    const version={at:local.updated,body:local.body,title:local.title,formatted:local.formatted,attachments:local.attachments};
+    const index=history.findIndex(other=>other.body===original.body&&other.at===local.updated);
+    if(index===-1)history.push(version);
+    else history[index]=version;
+  }
+  if(history.length)normalized.history=journalHistory(history.sort((a,b)=>b.at-a.at));
+  return normalized;
+}
+// The shadow keeps *all* memberships. The user can remove an entry from the
+// visible book to free a slot. Hidden items are never interpreted as removals.
+function visibleBook(value){
+  const pairs=Object.entries(value.entries);
+  if(pairs.length<=MAX_BOOK_ENTRIES)return value;
+  pairs.sort(([a,x],[b,y])=>x-y||(a<b?-1:a>b?1:0));
+  return {...value,entries:Object.fromEntries(pairs.slice(0,MAX_BOOK_ENTRIES))};
+}
 function shadow(row){
   const base=row.shadow?JSON.parse(row.shadow):{values:{},stamps:{}};
+  if(base.gone&&!base.removed&&base.existence)forgetDeleted(base,base.existence);
   for(const field of retiredFields[row.key.split('/')[0]]||[]){delete base.values[field];delete base.stamps[field];}
   return base;
 }
+const later=([clock,actor],stamp)=>!stamp||clock>stamp[0]||clock===stamp[0]&&actor>stamp[1];
+function forgetDeleted(base,stamp){
+  base.removed=stamp;
+  delete base.hidden;
+  for(const [field,version] of Object.entries(base.stamps))if(!later(version,stamp)){
+    delete base.values[field];delete base.stamps[field];
+  }
+  for(const group of ['links','members'])if(base[group]){
+    for(const [id,version] of Object.entries(base[group]))if(!later(version,stamp))delete base[group][id];
+    if(!Object.keys(base[group]).length)delete base[group];
+  }
+  if(base.versions){
+    base.versions=base.versions.filter(v=>later([v.clock,v.actor],stamp));
+    if(!base.versions.length)delete base.versions;
+  }
+}
+
+// Upgrade existing stores a page at a time, even offline. The host selects only
+// absent, clean records and rejects an unbound workspace, so this request cannot
+// reconnect a user. The checkpoint contains only an actor and opaque record key.
+const sweepKey='kritado.sync.deleted.v1';
+export async function pruneDeletedShadows({workspace,actor,call=native,storage=globalThis.localStorage}){
+  if(!workspace||!storage)return false;
+  let saved;
+  try{saved=JSON.parse(storage.getItem(sweepKey));}catch{/* Restart an unreadable checkpoint. */}
+  if(saved?.actor&&(!actor||actor===saved.actor)&&saved.after===null)return false;
+  const after=(!actor||actor===saved?.actor)&&recordKey.test(saved?.after)?saved.after:'';
+  const state=await call('syncRead',{workspace,keys:[],names:[],cleanupAfter:after});
+  if(!state.cleanup||!state.actor||actor&&state.actor!==actor)return false;
+  if(after&&state.actor!==saved.actor)return pruneDeletedShadows({workspace,actor:state.actor,call,storage});
+  const shadows=[];
+  for(const row of state.cleanup.rows){
+    const base=JSON.parse(row.shadow);
+    if(!base.gone||base.removed||!base.existence)continue;
+    forgetDeleted(base,base.existence);
+    shadows.push({key:row.key,shadow:JSON.stringify(base)});
+  }
+  if(shadows.length)await call('commit',{upsert:[],drop:[],syncTxn:{
+    workspace,cleanupActor:state.actor,rev:state.rev,clock:state.clock,
+    seen:'',pending:state.pending||'',shadows,keepDirty:true
+  }});
+  storage.setItem(sweepKey,JSON.stringify({actor:state.actor,after:state.cleanup.after}));
+  return state.cleanup.after!==null;
+}
+
 function applyFields(base,change,clock,actor){
   const {fields,revive,links,bodyAt,members}=change;
   // Only an explicit recreation made after observing a tombstone can restore an ID.
   // Field updates can arrive before that recreation, so keep their stamps independently.
-  if(fields===null||revive){
-    const stamp=base.existence;
-    if(!stamp||clock>stamp[0]||(clock===stamp[0]&&actor>stamp[1])){
-      base.existence=[clock,actor];base.gone=fields===null;
-    }
+  const version=[clock,actor];
+  if(!later(version,base.removed))return;
+  if(fields===null)forgetDeleted(base,version);
+  if((fields===null||revive)&&later(version,base.existence)){
+    base.existence=version;base.gone=fields===null;
   }
   if(fields===null)return;
   if(members){
     base.members??={};
     for(const [id,rank] of Object.entries(members)){
       const old=base.members[id];
-      if(!old||clock>old[0]||(clock===old[0]&&actor>old[1]))base.members[id]=[clock,actor,rank];
+      if(later(version,old))base.members[id]=[clock,actor,rank];
     }
   }
   if(links){
@@ -139,7 +235,7 @@ function applyFields(base,change,clock,actor){
       if(typeof id!=='string'||!/^[a-zA-Z0-9:_-]{1,100}$/.test(id)||Object.hasOwn(Object.prototype,id)||typeof present!=='boolean')
         throw Error('Invalid attachment reference.');
       const old=base.links[id];
-      if(!old||clock>old[0]||(clock===old[0]&&actor>old[1]))base.links[id]=[clock,actor,present,index];
+      if(later(version,old))base.links[id]=[clock,actor,present,index];
     }
   }
   if(change.key.startsWith('journal/')&&typeof fields.body==='string'){
@@ -157,7 +253,7 @@ function applyFields(base,change,clock,actor){
   for(const [field,value] of Object.entries(fields)){
     if(!/^[a-zA-Z][a-zA-Z0-9]{0,48}$/.test(field)||['id','constructor','prototype','attachments','location'].includes(field))throw Error('Unsupported sync field.');
     const stamp=base.stamps[field];
-    if(!stamp||clock>stamp[0]||(clock===stamp[0]&&actor>stamp[1])){
+    if(later(version,stamp)){
       base.values[field]=value;base.stamps[field]=[clock,actor];
     }
   }
@@ -175,8 +271,10 @@ async function prepareLocal(s,transport){
       if(!(error instanceof UnsupportedLocalFile))throw error;
       return {clock,changes,shadows,blocked:row.key};
     }
-    if(value?.attachments&&row.blockedLinks?.length)value.attachments=value.attachments.filter(id=>!row.blockedLinks.includes(id));
-    const previous=kind==='settings'&&!Object.keys(base.values).length?project(row.key,{}):shown(row.key,base);
+    if(row.blockedLinks?.length)value=withoutMedia(value,new Set(row.blockedLinks));
+    const before=shown(row.key,base);
+    if(kind==='book')for(const id of base.hidden||[])delete before.entries[id];
+    const previous=kind==='settings'&&!Object.keys(base.values).length?project(row.key,{}):kind==='book'?visibleBook(before):before;
     let fields=null,links,members;
     if(value){
       const names=new Set([...Object.keys(value),...Object.keys(previous)]);
@@ -255,7 +353,7 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
   }
   if(!manual&&before===Infinity&&total<limit)return {removed:0,checked:0,next:null};
   const known=new Set((await call('syncRead',{workspace,keys:[],names:window.map(item=>item.name)})).seen);
-  const coverage=new Map();
+  const coverage=new Map(),deleted=new Set();
   let removed=0,checked=0;
   for(const item of window){
     if(!canApply())return {removed,checked,next:item.clock+1};
@@ -266,7 +364,12 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
     decodeBatch(item.name,changes);
     checked++;
     const simple=changes.every(c=>c.fields!==null&&!c.revive&&!c.links&&!c.key.startsWith('attachment/'));
-    const redundant=simple&&changes.every(c=>{
+    // Only an authenticated, retained deletion from the same writer can retire
+    // that writer's older manifests and links. Never infer chunk reachability
+    // from this bounded page: another journal revision or actor may use them.
+    const redundant=changes.every(c=>{
+      if(c.fields!==null&&deleted.has(c.key))return true;
+      if(!simple)return false;
       const newer=coverage.get(c.key);
       return newer&&Object.keys(c.fields).every(f=>newer.fields.has(f))&&
         Object.keys(c.members||{}).every(id=>newer.members.has(id))&&
@@ -276,6 +379,7 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
       if(await drive.removeBatch(item.name,item.etag))removed++;
       continue;
     }
+    for(const change of changes)if(change.fields===null)deleted.add(change.key);
     if(!simple)continue;
     for(const c of changes){
       const newer=coverage.get(c.key)||{fields:new Set(),bodies:new Set(),members:new Set()};
@@ -288,9 +392,154 @@ export async function compactSync({workspace,drive,cipher,call=native,canApply=(
   return {removed,checked,next:total>limit?window.at(-1).clock:null};
 }
 
+const linkLabels={task:'Task',list:'List',journal:'Journal entry',book:'Book',attachment:'File',template:'Template',settings:'Settings'};
+const changedDuringLink=()=>Error('This device changed while connecting. Choose Sync now to compare again.');
+function linkLabel(kind,local){
+  const name=String(local.title||local.name||local.day||'').replace(/[\s\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g,' ').trim();
+  const label=Array.from(name);
+  return linkLabels[kind]+(name?' · '+label.slice(0,60).join('')+(label.length>60?'…':''):'');
+}
+
+// A new binding has no trusted baseline. Reconstruct only overlapping records,
+// without staging, publishing or deleting anything before a decision. The
+// provider and workspace were verified in openCloud before this point.
+async function compareOnLink(initial,read,save,transport,resolveConflicts){
+  if(initial.clock||initial.pending||!initial.dirty.length)return initial;
+  const {drive,cipher,call,textOnly}=transport;
+  const overlaps=new Map(),localFiles=new Map();
+  async function inspectFile(id,historical=false){
+    if(!localFiles.has(id)){
+      const asset=await call('asset',{id});
+      if(!asset&&historical)return null;
+      if(!asset)throw changedDuringLink();
+      try{localFiles.set(id,await manifestFor(asset,textOnly));}
+      catch(error){
+        if(!(error instanceof UnsupportedLocalFile))throw error;
+        localFiles.set(id,null);
+      }
+    }
+    return localFiles.get(id);
+  }
+  let high=0;
+  for await(const names of drive.pages(false)){
+    for(const name of names){
+      if(!batchName.test(name))continue;
+      const body=await drive.get(name);
+      if(body===null)throw Error('Sync incomplete. Cloud records changed while connecting. Choose Sync now to compare again.');
+      let changes,info;
+      try{
+        changes=await cipher.open(name,body);
+        info=decodeBatch(name,changes);
+      }catch{throw Error('A cloud change could not be verified. Sync paused before merging records.');}
+      const {keys,clock,actor}=info;
+      high=Math.max(high,clock);
+      const state=initial.dirty.length<20?initial:await read(keys);
+      if(state.rev!==initial.rev)throw changedDuringLink();
+      for(const change of changes){
+        const key=change.key;
+        if(!overlaps.has(key)){
+          const row=state.rows.find(r=>r.key===key);
+          if(!row?.value)continue;
+          overlaps.set(key,{local:row.value,base:{values:{},stamps:{}}});
+        }
+        applyFields(overlaps.get(key).base,change,clock,actor);
+      }
+    }
+  }
+  if(!overlaps.size)return initial;
+  const conflicts=new Set();
+  let deleted=0;
+  for(const [key,{local,base}] of overlaps){
+    if(base.gone){deleted++;conflicts.add(key);continue;}
+    const [kind,id]=key.split('/');
+    const remote=shown(key,base);
+    if(!complete(kind,remote))throw Error('Sync incomplete. A matching cloud record is missing details. Check the original device.');
+    if(kind==='attachment'){
+      if(!sameValue(await inspectFile(id),remote))conflicts.add(key);
+    }else{
+      const normalized=project(key,kind==='book'?visibleBook(remote):remote);
+      let current=project(key,local);
+      if(textOnly&&(kind==='journal'||kind==='task')){
+        const blocked=new Set();
+        for(const version of [current,...(current.history||[])])for(const id of version.attachments||[]){
+          if(!await inspectFile(id,version!==current))blocked.add(id);
+        }
+        current=withoutMedia(current,blocked);
+      }
+      // Some older clients omit empty optional lists.
+      if(kind==='journal')for(const value of [current,normalized]){
+        value.attachments??=[];value.history??=[];
+      }
+      if(!sameValue(current,normalized))conflicts.add(key);
+    }
+  }
+  const preview=[...conflicts].slice(0,5).map(key=>linkLabel(key.split('/')[0],overlaps.get(key).local));
+  const choice=conflicts.size?await resolveConflicts?.({count:conflicts.size,deleted,preview}):'local';
+  if(choice!=='cloud'&&choice!=='local'){
+    throw Object.assign(Error('Sync paused. Choose Sync now to resolve differences between this device and the cloud.'),{needsDecision:true});
+  }
+  let state=await read();
+  if(state.rev!==initial.rev)throw changedDuringLink();
+  // Keep the clock at zero until every comparison is durable. Interrupted setup
+  // will compare again. Local choices are ordinary dirty edits relative to the
+  // reconstructed base. Cloud choices are applied by the ordinary download pass.
+  const staged=[...overlaps];
+  for(let i=0;i<staged.length;i+=20){
+    const page=staged.slice(i,i+20);
+    state=await read(page.map(([key])=>key));
+    if(page.some(([key,{local}])=>!sameValue(local,state.rows.find(row=>row.key===key)?.value)))
+      throw changedDuringLink();
+    const shadows=page.map(([key,{base}])=>{
+      if(choice==='cloud'&&conflicts.has(key)&&key.startsWith('attachment/'))base.fetchFile=true;
+      return {key,shadow:JSON.stringify(base)};
+    });
+    await save(state,{shadows,keepDirty:choice==='local',clock:i+page.length===staged.length?high:0});
+  }
+  return read();
+}
+
+// Older writers excluded a photo from the current entry but left its file ID
+// inside revisions. Repair only after all available files have been received.
+// Never change a local-only original or a still-pending attachment.
+const checkedHistory=new Set();
+async function repairHistory(state,call,read,save){
+  const records=await call('load');
+  const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
+  for(const {kind,value} of records){
+    if(kind!=='journal')continue;
+    const missing=new Set();
+    for(const v of value.history||[])for(const id of v.attachments||[])if(!files.has(id))missing.add(id);
+    for(const v of [value,...(value.history||[])])for(const [,id] of v.body.matchAll(mediaLine)){
+      if(!files.has(id)&&!v.attachments?.includes(id)&&mediaId.test(id))missing.add(id);
+    }
+    if(!missing.size)continue;
+    const key='journal/'+value.id;
+    const current=await read([key]);
+    const row=current.rows.find(r=>r.key===key);
+    if(current.dirty.length||current.pending||!sameValue(row?.value,value))
+      throw Error('This device changed during journal repair. Sync again to finish.');
+    const base=shadow(row);
+    base.values=withoutMedia(base.values,missing);
+    if(base.versions)base.versions=base.versions.map(v=>withoutMedia(v,missing));
+    const shadows=[{key,shadow:JSON.stringify(base)}];
+    await save(current,{shadows},[{kind,value:withoutMedia(value,missing)}]);
+  }
+  checkedHistory.add(state.actor);
+}
+
+// Sync contract
+// - Before the first upload on a new binding, compare matching local and remote
+//   records. Conflicting edits and remote deletions require an explicit choice.
+//   Restarting before the comparison is durable must never bypass that choice.
+// - Send only allowed attachment links in current and historical journal text.
+//   Preserve device-only originals. Repair broken old references after a full pull.
+// - A deletion supersedes older content, including versions and link metadata.
+//   Keep newer out-of-order changes for a possible explicit recreation.
+// - Rescan a missing object once. Never report complete with unresolved work.
+//   A failed iCloud page must stay retryable without blocking later changes.
 // Local mutations and their dirty IDs commit together in each host. A sync decision
 // can commit only against the revision it read, including native widget changes.
-export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,commitRecords=data=>call('commit',data),onProgress=()=>{},canApply=()=>true}){
+export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,commitRecords=data=>call('commit',data),onProgress=()=>{},canApply=()=>true,resolveConflicts}){
   const transport={drive,cipher,textOnly,call,onProgress};
   const read=(keys=[],names=[])=>call('syncRead',{workspace,keys,names});
   async function save(s,meta,upsert=[],drop=[]){
@@ -317,81 +566,134 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
       s=await read();
     }
   }
-  await flush(await read());
-  let rejected=null,missing=false;
-  for await(const names of drive.pages(true)){
-    const candidates=names.filter(n=>batchName.test(n));
-    const known=new Set((await read([],candidates)).seen);
-    batches: for(const name of candidates){
-      if(known.has(name))continue;
-      const body=await drive.get(name);
-      // A writer can compact a redundant batch after this page was listed.
-      // A fresh listing will see the retained witnesses. Never mark a missing item seen.
-      if(body===null){missing=true;continue;}
-      let changes,metadata;
-      try{
-        changes=await cipher.open(name,body);
-        metadata=decodeBatch(name,changes);
-      }catch{
-        rejected??=new Error('Could not verify '+name+'. Check your cloud workspace or update Kritado.');
-        continue;
-      }
-      const {keys,clock,actor}=metadata;
-      let s=await read(keys,[name]);
-      while(s.dirty.length||s.pending){await flush(s);s=await read(keys,[name]);}
-      if(s.seen.length)continue;
-      const rows=new Map(s.rows.map(row=>[row.key,row])),upsert=[],drop=[],shadows=[],received=[];
-      for(const change of changes){
-        const key=change.key,row=rows.get(key),base=shadow(row),[kind,id]=key.split('/');
-        if(kind==='settings'&&change.fields?.journalTemplates?.length)pendingPromptMigrations.add(workspace);
-        if(kind==='journal'&&(change.fields?.bookId!=null||change.fields?.chapterOrder!=null)||
-          kind==='book'&&!row.value&&change.fields?.name)pendingBookMigrations.add(workspace);
-        const oldManifest=base.values.file;
-        applyFields(base,change,clock,actor);
-        const value=shown(key,base);
-        if(base.gone&&row.value){
-          if(kind==='settings'){
-            const keep=Object.fromEntries(localSettings.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]]));
-            upsert.push({kind,value:{id,...keep}});
-          }else drop.push({kind,id});
+  await flush(await compareOnLink(await read(),read,save,transport,resolveConflicts));
+  let rejected=null,missing=false,retryable=null,checkHistory=false;
+  const needsRescan=()=>missing||retryable||(drive.service==='iCloud'&&rejected);
+  async function pull(incremental){
+    for await(const names of drive.pages(incremental)){
+      const candidates=names.filter(n=>batchName.test(n));
+      const known=new Set((await read([],candidates)).seen);
+      batches: for(const name of candidates){
+        if(known.has(name))continue;
+        const body=await drive.get(name);
+        // A writer can compact a redundant batch after this page was listed.
+        // A fresh listing will see the retained witnesses. Never mark a missing item seen.
+        if(body===null){missing=true;continue;}
+        let changes,metadata;
+        try{
+          changes=await cipher.open(name,body);
+          metadata=decodeBatch(name,changes);
+        }catch{
+          rejected??=new Error('Could not verify '+name+'. Check your cloud workspace or update Kritado.');
+          continue;
         }
-        else if(!base.gone&&complete(kind,value)){
-          if(kind==='attachment'){
-            if(!row.value||!equal(oldManifest,value.file)||row.value.name!==value.name||row.value.mime!==value.mime){
-              try{upsert.push({kind,value:await downloadFile(id,value,transport)});}
-              catch(error){
-                if(!(error instanceof RejectedAttachment))throw error;
-                // Attachment batches contain one record. Keep it unseen for recovery.
-                rejected??=new Error(error.message+' Check '+name+' in your cloud workspace.');
-                continue batches;
-              }
-              received.push(...value.file.parts);
-            }
-          }else{
-            const normalized=project(key,value);
-            if(row.blockedLinks?.length)normalized.attachments=[...new Set([...(normalized.attachments||[]),...row.blockedLinks])];
-            if(!equal(project(key,row.value),normalized)){
-              const privateFields=kind==='settings'?localSettings:[];
-              const local=row.value?Object.fromEntries(privateFields.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
-              upsert.push({kind,value:{...normalized,...local,id}});
+        const {keys,clock,actor}=metadata;
+        let s=await read(keys,[name]);
+        while(s.dirty.length||s.pending){await flush(s);s=await read(keys,[name]);}
+        if(s.seen.length)continue;
+        const rows=new Map(s.rows.map(row=>[row.key,row])),upsert=[],drop=[],shadows=[],received=[];
+        let incomplete=false;
+        for(const change of changes){
+          const key=change.key,row=rows.get(key),base=shadow(row),[kind,id]=key.split('/');
+          if(kind==='settings'&&change.fields?.journalTemplates?.length)pendingPromptMigrations.add(workspace);
+          if(kind==='journal'&&(change.fields?.bookId!=null||change.fields?.chapterOrder!=null)||
+            kind==='book'&&!row.value&&change.fields?.name)pendingBookMigrations.add(workspace);
+          const oldManifest=base.values.file;
+          applyFields(base,change,clock,actor);
+          let value=shown(key,base);
+          if(kind==='book'&&!base.gone){
+            const visible=visibleBook(value);
+            delete base.hidden;
+            if(visible!==value){
+              incomplete=true;
+              retryable??=Error('Sync incomplete. “'+(value.name||'A book')+'” has '+Object.keys(value.entries).length+' entries. Remove entries from this book to fit '+MAX_BOOK_ENTRIES+' and sync again. The journal entries are safe.');
+              base.hidden=Object.keys(value.entries).filter(key=>!Object.hasOwn(visible.entries,key));
+              value=visible;
             }
           }
+          if(kind==='journal'&&textOnly&&(change.fields?.body?.includes('[[file:')||
+            change.fields?.history?.some(v=>v.attachments?.length||v.body.includes('[[file:'))))checkHistory=true;
+          let serialized=JSON.stringify(base);
+          if(serialized.length>1500000){
+            incomplete=true;
+            rejected??=Error('Sync incomplete. One record has too much sync history. Its changes remain in the cloud.');
+            continue;
+          }
+          if(base.gone&&row.value){
+            if(kind==='settings'){
+              const keep=Object.fromEntries(localSettings.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]]));
+              upsert.push({kind,value:{id,...keep}});
+            }else drop.push({kind,id});
+          }
+          else if(!base.gone&&complete(kind,value)){
+            if(kind==='attachment'){
+              if(base.fetchFile||!row.value||!equal(oldManifest,value.file)||row.value.name!==value.name||row.value.mime!==value.mime){
+                try{upsert.push({kind,value:await downloadFile(id,value,transport)});}
+                catch(error){
+                  if(!(error instanceof RejectedAttachment))throw error;
+                  // Attachment batches contain one record. Keep it unseen for recovery.
+                  rejected??=new Error(error.message+' Check '+name+' in your cloud workspace.');
+                  continue batches;
+                }
+                received.push(...value.file.parts);
+                if(base.fetchFile){delete base.fetchFile;serialized=JSON.stringify(base);}
+              }
+            }else{
+              let normalized;
+              try{normalized=withDeviceMedia(project(key,value),row);}
+              catch(error){
+                incomplete=true;
+                rejected??=Error('Sync incomplete. '+error.message);
+                continue;
+              }
+              if(!equal(project(key,row.value),normalized)){
+                const privateFields=kind==='settings'?localSettings:[];
+                const local=row.value?Object.fromEntries(privateFields.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
+                upsert.push({kind,value:{...normalized,...local,id}});
+              }
+            }
+          }
+          shadows.push({key,shadow:serialized});
         }
-        const serialized=JSON.stringify(base);
-        if(serialized.length>1500000)throw Error('Sync record metadata exceeds its size limit.');
-        shadows.push({key,shadow:serialized});
+        try{
+          await save(s,{clock:Math.max(clock,s.clock),seen:incomplete?'':name,shadows,received},upsert,drop);
+        }catch(error){
+          if(recordTooLarge.test(error.message)){
+            retryable??=Error('Sync incomplete. A record exceeds this device’s size limit. Shorten it on the original device, then sync again.');
+            // The host rolled back the entire transaction. Keep the batch unseen
+            // and apply independent rows, each with the original revision guard.
+            if(shadows.length>1)for(const entry of shadows){
+              const current=await read([entry.key]);
+              if(current.dirty.length||current.pending||!sameValue(rows.get(entry.key),current.rows.find(row=>row.key===entry.key)))
+                throw Error('Workspace changed during sync. Try again.');
+              const matches=r=>r.kind+'/'+(r.value?.id??r.id)===entry.key;
+              try{
+                await save(current,{clock:Math.max(clock,current.clock),shadows:[entry]},upsert.filter(matches),drop.filter(matches));
+              }catch(e){if(!recordTooLarge.test(e.message))throw e;}
+            }
+            continue;
+          }
+          const file=upsert.find(row=>row.kind==='attachment');
+          if(!file||!/^Workspace attachment(s exceed the size limit| storage is full)/.test(error.message))throw error;
+          // The native transaction rolled back. Leave the file unseen so it can be retried.
+          rejected??=Error('Free attachment space and sync again to receive '+file.value.name+'.');
+        }
       }
-      try{
-        await save(s,{clock:Math.max(clock,s.clock),seen:name,shadows,received},upsert,drop);
-      }catch(error){
-        const file=upsert.find(row=>row.kind==='attachment');
-        if(!file||!/^Workspace attachment(s exceed the size limit| storage is full)/.test(error.message))throw error;
-        // The native transaction rolled back. Leave the file unseen so it can be retried.
-        rejected??=Error('Free attachment space and sync again to receive '+file.value.name+'.');
-      }
+      // CloudKit cannot checkpoint a page with an unseen batch. Stop before
+      // checkpointing, then read later pages without advancing the cursor.
+      if(incremental&&drive.service==='iCloud'&&needsRescan())break;
     }
   }
-  if(missing||rejected)drive.retryListing?.();
+  await pull(true);
+  if(needsRescan()){
+    drive.retryListing?.();
+    missing=false;retryable=null;
+    if(drive.service==='iCloud')rejected=null;
+    await pull(false);
+    if(missing)rejected??=Error('Sync incomplete. A cloud change is still unavailable. Choose Sync now to retry.');
+    if(retryable)rejected??=retryable;
+  }
+  if(rejected)drive.retryListing?.();
   let final=await read();
   if(pendingPromptMigrations.has(workspace)&&!missing&&!rejected){
     const prefKey='settings/preferences';
@@ -435,5 +737,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   }
   await flush(final);
   if(rejected)throw rejected;
+  if(textOnly&&(checkHistory||!checkedHistory.has(final.actor)))await repairHistory(final,call,read,save);
+  await pruneDeletedShadows({workspace,actor:final.actor,call});
   return (final.dirty.length||final.pending?await read():final).excludedFile||'';
 }

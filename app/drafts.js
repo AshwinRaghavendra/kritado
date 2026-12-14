@@ -83,7 +83,8 @@ export function readEditor(form) {
   for(const control of form.querySelectorAll('input, textarea, select')) {
     const field=control.name||control.id;
     if(!field||control.closest('#step-rows'))continue;
-    (values[field] ??= []).push(control.type==='checkbox'?control.checked:control.value);
+    const fixed=control.dataset.importedAlarm&&control.value===control.defaultValue;
+    (values[field] ??= []).push(fixed?{instant:Number(control.dataset.importedAlarm)}:control.type==='checkbox'?control.checked:control.value);
   }
   const steps=[...form.querySelectorAll('.step-row')].map(row=>({
     text:row.querySelector('[type=text]').value,done:row.querySelector('[type=checkbox]').checked
@@ -97,6 +98,39 @@ export function readEditor(form) {
   const changes=form.taskChanges;
   return changes&&(changes.files.length||changes.removed.length||changes.children.length)
     ?{values,steps,changes:structuredClone(changes)}:{values,steps};
+}
+
+// Recover only changed fields. A date and its time, and a list and its
+// section, must stay together. Attachment and subtask changes are operations
+// against the current record, never a replacement snapshot.
+const groups=[['planned','plannedTime'],['due','dueTime'],['list','section'],
+  ['repeat','repeatFrom','repeatDays','repeatUntil','repeatCount','repeatPaused','interval','missed']];
+const same=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
+
+export function taskDraft(base,edited){
+  const original={values:{}}, values={};
+  const changed=new Set(Object.keys(edited.values).filter(key=>!same(edited.values[key],base.values[key])));
+  for(const fields of groups)if(fields.some(key=>changed.has(key)))for(const key of fields)changed.add(key);
+  for(const key of changed){
+    if(Object.hasOwn(edited.values,key))values[key]=edited.values[key];
+    if(Object.hasOwn(base.values,key))original.values[key]=base.values[key];
+  }
+  const snapshot={values,original};
+  if(!same(base.steps,edited.steps)){snapshot.steps=edited.steps;original.steps=base.steps;}
+  if(edited.changes)snapshot.changes=edited.changes;
+  return snapshot;
+}
+
+export function taskDraftConflicts(current,draft){
+  // Older full snapshots have no base. Require a choice for every difference.
+  const original=draft.original;
+  const conflicts=Object.keys(draft.values).filter(key=>
+    !same(current.values[key],draft.values[key])&&(!original||!same(current.values[key],original.values[key])));
+  if(draft.steps&&!same(current.steps,draft.steps)&&!same(current.steps,original?.steps))conflicts.push('steps');
+  for(const fields of groups)if(fields.some(key=>conflicts.includes(key))){
+    for(const key of fields)if(Object.hasOwn(draft.values,key)&&!conflicts.includes(key))conflicts.push(key);
+  }
+  return conflicts;
 }
 
 export function writeEditor(form, draft, updateSections) {

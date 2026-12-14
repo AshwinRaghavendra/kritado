@@ -1,9 +1,10 @@
-import {taskChanges,taskFileIds,stageTaskFile,taskEditTransaction} from './task-editor.js';
+import {taskChanges,taskFileIds,stageTaskFile,taskEditTransaction,duplicateTask,alarmEdits} from './task-editor.js';
 import {reviewInbox} from './inbox-review.js';
 import {reviewFollowUps} from './follow-ups.js';
 import {openItemRestore} from './item-restore.js';
 import {tasksForDay,fitsTime,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,completedRepeats,repeatSeries} from './agenda.js';
 import {createPlanningPanel} from './planning-panel.js';
+import {suggestedForToday} from './planning.js';
 import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
@@ -22,14 +23,14 @@ import {showJournalViewer} from './journal-viewer.js';
 import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
 import {createSharing} from './sharing.js';
-import {createJournalBooks} from './books.js';
+import {createJournalBooks,chapterTitle} from './books.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
-  disposableOccurrence,undoTaskChange
+  disposableOccurrence,undoTaskChange,hasTaskReference,sameValue
 } from './model.js';
 import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, MAX_JOURNAL_FILES, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, journalMetadata, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
-import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor} from './drafts.js';
+import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor,taskDraft,taskDraftConflicts} from './drafts.js';
 import {attachmentExport,checkedAttachment} from './sync-files.js';
 
 import {readCalendarFile,httpsLink,taskNotesText,taskNotesMarkdown,journalText,sharedContent} from './handoff.js';
@@ -160,6 +161,7 @@ function draftButton() {
   button.hidden=!drafts.size&&!draftReadFailed&&!storageWarning;
   button.textContent='Drafts'+(drafts.size>1?' ('+drafts.size+')':'');
 }
+const shareReceipts=new Set();
 function persistDrafts() {
   draftButton();
   if(!draftsReady)return Promise.resolve(false);
@@ -167,7 +169,11 @@ function persistDrafts() {
   draftWrites=draftWrites.then(async()=>{
     if(version!==draftWriteVersion)return false;
     try{
+      // Only acknowledge receipts included in this exact write. A later edit can
+      // supersede a queued write, and a failed write needs redelivery on restart.
+      const receipts=[...shareReceipts].filter(id=>drafts.has('share:'+id));
       await native('writeDrafts',{drafts:encodeDrafts(drafts)});
+      for(const id of receipts)acknowledgeAndroidShare(id);
       storageWarning=false;draftButton();return true;
     }catch{
       if(!storageWarning)notify('Could not keep drafts on this device. Save your edits before quitting.');
@@ -264,18 +270,61 @@ function stashEditor() {
   if(encoded===editor.last)return;
   editor.last=encoded;
   const label=(snapshot.values.title?.[0]||'').trim().slice(0,90)||editor.label;
-  storeDraft(editor.key,encoded===editor.baseline?null:{label,snapshot,at:Date.now()});
+  const patch=editor.original?taskDraft(editor.original,snapshot):snapshot;
+  storeDraft(editor.key,encoded===editor.baseline?null:{label,snapshot:patch,at:Date.now()});
+}
+function reviewTaskDraft(form,initial,saved){
+  const conflicts=taskDraftConflicts(initial,saved);
+  if(!conflicts.length)return;
+  const panel=document.createElement('section');
+  panel.className='field-group';
+  const preview=key=>{
+    if(key==='steps')return initial.steps.map(step=>(step.done?'✓ ':'○ ')+step.text).join('\n');
+    const values=initial.values[key]||[];
+    if(key==='list')return listName(values[0]);
+    if(key==='section')return data.list.get(initial.values.list[0])?.sections?.find(s=>s.id===values[0])?.name;
+    if(key==='repeatDays')return DAYS.filter((_,i)=>values[i]).join(', ');
+    return values.map(v=>v===true?'Yes':v===false?'No':v?.instant!=null?new Date(v.instant).toLocaleString():v).filter(Boolean).join(', ');
+  };
+  // Keep the old base until this conflict is explicitly resolved, even if
+  // the user edits another field and closes the dialog again.
+  for(const key of conflicts){
+    if(key==='steps')editor.original.steps=saved.original?.steps;
+    else editor.original.values[key]=saved.original?.values[key];
+  }
+  panel.innerHTML='<h3>Review newer changes</h3><p>The form shows your draft. These values changed while it was closed.</p>'+
+    conflicts.map(key=>'<details><summary>Saved '+escape(key==='priority'?'importance':key.replace(/[A-Z]/g,m=>' '+m.toLowerCase()))+
+      '</summary><p class="recover-body">'+escape(preview(key)||'None')+'</p></details>').join('')+
+    '<button type="button" class="quiet">Use saved values for these fields</button>'+
+    '<label class="check-label"><input type="checkbox" required> Replace these saved values with my edits</label>';
+  panel.querySelector('button').onclick=()=>{
+    const draft=taskDraft(initial,readEditor(form));
+    for(const key of conflicts){
+      if(key==='steps')delete draft.steps;
+      else delete draft.values[key];
+    }
+    const id=form.dataset.id;
+    const keep=draft.changes||draft.steps||Object.keys(draft.values).length;
+    storeDraft(editor.key,keep?{snapshot:draft,label:editor.label,at:Date.now()}:null);
+    editor=null;openTask(id);
+  };
+  form.prepend(panel);
 }
 function mountEditor(form, key, label, incoming=false) {
   const initial=readEditor(form);
   if(incoming){initial.values.title=[''];if(initial.values.sharedFile)initial.values.sharedFile=[''];}
   editor={form,key,label,baseline:JSON.stringify(initial),last:null};
+  if(form.id==='task-form'){
+    editor.source=data.task.get(form.dataset.id);
+    editor.original=structuredClone(initial);
+  }
   const saved=drafts.get(key)?.snapshot;
   if(saved?.values) {
     writeEditor(form,saved,updateSections);
     if(form.id==='task-form') {
       if(saved.changes)form.taskChanges=structuredClone(saved.changes);
-      $('step-rows').innerHTML=(Array.isArray(saved.steps)?saved.steps:[]).filter(step=>typeof step?.text==='string').slice(0,200).map(stepRow).join('');
+      if(Array.isArray(saved.steps))$('step-rows').innerHTML=saved.steps.filter(step=>typeof step?.text==='string').slice(0,200).map(stepRow).join('');
+      reviewTaskDraft(form,initial,saved);
     }
     editor.last=JSON.stringify(readEditor(form));
   } else if(incoming)stashEditor();
@@ -400,6 +449,16 @@ function dialog(content, focus, settingsRoute, nested=false) {
   if (!sheet.open) sheetReturn = document.activeElement;
   for(const photo of $('sheet-content').querySelectorAll('[data-photo],[data-pdf]'))journalMediaObserver?.unobserve(photo);
   $('sheet-content').innerHTML = content;
+  if(!installedApp){
+    // Do not send visitors into native-only flows that end with a bridge error.
+    for(const action of ['dictate','import-content-file','calendar-handoff','protected-backup',
+      'import','ms-todo','import-tasks','import-calendar','recovery-open']){
+      for(const button of sheet.querySelectorAll('button[data-action="'+action+'"]'))button.hidden=true;
+    }
+    const backup=sheet.querySelector('[data-action=backup]');
+    if(backup)backup.parentElement.insertAdjacentHTML('beforebegin',
+      '<p class="hint">You can download a readable copy. Restore, sync and file imports need the installed app.</p>');
+  }
   fillSettingsHints($('sheet-content'));
   if(settingsOrigin){
     $('sheet-content').insertAdjacentHTML('afterbegin',settingsTrail);
@@ -760,7 +819,7 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null) {
     (planning?'<button class="icon plan-handle" data-action="plan-task" data-id="'+escape(t.id)+'"'+
       (isWindows?' draggable="true"':'')+' aria-label="Plan '+escape(t.title)+'" title="Plan task">'+icon('calendar-clock')+'</button>':'')+
     (!inlineChild&&!t.deleted?'<button class="icon star '+(t.priority?'starred':'')+'" data-action="star" data-id="'+escape(t.id)+'" aria-label="'+
-    (t.priority?'Remove importance':'Mark important')+'" aria-pressed="'+t.priority+'">'+icon('star')+'</button>':'')+'</article>'+
+    (t.priority?'Remove importance from ':'Mark important · ')+escape(t.title)+'" aria-pressed="'+t.priority+'">'+icon('star')+'</button>':'')+'</article>'+
     (expanded?'<div class="agenda-steps" role="group" aria-label="'+escape(detailKind+' for '+t.title)+'">'+t.steps.map((step,i)=>
       '<button class="quiet agenda-step" data-action="toggle-step" data-id="'+escape(t.id)+':'+i+'" aria-pressed="'+step.done+
       '"><span class="agenda-step-mark" aria-hidden="true">'+icon(step.done?'check':'circle')+'</span>'+escape(step.text)+'</button>').join('')+
@@ -1066,6 +1125,7 @@ function render() {
   $('calendar-layer').value=state.calendarLayer;
   $('calendar-layer').parentElement.hidden=!calendar||preferences().home!=='both';
   $('calendar-task-actions').hidden=!calendar||journalLayer;
+  $('calendar-import').hidden=!installedApp;
   $('calendar-add').hidden=state.calendarDetail;
   const mobileCapture=document.querySelector('.mobile-nav .nav-add');
   const combinedHome=preferences().home==='both';
@@ -1173,14 +1233,24 @@ function renderCalendarStream(visible,forecast) {
     (!items.length&&!forecast.length?'<p class="group-empty">No tasks or journal entries on this day.</p>':''));
 }
 
+function trashIdentity(entry) {
+  let count=0;
+  for(const book of data.book.values())if(Object.hasOwn(book.entries||{},entry.id))count++;
+  const title=entry.title||(preferences().journalPreviews?chapterTitle(entry):journalKind(entry));
+  const details=[longDate(entry.day),recordClock(entry,true),count===1?'1 book':count+' books'].join(' · ');
+  return {title,details};
+}
 function journalTrash(limit=state.limit,standalone=false) {
   const deleted=[...data.journal.values()].filter(entry=>entry.deleted);
   if(!deleted.length)return standalone?'<p class="group-empty">No journal entries in Trash.</p>':'';
   const rows=deleted.sort((a,b)=>b.deleted-a.deleted).slice(0,limit);
   return '<section class="agenda-group" aria-label="Deleted journal entries">'+(standalone?'':'<div class="group-head"><h3>Journal entries</h3></div>')+
-    rows.map(entry=>'<div class="journal-trash-row"><span>'+(standalone&&entry.title?'<strong>'+escape(entry.title)+'</strong><br>':'')+escape(longDate(entry.day)+' · '+recordClock(entry,true))+'</span>'+
-      '<div class="journal-actions"><button type="button" class="quiet" data-action="journal-restore" data-id="'+escape(entry.id)+'">Restore entry</button>'+
-      '<button type="button" class="quiet danger" data-action="journal-purge" data-id="'+escape(entry.id)+'">Delete permanently</button></div></div>').join('')+
+    rows.map(entry=>{
+      const {title,details}=trashIdentity(entry),label=escape(title+' · '+details);
+      return '<div class="journal-trash-row"><span><strong>'+escape(title)+'</strong><br>'+escape(details)+'</span>'+
+        '<div class="journal-actions"><button type="button" class="quiet" aria-label="Restore entry '+label+'" data-action="journal-restore" data-id="'+escape(entry.id)+'">Restore entry</button>'+
+        '<button type="button" class="quiet danger" aria-label="Delete permanently '+label+'" data-action="journal-purge" data-id="'+escape(entry.id)+'">Delete permanently</button></div></div>';
+    }).join('')+
     (deleted.length>rows.length?'<button type="button" class="quiet more" data-action="'+(standalone?'journal-trash-more':'more')+'">Show more</button>':'')+'</section>';
 }
 
@@ -1634,7 +1704,8 @@ async function changeJournalTrash(id,action) {
   const saved=data.journal.get(id);
   if(!saved)return;
   if(action==='journal-purge'){
-    if(saved.deleted&&confirm('Permanently delete this journal entry? This cannot be undone.')){
+    const {title,details}=trashIdentity(saved);
+    if(saved.deleted&&confirm('Permanently delete “'+title+'”?\n'+details+'\n\nThis removes the entry from every book and cannot be undone.')){
       const files=mediaFileIds(saved).filter(file=>!assetUsed(file,'',id));
       const booksToUpdate=[];
       for(const book of data.book.values())if(Object.hasOwn(book.entries||{},id)){
@@ -2497,7 +2568,7 @@ function discardSharedFile(file) {
   if(isAndroid&&file)void native('discardShared',{id:file.id}).catch(()=>{});
 }
 function acknowledgeAndroidShare(id){
-  if(isAndroid&&id)void native('shareHandled',{id}).catch(()=>{});
+  if(isAndroid&&id)void native('shareHandled',{id}).then(()=>shareReceipts.delete(id)).catch(()=>{});
 }
 function releaseShare(key){
   if(!key?.startsWith('share:'))return;
@@ -2564,13 +2635,16 @@ function receiveContent(event){
     }
     const id=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(event.id)?event.id:crypto.randomUUID(), key='share:'+id;
     if(data.task.has(id)||data.journal.has('j:'+id)){discardSharedFile(file);releaseShare(key);return;}
-    if(drafts.has(key)){if(!storageWarning)acknowledgeAndroidShare(event.id);return;}
+    if(drafts.has(key)){
+      if(isAndroid&&event.id){shareReceipts.add(id);void persistDrafts();}
+      return;
+    }
     const values={title:[content.title],body:[content.body],destination:['task'],sharedFile:[file?JSON.stringify(file):'']};
     const draft={label:content.title||'Shared content',snapshot:{values},at:Date.now()};
     // The native receipt remains recoverable if draft storage is full.
     encodeDrafts(new Map(drafts).set(key,draft));
+    if(isAndroid&&event.id===id)shareReceipts.add(id);
     storeDraft(key,draft);
-    if(!storageWarning)acknowledgeAndroidShare(event.id);
     if(editor||($('sheet').open&&!welcomeIsOpen())){notify('Shared content is in Drafts.');return;}
     openSharedContent(key);
   }catch(error){notify(error.message||'Could not read this share.');}
@@ -2630,7 +2704,7 @@ function openCapture(onDate=inCalendar()&&state.calendarLayer!=='journal',draft,
     '<label class="check-label"><input type="checkbox" id="capture-smart"'+checked(preferences().smartCapture)+'> Recognize dates, repeats, lists, and tags</label>'+
     '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value=""><input type="hidden" id="capture-plan-override" value="">'+
     '<p class="hint">Add one task per line. For a single task, try “Call tomorrow at 9am @Work #errands”.</p>'+
-    (isIOS?'<p class="hint">For dictation, tap the microphone on the iOS keyboard.</p>':'')+'<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
+    (isIOS?'<p class="hint">For dictation, tap the microphone on the iOS keyboard.</p>':!installedApp?'<p class="hint">Dictation and file capture are available in the installed app.</p>':'')+'<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="dictate">Dictate offline</button>':'')+
     '<button type="button" class="quiet" data-action="capture-link">Paste link</button><button type="button" class="quiet" data-action="capture-content">Paste email or content</button><button type="button" class="quiet" data-action="import-content-file">Open email or text file</button></div></div></details>'+
     formError()+formActions('Add task')+'</form>','capture-title');
   mountEditor($('capture-form'),key,'New task',Boolean(draft?.title||draft?.file));
@@ -2821,8 +2895,9 @@ function openCalendarHandoff(id) {
 }
 
 function openPlanTask(id, scope='plan') {
-  const t=data.task.get(id);
-  if(!t||!scopedActive(t))return;
+  const saved=data.task.get(id);
+  if(!saved||!scopedActive(saved))return;
+  const t=localPlan(saved);
   const base=scope==='plan'?(t.planned||state.date):(t.due||t.planned||t.reminder?.slice(0,10)||now());
   const order=scope==='plan'&&t.planned===state.date&&!t.plannedTime?untimedPlans(t):[];
   const index=order.findIndex(x=>x.id===id);
@@ -2847,7 +2922,8 @@ function previewPlan(){
   try{
     const moved=moveOccurrence(t,p.get('day'),p.get('scope'),p.has('shiftAlerts'));
     const next=nextOccurrence(moved);
-    const alerts=[moved.reminder,...(moved.extraReminders||[])].filter(Boolean);
+    const display=localPlan(moved);
+    const alerts=[display.reminder,...(display.extraReminders||[])].filter(Boolean);
     target.textContent=(next?'Next occurrence: '+showDate(next.seed)+'. ':'')+
       (alerts.length?'Reminders: '+alerts.map(at=>showDate(at.slice(0,10))+' '+formatClock(at.slice(0,10),at.slice(11))).join(', ')+'.':'');
   }catch(error){target.textContent=error.message;}
@@ -2939,10 +3015,11 @@ function openTask(id, showJournal=false) {
     '</ul><div id="pending-subtasks"></div><button type="button" class="outline" data-action="subtask-add">Add subtask</button>'+
     (d.parentId?'<label class="check-label"><input type="checkbox" name="unlinkParent"> Detach from parent</label>':'')+'</details>'+
     '</div></details><details class="detail-extra task-disclosure"'+(showJournal?' open':'')+'><summary>Files and task actions</summary><div class="detail-extra-fields">'+
-    '<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">'+icon('plus')+'Attach file</button></div>'+
+    (installedApp?'<div class="field-group"><div class="field-heading">Attachments <button type="button" class="quiet" data-action="attach">'+icon('plus')+'Attach file</button></div>'+
     '<div class="settings-controls">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">Record voice note</button>'+
     '<button type="button" class="quiet" data-action="capture-photo">Take photo</button>':'')+
-    '<button type="button" class="quiet" data-action="pick-photo">Choose photo</button></div><p class="hint" data-media-usage>5 MiB per file · 72 MiB shared by tasks and journal.</p><div id="task-files"></div></div>'+
+    '<button type="button" class="quiet" data-action="pick-photo">Choose photo</button></div><p class="hint" data-media-usage>5 MiB per file · 72 MiB shared by tasks and journal.</p><div id="task-files"></div></div>':
+    '<p class="hint">Use the installed app to attach files, record voice notes or add events to your calendar.</p><div id="task-files"></div>')+
     (preferences().home==='tasks'&&!showJournal?'':taskJournal(t,showJournal))+notesExportOptions(id)+taskHistory(t)+
     (t.created?'<p class="hint record-stamp">Created '+escape(recordedAt(t))+'</p>':'')+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
@@ -2950,7 +3027,14 @@ function openTask(id, showJournal=false) {
       (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
     '</div></details>'+formError()+formActions('Save changes')+'</form>','sheet-title');
   const form=$('task-form');
-  if(saved.calendarStart)form.dataset.importedStart='true';
+  if(saved.calendarStart&&saved.calendarStart.local===saved.planned+'T'+saved.plannedTime)form.dataset.importedStart='true';
+  if(saved.calendarAlarms?.length){
+    const raw=[saved.reminder,...saved.extraReminders];
+    form.querySelectorAll('[name=reminder],[name=extraReminder]').forEach((input,i)=>{
+      const alarm=saved.calendarAlarms.find(a=>a.local===raw[i]);
+      if(alarm)input.dataset.importedAlarm=String(alarm.instant);
+    });
+  }
   updateSections(form,d.section);
   mountEditor(form,'task:'+t.id,t.title);
   paintTaskChanges(form);
@@ -2959,10 +3043,9 @@ function openTask(id, showJournal=false) {
   const alertRows=$('task-alerts'), addReminder=$('add-task-reminder');
   const reminders=[...alertRows.querySelectorAll('input')];
   const dates=reminders.map(input=>input.value).filter(Boolean);
-  reminders.forEach((input,index)=>{
-    input.value=dates[index]||'';
-    input.parentElement.hidden=!input.value;
-  });
+  // Keep the original positions until Save, including when an earlier
+  // imported alarm was cleared in a recovered draft.
+  for(const input of reminders)input.parentElement.hidden=!input.value;
   alertRows.hidden=!dates.length;
   addReminder.hidden=dates.length===reminders.length;
   if(dates.length)alertRows.closest('details').open=true;
@@ -2971,7 +3054,7 @@ function openTask(id, showJournal=false) {
     if(!next)return;
     alertRows.hidden=false;next.parentElement.hidden=false;
     next.focus();
-    addReminder.hidden=next===reminders.at(-1);
+    addReminder.hidden=reminders.every(input=>!input.parentElement.hidden);
   });
   function summarize() {
     const fields=form.elements;
@@ -2999,19 +3082,21 @@ function fieldsFromForm(form,t){
   // The device can change time zones while an editor or its draft is open.
   const samePlan=form.elements.planned.defaultValue===d.get('planned')&&form.elements.plannedTime.defaultValue===(d.get('plannedTime')||'');
   if(t.calendarStart&&samePlan){d.set('planned',t.planned);d.set('plannedTime',t.plannedTime);}
+  const alarms=alarmEdits(t,[form.elements.reminder,...form.querySelectorAll('[name=extraReminder]')]);
   const extra=taskDetails({...t,section:d.get('section'),plannedTime:d.get('planned')?d.get('plannedTime'):'',
     ...(d.get('checkBack')||t.checkBack!==undefined?{checkBack:d.get('checkBack')||''}:{}),
     duration:Number(d.get('duration')),dueTime:d.get('due')?d.get('dueTime'):'',
-    parentId:d.has('unlinkParent')?'':t.parentId,extraReminders:d.getAll('extraReminder'),
+    parentId:d.has('unlinkParent')?'':t.parentId,...alarms,
     habit:d.has('habit'),repeatDays:d.getAll('repeatDays').map(Number),
     repeatUntil:validDay(d.get('repeatUntil'))?d.get('repeatUntil'):'',repeatCount:Number(d.get('repeatCount')),
     repeatPaused:d.has('repeatPaused'),missed:d.get('missed')});
   const datesChanged=t.due!==d.get('due')||t.planned!==d.get('planned')||t.repeat!==d.get('repeat');
-  const scheduleChanged=datesChanged||t.reminder!==d.get('reminder')||t.repeatFrom!==d.get('repeatFrom')||
+  const scheduleChanged=datesChanged||t.reminder!==alarms.reminder||t.repeatFrom!==d.get('repeatFrom')||
     (t.interval||1)!==(Number(d.get('interval'))||1)||JSON.stringify(t.extraReminders||[])!==JSON.stringify(extra.extraReminders);
   return { ...t,...extra,...(t.calendarStart&&!samePlan?{calendarStart:null}:{}),occurrenceSchedule:scheduleChanged?null:extra.occurrenceSchedule,
     agendaRank:t.planned===d.get('planned')?extra.agendaRank:0,agendaOrderDay:t.planned===d.get('planned')?extra.agendaOrderDay:'',
-    title:d.get('title').trim(),listId:d.get('list'),notes:d.get('notes'), planned:d.get('planned'),due:d.get('due'),reminder:d.get('reminder'),
+    title:d.get('title').trim(),listId:d.get('list'),notes:d.get('notes'),planned:d.get('planned'),due:d.get('due'),reminder:alarms.reminder,
+    ...(t.calendarAlarms?{calendarAlarms:alarms.calendarAlarms}:{}),
     priority:d.has('priority'),tags:[...new Set(d.get('tags').split(',').map(x=>x.trim().replace(/^#/, '').slice(0,50)).filter(Boolean))].slice(0,30),
     repeat:d.get('repeat'),interval:Math.max(1,Math.min(99, Number(d.get('interval'))||1)),repeatFrom:d.get('repeatFrom'),
     anchor:datesChanged?0:t.anchor,
@@ -3092,29 +3177,28 @@ function renderSearch(query) {
   clearTimeout(searchTimer);
   resetRelatedSearch();
   const fields=$('filter-form').elements, list=fields.filterList.value, status=fields.filterStatus.value, important=fields.important.checked;
-  const minutes=fields.minutes.valueAsNumber||0;
+  fields.minutes.disabled=status==='done';
+  const minutes=fields.minutes.disabled?0:fields.minutes.valueAsNumber||0;
   fields.includeUnknown.disabled=!minutes;
   const count=Number(Boolean(list))+Number(status!=='all')+Number(important)+Number(Boolean(minutes));
   $('search-filter-count').textContent=count?' · '+count+' active':'';
-  const today=now(), nextWeek=shiftDay(today,7);
+  const today=now(), nextWeek=shiftDay(today,7), carry=preferences().carry;
   const accepts=t=>{
-    if(!fields.minutes.validity.valid||!fitsTime(t,minutes,fields.includeUnknown.checked))return false;
+    if((!fields.minutes.disabled&&!fields.minutes.validity.valid)||!fitsTime(t,minutes,fields.includeUnknown.checked))return false;
     if(status==='all')return true;
     if(status==='done')return !!t.completed;
     if(!scopedActive(t))return false;
     if(status==='waiting')return Boolean(t.checkBack);
     if(status==='planned')return !!(t.planned||t.due);
-    if(status==='suggested')return t.dailySelection!==today && (!t.planned||t.planned<today) &&
-      (t.priority || (t.due && t.due<=nextWeek) || (!t.due&&!t.planned) || !!t.planned);
+    if(status==='suggested')return suggestedForToday(t,today,nextWeek,carry);
     return true;
   };
   const term=query.trim();
   // Typed references such as INV-2042 should only return text matches.
-  const hasReference=term.split(/\s+/).some(word=>
-    /^\d{3,}$|^[a-z]+\d+$/i.test(word)||(/[-_]/.test(word)&&/\d/.test(word)));
-  const findRelated=status!=='done'&&/[a-z]{3}/i.test(term)&&!hasReference;
+  const findRelated=status!=='done'&&/[a-z]{3}/i.test(term)&&!hasTaskReference(term);
   const found=[], candidates=[];
-  for(const task of data.task.values()){
+  for(const saved of data.task.values()){
+    const task=localPlan(saved);
     if(task.deleted||task.skipped||!accepts(task)||(important&&!task.priority))continue;
     if(list&&(list==='inbox'?Boolean(task.listId):task.listId!==list))continue;
     if(!term||matches(task,term,listName(task.listId)))found.push(task);
@@ -3296,7 +3380,7 @@ function checkDay() {
 async function applyCarryover() {
   const today=now();
   if(preferences().carry!=='move' || (preferences().vacationUntil && today<=preferences().vacationUntil)) return;
-  const moved=tasks().filter(t=>scopedActive(t)&&t.planned&&t.planned<today);
+  const moved=tasks().filter(t=>scopedActive(t)&&t.planned&&localPlan(t).planned<today);
   const changes=[];
   for(const t of moved){
     try{changes.push(put('task',auditEdit(t,moveOccurrence(t,today))));}
@@ -3686,7 +3770,7 @@ function openSettings() {
     (isWindows?'<button type="button" class="outline" id="after-quit" data-action="reminder-wake" disabled>Reminders after Quit</button>':'')+
     '</div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
-    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">'+(isIOS?'Workspace sync':'OneDrive sync')+'</button>'+
+    '</div></details><button type="button" class="settings-route" data-action="activity">Activity</button><button type="button" class="settings-route" data-action="sync-open">Workspace sync</button>'+
     settingsSection('backups','Backups and imports')+'<div class="settings-fields">'+
       '<button type="button" class="quiet" data-action="recovery-open">Recovery points</button>'+
     '<p class="hint" id="last-backup">'+escape(backupStatus(pref))+'</p>'+
@@ -4061,7 +4145,7 @@ async function attachmentChoice(id){
 }
 
 function openBatch(){
-  const items=filterTasks(tasks()).filter(scopedActive);
+  const items=filterTasks(tasks().map(localPlan)).filter(scopedActive);
   const wholeList=['unscheduled','inbox'].includes(state.scope)||data.list.has(state.scope);
   const rows=state.scope==='deadlines'?items.sort(deadlineOrder):wholeList?items.sort(sortTasks):Object.values(openDayTasks(items,state.date)).flat();
   dialog(sheetHeader('Select tasks')+'<form id="bulk-form" class="task-fields"><div class="bulk-items">'+
@@ -4303,7 +4387,7 @@ function onAction(e){
     }
     case 'journal-save-template':{
       const entry=journalSource(id);
-      editJournalTemplate('',{name:entry.title,body:entry.body});return;
+      editJournalTemplate('',{name:entry.title,body:mediaText(entry,()=>null)});return;
     }
     case 'journal-export':openJournalExport();return;
     case 'journal-template':openJournalTemplates();return;
@@ -4545,14 +4629,18 @@ function onAction(e){
 
         if(!version)break;
         const complete=completeHistoryNotes(version);
-        if(!confirm(complete?'Restore the saved title, note, and dates?':'Restore the saved title and dates? The current note stays in place.'))break;
+        if(!confirm(complete?'Restore this title, note and dates in your draft?':'Restore this title and dates in your draft? Your current note stays in place.'))break;
         const {title,planned,due}=version;
         const plannedTime=planned?(version.plannedTime??(planned===task.planned?task.plannedTime||'':'')):'';
         const dueTime=due?(version.dueTime??(due===task.due?task.dueTime||'':'')):'';
         const duration=version.duration??(planned===task.planned?task.duration||0:0);
-        const updated={...task,title,notes:complete?version.notes:task.notes,planned,due,plannedTime,dueTime,duration};
-        if(planned!==task.planned||due!==task.due)updated.anchor=0;
-        await commit([put('task',auditEdit(task,updated))]);finishEditor('task:'+task.id);openTask(task.id);notify('Task details restored');break;
+        const fields=$('task-form').elements;
+        const projected=localPlan({...task,planned,plannedTime});
+        const restored={title,planned:projected.planned,plannedTime:projected.plannedTime,due,dueTime,duration:duration||''};
+        if(complete)restored.notes=version.notes;
+        for(const [key,value] of Object.entries(restored))fields[key].value=value;
+        fields.planned.dispatchEvent(new Event('change',{bubbles:true}));
+        stashEditor();fields.title.focus();notify('Restored in draft. Save changes to keep it.');break;
       }
       case 'copy-history':{
         const task=data.task.get($('task-form')?.dataset.id), version=task?.history?.[Number(id)];
@@ -4684,7 +4772,7 @@ function onAction(e){
       case 'duplicate':{
         const form=$('task-form'), t=fieldsFromForm(form,data.task.get(form.dataset.id));
         if(!t.title)throw new Error('Enter a title before duplicating.');
-        const copy=makeTask(t.title,{...t,id:crypto.randomUUID(),created:Date.now(),calendarStart:null,calendarSource:'',occurrenceSchedule:null,agendaRank:0,agendaOrderDay:'',dailySelection:'',dismissedDay:'',...completionFields(0),deleted:0,series:'',seed:'',occurrence:0,nextId:'',steps:t.steps.map(s=>({...s,done:false}))});
+        const copy=duplicateTask(t);
         await commit([put('task',copy)]);openTask(copy.id);notify('Task duplicated');break;
       }
       case 'open-link':await native('openLink',{url:id});break;
@@ -4816,13 +4904,13 @@ function onAction(e){
         if(!rows.length){notify('There are no saved tasks to export');break;}
         const format=b.closest('.notes-export').querySelector('select').value==='md'?'md':'txt';
         const serialize=format==='md'?taskNotesMarkdown:taskNotesText;
-        const text=serialize(rows,listName,a=>data.attachment.get(a)?.name,sectionName);
+        const text=serialize(rows.map(localPlan),listName,a=>data.attachment.get(a)?.name,sectionName);
         b.focus({preventScroll:true});
         if(await native('export',{name:'kritado-'+(id?'task':'tasks')+'-'+now()+'.'+format,text}))notify('Task export saved');
         break;
       }
       case 'export-csv':{
-        const rows=tasks().filter(t=>!t.deleted&&!t.skipped).map(t=>[t.title,t.listId?listName(t.listId):'',t.notes,
+        const rows=tasks().filter(t=>!t.deleted&&!t.skipped).map(localPlan).map(t=>[t.title,t.listId?listName(t.listId):'',t.notes,
           t.planned,t.due,t.dueTime,t.reminder,t.priority?'Yes':'',t.tags.join('; '),t.completed?new Date(t.completed).toISOString():'']);
         if(await native('export',{name:'kritado-tasks-'+now()+'.csv',text:writeTaskCsv(rows)}))notify('Task CSV saved');
         break;
@@ -5025,7 +5113,7 @@ document.addEventListener('change',e=>{
 });
 const calendarKeySteps={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
 document.addEventListener('keydown',e=>{
-  if($('journal-leave').open)return;
+  if($('journal-leave').open||$('sync-review')?.open)return;
   if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'&&journalEditingId&&!$('sheet').open){
     e.preventDefault();
     if(!e.repeat&&journal.pending.has(journalEditingId))void work(()=>saveJournalEditor(journalEditingId,true));
@@ -5232,7 +5320,12 @@ document.addEventListener('submit',e=>{
       });
       if(created.some(t=>t.reminder))await native('notifications');
     }else if(form.id==='task-form'){
-      const previous=data.task.get(form.dataset.id), t=fieldsFromForm(form,previous);
+      const previous=data.task.get(form.dataset.id);
+      if(!previous)throw Error('This task was removed. Your draft is still here.');
+      if(editor?.source&&editor.source!==previous&&!sameValue({...editor.source,dailySelection:previous.dailySelection},previous)){
+        stashEditor();openTask(previous.id);notify('Task changed. Review your draft before saving.');return;
+      }
+      const t=fieldsFromForm(form,previous);
       if(!t.title)throw new Error('Enter a task title.');
       if(t.reminder&&!localMoment(t.reminder))throw new Error('Choose a valid reminder date and time.');
       if(!canParent(t.id,t.parentId,data.task))throw new Error('This task has an invalid parent.');
@@ -5335,7 +5428,8 @@ function handleLaunch(event){
   if(event.event==='flushJournal'){flushDrafts();return;}
   if(event.event==='systemBack'){
     if($('feature-guide').open){($('guide-back').hidden?$('guide-close'):$('guide-back')).click();return;}
-    if($('journal-leave').open)$('journal-leave-keep').click();
+    if($('sync-review')?.open)$('sync-review').close();
+    else if($('journal-leave').open)$('journal-leave-keep').click();
     else if(welcomeIsOpen())finishWelcome();
     else if(settingsBack())return;
     else if($('sheet').open)closeSheet();
