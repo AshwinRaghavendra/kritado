@@ -609,7 +609,9 @@ $('sheet').addEventListener('close', () => {
     if($('backup-password')||$('recover-results')||$('recover-item')||$('follow-up-lines')||$('follow-up-review')||$('copy-panel')||$('intake-form'))$('sheet-content').replaceChildren();
   }
   syncBackNavigation();applyTheme();stopMedia();clearInterval(focusInterval);focusInterval=0;
-  if($('sheet').open)return;
+  // The close event is queued. Restore focus only if the browser and the
+  // user have both left it unset since the sheet closed.
+  if($('sheet').open||document.activeElement!==document.body)return;
   if(sheetReturn?.isConnected&&sheetReturn.getClientRects().length)sheetReturn.focus();
   else if(sheetReturn?.dataset.action){
     const triggers=document.querySelectorAll('[data-action="'+CSS.escape(sheetReturn.dataset.action)+'"]');
