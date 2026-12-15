@@ -27,12 +27,20 @@ export default async page=>{
   await page.route(url,route=>route.fulfill({contentType:'text/javascript',body:home?fixture.replace("home:'both'","home:'"+home+"'"):'export const trialRecords=()=>[];'}));
   await page.clock.install({time:new Date('2026-12-05T18:00:00-08:00')});
   await page.goto(sample);
-  for(const width of [320,390,1280]){
+  const resizeToday=async width=>{
     await page.setViewportSize({width,height:760});
+    // The breakpoint listener replaces the counters. Their text can match
+    // before the new layout mounts, so wait for Quick Add in its new slot.
+    const slot=width<=690?'#mobile-inline':'#inline-slot';
+    await page.locator(slot+' #inline-title').waitFor({state:'attached'});
+    await page.evaluate(()=>document.fonts.ready);
+  };
+  for(const width of [320,390,1280]){
+    await resizeToday(width);
     await counts([57,3,4]);
     for(const id of ['overdue','due','picks']){
       const box=await filter(id).boundingBox();
-      check(box&&box.x>=0&&box.x+box.width<=width+1&&box.y>=0&&box.y+box.height<760,'Count outside initial viewport at '+width+'px: '+id);
+      check(box&&box.x>=0&&box.x+box.width<=width+1&&box.y>=0&&box.y+box.height<760,'Count outside initial viewport at '+width+'px: '+id+' '+JSON.stringify(box));
     }
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Page overflow at '+width+'px');
     const firstTask=await page.locator('#agenda-content .task-title').first().boundingBox();
@@ -62,7 +70,7 @@ export default async page=>{
   await filter('all').click();
   check((await page.locator('.agenda-summary').innerText()).includes('1 missed plan'),'Grouping hid the missed plans total');
   for(const width of [320,1280]){
-    await page.setViewportSize({width,height:760});
+    await resizeToday(width);
     await page.locator('#day-actions > summary').click();
     const group=page.locator('#day-actions [data-action=group-today]');
     const checkmark=await group.locator('.ui-icon').boundingBox();
