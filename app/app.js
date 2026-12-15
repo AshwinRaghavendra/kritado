@@ -478,6 +478,14 @@ function fitOpenMenu(){
   const menu=document.querySelector('.action-disclosure[open]:not(.journal-writing-tools)');
   if(menu)fitMenu(menu);
 }
+// A native details toggle can fire after the first paint. Fit newly opened
+// menus in the same frame, including keyboard and programmatic opens.
+new MutationObserver(changes=>{
+  for(const {target} of changes){
+    if(target.matches('details.action-disclosure[open]'))fitMenu(target);
+  }
+}).observe(document,{subtree:true,attributeFilter:['open']});
+document.fonts.addEventListener('loadingdone',fitOpenMenu);
 window.addEventListener('resize',fitOpenMenu);
 window.addEventListener('scroll',fitOpenMenu,{passive:true});
 window.visualViewport?.addEventListener('resize',fitOpenMenu);
@@ -5807,10 +5815,7 @@ function previewTaskNotes(){
 }
 document.addEventListener('toggle',e=>{
   if(e.target.id==='task-note-format')previewTaskNotes();
-  if(e.target.matches('.action-disclosure')){
-    if(e.target.open)fitMenu(e.target);
-    syncBackNavigation();
-  }
+  if(e.target.matches('.action-disclosure'))syncBackNavigation();
 },true);
 document.addEventListener('input',e=>{
   const feedback=e.target.form?.querySelector('#form-error');

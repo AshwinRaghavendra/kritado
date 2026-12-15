@@ -14,11 +14,13 @@ export default async function run(page){
     const menu=el(selector);
     await menu.waitFor();
     await page.evaluate(()=>document.fonts.ready);
-    const fits=await menu.evaluate(node=>{
-      const r=node.getBoundingClientRect();
-      return r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1&&node.scrollWidth<=node.clientWidth+1;
+    const bounds=await menu.evaluate(node=>{
+      const {left,right,top,bottom}=node.getBoundingClientRect();
+      return {left,right,top,bottom,overflow:node.scrollWidth-node.clientWidth};
     });
-    assert(fits,selector+' must fit '+JSON.stringify(page.viewportSize()));
+    const viewport=page.viewportSize();
+    assert(bounds.left>=0&&bounds.right<=viewport.width+1&&bounds.top>=0&&bounds.bottom<=viewport.height+1&&bounds.overflow<=1,
+      selector+' must fit '+JSON.stringify({viewport,bounds}));
     const buttons=menu.locator('button:visible:enabled');
     assert(await buttons.count()>0);
     for(const button of [buttons.first(),buttons.last()])await button.click({trial:true});
@@ -47,6 +49,15 @@ export default async function run(page){
     Object.assign(document.documentElement.dataset,{font:'noto',text:'large'});
     await document.fonts.ready;
   });
+  // Inspect the first frame before the asynchronous details toggle can mask a jump.
+  const firstFrame=await el('#day-actions').evaluate(async menu=>{
+    menu.open=true;
+    await Promise.resolve();
+    const {top,bottom}=menu.querySelector('.action-items').getBoundingClientRect();
+    menu.open=false;
+    return {top,bottom};
+  });
+  assert(firstFrame.top>=0&&firstFrame.bottom<=340,JSON.stringify(firstFrame));
   await tap('#day-actions>summary');
   await checkMenu('#day-actions .action-items');
   await close();
