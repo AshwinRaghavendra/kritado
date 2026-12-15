@@ -1,11 +1,19 @@
 import {calendarChoices,eventDetails,calendarFile} from './handoff.js';
 import {deliverCalendar,isAndroid,isWindows} from './native.js';
-import {$,escape,formError} from './ui.js';
+import {$,escape,formError,longDate,formatClock} from './ui.js';
+
+function presetLabel(choice){
+  if(choice.key==='custom')return choice.label;
+  const name=choice.key.startsWith('reminder')?'Reminder':choice.label;
+  const time=formatClock(choice.date,choice.time);
+  return [name,longDate(choice.date),time&&choice.instant!=null?time+' local':time].filter(Boolean).join(' · ');
+}
 
 export function calendarForm(calendarTask){
   const choices=calendarChoices(calendarTask);
   return '<form id="event-form"><label>Event title<input id="event-title" name="title" maxlength="500" required value="'+escape(calendarTask.title)+'"></label>'+
-    '<label>Start from<select name="preset">'+choices.map(choice=>'<option value="'+choice.key+'">'+escape(choice.label)+'</option>').join('')+'</select></label>'+
+    (choices.length===1?'<input type="hidden" name="preset" value="custom">':
+      '<label>Start from<select name="preset">'+choices.map(choice=>'<option value="'+choice.key+'">'+escape(presetLabel(choice))+'</option>').join('')+'</select></label>')+
     '<div class="form-grid"><label>Date<input name="date" type="date" required></label>'+
     '<label class="check-label"><input name="allDay" type="checkbox"> All day</label></div>'+
     '<div class="form-grid" id="event-time"><label>Start time<input name="time" type="time"></label>'+

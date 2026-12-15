@@ -1,27 +1,53 @@
 import {$,escape,formError} from './ui.js';
 import {canParent} from './phase1.js';
 import {checkedAttachment} from './sync-files.js';
+import {readPart,partChars,isStream} from './file-parts.js';
 
 import {mediaParts,mediaToken,mediaFileIds,mediaText} from './journal-media.js';
 
 const titleOf=(kind,value)=>value.title||(kind==='journal'?value.body.split('\n',1)[0].trim().slice(0,100):'')||'Untitled entry';
 const typeName=kind=>kind==='task'?'Task':'Journal entry';
 
+// Compare the original bytes, including the final partial frame. A staged
+// restore has a temporary ID even when the device already has the same file.
+async function matches(current,file,native){
+  if(!current||current.name!==file.name||current.mime!==file.mime)return false;
+  const length=value=>isStream(value)?4*Math.ceil(value.byteLength/3):value.content.length;
+  if(length(file)!==length(current))return false;
+  if(isStream(file)&&isStream(current)&&file.byteLength!==current.byteLength)return false;
+  const count=Math.ceil(length(file)/partChars);
+  for(let i=0;i<count;i++){
+    if(await readPart(native,current,i)!==await readPart(native,file,i,!!file.draftFile))return false;
+  }
+  return true;
+}
+
 // Only the selected item and its required files enter the write transaction.
-export async function recoverItem({kind,value},files,data,mode,readFile){
+export async function recoverItem({kind,value},files,data,mode,readFile,native){
   if(!['task','journal'].includes(kind)||!['restore','copy','replace'].includes(mode))throw Error('Choose a task or journal entry to recover.');
   const existing=data[kind].get(value.id);
   if(mode==='restore'&&existing||mode==='replace'&&!existing)throw Error('This item changed. Review the available choices again.');
   const id=mode==='copy'?(kind==='journal'?'j:':'')+crypto.randomUUID():value.id;
   const item={...value,id,deleted:0},upsert=[];
-  const remap=new Map();
+  const remap=new Map(),used=new Set(),byName=new Map();
+  for(const id of existing?mediaFileIds(existing):[]){
+    const name=data.attachment.get(id)?.name;
+    if(!byName.has(name))byName.set(name,[]);
+    byName.get(name).push(id);
+  }
   for(const oldId of mediaFileIds(value)){
     if(!files.has(oldId))throw Error('An attachment is missing from this backup.');
-    const file=checkedAttachment(files.get(oldId));
-    const current=data.attachment.has(oldId)?await readFile(oldId):null;
-    if(current&&current.content===file.content&&current.name===file.name&&current.mime===file.mime){
-      remap.set(oldId,oldId);continue;
+    const source=files.get(oldId);
+    const file=source.draftFile?source:checkedAttachment(source);
+    const candidates=new Set([oldId,...(byName.get(file.name)||[])]);
+    for(const candidate of candidates){
+      const meta=data.attachment.get(candidate);
+      if(!meta||meta.name!==file.name||meta.mime!==file.mime||used.has(candidate))continue;
+      if(await matches(await readFile(candidate),file,native)){
+        remap.set(oldId,candidate);used.add(candidate);break;
+      }
     }
+    if(remap.has(oldId))continue;
     const fileId=data.attachment.has(oldId)?crypto.randomUUID():oldId;
     upsert.push({kind:'attachment',value:{...file,id:fileId}});remap.set(oldId,fileId);
   }
@@ -44,7 +70,7 @@ export async function recoverItem({kind,value},files,data,mode,readFile){
   return [...upsert,{kind,value:item}];
 }
 
-export function openItemRestore(records,{data,dialog,sheetHeader,work,commit,readFile,verify,closeSheet,notify}){
+export function openItemRestore(records,{data,dialog,back,sheetHeader,work,commit,readFile,native,assetUsed,verify,closeSheet,notify}){
   const files=new Map(),items=[];
   for(const r of records){
     if(r.kind==='attachment')files.set(r.value.id,r.value);
@@ -86,7 +112,7 @@ export function openItemRestore(records,{data,dialog,sheetHeader,work,commit,rea
         '<label class="check-label"><input type="radio" name="mode" value="copy" checked> Keep both copies</label>'+
         '<label class="check-label"><input type="radio" name="mode" value="replace"> Replace the local '+typeName(kind).toLowerCase()+'</label></fieldset>':'')+
         formError()+'<footer class="form-actions"><button type="button" class="quiet" id="recover-back">Back to results</button><button class="primary">Recover item</button></footer></form>','sheet-title');
-    $('recover-back').onclick=picker;
+    $('recover-back').onclick=()=>{if(!back())picker();};
     const form=$('recover-item');
     form.onsubmit=e=>{
       e.preventDefault();e.stopPropagation();
@@ -97,9 +123,13 @@ export function openItemRestore(records,{data,dialog,sheetHeader,work,commit,rea
           verify(row,current,mode);
         };
         validate();
-        const writes=await recoverItem(row,files,data,mode,readFile);
+        const writes=await recoverItem(row,files,data,mode,readFile,native);
         if(!form.isConnected)return;
-        validate();await commit(writes);
+        validate();
+        const keep=new Set(mediaFileIds(writes.at(-1).value));
+        const drop=mode==='replace'?mediaFileIds(current).filter(id=>!keep.has(id)&&
+          !assetUsed(id,kind==='task'?current.id:'',kind==='journal'?current.id:'')).map(id=>({kind:'attachment',id})):[];
+        await commit(writes,drop);
         closeSheet();notify(typeName(kind)+' recovered');
       });
     };

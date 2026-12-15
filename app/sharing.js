@@ -59,13 +59,14 @@ function journalRow(entry,files,selection){
     }
     for(const id of attached)filePart(id);
   }
-  return {title:entry.title||'',parts,day:entry.day,formatted:entry.formatted===true,tags:entry.tags||[],chosenTags:new Set()};
+  // A passage can be shared without revealing the entry's original title.
+  return {title:selection?'':entry.title||'',parts,day:entry.day,formatted:entry.formatted===true,tags:entry.tags||[],chosenTags:new Set()};
 }
 function taskRow(task,sections){
   return {title:task.title,section:sections.find(s=>s.id===task.section)?.name||'',steps:task.steps.map(s=>s.text),notes:task.notes||'',due:task.due||'',dueTime:task.dueTime||''};
 }
-function editFields(item,list){
-  let html=input(list?'Task title':'Chapter title','title',item.title,list?500:160);
+function editFields(item,list,single=false){
+  let html=input(list?'Task title':single?'Entry title (optional)':'Chapter title','title',item.title,list?500:160);
   if(list){
     if(item.section)html+=labelBox('Section · '+item.section,'includeSection',item.includeSection);
     if(item.parentId)html+=labelBox('Keep under its parent if both tasks are shared','includeParent',item.includeParent);
@@ -116,13 +117,12 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
     if(single)items[0].selected=true;
     const root=panel('Share '+copyTypes[format].label,(single?'':input(list?'List name':'Book name','name',name,list?70:160)+button('Select all','all'))+
       '<div class="copy-items">'+items.map((item,i)=>'<section data-row="'+i+'">'+
-        (single?'':labelBox(rowTitle(item,i),'selected',item.selected))+
-        '<details><summary>'+(single?'Edit shared copy':'Edit what is shared')+'</summary><div class="copy-fields"></div></details></section>').join('')+
-      '</div><p class="hint">Only selected content appears in the preview.</p><footer class="form-actions">'+button('Preview shared copy','preview','primary')+'</footer>');
-    for(const details of root.querySelectorAll('details')){
+        (single?'<div class="copy-fields">'+editFields(item,false,true)+'</div>':
+          labelBox(rowTitle(item,i),'selected',item.selected)+'<details><summary>Edit what is shared</summary><div class="copy-fields"></div></details>')+'</section>').join('')+
+      '</div><p class="hint">'+(single?'Edits here affect only the shared copy.':'Only selected content appears in the preview.')+'</p><footer class="form-actions">'+button('Preview shared copy','preview','primary')+'</footer>');
+    for(const details of root.querySelectorAll('[data-row]>details')){
       const item=items[Number(details.closest('section').dataset.row)];
       details.ontoggle=()=>{const fields=details.querySelector('.copy-fields');if(details.open&&!fields.hasChildNodes())fields.innerHTML=editFields(item,list);};
-      if(single)details.open=true;
     }
     root.oninput=e=>{
       const section=e.target.closest('[data-row]');
@@ -173,7 +173,9 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
         for(const page of pdf?pageNumbers(part.pages):[1]){
           const key=part.file.id+'/'+page;
           if(!seen.has(key)){
-            const file=pdf?await native('pdfPage',{id:part.file.id,page:page-1,edge:1600}):await native('asset',{id:part.file.id});
+            const file=pdf?await native('pdfPage',{id:part.file.id,page:page-1,edge:1600}):
+              part.file.byteLength?{mime:'image/jpeg',content:await native('imagePreview',{id:part.file.id,draft:false,edge:1600})}:
+              await native('asset',{id:part.file.id});
             if(!file||pdf&&page>file.pages)throw Error('A selected file or page is unavailable.');
             const image=await cleanImage(pdf?'image/jpeg':file.mime,pdf?file.image:file.content,budget);
             seen.set(key,images.length);images.push(image);
@@ -190,11 +192,12 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
   }
   function outgoing(doc,payload,back){
     const rows=doc.tasks||doc.chapters,file=copyTypes[doc.format].file;
-    const count=rows.length,units=doc.tasks?'task':'chapter';
+    const count=rows.length,single=doc.format==='kritado-entry',units=doc.tasks?'task':'chapter';
     const browse=count>8;
     const articles=rows.map((r,i)=>browse?'<details data-preview="'+i+'"><summary>'+escape(rowTitle(r,i))+'</summary><article></article></details>':
-      '<article><h4>'+escape(rowTitle(r,i))+'</h4>'+contents(doc,r)+'</article>').join('');
-    const root=panel('Preview shared copy','<h3>'+escape(doc.title)+'</h3><p class="hint">'+count+' '+units+(count===1?'':'s')+(doc.images?.length?' · '+doc.images.length+' image'+(doc.images.length===1?'':'s'):'')+'</p>'+articles+
+      '<article>'+(single?'':'<h4>'+escape(rowTitle(r,i))+'</h4>')+contents(doc,r)+'</article>').join('');
+    const summary=[single?'':count+' '+units+(count===1?'':'s'),doc.images?.length?doc.images.length+' image'+(doc.images.length===1?'':'s'):''].filter(Boolean).join(' · ');
+    const root=panel('Preview shared copy','<h3>'+escape(doc.title)+'</h3>'+(summary?'<p class="hint">'+summary+'</p>':'')+articles+
       '<footer class="form-actions">'+button('Back','back')+button('Copy text','text')+button('Save Markdown','md')+
       button('Save editable file','save',installed?'outline':'primary')+(installed?button('Share file','share','primary'):'')+'</footer>');
     const showImages=previewImages(root,doc);
@@ -259,7 +262,7 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
   }
 
   function incoming(doc,markdown){
-    const rows=doc.tasks||doc.chapters;
+    const rows=doc.tasks||doc.chapters,single=doc.format==='kritado-entry';
     const existing=doc.tasks?data.list:doc.format==='kritado-book'?data.book:null;
     const taken=new Set(existing?[...existing.values()].map(v=>v.name):[]);
     let name=markdown?.copyName??doc.title;
@@ -268,11 +271,13 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
     }
     const root=panel('Review import',input('Name for your copy','name',name,doc.tasks?70:160)+
       (markdown?'<label>Start chapters at<select data-level>'+[['auto','Suggested headings'],['1','Heading 1'],['2','Heading 2'],['3','Heading 3'],['4','Heading 4'],['5','Heading 5'],['6','Heading 6'],['7','Keep as one chapter']].map(([v,t])=>'<option value="'+v+'"'+(markdown.level===v?' selected':'')+'>'+t+'</option>').join('')+'</select></label>':'')+
-      (!doc.tasks&&rows.some(ch=>!ch.day)?'<label>Date for undated entries<input type="date" data-day value="'+escape(markdown?.defaultDay||dayKey())+'"></label>':'')+
-      '<div class="copy-items">'+rows.map((row,i)=>'<section data-row="'+i+'">'+labelBox(rowTitle(row,i),'include',!markdown?.omitted?.has(row))+
-        '<details><summary>Review '+(doc.tasks?'task':'chapter')+'</summary><div class="copy-fields"></div></details></section>').join('')+
+      (!single&&!doc.tasks&&rows.some(ch=>!ch.day)?'<label>Date for undated entries<input type="date" data-day value="'+escape(markdown?.defaultDay||dayKey())+'"></label>':'')+
+      '<div class="copy-items">'+rows.map((row,i)=>'<section data-row="'+i+'">'+(single?'<div class="copy-fields">'+
+        '<label>Entry date<input type="date" data-override value="'+escape(row.day||dayKey())+'"></label>'+contents(doc,{...row,day:''})+'</div>':labelBox(rowTitle(row,i),'include',!markdown?.omitted?.has(row))+
+        '<details><summary>Review '+(doc.tasks?'task':'chapter')+'</summary><div class="copy-fields"></div></details>')+'</section>').join('')+
       '</div><footer class="form-actions">'+button('Import as new '+copyTypes[doc.format].label,'import','primary')+'</footer>');
     const showImages=previewImages(root,doc);
+    if(single)showImages(root);
     for(const detail of root.querySelectorAll('details')){
       const index=Number(detail.closest('section').dataset.row);
       detail.ontoggle=()=>{
@@ -318,8 +323,8 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
       }
       if(action!=='import')return;
       void work(async()=>{
-        const indices=[...root.querySelectorAll('[data-field=include]')].flatMap((el,i)=>el.checked?[i]:[]);
-        const day=root.querySelector('[data-day]')?.value||dayKey();
+        const indices=single?[0]:[...root.querySelectorAll('[data-field=include]')].flatMap((el,i)=>el.checked?[i]:[]);
+        const day=single?root.querySelector('[data-override]').value:root.querySelector('[data-day]')?.value||dayKey();
         if(doc.chapters&&indices.some(i=>!validDay(doc.chapters[i].day||day)))throw Error('Choose a valid entry date.');
         const result=importRecords(doc,indices,root.querySelector('[data-field=name]').value.trim(),day);
         await commit(result.rows);

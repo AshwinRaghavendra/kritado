@@ -1,6 +1,6 @@
 import {native,isAndroid,isIOS,isWindows} from './native.js';
 import {syncTasks,compactSync,pruneDeletedShadows} from './sync.js';
-import {androidSignIn,graphDrive,openCloud} from './onedrive.js';
+import {androidSignIn,graphDrive,openCloud,compatibleWriter} from './onedrive.js';
 import {googleDrive} from './google-drive.js';
 import {iCloudDrive} from './icloud.js';
 import {oneDriveClientId} from './sync-config.js';
@@ -45,11 +45,12 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
     if(config?.reset)return button('google-reset-resume','Resume clearing Google Drive','primary')+
       button('disconnect','Disconnect locally','quiet');
     if(disconnecting)return button('disconnect','Finish disconnecting','primary');
+    if(unreadable)return disconnect+resetConnection;
     if(signingIn&&mobileAuth)return button('cancel','Cancel sign-in');
     if(!config&&localStorage.getItem(legacy))return button('disconnect','Disconnect preview workspace');
     if(inheritedLink&&!isIOS)return button('disconnect','Disconnect incomplete setup');
     if(config&&!config.fullWorkspace)return button('expand','Enable full workspace sync','primary')+disconnect+resetConnection;
-    if(config||unreadable){
+    if(config){
       return button('now','Sync now','primary')+
         (config?.fullWorkspace&&!apple?button('clean','Clean up sync history','quiet'):'')+
         (apple?'':button(google?'google':'connect','Sign in again'))+
@@ -64,13 +65,20 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   }
   function open(){
     if(trial){
-      dialog(header('Workspace sync','WORKSPACE')+'<p>Sync is available in the installed app. This sample stays in your tab. To keep a copy, open Backups and imports and choose Export readable backup.</p>');
+      dialog(header('Workspace sync')+'<p>Sync is available in the installed app. This sample stays in your tab. To keep a copy, open Backups and imports and choose Export readable backup.</p>');
+      return;
+    }
+    if(unreadable||disconnecting){
+      dialog(header('Workspace sync')+'<div id="onedrive-panel">'+
+        '<p id="onedrive-status" role="status">'+escape(status)+'</p>'+
+        '<p class="hint">Your records are still on this device. Save a backup before disconnecting, then reconnect with the same provider and account.</p>'+
+        '<div class="settings-controls">'+controls(false,false)+'</div></div>');
       return;
     }
     const apple=config?.provider==='icloud'||Boolean(restoredCloud);
     const google=config?.provider==='google';
     const title='Workspace sync';
-    dialog(header(title,'WORKSPACE')+'<div id="onedrive-panel">'+(google?'<p>Your tasks, journal, books and supported files sync to a private app folder in your Google Drive. The folder also holds the recovery key.</p>':apple?
+    dialog(header(title)+'<div id="onedrive-panel">'+(google?'<p>Your tasks, journal, books and supported files sync to a private app folder in your Google Drive. The folder also holds the recovery key.</p>':apple?
       '<p>Sync this workspace between iPhone and iPad using the same Apple Account. Your sync records and recovery key are stored in your private iCloud database.</p>':
       isIOS&&!config&&!inheritedLink?
       '<p>Use iCloud between iPhone and iPad, or OneDrive to include Windows and Android. Both sync tasks, lists, journals, books, supported files, templates and preferences.</p>'+
@@ -82,6 +90,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
         '<label>Files for a new workspace<select id="onedrive-files" aria-describedby="onedrive-files-help"><option value="all">Include supported attachments</option>'+
         '<option value="text"'+(requestTextOnly?' selected':'')+'>UTF-8 text attachments only</option></select></label>'+
         '<p class="hint" id="onedrive-files-help" data-setting-hint="onedrive-files"></p>')+
+      '<p class="hint">Update Kritado on every device before syncing new attachments. Older versions cannot open the new file format.</p>'+
       '<label>Sync on this device<select id="onedrive-cadence" aria-describedby="onedrive-cadence-help">'+
       [['automatic','After changes · check every 15 seconds'],['minute','Every minute'],['five','Every 5 minutes'],['manual','Only when I choose Sync now']]
         .map(([value,label])=>'<option value="'+value+'"'+(value===cadence?' selected':'')+'>'+label+'</option>').join('')+
@@ -182,7 +191,8 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       (result.next?' Choose Clean up again to continue.':''));
   }
   async function run(interactive=false,expand=false,manual=false,cleanup=false,provider){
-    if(busy||disconnecting||config?.reset||(!interactive&&!expand&&!config?.fullWorkspace))return;
+    if(busy){if(manual||interactive)show('A sync operation is already in progress.');return;}
+    if(unreadable||disconnecting||config?.reset||(!interactive&&!expand&&!config?.fullWorkspace))return;
     if(navigator.onLine===false){show('Changes are saved on this device. Reconnect to sync.');return;}
     if(!interactive&&!expand&&Date.now()<retryAt){
       if(manual)show('Try syncing again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');
@@ -197,7 +207,13 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       if(interactive||!session||config?.provider==='icloud')await connect(interactive,provider);
       if(cleanup){show('Checking sync history…');await clean(true);return;}
       show('Syncing workspace…');
-      const excluded=await syncTasks({...session,commitRecords,canApply,onProgress:show,
+      const key='kritado.sync.updated.'+session.workspace;
+      const cipher=localStorage.getItem(key)==='5'?session.cipher:compatibleWriter(session,()=>{
+        if(!(interactive||manual||expand)||!confirm('Have you updated Kritado on every device using this workspace? Older versions cannot read reordered lists or large files. Cancel to keep these changes on this device for now.'))return false;
+        localStorage.setItem(key,'5');
+        return true;
+      });
+      const excluded=await syncTasks({...session,cipher,commitRecords,canApply,onProgress:show,
         resolveConflicts:interactive||manual||expand?resolveConflicts:undefined});
       retryAt=0;show(excluded?'Other changes synced. “'+excluded+'” stayed on this device. '+(session.textOnly?'This workspace accepts UTF-8 text attachments.':'Replace the file with a supported format to sync it.'):'Synced at '+new Date().toLocaleTimeString());
       if(config?.provider==='icloud')return;
@@ -315,7 +331,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       }
       show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming '+(config.provider==='icloud'?'iCloud':config.provider==='google'?'Google Drive':'OneDrive')+' sync…'):'Review the expanded workspace before resuming sync.');schedule(0);
     }
-  })().catch(()=>{unreadable=true;show('The saved cloud connection could not be opened. Reconnect to continue.');});
+  })().catch(()=>{unreadable=true;show('Could not read the saved connection. Reopen Kritado to retry.');});
   async function action(name,isCurrent=()=>true){
     await initialized;
     if(name==='sync-open'&&!isCurrent())return;
@@ -327,6 +343,8 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
     try{
       if(name==='sync-open'){open();return;}
       if(trial)return;
+      if(unreadable&&!['sync-disconnect','sync-backup-reset'].includes(name))return;
+      if(busy&&name!=='sync-cancel'){show('Wait for the current operation to finish.');return;}
       if(name==='sync-finish-reset'){await finishPreviousReset();return;}
       if(name==='sync-expand'){await run(false,true);return;}
       if(name==='sync-cancel'&&signingIn&&mobileAuth){await native('oneDriveCancel');return;}
@@ -370,7 +388,6 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
         return;
       }
       if(name==='sync-disconnect'){
-        if(busy){show('Wait for the current operation to finish.');return;}
         if(!disconnecting&&!confirm(config?.reset?'Disconnect locally and pause cloud deletion? Some files may remain in Google Drive. You can finish clearing them later. Local records stay here.':isIOS?'Disconnect this device from workspace sync? Local records and cloud files are kept.':'Disconnect this device and discard its sync queue? Local records and cloud files are kept. Sync first to publish pending edits.'))return;
         busy=true;
         try{
@@ -400,5 +417,9 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   addEventListener('focus',()=>schedule(0));
   addEventListener('kritado-native',event=>{if(event.detail?.event==='resumed')schedule(0);});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTimer();else schedule(0);});
-  return {action,schedule(){if(config?.fullWorkspace&&!config.reset&&!needsDecision)show('Saved on this device. Sync pending.');schedule();},afterCommit};
+  return {action,schedule(){
+    if(config?.fullWorkspace&&!config.reset&&!needsDecision&&!unreadable)
+      show(cadence==='manual'?'Saved on this device. Choose Sync now to send changes.':'Saved on this device. Waiting to sync.');
+    schedule();
+  },afterCommit};
 }

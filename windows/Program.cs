@@ -111,6 +111,8 @@ namespace Kritado {
         private readonly OneDriveAccount oneDrive;
         private readonly GoogleDrive googleDrive;
         private readonly System.Threading.SemaphoreSlim googleLock=new System.Threading.SemaphoreSlim(1,1);
+        private readonly System.Threading.SemaphoreSlim recoveryGate=new System.Threading.SemaphoreSlim(1,1);
+        private readonly System.Threading.SemaphoreSlim previewGate=new System.Threading.SemaphoreSlim(2,2);
         private readonly System.Threading.SemaphoreSlim reminderGate=new System.Threading.SemaphoreSlim(1,1);
         private bool signingIn;
         private readonly AppFonts appFonts;
@@ -378,8 +380,23 @@ namespace Kritado {
                     }finally{signingIn=false;}
                     return;
                 }
-                if(working)throw new ArgumentException("The workspace is busy. Retry.");
-                working=true;ownsQueue=true;
+                if(command=="recovery"){
+                    await recoveryGate.WaitAsync();
+                    try{
+                        var result=await Task.Run(()=>RecoveryPoints.Run(store,workspaceProfile,data));
+                        Reply(new{id=id,ok=true,value=result});
+                    }finally{recoveryGate.Release();}
+                    return;
+                }
+                // Large transfers take the store lock for a single part at a time.
+                // Keep editing and saving available while a file is being copied.
+                string purpose=Store.Read(data,"purpose");
+                bool fileOperation=command=="pick"&&(purpose=="attachment"||purpose=="photo"||purpose=="captureImage"||purpose=="backup")||
+                    command=="export"&&data.ContainsKey("assetId")||command=="imagePreview"||command=="filePart";
+                if(!fileOperation){
+                    if(working)throw new ArgumentException("The workspace is busy. Retry.");
+                    working=true;ownsQueue=true;
+                }
                 object value;
                 switch(command){
                     case "googleDriveCapability":value=googleDrive.Available;break;
@@ -397,11 +414,12 @@ namespace Kritado {
                     case "syncLinkInfo":value=await Task.Run(()=>store.SyncLinkInfo());break;
                     case "syncRead":value=await Task.Run(()=>store.SyncRead(data));break;
                     case "syncDisconnect":await Task.Run(()=>store.SyncDisconnect());value=true;break;
-                    case "recovery":value=await Task.Run(()=>RecoveryPoints.Run(workspaceProfile,data));break;
                     case "readDrafts":value=await Task.Run(()=>store.ReadDrafts());break;
                     case "draftFilePut":await Task.Run(()=>store.PutDraftFile(Store.Read(data,"id"),Store.Read(data,"content")));value=true;break;
                     case "draftFileRead":value=await Task.Run(()=>store.ReadDraftFile(Store.Read(data,"id")));break;
                     case "draftFileRemove":await Task.Run(()=>store.RemoveDraftFile(Store.Read(data,"id")));value=true;break;
+                    case "stagePart":await Task.Run(()=>store.StagePart(Store.Read(data,"id"),Store.PartIndex(data),Store.Read(data,"content")));value=true;break;
+                    case "filePart":value=await Task.Run(()=>store.FilePart(Store.Read(data,"id"),Store.PartIndex(data),Store.Flag(data,"draft")));break;
                     case "writeDrafts":await Task.Run(()=>store.WriteDrafts(Store.Read(data,"drafts")));value=true;break;
                     case "load":value=await Task.Run(()=>store.Load(false));break;
                     case "workspaceRows":
@@ -428,6 +446,11 @@ namespace Kritado {
                         value=await Task.Run(()=>store.MissedReminders());break;
                     case "all":value=await Task.Run(()=>store.Load(true));break;
                     case "pdfPage":value=await Task.Run(()=>JournalPdf.Page(store,data));break;
+                    case "imagePreview":
+                        await previewGate.WaitAsync();
+                        try{value=await Task.Run(()=>ImageText.Preview(store,data));}
+                        finally{previewGate.Release();}
+                        break;
                     case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id")));break;
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
                     case "commit":
@@ -486,6 +509,7 @@ namespace Kritado {
                     case "discardSharedCopy":IncomingShare.DiscardCopy(workspaceProfile,Store.Read(data,"id"));value=true;break;
                     case "sharedInbox":value=await Task.Run(()=>new List<object>(IncomingShare.Pending(workspaceProfile)));break;
                     case "readSharedFile":value=await Task.Run(()=>IncomingShare.Content(workspaceProfile,Store.Read(data,"id")));break;
+                    case "recognizeImage":value=await Task.Run(()=>ImageText.Recognize(store,workspaceProfile,data));break;
                     case "discardShared":IncomingShare.Discard(workspaceProfile,Store.Read(data,"id"));value=true;break;
                     case "enableTaskLinks":
 #if TESTING
@@ -552,24 +576,33 @@ namespace Kritado {
             catch(Exception){throw new ArgumentException("Windows could not start offline dictation. Check the microphone and installed speech languages.");}
         }
         private async Task<object> Pick(string purpose){
-            bool backup=purpose=="backup", todo=purpose=="microsoftTodo", tasks=purpose=="tasks", calendar=purpose=="calendar", photo=purpose=="photo";
+            bool backup=purpose=="backup", todo=purpose=="microsoftTodo", tasks=purpose=="tasks", calendar=purpose=="calendar", photo=purpose=="photo"||purpose=="captureImage";
             using(var dialog=new OpenFileDialog{CheckFileExists=true,Multiselect=false,Filter=purpose=="sharedCopy"?"Kritado copies or Markdown|*.kritadobook;*.kritadoentry;*.kritadolist;*.md;*.markdown|All files (*.*)|*.*":todo?"Microsoft To Do snapshots (*.json)|*.json":backup?"Kritado backups (*.kritado;*.json)|*.kritado;*.json|All files (*.*)|*.*":tasks?"Task files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*":calendar?"Calendar files (*.ics)|*.ics|All files (*.*)|*.*":photo?"Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp":"All files (*.*)|*.*"}){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
                 string file=dialog.FileName;
                 return await Task.Run<object>(()=>{
                     using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
                         int max=purpose=="sharedCopy"?16*1024*1024:todo?32*1024*1024:backup?Store.BackupLimit:(tasks||calendar)?2*1024*1024:Store.FileLimit;
-                        byte[] bytes=FileInput.Read(input,max);
                         string name=CleanName(Path.GetFileName(file));string mime;
                         switch(Path.GetExtension(name).ToLowerInvariant()){
                             case ".png":mime="image/png";break;
                             case ".jpg":case ".jpeg":mime="image/jpeg";break;
                             case ".webp":mime="image/webp";break;
                             case ".pdf":mime="application/pdf";break;
-                            case ".txt":mime="text/plain";break;
-                            case ".csv":mime="text/csv";break;
+                            case ".txt":case ".md":mime="text/plain";break;
+                            case ".csv":mime=purpose=="attachment"?"text/plain":"text/csv";break;
+                            case ".webm":mime="audio/webm";break;
                             default:mime="application/octet-stream";break;
                         }
+                        if(backup&&FileInput.IsStreamBackup(input))
+                            return FileInput.Stage(store,input,Guid.NewGuid().ToString("D"),name,"application/x-kritado-backup");
+                        if((purpose=="attachment"||photo)&&input.Length>Store.FileLimit){
+                            if(photo&&!mime.StartsWith("image/"))throw new ArgumentException("Choose a PNG, JPEG or WebP image.");
+                            return FileInput.Stage(store,input,Guid.NewGuid().ToString("D"),name,mime);
+                        }
+                        byte[] bytes=FileInput.Read(input,max);
+                        if(purpose=="captureImage"&&FileInput.ImageType(bytes)!=mime)
+                            throw new ArgumentException("Choose a PNG, JPEG or WebP image.");
                         return new{name=name,mime=mime,content=Convert.ToBase64String(bytes)};
                     }
                 });
@@ -626,13 +659,16 @@ namespace Kritado {
         }
         private async Task<bool> Export(Dictionary<string,object> data){return await SaveExport(data)!=null;}
         private async Task<string> SaveExport(Dictionary<string,object> data,string requiredExtension=null){
-            bool binary=data.ContainsKey("base64");
+            string assetId=Store.Read(data,"assetId");
+            bool binary=assetId!=""?!Store.Read(data,"name").EndsWith(".json",StringComparison.OrdinalIgnoreCase):data.ContainsKey("base64");
             string name=ExportName(Store.Read(data,"name"),binary);
-            byte[] bytes=binary?Convert.FromBase64String(Store.Read(data,"base64")):Encoding.UTF8.GetBytes(Store.Read(data,"text"));
-            if(bytes.Length>Store.BackupLimit)throw new IOException("The export is larger than the supported file limit.");
+            byte[] bytes=assetId!=""?null:binary?Convert.FromBase64String(Store.Read(data,"base64")):Encoding.UTF8.GetBytes(Store.Read(data,"text"));
+            if(bytes!=null&&bytes.Length>Store.BackupLimit)throw new IOException("The export is larger than the supported file limit.");
             using(var dialog=new SaveFileDialog{FileName=name,OverwritePrompt=true,AddExtension=false,Filter=name.EndsWith(".kritado")?"Protected Kritado backup (*.kritado)|*.kritado":name.EndsWith(".json")?"Kritado backup (*.json)|*.json":name.EndsWith(".png")?"PNG image (*.png)|*.png":name.EndsWith(".ics")?"Calendar event (*.ics)|*.ics":name.EndsWith(".txt")?"Text files (*.txt)|*.txt":name.EndsWith(".md")?"Markdown (*.md)|*.md":name.EndsWith(".html")?"HTML (*.html)|*.html":"All files (*.*)|*.*"}){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
                 string file=dialog.FileName;
+                if(assetId!=""&&!binary&&!String.Equals(Path.GetExtension(file),".json",StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Save the readable backup with a .json extension.");
                 if(requiredExtension!=null&&!String.Equals(Path.GetExtension(file),requiredExtension,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Save the event with an .ics file extension.");
                 if(!SupportedExportName(Path.GetFileName(file),binary))throw new IOException("Keep a supported file extension when saving this export.");
@@ -640,7 +676,10 @@ namespace Kritado {
                     string temporary=TemporaryExport(file);
                     try {
                         using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-                            stream.Write(bytes,0,bytes.Length);stream.Flush(true);
+                            if(assetId!=""){
+                                using(var input=store.OpenAttachment(assetId,Store.Flag(data,"draft")))input.CopyTo(stream);
+                            }else stream.Write(bytes,0,bytes.Length);
+                            stream.Flush(true);
                         }
                         FinishExport(temporary,file);
                     } finally { if(File.Exists(temporary))File.Delete(temporary); }

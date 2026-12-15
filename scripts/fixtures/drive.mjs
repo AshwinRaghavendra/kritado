@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {googleDrive} from '../../app/google-drive.js';
 import {openCloud} from '../../app/onedrive.js';
 import {syncTasks,compactSync} from '../../app/sync.js';
@@ -7,7 +8,7 @@ import {syncTasks,compactSync} from '../../app/sync.js';
 // pagination and immutable IDs. It exercises the production cipher and merge code.
 export function driveFixture(){
   const objects=[],events=[],writes=[],prefix='qa-'+crypto.randomUUID()+'-';
-  const faults={lost:false,expire:false,account:'tester',failRemove:'',beforeCreate:null};
+  const faults={lost:false,expire:false,account:'tester',failRemove:'',beforeCreate:null,confirm:null,partsPage:null};
   const requests=[];
   function device(namespace=prefix,choose=null){
     const reservations=new Map(),actor=crypto.randomUUID(),seen=new Set(),values=new Map(),shadows=new Map(),dirty=new Set();
@@ -21,8 +22,13 @@ export function driveFixture(){
         case 'identity':return result({user:{permissionId:faults.account}});
         case 'reserve':return result({ids:Array.from({length:d.count||1},()=>crypto.randomUUID())});
         case 'list':{
-          const matches=objects.filter(f=>!d.name||d.name===f.name),start=Number(d.token)||0,end=start+4;
-          return result({files:matches.slice(start,end),nextPageToken:end<matches.length?String(end):undefined});
+          const names=d.names||(d.name?[d.name]:[]);
+          assert.ok(names.length<=16);
+          const matches=objects.filter(f=>!names.length||names.includes(f.name)),start=Number(d.token)||0,end=start+4;
+          const files=matches.slice(start,end).map(({body,...file})=>file);
+          const page={files,nextPageToken:end<matches.length?String(end):undefined};
+          if(names.some(n=>n.includes('file3-'))&&faults.partsPage)faults.partsPage(page);
+          return result(page);
         }
         case 'read':{
           const file=objects.find(f=>f.id===d.id);
@@ -40,12 +46,17 @@ export function driveFixture(){
         case 'changes':
           if(faults.expire){faults.expire=false;return result({},410);}
           return result({changes:events.slice(Number(d.token)),newStartPageToken:String(events.length)});
-        case 'create':
-          assert.ok(d.name.startsWith(namespace));assert.ok(!objects.some(f=>f.id===d.id));
+        case 'create':{
+          assert.ok(d.name.startsWith(namespace));
+          if(objects.some(f=>f.id===d.id))return result({},409);
           if(faults.beforeCreate){const hook=faults.beforeCreate;faults.beforeCreate=null;await hook(d);}
           objects.push({name:d.name,id:d.id,body:d.body,createdTime:new Date(1710000000000+events.length).toISOString()});events.push({file:objects.at(-1)});writes.push(d.name);
           if(faults.lost){faults.lost=false;throw Error('Acknowledgment lost');}
-          return result({id:d.id},201);
+          const bytes=d.body.startsWith('K4.')?Buffer.concat([Buffer.from('K4.'),Buffer.from(d.body.slice(3),'base64')]):Buffer.from(d.body);
+          const ack={id:d.id,name:d.name,size:String(bytes.length),sha256Checksum:createHash('sha256').update(bytes).digest('hex')};
+          if(faults.confirm)faults.confirm(ack);
+          return result(ack,201);
+        }
         default:throw Error('Unexpected Drive operation');
       }
     };

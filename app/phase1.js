@@ -80,14 +80,13 @@ export const journalDetails = value => ({
   ...journalMetadata(value)
 });
 export const MAX_JOURNAL_TASKS = 50;
-export const MAX_JOURNAL_FILES = 25;
 
 export function journalMetadata(value) {
   return {
     ...(typeof value.title==='string'?{title:text(value.title,160)}:{}),
     ...(Array.isArray(value.tags)?{tags:journalTags(value.tags)}:{}),
     ...(typeof value.formatted==='boolean'?{formatted:value.formatted}:{}),
-    ...(Array.isArray(value.attachments)?{attachments:[...new Set(value.attachments.slice(0,MAX_JOURNAL_FILES).map(id).filter(Boolean))]}:{})
+    ...(Array.isArray(value.attachments)?{attachments:[...new Set(value.attachments.map(id).filter(Boolean))]}:{})
   };
 }
 
@@ -120,7 +119,7 @@ export function journalHistory(versions) {
     if(!at||typeof body!=='string'||body.length>MAX_JOURNAL_BODY)continue;
     if(body.length>remaining)break;
     history.push({at,body,
-      ...(Array.isArray(version.attachments)?{attachments:[...new Set(version.attachments.slice(0,MAX_JOURNAL_FILES).map(id).filter(Boolean))]}:{}),
+      ...(Array.isArray(version.attachments)?{attachments:[...new Set(version.attachments.map(id).filter(Boolean))]}:{}),
       ...(typeof version.title==='string'?{title:text(version.title,160)}:{}),
       ...(typeof version.formatted==='boolean'?{formatted:version.formatted}:{})});
     remaining-=body.length;
@@ -391,7 +390,7 @@ export function auditEdit(previous, updated) {
 
 export function canPreviewImage(mime,content){return previewImagePixels(mime,content)>0;}
 export function previewImagePixels(mime, content) {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length%4!==0) return 0;
+  if (typeof content!=='string'||!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length%4!==0) return 0;
   const head=atob(content.slice(0,262144));
   const byte=i=>head.charCodeAt(i);
   const be16=i=>byte(i)*256+byte(i+1);

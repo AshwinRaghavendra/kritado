@@ -25,7 +25,7 @@ export const platformLessons = [
   {
     id: 'settings-journal-privacy', title: 'Choose how much writing appears in previews', requires: ['journal'],
     steps: [
-      'Open Settings → Journal. Turn on Show journal previews in Calendar and search to read excerpts while browsing. Leave it off to show titles without excerpts.',
+      'Open Settings → Journal. Turn on Show journal previews in Calendar and search to read excerpts while browsing. Turn it off to hide excerpts and show only entry counts in calendar previews.',
       'In a Journal-only workspace, Settings → Calendar → First day of the week sets the week boundary. Choose Save settings and open Calendar to see the result.'
     ]
   },
@@ -67,7 +67,7 @@ export const platformLessons = [
   {
     id: 'calendar-file-import', title: 'Turn calendar events into tasks', requires: ['tasks', 'native'],
     steps: [
-      'Export an .ics file from the source calendar. In Kritado, open Settings → Backups and imports → Import calendar file. You can also choose Import events in the task view of Calendar.',
+      'Export an .ics file from the source calendar. In Calendar, show tasks and choose Calendar actions (···) → Import events. You can also use Settings → Backups and imports → Import calendar file.',
       'Review the event list and the counts of duplicates or skipped events. Select the events you want and choose Import tasks.'
     ]
   },
@@ -75,7 +75,7 @@ export const platformLessons = [
     id: 'task-file-import', title: 'Bring in a text checklist or CSV', requires: ['tasks', 'native'],
     steps: [
       'Open Settings → Backups and imports → Import CSV or text and select the file. For a plain-text checklist, put one task on each line.',
-      'Check how many tasks and lists the preview will add. Review any skipped or duplicate rows before confirming the import.'
+      'Review the tasks and choose which ones to import. Clear selection to start with none. Only new lists used by the selected tasks will be created.'
     ]
   },
   {
@@ -102,9 +102,9 @@ export const platformLessons = [
   {
     id: 'share-checklist', title: 'Print a list or share it as PDF, image or text', requires: ['tasks', 'native'],
     steps: [
-      'Open a list and choose List actions → Share tasks. Pick Task list or Completed on this date, select a list or day, and check the preview.',
-      'Use Print / PDF to print, or Share PDF to send the whole checklist. For a picture, choose Save image or Share image. Longer lists let you choose an image page.',
-      'Choose Copy text or Share text for a plain checklist. Use Export tasks with notes when the reader also needs the task notes.'
+      'Open List actions → Share tasks. Choose the list or day to preview. For a named list or Inbox, Editable copy lets you choose which tasks another Kritado user can import.',
+      'Choose PDF to print or share the whole checklist. Image lets you save or share one page at a time.',
+      'Choose Text to copy or share a plain checklist. Use Export tasks with notes to include notes.'
     ]
   },
   {
@@ -119,21 +119,23 @@ export const platformLessons = [
     id: 'phone-share-in', title: 'Save an email, link or file from another app', requires: ['mobile'],
     steps: [
       'From your mail app, browser or photo viewer, open the system Share menu and choose Kritado. Open Kritado to review the incoming item.',
-      'Review the title, content and destination under Save shared content, then choose Save. If you were already editing, look in Drafts for the incoming share.'
+      'Choose Task, Journal or Note. Check the title and content before saving. If you were already editing, look in Drafts for the incoming share.',
+      'Share a screenshot or tap Add task → Scan screenshot. Check the suggested date or tap another one. Check the local time and reminder. Review in Calendar after saving makes a separate calendar copy. Attaching the image is optional.'
     ]
   },
   {
     id: 'windows-share-in', title: 'Capture content from another Windows app', requires: ['windows'],
     steps: [
       'In the installed Store app, choose Kritado from the Windows Share dialog. In the portable app, drop text, a link or a supported email or text file onto the window.',
-      'Review the title and content, choose the destination if offered, and select Save. To keep working on an existing edit first, return to the incoming item in Drafts.'
+      'Review the title and content, choose the destination if offered, and select Save. To keep working on an existing edit first, return to the incoming item in Drafts.',
+      'Use New task → Scan screenshot. Tap the date you want, or choose Change date or time. Review in Calendar after saving makes a separate copy. The screenshot stays out of the task unless you attach it.'
     ]
   },
   {
     id: 'windows-task-shortcuts', title: 'Capture quickly and reopen tasks on Windows', requires: ['tasks', 'windows'],
     steps: [
       'Right-click Kritado on the taskbar and choose Quick Add or Today. Ctrl+Shift+N opens Quick Add when the global shortcut is available.',
-      'In New task → Capture options, choose Dictate offline to enter a title by voice when offline speech recognition is available. You can also paste a link, paste email or content, or open an email or text file.',
+      'In New task → More options, choose Dictate offline to enter a title by voice when offline speech recognition is available. You can also paste a link or open an email or text file.',
       'In a task, open Files and task actions → Enable task links on Windows. Choose Copy task link to keep a shortcut to the task on a device where it already exists.'
     ]
   },
@@ -141,7 +143,7 @@ export const platformLessons = [
     id: 'android-task-shortcuts', title: 'Capture from the Android launcher', requires: ['tasks', 'android'],
     steps: [
       'Long-press the Kritado icon for Quick Add, or edit your Quick Settings tiles and add Kritado Quick Add. Enter a task and save it.',
-      'In New task → Capture options, use Dictate offline on a device with offline speech recognition. To capture an email, use Paste email or content or Open email or text file.',
+      'In New task → More options, use Dictate offline on a device with offline speech recognition. For email, choose Paste text in New task or open a file in More options.',
       'For a Home Screen shortcut, add Kritado’s Add task widget from the widget picker. A saved task also has Files and task actions → Copy task link to reopen it on a device that has the task.'
     ]
   },
@@ -170,21 +172,21 @@ export const platformLessons = [
   {
     id: 'windows-task-widget', title: 'Keep a checklist on the Windows desktop', requires: ['tasks', 'windows'],
     steps: [
-      'Open Today → List actions → Task list widget. Choose Today, a named list or a saved filter in the desktop checklist.',
+      'Open Settings → Widgets → Task list widget. Choose Today, a named list or a saved search in the desktop checklist.',
       'Use the widget to complete a task or open it in Kritado. Change the source in the widget to follow a different list.'
     ]
   },
   {
     id: 'android-task-widget', title: 'Keep a live list on the Android Home Screen', requires: ['tasks', 'android'],
     steps: [
-      'Open Today → List actions → Task list widget, or add the Kritado checklist from your launcher’s widget picker.',
+      'Open Settings → Widgets → Task list widget, or add the Kritado checklist from your launcher’s widget picker.',
       'In the widget configuration, choose Today, a list or a saved filter. Complete an item from the widget or open it in Kritado.'
     ]
   },
   {
     id: 'ios-journal-shortcut', title: 'Start writing from the iPhone Home Screen', requires: ['journal', 'ios'],
     steps: [
-      'Open the widget gallery on your phone, choose Kritado and add Write journal.',
+      'Open Settings → Widgets → Write journal widget. Follow the device instructions.',
       'Tap the widget, write an entry and choose Save. You can reopen it from the journal timeline.'
     ]
   },
@@ -219,7 +221,7 @@ export const platformLessons = [
   {
     id: 'journal-tag-widget', title: 'Show recent entries with a shared tag', requires: ['journal', 'native'],
     steps: [
-      'Tag one or more entries, then choose Journal → More → Tag widget. Select the tag, check the preview and choose Allow this tag.',
+      'Tag one or more entries, then choose Settings → Widgets → Tag widget. Select a tag and check the preview before allowing access.',
       'Use the desktop widget or add Journal tag from your phone’s widget gallery. Up to three recent dates and titles appear. Return to Tag widget to change the shared tag or remove access.'
     ]
   },
@@ -235,6 +237,8 @@ export const platformLessons = [
     id: 'workspace-sync', title: 'Sync your workspace across devices', requires: ['sync'],
     steps: [
       'Open Settings → Workspace sync. OneDrive works across platforms. Supported Windows and Android builds also offer Google Drive. Choose the same provider and account on both devices. Its app folder holds your encrypted data and recovery key.',
+      'Update every device before creating a workspace. If an older workspace pauses after a list move or a large attachment, finish updating all devices. Choose Sync now and confirm. Cancel keeps the changes on this device for now.',
+      'For a new workspace, choose Include supported attachments for photos, recordings and PDFs. With UTF-8 text attachments only, other files stay on their original device.',
       'Set Sync on this device to automatic, every minute, every five minutes or manual. Automatic sends saved edits and checks every 15 seconds while Kritado is open and online. Choose Sync now to see the current result.',
       'Clean up sync history removes redundant changes. Disconnect this device keeps your cloud copy. To remove your Google Drive workspace, choose Clear Google Drive workspace, save a protected backup, then confirm. Local tasks and journals stay on this device.'
     ]
@@ -252,16 +256,17 @@ export const platformLessons = [
   {
     id: 'workspace-backup', title: 'Save a protected workspace backup', requires: ['native'],
     steps: [
-      'Open Settings → Backups and imports → Save protected backup. Enter and confirm a passphrase of at least 12 characters, then choose where to save the file.',
-      'Store the passphrase somewhere you can recover it. You need it to restore the workspace on another device. For backups over 48 MiB, update Kritado on the receiving device before restoring. To save a file someone can read directly, use Export readable backup and choose a private location.'
+      'Save any drafts you want to include. Open Settings → Backups and imports → Save protected backup. Enter and confirm a passphrase of at least 12 characters, then choose where to save the file.',
+      'Keep the passphrase somewhere safe. You need it to restore the file. For readable JSON, choose Export readable backup and save it privately.',
+      'Leave room for the original files and a temporary copy. While a large backup is being prepared, Cancel stops the export. Update Kritado on the receiving device before restoring.'
     ]
   },
   {
     id: 'workspace-restore', title: 'Restore from a backup', requires: ['native'],
     steps: [
-      'In Settings → Backups and imports → Restore backup, select the file. For a protected backup, enter its export passphrase. Review the counts.',
+      'In Settings → Backups and imports → Restore backup, select the file. For a protected backup, enter its export passphrase. Check the counts. While Kritado checks a large backup, Cancel stops the preview without changing your saved work.',
       'Choose Recover one item. Search and preview its text and attachments. If a copy already exists, keep both or explicitly replace the local item.',
-      'Save or discard editor drafts before a full replacement. Export a protected copy, finish syncing and disconnect this device. Review the backup before choosing Replace workspace.'
+      'Replace entire workspace removes saved items missing from the backup. Save or discard editor drafts, finish syncing, export a separate protected copy and disconnect this device. Check the preview again before choosing Replace workspace.'
     ]
   },
   {

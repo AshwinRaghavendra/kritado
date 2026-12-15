@@ -11,7 +11,6 @@ export default async page=>{
   const saved=async()=>await page.evaluate(async names=>(await (await import('./native.js')).native('load'))
     .filter(row=>row.kind==='journal'&&names.includes(row.value.title)).map(row=>row.value).sort((a,b)=>a.title.localeCompare(b.title)),names);
   const shortcut=page.locator('#journal-books-shortcut');
-  const more=page.locator('.journal-tools summary');
   const createBook=async name=>{
     await action('create').click();await page.locator('#book-name').fill(name);
     await page.locator('#book-name-form button[type=submit]').click();
@@ -64,8 +63,8 @@ export default async page=>{
     const [ganapati,saraswati,shanti]=names.map(name=>originals.find(entry=>entry.title===name));
     const all=[ganapati,saraswati,shanti];
     if(originals.length!==3)throw Error('Expected three ordinary journal entries.');
-    await more.click();await page.locator('.journal-tools [data-id=books]').click();await back();
-    if(!await more.evaluate(node=>node===document.activeElement))throw Error('Books menu lost return focus.');
+    await shortcut.click();await back();
+    if(!await shortcut.evaluate(node=>node===document.activeElement))throw Error('Books lost return focus.');
     await shortcut.press('Enter');await createBook(first);
     await page.setViewportSize({width:390,height:844});
     await addEntries(all);await arrange(all.map(e=>e.id));
@@ -88,9 +87,18 @@ export default async page=>{
     await chapter('Ganapati').waitFor();await checkIds([shanti.id,ganapati.id,saraswati.id]);
     await openBook(second);await checkIds([saraswati.id,ganapati.id]);
     await chapter('Saraswati').click();await page.locator('[data-action=journal-edit]:visible').click();
+    if(!await page.locator('.journal-book-notice:visible').count())throw Error('Missing notice that edits update all books.');
     const edit=saraswati.body+'\n\nಓಂ ಶಾಂತಿಃ ॥';
     await page.locator('.journal-text:visible').fill(edit);
     await page.locator('[data-action=journal-save]:visible').click();await page.locator('[data-action=journal-edit]:visible').waitFor();
+    const nav=page.locator('.book-reading-nav');
+    if(!(await nav.innerText()).includes('1 of 2'))throw Error('Editing lost the current chapter position.');
+    await nav.getByRole('button',{name:'Next chapter'}).click();
+    if(await page.locator('.journal-read-title').innerText()!=='Ganapati')throw Error('Wrong next chapter.');
+    await nav.getByRole('button',{name:'Contents'}).click();
+    await action('shelf').click();
+    await action('continue').filter({hasText:'Ganapati'}).click();
+    if(!(await nav.innerText()).includes('2 of 2'))throw Error('Shelf did not resume the correct chapter.');
     await back();await openBook(first);
     await chapter('Saraswati').click();
     if(await page.locator('.journal-reading:visible').textContent()!==edit)throw Error('Second book edit was absent from the first book.');
@@ -113,8 +121,10 @@ export default async page=>{
     await page.getByRole('button',{name:'Add to book',exact:true}).click();
     const form=page.locator('#entry-book-form');await form.locator('select[name=book]').selectOption({label:first});
     await form.locator('button[type=submit]').click();await form.waitFor({state:'hidden'});
+    await back();
     await page.getByRole('button',{name:'Calendar',exact:true}).click();
     await page.locator('#calendar-layer').selectOption('journal');await page.locator('#calendar [aria-current=date]').click();
+    await page.locator('#calendar-range [data-id=day]').click();
     for(const entry of all)await dated(entry.id).waitFor();
     if(JSON.stringify(edited)!==JSON.stringify(await saved()))throw Error('Re-adding an entry through its own menu changed its source record.');
     return 'Verified ordinary entries in Timeline and Calendar, multi-select across searches, two independent book orders, shared Unicode edits, and removal and re-addition without changing any source record.';

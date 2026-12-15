@@ -11,11 +11,15 @@ namespace Kritado {
             string id=Store.Read(request,"id");
             int page=(int)Store.Number(request,"page"), edge=(int)Store.Number(request,"edge");
             if(page<0||edge<64||edge>1600)throw new ArgumentException("Invalid PDF page request.");
-            var asset=store.Asset(id) as Dictionary<string,object>;
-            string content=asset==null?store.ReadDraftFile(id):Store.Read(asset,"content");
-            if(content==null||content.Length>6990508||!content.StartsWith("JVBERi0",StringComparison.Ordinal))
-                throw new InvalidDataException("PDF preview unavailable.");
-            using(var input=new MemoryStream(Convert.FromBase64String(content)))
+            using(var input=store.OpenAttachment(id)){
+                var signature=new byte[5];
+                if(input.Read(signature,0,5)!=5||System.Text.Encoding.ASCII.GetString(signature)!="%PDF-")
+                    throw new InvalidDataException("PDF preview unavailable.");
+                input.Position=0;
+                return await Render(input,page,edge);
+            }
+        }
+        private static async Task<object> Render(Stream input,int page,int edge){
             using(var stream=input.AsRandomAccessStream()){
                 var doc=await PdfDocument.LoadFromStreamAsync(stream);
                 if((uint)page>=doc.PageCount)throw new InvalidDataException("Page unavailable.");

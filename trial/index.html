@@ -1,17 +1,45 @@
 <!doctype html>
 <html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="google-site-verification" content="Ceb3XABmauoqOi-ZlohGfGbdo7gzM0z5asp32BK3UDY">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Try Kritado</title><link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="trial.css">
-</head><body><main class="trial-intro">
-<span class="brand-mark" aria-hidden="true"></span>
-<h1>Try Kritado</h1><p>Plan a day and write a journal entry in a fictional workspace. The demo resets when you refresh or leave.</p>
-<a class="primary" href="sample.html">Open sample workspace</a>
-<ul><li>In <strong>Today</strong>, select <strong>Overdue</strong> to find the borrowed drill. Select <strong>My picks</strong> to see the window-box task you chose for today. Its deadline is still two days away.</li>
-<li>Open <strong>Journal</strong> and turn a line from the balcony garden entry into a follow-up task.</li>
-<li>Search for <strong>kingfisher</strong> in completed tasks to find an old note.</li>
-<li>Open <strong>Weekend project</strong> and expand the balcony task to see its subtasks.</li>
-<li>Choose <strong>All tasks</strong> for deadlines across lists or <strong>Completed</strong> for 5,475 past routines.</li></ul>
-<p>To keep your edits, choose <strong>Settings → Backups and imports → Export readable backup</strong> before leaving. You can import the file into an installed app.</p>
-<p><a href="https://github.com/AshwinRaghavendra/kritado/blob/main/docs/ways-to-use-kritado.md">Task and journal guide</a> · <a href="https://github.com/AshwinRaghavendra/kritado">Source code and build instructions</a> · <a href="https://ashwinraghavendra.github.io/kritado-privacy/">Privacy policy</a></p>
-</main></body></html>
+<title>Try Kritado · Tasks and journal</title>
+<meta name="description" content="Try Kritado in a sample workspace. Plan today, write a journal entry and turn a sentence into a task. Free and open source for Windows, Android and iOS.">
+<link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="trial.css">
+</head>
+<body class="trial-home">
+<header><a class="trial-brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Kritado</a>
+<nav aria-label="Project"><a href="https://github.com/AshwinRaghavendra/kritado">GitHub</a><a href="https://ashwinraghavendra.github.io/kritado-privacy/">Privacy policy</a></nav></header>
+<main>
+  <section class="trial-intro" aria-labelledby="intro-title">
+    <div>
+      <h1 id="intro-title">Your tasks and journal, together.</h1>
+      <p>Plan your day, write about it and turn a sentence into a follow-up task. Kritado is free and open source, with no ads or tracking.</p>
+      <a class="primary" href="sample.html">Open sample workspace <span aria-hidden="true">→</span></a>
+      <p class="trial-note">No sign-in. The sample resets when you refresh or leave. Use fictional details here.</p>
+    </div>
+    <picture>
+      <source media="(max-width: 600px)" srcset="today-mobile.png" width="410" height="864">
+      <img src="today.png" width="1152" height="750" alt="Kritado Today showing overdue work, tasks due today and personal picks.">
+    </picture>
+  </section>
+  <section class="trial-tour" aria-labelledby="tour-title">
+    <h2 id="tour-title">Try the balcony garden project</h2>
+    <ol>
+      <li><h3>Plan today</h3>Choose <strong>My picks</strong> in Today. The window-box task is on today’s list even though it’s due in two days.</li>
+      <li><h3>Read the journal</h3>Open <strong>Journal → Books → Balcony garden</strong>. In the last entry, select “Find a clay pot for the mint” and choose <strong>Create task</strong>.</li>
+      <li><h3>See the day together</h3>Open <strong>Calendar</strong> and select <strong>Tasks + Journal</strong>. Pick a date to preview it, then choose <strong>Open day</strong>.</li>
+    </ol>
+    <p>To keep your changes, use <strong>Settings → Backups and imports → Export readable backup</strong> before leaving. The file includes the sample records and is unencrypted.</p>
+  </section>
+  <section class="trial-local" aria-labelledby="local-title">
+    <h2 id="local-title">On your own device</h2>
+    <p>Kritado works offline on Windows, Android and iOS. The installed apps save your work locally. They support protected backups, reminders and optional sync through your own cloud account.</p>
+    <p>Use OneDrive across platforms, Google Drive on supported Windows and Android builds, or iCloud on supported Apple devices. If you connect Google Drive, Kritado uses its own hidden app folder to store and retrieve your encrypted workspace and its recovery key.</p>
+  </section>
+</main>
+<footer><a href="https://github.com/AshwinRaghavendra/kritado/blob/main/docs/ways-to-use-kritado.md">Task and journal guide</a>
+<a href="https://github.com/AshwinRaghavendra/kritado-support">Support</a>
+<a href="https://github.com/AshwinRaghavendra/kritado">Source and builds</a>
+<a href="https://ashwinraghavendra.github.io/kritado-privacy/">Privacy policy</a></footer>
+</body></html>

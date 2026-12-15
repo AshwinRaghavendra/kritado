@@ -38,7 +38,7 @@ export default async function run(page){
   const journal=page.locator('[data-action=scope][data-id=journal]:visible').first();
   if(await journal.count())await journal.click();
   else await page.getByRole('button',{name:'Journal',exact:true}).click();
-  await page.locator('.journal-toolbar [data-action=start-writing]:visible').click();
+  await page.locator('.nav-add[data-action=start-writing]:visible').click();
   const master=page.locator('.journal-text');
   await master.fill('Before the walk.\nAfter the walk.');
   await master.evaluate(el=>el.setSelectionRange(17,17));
@@ -47,6 +47,35 @@ export default async function run(page){
   const fields=page.locator('.journal-segment');
   await fields.first().waitFor();
   assert.equal(await fields.count(),2);
+  // Inserting a file should not leave us with separate per-paragraph limits.
+  assert.equal(await fields.last().evaluate(field=>{
+    const paste=new Event('paste',{bubbles:true,cancelable:true});
+    Object.defineProperty(paste,'clipboardData',{value:{getData:()=> 'x'.repeat(39990)}});
+    field.dispatchEvent(paste);
+    return paste.defaultPrevented;
+  }),true);
+  assert.match(await master.inputValue(),/After the walk/);
+  await fields.last().fill('A long sentence that wraps at different widths. '.repeat(25));
+  for(const width of [700,320,390]){
+    await page.setViewportSize({width,height:844});
+    await page.waitForFunction(()=>{
+      const field=document.querySelector('.journal-segment:last-child');
+      return field&&field.scrollHeight<=field.clientHeight+2;
+    });
+  }
+  await fields.last().fill('\nI took the long way home.');
+  await fields.last().selectText();
+  await page.locator('#journal-writing-actions>summary').click();
+  await page.locator('.journal-editor-tools summary').click();
+  await page.locator('[data-action=journal-format][data-style=heading]').click();
+  assert.equal(await fields.count(),2);
+  assert.match(await master.inputValue(),/\n\[\[file:[^\n]+\]\]\n## I took the long way home\./);
+  await page.locator('#journal-writing-actions>summary').click();
+  await page.locator('[data-action=journal-template]:visible').click();
+  await page.locator('[data-action=journal-use-template]:visible').first().click();
+  await page.locator('#insert-journal-template').click();
+  await page.waitForFunction(()=>document.activeElement.matches('.journal-segment:last-child'));
+  assert.ok((await fields.last().inputValue()).length>40);
   await fields.last().fill('\nI took the long way home.');
   await page.locator('[data-action=journal-save]:visible').click();
   const file=page.locator('.journal-reading [data-action=journal-file]');
@@ -95,4 +124,18 @@ export default async function run(page){
   const discard=page.getByRole('button',{name:/discard/i}).last();
   if(await discard.isVisible())await discard.click();
   assert.ok(!(await page.locator('.journal-reading').innerText()).includes('An unsaved change'));
+  await page.locator('#journal-back').click();
+  await page.locator('.journal-tools summary').click();
+  await page.locator('[data-action=journal-gallery]').click();
+  assert.equal(await page.locator('.journal-gallery-tile').count(),1);
+  assert.ok(await page.locator('.journal-views [data-id=timeline][aria-pressed=true]').isVisible());
+  await page.locator('.journal-gallery-tile [data-action=journal-view-entry]').click();
+  await page.locator('#journal-back').click();
+  assert.ok(await page.locator('.journal-gallery-tile').isVisible());
+  await page.locator('[data-action=journal-clear-filters]').click();
+  assert.ok(await page.locator('.journal-timeline').isVisible());
+  await page.locator('.search-open:visible').first().click();
+  await page.locator('#journal-search-filters>summary').click();
+  await page.locator('#journal-search-form select[name=content]').selectOption('pdf');
+  assert.equal(await page.locator('.journal-result').count(),1);
 }

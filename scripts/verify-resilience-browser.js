@@ -19,7 +19,7 @@ export default async function run(page){
   await button('Save settings').click();
   await page.locator('#sheet').waitFor({state:'hidden'});
   await page.evaluate(()=>document.fonts.ready);
-  const first=await task.boundingBox(),bottom=await button('Add task').boundingBox();
+  const first=await task.boundingBox(),bottom=await page.locator('.mobile-dock').boundingBox();
   assert.ok(first.y+first.height<=bottom.y,'First task must remain visible above navigation with larger text');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 

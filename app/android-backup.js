@@ -61,9 +61,9 @@ export async function androidPickBackup(call,data){
 }
 
 export async function androidRecovery(call,data){
-  if(data.action==='save')return sendDocument(call,data.text,false,token=>call('recovery',{action:'save',documentToken:token}));
+  if(data.action==='save'&&!data.assetId)return sendDocument(call,data.text,false,token=>call('recovery',{action:'save',documentToken:token}));
   const result=await call('recovery',data);
-  return data.action==='read'?readDocument(call,result,true):result;
+  return data.action==='read'&&!result?.staged?readDocument(call,result,true):result;
 }
 async function readDocument(call,file,text){
   const token=file.documentToken,parts=[];

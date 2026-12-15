@@ -104,7 +104,7 @@ final class SyncStore {
         String body=data.getString("body");
         if(body.length()>750000||direction.equals("sent")&&!body.equals("sent"))throw new IllegalArgumentException("Invalid sync checkpoint.");
         db.execSQL("INSERT OR REPLACE INTO sync_chunks VALUES(?,?)",new Object[]{key,body});
-        // Fourteen chunks hold one maximum-size file; retain room for a retry.
+        // This retry window is independent of the number of parts in a file.
         db.execSQL("DELETE FROM sync_chunks WHERE rowid IN (SELECT rowid FROM sync_chunks WHERE name LIKE 'received%' ORDER BY rowid DESC LIMIT -1 OFFSET 16)");
         return null;
     }
@@ -114,7 +114,7 @@ final class SyncStore {
         Object rawClock=txn.get("clock");
         String pending=txn.getString("pending"),seen=txn.getString("seen");
         if(!(rawClock instanceof Integer||rawClock instanceof Long)||txn.getLong("clock")<0||txn.getLong("clock")>9007199254740991L||
-            shadows.length()>20||received!=null&&received.length()>14||!(txn.get("pending") instanceof String)||pending.length()>1700256||
+            shadows.length()>20||!(txn.get("pending") instanceof String)||pending.length()>1700256||
             !seen.isEmpty()&&!seen.matches(BATCH_FILE))throw new IllegalArgumentException("Invalid sync transaction.");
         if(txn.has("blocked")){
             String blocked=txn.getString("blocked");

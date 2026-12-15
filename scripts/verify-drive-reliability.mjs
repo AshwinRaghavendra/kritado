@@ -47,11 +47,20 @@ function media(cloud,size=5*1024*1024){
   const bytes=Buffer.alloc(size,65);
   for(let i=0;i<size;i+=384*1024)bytes[i]=66+i/(384*1024);
   const asset={id:'photo',name:'writing.txt',mime:'text/plain',content:bytes.toString('base64')};
-  const transport={...cloud,onProgress(){},call:async command=>command==='asset'?asset:null};
-  return {asset,send:()=>uploadFile(asset.id,transport),read:meta=>downloadFile(asset.id,meta,transport)};
+  const staged=new Map();
+  const transport={...cloud,onProgress(){},call:async(command,d)=>{
+    if(command==='asset')return asset;
+    if(command==='stagePart'){
+      if(!staged.has(d.id))staged.set(d.id,[]);
+      staged.get(d.id)[d.index]=d.content;
+    }
+    if(command==='filePart')return staged.get(d.id)?.[d.index];
+    return null;
+  }};
+  return {asset,staged,send:()=>uploadFile(asset.id,transport),read:meta=>downloadFile(asset.id,meta,transport)};
 }
 
-test('5 MiB upload reserves IDs once and a fresh receiver verifies all 14 chunks',async t=>{
+test('5 MiB upload queries names once, verifies receipts and a fresh receiver verifies all 14 chunks',async t=>{
   const {device,requests}=driveFixture(),cloud=await openCloud(device().drive);
   const file=media(cloud);
   requests.length=0;
@@ -60,9 +69,58 @@ test('5 MiB upload reserves IDs once and a fresh receiver verifies all 14 chunks
   assert.equal(requests.filter(op=>op==='reserve').length,1);
   assert.equal(requests.filter(op=>op==='create').length,14);
   t.diagnostic(requests.length+' requests for 14 distinct parts');
-  assert.ok(requests.length<=48,'Avoid per-part marker scans and reservations');
+  assert.equal(requests.filter(op=>op==='list').length,2,'One marker lookup and one batch lookup');
+  assert.equal(requests.filter(op=>op==='read').length,2,'Only the marker is read before and after uploading');
+  requests.length=0;
+  await file.send();
+  assert.equal(requests.filter(op=>op==='read').length,16,'Check every reused part across all pages');
+  assert.ok(!requests.includes('create')&&!requests.includes('reserve'));
   const reader=media(await openCloud(device().drive));
-  assert.equal((await reader.read(meta)).content,file.asset.content);
+  const saved=await reader.read(meta);
+  assert.equal(saved.byteLength,5*1024*1024);
+  assert.equal(reader.staged.get(saved.draftFile).join(''),file.asset.content);
+});
+
+test('incomplete lookups and wrong upload receipts never acknowledge a part',async()=>{
+  const {device,requests,faults}=driveFixture(),cloud=await openCloud(device().drive);
+  requests.length=0;
+  faults.partsPage=page=>page.incompleteSearch=true;
+  await assert.rejects(media(cloud,512).send(),/incomplete/);
+  assert.ok(!requests.includes('create'));
+  faults.partsPage=null;
+  for(const [index,field] of ['id','name','size','sha256Checksum'].entries()){
+    faults.confirm=ack=>ack[field]='wrong';
+    await assert.rejects(media(cloud,513+index).send(),/did not confirm|different file/);
+  }
+});
+
+test('missing checksum or size falls back to readback and text index pages use their wire digest',async()=>{
+  const {device,requests,faults}=driveFixture(),cloud=await openCloud(device().drive);
+  for(const [index,field] of ['size','sha256Checksum'].entries()){
+    requests.length=0;
+    faults.confirm=ack=>delete ack[field];
+    await media(cloud,512+index).send();
+    assert.equal(requests.filter(op=>op==='read').length,3);
+  }
+  faults.confirm=null;
+  requests.length=0;
+  await cloud.drive.create('file3-'+'a'.repeat(64)+'.bin',Buffer.from('encrypted index').toString('base64'));
+  assert.equal(requests.filter(op=>op==='read').length,2);
+});
+
+test('retry after a lost response verifies the reserved ID on conflict even if the first listing is stale',async()=>{
+  const {device,requests,faults,objects}=driveFixture(),cloud=await openCloud(device().drive);
+  const file=media(cloud,512);
+  faults.lost=true;
+  await assert.rejects(file.send(),/lost/);
+  faults.partsPage=page=>page.files=[];
+  await assert.rejects(file.send(),/has not confirmed/);
+  faults.partsPage=page=>{page.files=[];faults.partsPage=null;};
+  requests.length=0;
+  await file.send();
+  assert.ok(requests.includes('create')&&!requests.includes('reserve'));
+  assert.equal(requests.filter(op=>op==='read').length,3);
+  assert.equal(objects.filter(f=>f.name.includes('file3-')).length,1);
 });
 
 test('concurrent chunk uploads with different ciphertext are authenticated before reuse',async()=>{

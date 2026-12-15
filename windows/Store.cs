@@ -15,10 +15,12 @@ namespace Kritado {
         internal static readonly HashSet<string> Kinds = new HashSet<string>(new[]{"task","list","template","attachment","settings","journal","book"});
         internal static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = MessageLimit, RecursionLimit = 64 }; }
         private readonly IntPtr db;
+        private readonly string workspaceFolder;
         private readonly object mutex = new object();
         private readonly JavaScriptSerializer json = Json();
 
         internal Store(string file) {
+            workspaceFolder=file==":memory:"?null:Path.GetDirectoryName(file);
             IntPtr handle;
             int rc = Native.sqlite3_open_v2(Utf8(file),out handle,2|4|0x10000,IntPtr.Zero);
             db=handle;
@@ -49,6 +51,7 @@ namespace Kritado {
                 Execute("CREATE INDEX IF NOT EXISTS alarm_time ON alarms(at)");
                 Execute("CREATE TABLE IF NOT EXISTS local_state(name TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS draft_files(id TEXT PRIMARY KEY,content TEXT NOT NULL,size INTEGER NOT NULL,touched INTEGER NOT NULL)");
+                InitializeFileParts();
                 Execute("CREATE TABLE IF NOT EXISTS journal_pins(id TEXT PRIMARY KEY NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY,workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER DEFAULT 0,clock INTEGER DEFAULT 0,pending TEXT)");
                 Execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
@@ -66,7 +69,7 @@ namespace Kritado {
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_book_insert AFTER INSERT ON records WHEN NEW.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
                 Execute("CREATE TRIGGER IF NOT EXISTS sync_book_delete AFTER DELETE ON records WHEN OLD.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
                 version=Int32.Parse(Query("PRAGMA user_version")[0][0]);
-                if(version<0||version>4)throw new IOException("This workspace needs a newer version of Kritado.");
+                if(version<0||version>5)throw new IOException("This workspace needs a newer version of Kritado.");
                 if(version==0)
                     Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed) SELECT id,reminder,0 FROM records WHERE reminder IS NOT NULL");
                 if(version<2){
@@ -115,7 +118,9 @@ namespace Kritado {
         internal string ReadDrafts(){
             lock(mutex){
                 var rows=Query("SELECT value FROM local_state WHERE name='drafts'");
-                return rows.Count==0?null:LocalProtection.Decrypt(rows[0][0]);
+                string value=rows.Count==0?null:LocalProtection.Decrypt(rows[0][0]);
+                ExpireFileParts(value??"[]");
+                return value;
             }
         }
         internal void WriteDrafts(string value){
@@ -123,6 +128,7 @@ namespace Kritado {
             lock(mutex){
                 Execute("INSERT OR REPLACE INTO local_state(name,value) VALUES('drafts',?)",LocalProtection.Encrypt(value));
                 Execute("DELETE FROM draft_files WHERE touched<strftime('%s','now')-86400 AND instr(?,id)=0",value);
+                ExpireFileParts(value);
             }
         }
         private static string DraftFileId(string id){
@@ -132,11 +138,10 @@ namespace Kritado {
         }
         internal void PutDraftFile(string id,string content){
             DraftFileId(id);
-            if(!ValidAttachment(content))throw new ArgumentException("Choose an attachment under 5 MB.");
+            if(!ValidAttachment(content))throw new ArgumentException("Invalid inline attachment.");
             string size=content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
             lock(mutex){
-                Execute("INSERT OR REPLACE INTO draft_files SELECT ?,?,?,strftime('%s','now') WHERE (SELECT coalesce(sum(size),0)+?<=41943040 AND count(*)<250 FROM draft_files WHERE id<>?)",id,LocalProtection.Encrypt(content),size,size,id);
-                if(Query("SELECT changes()")[0][0]!="1")throw new InvalidOperationException("Saved draft attachments are full.");
+                Execute("INSERT OR REPLACE INTO draft_files VALUES(?,?,?,strftime('%s','now'))",id,LocalProtection.Encrypt(content),size);
             }
         }
         internal string ReadDraftFile(string id){
@@ -147,7 +152,10 @@ namespace Kritado {
             }
         }
         internal void RemoveDraftFile(string id){
-            lock(mutex)Execute("DELETE FROM draft_files WHERE id=?",DraftFileId(id));
+            lock(mutex){
+                Execute("DELETE FROM draft_files WHERE id=?",DraftFileId(id));
+                Execute("DELETE FROM attachment_files WHERE token=? AND owner IS NULL",id);
+            }
         }
         internal static string Read(Dictionary<string,object> d,string key) {
             object value;return d.TryGetValue(key,out value)&&value is string?(string)value:"";
@@ -186,8 +194,7 @@ namespace Kritado {
                     }
                     if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect cloud sync before replacing this workspace.");
                     if(Flag(d,"replace")){
-                        WriteDrafts(d.ContainsKey("drafts")?Read(d,"drafts"):"[]");
-                        Execute("DELETE FROM draft_files");
+                        Execute("DELETE FROM attachment_files WHERE owner IS NOT NULL");
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
                         Execute("DELETE FROM journal_pins");
                         Execute("DELETE FROM local_state WHERE name='journalWidgetTag'");
@@ -198,11 +205,11 @@ namespace Kritado {
                             string type=Kind(Read(row,"kind")), key=Id(Read(row,"id"));
                             changed.Add(type);
                             delete.Run(type,key);
+                            if(type=="attachment")Execute("DELETE FROM attachment_files WHERE owner=?",key);
                             if(type=="journal")UnpinJournal(key);
                             if(type=="task")Execute("DELETE FROM alarms WHERE taskId=?",key);
                         }
                     }
-                    bool checkedAttachment=false;
                     using(var save = new Statement(this,"INSERT OR REPLACE INTO records(kind,id,payload,content,reminder,contentSize) VALUES(?,?,?,?,?,?)")) {
                         foreach(object item in upserts) {
                             var row=Object(item);var val=Object(row["value"]);
@@ -211,27 +218,22 @@ namespace Kritado {
                             if(kind=="task")val.Remove("location");
                             if(kind=="journal"&&JournalTrashed(val))UnpinJournal(id);
                             string content=null,reminder=null;
-                            if(kind=="attachment"){
-                                checkedAttachment=true;
-                                if(val.ContainsKey("draftFile")){
-                                    if(txn!=null||Flag(d,"replace")||val.ContainsKey("content")||Read(val,"draftFile")!=id)throw new ArgumentException("Invalid draft attachment.");
-                                    content=ReadDraftFile(id);
-                                    val.Remove("draftFile");
-                                }else content=Read(val,"content");
-                                if(!ValidAttachment(content))throw new ArgumentException("Attachment exceeds 5 MB.");
-                                val.Remove("content");
-                            }
+                            long contentSize=0;
+                            if(kind=="attachment")contentSize=InstallAttachment(id,val,out content);
                             string payload=json.Serialize(val);
                             if(payload.Length>(kind=="journal"?760000:240000))throw new ArgumentException("One record is too long.");
                             string stamp=Read(val,"reminder");DateTime unused;
                             if(kind=="task"&&Number(val,"completed")==0&&Number(val,"deleted")==0&&
                                 DateTime.TryParseExact(stamp,"yyyy-MM-dd'T'HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out unused))reminder=stamp;
                             save.Run(kind,id,LocalProtection.Encrypt(payload),LocalProtection.Encrypt(content),reminder,
-                                (content==null?0:content.Length).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                                contentSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
                             if(kind=="task")IndexAlarms(id,val);
                         }
                     }
-                    if(checkedAttachment&&AttachmentSize()>96*1024*1024)throw new ArgumentException("Workspace attachment storage is full. Export a backup, then remove unused files.");
+                    if(Flag(d,"replace")){
+                        WriteDrafts(d.ContainsKey("drafts")?Read(d,"drafts"):"[]");
+                        Execute("DELETE FROM draft_files");
+                    }
                     if(txn!=null)SyncUpdate(txn);
                     Execute("COMMIT");
                 } catch { Execute("ROLLBACK");throw; }
@@ -271,10 +273,12 @@ namespace Kritado {
             lock(mutex){
                 var rows=Query("SELECT payload,content FROM records WHERE kind='attachment' AND id=?",Id(id));
                 if(rows.Count==0)return null;
-                var value=DecodeRecord(rows[0][0]);value["content"]=LocalProtection.Decrypt(rows[0][1]);return value;
+                var value=DecodeRecord(rows[0][0]);
+                if(rows[0][1]!=null)value["content"]=LocalProtection.Decrypt(rows[0][1]);
+                return value;
             }
         }
-        private static bool ValidAttachment(string content){
+        internal static bool ValidAttachment(string content){
             int n=content.Length;
             if(n==0||n%4!=0||n>((FileLimit+2)/3)*4)return false;
             int padding=content.EndsWith("==",StringComparison.Ordinal)?2:content.EndsWith("=",StringComparison.Ordinal)?1:0;
@@ -403,8 +407,8 @@ namespace Kritado {
             internal List<Reminder> Tasks;
             internal string Selected;
         }
-        internal int AttachmentSize() {
-            lock(mutex) return Int32.Parse(Query("SELECT coalesce(sum(contentSize),0) FROM records WHERE kind='attachment'")[0][0]);
+        internal long AttachmentSize() {
+            lock(mutex) return Int64.Parse(Query("SELECT coalesce(sum(contentSize),0) FROM records WHERE kind='attachment'")[0][0]);
         }
         private const string LocalAlarm="CASE WHEN length(at)=16 THEN at ELSE strftime('%Y-%m-%dT%H:%M',at,'localtime') END";
         internal List<object> MissedReminders() {
@@ -525,7 +529,10 @@ namespace Kritado {
             using(var stmt=new Statement(this,sql))return stmt.Rows(values);
         }
         private static byte[] Utf8(string text){return Encoding.UTF8.GetBytes(text+"\0");}
-        private void Check(int rc){ if(rc!=0)throw new IOException("Local storage could not complete the operation (SQLite "+rc+")."); }
+        private void Check(int rc){
+            if(rc==13)throw new IOException("This device is out of storage. Free space and retry.");
+            if(rc!=0)throw new IOException("Local storage could not complete the operation (SQLite "+rc+").");
+        }
         private bool disposed;
         public void Dispose(){lock(mutex){disposed=true;Native.sqlite3_close(db);}}
 

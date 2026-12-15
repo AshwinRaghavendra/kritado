@@ -25,18 +25,9 @@ final class DraftFiles {
     }
     static synchronized void put(Context app,String id,String content) throws Exception {
         File dest=target(app,id),folder=dest.getParentFile();
-        if(!Store.validAttachment(content))throw new IllegalArgumentException("Choose an attachment under 5 MB.");
+        if(!Store.validAttachment(content))throw new IllegalArgumentException("Invalid attachment data.");
         if(!folder.isDirectory()&&!folder.mkdir())throw new IOException("Cannot open draft storage.");
         File temp=new File(folder,"writing.tmp");
-        long size=content.length();
-        int count=1;
-        File[] files=folder.listFiles();
-        if(files==null)throw new IOException("Cannot read draft storage.");
-        for(File file:files)if(!file.equals(dest)&&!file.equals(temp)){
-            size+=((Math.max(0,file.length()-OVERHEAD)+2)/3)*4;
-            count++;
-        }
-        if(size>40L*1024*1024||count>250)throw new IOException("Saved draft attachments are full.");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,DeviceKey.aesGcm(KEY,true));
         if(cipher.getIV().length!=IV)throw new IOException("Cannot protect the draft attachment.");
@@ -62,6 +53,7 @@ final class DraftFiles {
         }catch(Exception failure){throw new IllegalStateException("Cannot read the protected draft attachment.",failure);}
     }
     static synchronized void remove(Context app,String id) throws IOException {
+        AttachmentParts.discard(app,id);
         Files.deleteIfExists(target(app,id).toPath());
     }
     static synchronized void prune(Context app,String manifest,boolean replaced){

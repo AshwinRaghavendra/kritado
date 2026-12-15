@@ -15,25 +15,26 @@
 <div class="shell" inert aria-busy="true">
   <aside class="rail" id="rail" aria-label="Workspace navigation">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</div>
-    <div class="drawer-header"><h2>Lists</h2><button type="button" class="icon drawer-close" data-action="toggle-rail" aria-label="Close lists"><svg class="ui-icon icon-x" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-x"></use></svg></button></div>
+    <div class="tasks-heading"><h1 tabindex="-1">Tasks</h1></div>
     <nav id="rail-contents" aria-label="Workspace destinations">
       <div id="rail-primary">
         <button class="scope" data-action="workspace-today"><svg class="ui-icon icon-sun" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-sun"></use></svg><span>Today</span></button>
         <button class="scope" data-action="scope" data-id="inbox"><svg class="ui-icon icon-inbox" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-inbox"></use></svg><span>Inbox</span><small id="inbox-count"></small></button>
+        <button class="scope" data-action="scope" data-id="deadlines"><svg class="ui-icon icon-list-checks" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-list-checks"></use></svg><span>All tasks</span></button>
         <button class="scope" data-action="open-calendar"><svg class="ui-icon icon-calendar-days" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar-days"></use></svg><span>Calendar</span></button>
         <button class="scope" data-action="scope" data-id="journal"><svg class="ui-icon icon-notebook-pen" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-notebook-pen"></use></svg><span>Journal</span></button>
       </div>
       <div id="rail-collections">
-        <div class="rail-list-header"><h2 class="rail-label">My lists</h2><button class="mini-icon" data-action="list-new" aria-label="New list" title="New list"><svg class="ui-icon icon-plus" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"></use></svg></button></div>
+        <div class="rail-list-header"><h2 class="rail-label">My lists</h2><button id="edit-lists" class="rail-edit" data-action="lists-organize" aria-label="Edit my lists" hidden>Edit</button><button class="mini-icon" data-action="list-new" aria-label="New list" title="New list"><svg class="ui-icon icon-plus" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"></use></svg></button></div>
         <div id="rail-list-rows"></div>
         <div class="rail-secondary">
-          <details class="rail-library" id="rail-filters" hidden><summary>Saved filters<svg class="ui-icon icon-chevron-down" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chevron-down"></use></svg></summary><div id="rail-filter-rows"></div></details>
+          <details class="rail-library" id="rail-filters" open hidden><summary>Saved filters<svg class="ui-icon icon-chevron-down" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chevron-down"></use></svg></summary><div id="rail-filter-rows"></div></details>
           <details class="rail-library" id="rail-library"><summary>More views<svg class="ui-icon icon-chevron-down" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chevron-down"></use></svg></summary>
-            <button class="scope" data-action="scope" data-id="deadlines"><svg class="ui-icon icon-list-checks" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-list-checks"></use></svg><span>All tasks</span></button>
             <button class="scope" data-action="scope" data-id="unscheduled"><svg class="ui-icon icon-calendar-off" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar-off"></use></svg><span>Unscheduled</span><small id="unscheduled-count"></small></button>
             <button class="scope" data-action="scope" data-id="completed"><svg class="ui-icon icon-circle-check" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-circle-check"></use></svg><span>Completed</span></button>
             <button class="scope" data-action="scope" data-id="trash"><svg class="ui-icon icon-trash-2" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash-2"></use></svg><span>Trash</span></button>
           </details>
+          <button type="button" class="quiet import-list" data-action="import-list-copy">Import editable list</button>
         </div>
       </div>
     </nav>
@@ -43,24 +44,45 @@
       <button data-action="settings" class="quiet settings-entry"><svg class="ui-icon icon-settings" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-settings"></use></svg><span>Settings</span></button>
     </div>
   </aside>
-  <button id="rail-scrim" class="scrim" hidden tabindex="-1" aria-hidden="true" data-action="toggle-rail"></button>
   <main id="workspace">
     <header class="topbar">
       <span class="mobile-brand"><span class="brand-mark" aria-hidden="true"></span>Kritado</span>
       <div class="top-actions"><button class="quiet drafts-trigger" id="drafts-button" data-action="drafts" hidden>Drafts</button><button class="quiet search-open" data-action="search" aria-label="Find a task"><svg class="ui-icon icon-search" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-search"></use></svg><span>Search tasks</span><kbd>Ctrl K</kbd></button><button class="icon mobile-settings" data-action="settings" aria-label="Settings"><svg class="ui-icon icon-settings" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-settings"></use></svg></button></div>
     </header>
     <div class="workspace-inner">
-      <section id="calendar-heading" class="calendar-heading" aria-label="Current workspace view"></section>
+      <div class="view-title">
+        <section id="calendar-heading" class="calendar-heading" aria-label="Current workspace view"></section>
+        <div class="agenda-tools">
+          <details id="day-actions" class="action-disclosure" hidden>
+            <summary title="List actions"><span>List actions</span><svg class="ui-icon icon-ellipsis" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-ellipsis"></use></svg></summary>
+            <div class="action-items"></div>
+          </details>
+        </div>
+      </div>
+      <button type="button" id="journal-calendar-back" class="quiet calendar-back" data-action="journal-calendar-back" hidden><svg class="ui-icon icon-chevron-left" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chevron-left"></use></svg>Back to timeline</button>
       <div class="calendar-switch" id="calendar-switch" hidden>
-        <label class="calendar-content-filter"><span class="sr-only">Calendar content</span><select id="calendar-layer" aria-controls="calendar calendar-day-stream agenda calendar-journal"><option value="both">Tasks + Journal</option><option value="tasks">Tasks only</option><option value="journal">Journal only</option></select></label>
         <div id="calendar-range" role="group" aria-label="Calendar range"><button data-action="mode" data-id="day">Day</button><button data-action="mode" data-id="week">Week</button><button data-action="mode" data-id="month">Month</button></div>
-        <details id="day-actions" class="action-disclosure" hidden><summary>List actions</summary><div class="action-items"></div></details>
-        <div id="calendar-task-actions">
-          <button type="button" id="calendar-add" class="quiet" data-action="add-date"><svg class="ui-icon icon-plus" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"></use></svg>Add task</button>
-          <button type="button" id="calendar-import" class="quiet" data-action="import-calendar">Import events</button>
+        <div class="calendar-options">
+          <label class="calendar-content-filter">
+            <span class="sr-only">Calendar content</span>
+            <span id="calendar-content-label" aria-hidden="true"></span>
+            <svg class="ui-icon icon-chevron-down" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chevron-down"></use></svg>
+            <select id="calendar-layer" aria-controls="calendar calendar-day-stream agenda calendar-journal"><option value="both">Tasks + Journal</option><option value="tasks">Tasks only</option><option value="journal">Journal only</option></select>
+          </label>
+          <button type="button" class="quiet" id="desktop-write" data-action="calendar-write">Write entry</button>
+          <button type="button" class="quiet" id="period-review" data-action="period-review" aria-controls="journal-review" aria-expanded="false">Review</button>
+          <details id="calendar-task-actions" class="action-disclosure">
+            <summary aria-label="Calendar actions" title="Calendar actions"><svg class="ui-icon icon-ellipsis" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-ellipsis"></use></svg></summary>
+            <div class="action-items">
+              <button type="button" data-action="bulk" hidden>Select tasks</button>
+              <button type="button" data-action="share" hidden>Share tasks</button>
+              <button type="button" id="calendar-import" data-action="import-calendar">Import events</button>
+            </div>
+          </details>
         </div>
       </div>
       <div class="stage">
+        <section id="journal-review" class="journal-review" aria-labelledby="journal-review-title" hidden></section>
         <section id="calendar" aria-label="Calendar"></section>
         <section id="calendar-journal" aria-label="Journal entries on selected day" hidden></section>
         <section id="calendar-day-stream" aria-label="Tasks and journal entries on selected day" hidden></section>
@@ -70,26 +92,24 @@
             <span>A new day has started. Your entry is still open.</span>
             <button type="button" class="quiet" data-action="today">Go to today</button>
           </div>
-          <button type="button" id="journal-back" class="quiet calendar-back" data-action="journal-back" hidden></button>
+          <div class="journal-reader-actions">
+            <button type="button" id="journal-back" class="quiet calendar-back" data-action="journal-back" hidden></button>
+            <button type="button" class="quiet" data-action="journal-edit" hidden>Edit</button>
+            <button type="button" class="icon" data-action="journal-entry-menu" aria-label="Entry options" title="Entry options" hidden><svg class="ui-icon icon-ellipsis" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-ellipsis"></use></svg></button>
+          </div>
           <div class="journal-toolbar">
             <div class="journal-views" role="group" aria-label="Journal view">
               <button type="button" data-action="journal-view" data-id="timeline" aria-pressed="true">Timeline</button>
-              <button type="button" data-action="journal-month">Calendar</button>
-              <button type="button" id="journal-books-shortcut" data-action="journal-view" data-id="books">Books</button>
+              <button type="button" id="journal-books-shortcut" data-action="journal-view" data-id="books" aria-pressed="false">Books</button>
             </div>
             <button type="button" class="quiet journal-write-action journal-write-now" data-action="start-writing">Write entry</button>
+            <button type="button" class="icon journal-calendar" data-action="journal-month" aria-label="Journal calendar" title="Journal calendar"><svg class="ui-icon icon-calendar-days" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar-days"></use></svg></button>
             <details class="action-disclosure journal-tools"><summary aria-label="More journal options" title="More journal options"><svg class="ui-icon icon-ellipsis" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-ellipsis"></use></svg></summary><div class="action-items">
               <div id="journal-filters" hidden></div>
-              <button type="button" class="quiet" data-action="journal-view" data-id="books">Books</button>
-              <button type="button" class="quiet" data-action="journal-view" data-id="day">Day</button>
-              <button type="button" class="quiet" data-action="journal-view" data-id="gallery">Gallery</button>
               <button type="button" class="quiet" data-action="journal-search"><svg class="ui-icon icon-search" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-search"></use></svg> Find entries</button>
               <button type="button" class="quiet" data-action="journal-template">Templates</button>
               <button type="button" class="quiet" data-action="journal-export">Export journal</button>
-              <button type="button" class="quiet" id="journal-capture-widget" data-action="pin-capture-widget" data-id="journal" hidden>Write journal widget</button>
-              <button type="button" class="quiet" data-action="journal-tag-widget" hidden>Tag widget</button>
               <button type="button" class="quiet" data-action="journal-trash">Trash</button>
-              <button type="button" class="quiet" data-action="journal-review" aria-controls="journal-review" aria-expanded="false">Review</button>
             </div></details>
           </div>
           <section id="journal-library" aria-label="Journal library" hidden>
@@ -98,7 +118,6 @@
           </section>
           <section id="journal-books" aria-label="Books" hidden></section>
           <div id="journal-day">
-          <section id="journal-review" class="journal-review" aria-labelledby="journal-review-title" hidden></section>
           <div class="journal-layout">
             <div class="journal-writing">
               <section id="journal-day-timeline" aria-label="Entries on selected day"></section>
@@ -111,13 +130,19 @@
       </div>
     </div>
   </main>
+  <div class="mobile-dock">
+    <div id="mobile-inline" hidden></div>
+    <div id="capture-bar">
+      <button type="button" class="quiet nav-add" data-action="add"><svg class="ui-icon icon-plus" aria-hidden="true" viewBox="0 0 24 24"><use href="#ki-plus"></use></svg><span>Add task</span></button>
+      <button type="button" class="quiet" id="calendar-write" data-action="calendar-write" hidden><svg class="ui-icon icon-pen-line" aria-hidden="true" viewBox="0 0 24 24"><use href="#ki-pen-line"></use></svg>Write entry</button>
+    </div>
   <nav class="mobile-nav" aria-label="Workspace">
     <button class="nav-item" data-action="workspace-today" aria-pressed="true"><svg class="ui-icon icon-sun" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-sun"></use></svg><span>Today</span></button>
+    <button class="nav-item" data-action="tasks-home" aria-controls="rail" aria-pressed="false"><svg class="ui-icon icon-list-checks" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-list-checks"></use></svg><span>Tasks</span></button>
     <button class="nav-item" data-action="open-calendar" aria-pressed="false"><svg class="ui-icon icon-calendar-days" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar-days"></use></svg><span>Calendar</span></button>
-    <button class="nav-item" data-action="toggle-rail" aria-controls="rail" aria-expanded="false"><svg class="ui-icon icon-folders" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folders"></use></svg><span>Lists</span></button>
     <button class="nav-item nav-journal" data-action="journal-open" aria-pressed="false"><svg class="ui-icon icon-notebook-pen" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-notebook-pen"></use></svg><span>Journal</span></button>
-    <button class="nav-item nav-add" data-action="add"><svg class="ui-icon icon-plus" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"></use></svg><span>Add task</span></button>
   </nav>
+  </div>
 </div>
 <dialog id="sheet" aria-labelledby="sheet-title">
   <div class="sheet-body" id="sheet-content"></div>

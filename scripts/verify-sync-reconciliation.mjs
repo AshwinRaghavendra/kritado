@@ -59,6 +59,27 @@ function client(cloud,values=new Map()){
   };
 }
 
+// Reordering is independent of task sorting, concurrent list renames and backup restore.
+{
+  const cloud=await workspace(),first=client(cloud),second=client(cloud);
+  first.edit('list/a',{id:'a',name:'Garden',group:'Home',sort:'manual'});
+  first.edit('list/b',{id:'b',name:'Work'});
+  await first.sync();await second.sync();
+  first.edit('list/a',{...first.values.get('list/a'),railRank:2});
+  first.edit('list/b',{...first.values.get('list/b'),railRank:1});
+  second.edit('list/a',{...second.values.get('list/a'),name:'Balcony'});
+  await first.sync();await second.sync();await first.sync();
+  for(const replica of [first,second]){
+    const records=readBackup(writeBackup(replica.records()));
+    const {orderedLists}=await import('../app/list-order.js');
+    const rows=orderedLists(records.filter(r=>r.kind==='list').map(r=>r.value));
+    assert.deepEqual(rows.map(row=>row.name),['Work','Balcony']);
+    assert.equal(rows[1].railRank,2);
+    assert.equal(rows[1].sort,'manual');
+    assert.equal(rows[1].group,'Home');
+  }
+}
+
 // Both versions fit the shared text limit, yet the serialized record exceeds
 // 240,000 UTF-8 bytes. A fresh reader and backup must keep both complete.
 {

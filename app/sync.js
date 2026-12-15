@@ -3,7 +3,7 @@ import {uploadFile,downloadFile,manifestFor,checkManifest,UnsupportedLocalFile,R
 import {readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
-import {appleBatchCipher} from './sync-crypto.js';
+import {appleBatchCipher,withFileCipher} from './sync-crypto.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -26,7 +26,8 @@ export async function batchCipher(rawKey,workspace){
   if(!crypto.subtle)return appleBatchCipher(rawKey,workspace);
   const key=await crypto.subtle.importKey('raw',bytes64(rawKey),'AES-GCM',false,['encrypt','decrypt']);
   const aad=name=>encoder.encode('Kritado 2/'+workspace+'/'+name);
-  return {
+  const fileAAD=name=>encoder.encode('Kritado 4/'+workspace+'/'+name);
+  return withFileCipher({
     async seal(name,value){
       const iv=crypto.getRandomValues(new Uint8Array(12));
       const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(name)},key,encoder.encode(JSON.stringify(value)));
@@ -38,7 +39,14 @@ export async function batchCipher(rawKey,workspace){
       const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12),additionalData:aad(name)},key,raw.slice(12));
       return JSON.parse(decoder.decode(clear));
     }
-  };
+  },async(name,raw)=>{
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:fileAAD(name)},key,raw);
+    return base64Bytes(iv)+base64Bytes(new Uint8Array(body));
+  },async(name,text)=>{
+    const raw=bytes64(text);
+    return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.subarray(0,12),additionalData:fileAAD(name)},key,raw.subarray(12)));
+  });
 }
 
 const localSettings=['welcomeSeen','focus','backupSince','lastBackup','backupDismissed','reminderPrivacy'];
@@ -58,6 +66,7 @@ const skeletons={
   settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
 };
 const optionalFields={
+  list:['railRank'],
   task:['createdZone','completedLocal','calendarStart','calendarAlarms','checkBack'],
   journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
   template:['list','items','prompt'],settings:['journalTemplates']
@@ -114,6 +123,9 @@ function complete(kind,value){
 // Inline file markers are reserved only on a line of their own. Never strip an
 // attachment from the saved record when preparing its portable representation.
 const mediaLine=/^\[\[file:([A-Za-z0-9:_-]{1,100})\]\]$/gm;
+function fileLinks(value){
+  return [...(value?.attachments||[]),...(value?.history||[]).flatMap(v=>v.attachments||[])];
+}
 function withoutMedia(value,excluded){
   if(!value||!excluded.size)return value;
   const clean={...value};
@@ -121,6 +133,27 @@ function withoutMedia(value,excluded){
   if(typeof value.body==='string')clean.body=value.body.replace(mediaLine,(token,id)=>excluded.has(id)?'':token);
   if(Array.isArray(value.history)&&typeof value.body==='string')clean.history=value.history.map(v=>withoutMedia(v,excluded));
   return clean;
+}
+// Cloud listings are unordered. Materialize text immediately, but keep missing
+// links only in the sync shadow. Replaying the unseen batch after the file
+// arrives restores them without publishing a spurious removal from this device.
+async function availableMedia(value,base,read,textOnly,available=new Set()){
+  const ids=[...new Set(fileLinks(value))].filter(id=>!available.has(id)),absent=new Set();
+  let pending=false;
+  for(let i=0;i<ids.length;i+=20){
+    const page=ids.slice(i,i+20).map(id=>'attachment/'+id);
+    const files=new Map((await read(page)).rows.map(row=>[row.key,row]));
+    for(const key of page){
+      const file=files.get(key),id=key.slice(11);
+      if(file?.value){available.add(id);continue;}
+      absent.add(id);
+      // Older text-only writers left excluded media in revisions.
+      if((!file?.shadow||!shadow(file).gone)&&(!textOnly||value.attachments?.includes(id)))pending=true;
+    }
+  }
+  if(absent.size)base.unavailable=[...absent];
+  else delete base.unavailable;
+  return {value:withoutMedia(value,absent),pending};
 }
 function withDeviceMedia(normalized,row){
   const local=row.value,blocked=new Set(row.blockedLinks);
@@ -130,7 +163,6 @@ function withDeviceMedia(normalized,row){
   if(localFiles.length){
     normalized.attachments=sameValue(original.attachments,normalized.attachments||[])?local.attachments:
       [...new Set([...(normalized.attachments||[]),...localFiles])];
-    if(normalized.attachments.length>25)throw Error('The merged attachments exceed the limit. Move a file to another item and sync again.');
   }
   if(typeof local.body!=='string')return normalized;
   const history=normalized.history||[];
@@ -169,6 +201,7 @@ const later=([clock,actor],stamp)=>!stamp||clock>stamp[0]||clock===stamp[0]&&act
 function forgetDeleted(base,stamp){
   base.removed=stamp;
   delete base.hidden;
+  delete base.unavailable;
   for(const [field,version] of Object.entries(base.stamps))if(!later(version,stamp)){
     delete base.values[field];delete base.stamps[field];
   }
@@ -261,7 +294,14 @@ function applyFields(base,change,clock,actor){
 async function prepareLocal(s,transport){
   const clock=s.clock+1,changes=[],shadows=[];
   let size=0;
-  for(const row of s.rows){
+  // Native dirty pages put attachment keys first. Send independent text now,
+  // then publish originals before their links. A refused original is excluded
+  // by the host before we re-read the owner, including journal revisions.
+  const dirtyFiles=new Set(s.dirty.filter(k=>k.startsWith('attachment/')).map(k=>k.slice(11)));
+  const priority=row=>row.key.startsWith('attachment/')?row.value?1:3:
+    fileLinks(row.value).some(id=>dirtyFiles.has(id))?2:0;
+  const rows=dirtyFiles.size?[...s.rows].sort((a,b)=>priority(a)-priority(b)):s.rows;
+  for(const row of rows){
     if(!s.dirty.includes(row.key))continue;
     const base=shadow(row),kind=row.key.split('/')[0],isFile=kind==='attachment';
     if(isFile&&changes.length)break;
@@ -272,7 +312,8 @@ async function prepareLocal(s,transport){
       return {clock,changes,shadows,blocked:row.key};
     }
     if(row.blockedLinks?.length)value=withoutMedia(value,new Set(row.blockedLinks));
-    const before=shown(row.key,base);
+    // Locally withheld links are not user removals.
+    const before=withoutMedia(shown(row.key,base),new Set(base.unavailable));
     if(kind==='book')for(const id of base.hidden||[])delete before.entries[id];
     const previous=kind==='settings'&&!Object.keys(base.values).length?project(row.key,{}):kind==='book'?visibleBook(before):before;
     let fields=null,links,members;
@@ -322,7 +363,7 @@ export function decodeBatch(name,changes){
       if(!item.key.startsWith('book/'))throw Error('Invalid book references.');
       bookEntryRanks(item.members,true);
     }
-    if(Object.hasOwn(item,'links')&&(!Array.isArray(item.links)||item.links.length>50||!/^(journal|task)\//.test(item.key)))throw Error('Invalid attachment references.');
+    if(Object.hasOwn(item,'links')&&(!Array.isArray(item.links)||!/^(journal|task)\//.test(item.key)))throw Error('Invalid attachment references.');
     if(item.links?.some(link=>typeof link?.id!=='string'||!/^[a-zA-Z0-9:_-]{1,100}$/.test(link.id)||
       Object.hasOwn(Object.prototype,link.id)||typeof link.present!=='boolean'||Object.keys(link).length!==2))throw Error('Invalid attachment reference.');
     if(item.key.startsWith('journal/')&&typeof item.fields?.body==='string'){
@@ -412,7 +453,7 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
       const asset=await call('asset',{id});
       if(!asset&&historical)return null;
       if(!asset)throw changedDuringLink();
-      try{localFiles.set(id,await manifestFor(asset,textOnly));}
+      try{localFiles.set(id,await manifestFor(asset,textOnly,call));}
       catch(error){
         if(!(error instanceof UnsupportedLocalFile))throw error;
         localFiles.set(id,null);
@@ -498,6 +539,63 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
   return read();
 }
 
+// Some older clients marked an owner seen before its original had arrived.
+// Check existing records once on upgrade, then revisit only affected keys.
+// The original links stay in protected shadows. The checkpoint holds opaque
+// record IDs only, and is written before hiding a link so a pause is harmless.
+const linkRepairKey='kritado.sync.fileLinks.v1';
+const linkRepairs=new Map();
+const unavailableFile='Sync incomplete. A linked attachment is unavailable. Sync the original device, then try again.';
+async function repairLegacyLinks(state,call,read,save,flush,textOnly){
+  const {actor}=state,storage=globalThis.localStorage;
+  let keys=linkRepairs.get(actor);
+  if(!keys){
+    let previous;
+    try{previous=JSON.parse(storage?.getItem(linkRepairKey));}catch{/* Recheck the device. */}
+    keys=new Set(previous?.actor===actor&&Array.isArray(previous.keys)?
+      previous.keys.filter(k=>typeof k==='string'&&recordKey.test(k)&&/^(task|journal)\//.test(k)):[]);
+    if(state.clock&&previous?.actor!==actor){
+      const records=await call('load');
+      const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
+      const candidates=[];
+      for(const {kind,value} of records)if(kind==='task'||kind==='journal'){
+        const ids=fileLinks(value),key=kind+'/'+value.id;
+        if(ids.some(id=>!files.has(id)))keys.add(key);
+        else if(state.excludedFile&&ids.length)candidates.push(key);
+      }
+      for(let i=0;i<candidates.length;i+=20){
+        for(const row of (await read(candidates.slice(i,i+20))).rows)
+          if(row.blockedLinks?.length&&row.shadow&&fileLinks(shown(row.key,shadow(row))).some(id=>row.blockedLinks.includes(id)))
+            keys.add(row.key);
+      }
+    }
+    storage?.setItem(linkRepairKey,JSON.stringify({actor,keys:[...keys]}));
+    linkRepairs.set(actor,keys);
+  }
+  if(!keys.size)return;
+  for(const key of keys){
+    let current=await read([key]),row=current.rows.find(r=>r.key===key);
+    if(current.dirty.length||current.pending)throw Error('Workspace changed during attachment repair. Sync again.');
+    if(!row?.value){keys.delete(key);continue;}
+    // An older uploader may already have sent a link before discovering it
+    // could not transfer the original. Publish the ordinary filtered edit.
+    if(row.blockedLinks?.length&&row.shadow&&fileLinks(shown(key,shadow(row))).some(id=>row.blockedLinks.includes(id))){
+      await flush({...current,dirty:[key]});
+      current=await read([key]);row=current.rows.find(r=>r.key===key);
+      if(current.dirty.length||current.pending||!row?.value)throw Error('Workspace changed during attachment repair. Sync again.');
+    }
+    const base=shadow(row),kind=key.split('/')[0];
+    const original=base.unavailable?withDeviceMedia(project(key,shown(key,base)),row):row.value;
+    const {value,pending}=await availableMedia(original,base,read,textOnly);
+    const restored={...value,id:row.value.id};
+    if(!sameValue(row.value,restored))
+      await save(current,{shadows:[{key,shadow:JSON.stringify(base)}]},[{kind,value:restored}]);
+    if(!pending)keys.delete(key);
+  }
+  storage?.setItem(linkRepairKey,JSON.stringify({actor,keys:[...keys]}));
+  if(keys.size)throw Error(unavailableFile);
+}
+
 // Older writers excluded a photo from the current entry but left its file ID
 // inside revisions. Repair only after all available files have been received.
 // Never change a local-only original or a still-pending attachment.
@@ -541,12 +639,45 @@ async function repairHistory(state,call,read,save){
 // can commit only against the revision it read, including native widget changes.
 export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,commitRecords=data=>call('commit',data),onProgress=()=>{},canApply=()=>true,resolveConflicts}){
   const transport={drive,cipher,textOnly,call,onProgress};
-  const read=(keys=[],names=[])=>call('syncRead',{workspace,keys,names});
+  // A received file can be linked from several records or revisions. Cache
+  // verified IDs only within this sync and invalidate on external edits.
+  const available=new Set();
+  let owners,revision;
+  async function read(keys=[],names=[]){
+    const state=await call('syncRead',{workspace,keys,names});
+    if(state.rev!==revision){
+      available.clear();owners=null;revision=state.rev;
+    }
+    return state;
+  }
+  // A purge can deliver many file tombstones in a row. Load owners once,
+  // retain only linked rows and invalidate on a concurrent local revision.
+  function rememberOwner(row){
+    if(row.kind!=='task'&&row.kind!=='journal')return;
+    const key=row.kind+'/'+(row.value?.id??row.id);
+    if(fileLinks(row.value).length)owners.set(key,row);
+    else owners.delete(key);
+  }
+  async function unlinkOwners(id,upsert){
+    if(!owners){
+      owners=new Map();
+      for(const row of await call('load'))rememberOwner(row);
+    }
+    for(const {kind,value} of owners.values())if(fileLinks(value).includes(id))
+      upsert.push({kind,value:withoutMedia(value,new Set([id]))});
+  }
   async function save(s,meta,upsert=[],drop=[]){
     if(!canApply())throw Error('Sync paused while editing. Changes are saved on this device.');
     const data={upsert,drop,syncTxn:{workspace,rev:s.rev,clock:s.clock,pending:'',seen:'',shadows:[],...meta}};
     if(upsert.length||drop.length)await commitRecords(data);
     else await call('commit',data);
+    revision=s.rev+1;
+    for(const row of [...upsert,...drop]){
+      if(row.kind==='attachment'){
+        if(row.value)available.add(row.value.id);
+        else available.delete(row.id);
+      }else if(owners)rememberOwner(row);
+    }
   }
   async function flush(s){
     while(s.pending||s.dirty.length){
@@ -566,7 +697,8 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
       s=await read();
     }
   }
-  await flush(await compareOnLink(await read(),read,save,transport,resolveConflicts));
+  const initial=await read();
+  await flush(await compareOnLink(initial,read,save,transport,resolveConflicts));
   let rejected=null,missing=false,retryable=null,checkHistory=false;
   const needsRescan=()=>missing||retryable||(drive.service==='iCloud'&&rejected);
   async function pull(incremental){
@@ -613,6 +745,14 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
           }
           if(kind==='journal'&&textOnly&&(change.fields?.body?.includes('[[file:')||
             change.fields?.history?.some(v=>v.attachments?.length||v.body.includes('[[file:'))))checkHistory=true;
+          if(!base.gone&&(kind==='task'||kind==='journal')){
+            const media=await availableMedia(value,base,read,textOnly,available);
+            value=media.value;
+            if(media.pending){
+              incomplete=true;
+              retryable??=Error(unavailableFile);
+            }
+          }
           let serialized=JSON.stringify(base);
           if(serialized.length>1500000){
             incomplete=true;
@@ -623,19 +763,25 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
             if(kind==='settings'){
               const keep=Object.fromEntries(localSettings.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]]));
               upsert.push({kind,value:{id,...keep}});
-            }else drop.push({kind,id});
+            }else{
+              if(kind==='attachment'){
+                // A tombstone can precede the owner's unlink batch. Remove any
+                // visible links in the same transaction as the original.
+                await unlinkOwners(id,upsert);
+              }
+              drop.push({kind,id});
+            }
           }
           else if(!base.gone&&complete(kind,value)){
             if(kind==='attachment'){
               if(base.fetchFile||!row.value||!equal(oldManifest,value.file)||row.value.name!==value.name||row.value.mime!==value.mime){
-                try{upsert.push({kind,value:await downloadFile(id,value,transport)});}
+                try{upsert.push({kind,value:await downloadFile(id,value,transport,received)});}
                 catch(error){
                   if(!(error instanceof RejectedAttachment))throw error;
                   // Attachment batches contain one record. Keep it unseen for recovery.
                   rejected??=new Error(error.message+' Check '+name+' in your cloud workspace.');
                   continue batches;
                 }
-                received.push(...value.file.parts);
                 if(base.fetchFile){delete base.fetchFile;serialized=JSON.stringify(base);}
               }
             }else{
@@ -736,6 +882,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
     pendingBookMigrations.delete(workspace);
   }
   await flush(final);
+  await repairLegacyLinks({...initial,excludedFile:final.excludedFile},call,read,save,flush,textOnly);
   if(rejected)throw rejected;
   if(textOnly&&(checkHistory||!checkedHistory.has(final.actor)))await repairHistory(final,call,read,save);
   await pruneDeletedShadows({workspace,actor:final.actor,call});

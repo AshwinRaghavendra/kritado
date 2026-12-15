@@ -8,7 +8,11 @@ function localClock(timestamp){
 
 // Historical actions keep their recorded local day and clock when traveling.
 export function calendarStream(day,tasks,entries){
-  const cell=calendarIndex(tasks,true).get(day);
+  return calendarDayItems(day,calendarIndex(tasks,true).get(day),entries);
+}
+
+// Week and Month already have a shared date index. Use the same deduplication and clocks as Day.
+export function calendarDayItems(day,cell,entries){
   const items=[];
   if(cell){
     const unique=new Set([...cell.plan,...cell.due,...cell.done,...(cell.reminders||[])]);

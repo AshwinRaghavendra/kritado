@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 import WidgetKit
@@ -16,6 +17,101 @@ actor Workspace {
         let opened = try Store()
         store = opened
         return try operation(opened)
+    }
+
+    // UIKit lends the provider's temporary URL only for its callback. Open
+    // the descriptor there, then copy off the main thread one block at a time.
+    func importFile(_ source: (handle: FileHandle, size: Int), purpose: String, limit: Int) async throws -> [String: Any] {
+        let (handle, size) = source
+        defer { try? handle.close() }
+        let changed = HostError(message: "The file changed while being copied. Choose it again.")
+        var streamed = (purpose == "attachment" || purpose == "photo" || purpose == "captureImage") && size > ShareInbox.fileLimit
+        if purpose == "backup", size >= 8 {
+            let magic = try handle.read(upToCount: 8)
+            streamed = magic == Data("KRITADO\u{3}".utf8) || magic == Data("{\"v\":3,\"".utf8)
+            try handle.seek(toOffset: 0)
+        }
+        if !streamed {
+            guard size <= limit else { throw HostError(message: "The selected file is too large for this action.") }
+            guard let bytes = try handle.read(upToCount: size + 1), bytes.count == size else { throw changed }
+            return ["content": bytes.base64EncodedString()]
+        }
+        let id = UUID().uuidString.lowercased()
+        do {
+            var offset = 0
+            while offset < size {
+                try Task.checkCancellation()
+                let count = min(Store.partBytes, size - offset)
+                guard let block = try handle.read(upToCount: count), block.count == count else { throw changed }
+                try perform { try $0.stagePart(id: id, index: offset / Store.partBytes, bytes: block) }
+                offset += count
+                await Task.yield()
+            }
+            guard (try handle.read(upToCount: 1))?.isEmpty != false else { throw changed }
+            return ["id": id, "byteLength": size, "staged": true]
+        } catch {
+            try? perform { try $0.removeDraftFile(id) }
+            throw error
+        }
+    }
+
+    @discardableResult
+    func exportFile(id: String, draft: Bool, to file: URL, verifying: Bool = false) async throws -> String? {
+        let key = draft ? "draft" : "asset"
+        guard let row = try perform({ try $0.syncRows("SELECT stream,size FROM file_streams WHERE \(key)=?", [id]).first }),
+              let size = Int(row[1]), size > 0 else { throw HostError(message: "This file is unavailable.") }
+        try Data().write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+        let handle = try FileHandle(forWritingTo: file)
+        var hash = verifying ? SHA256() : nil
+        do {
+            var offset = 0
+            while offset < size {
+                try Task.checkCancellation()
+                let bytes = try perform { try $0.filePart(stream: row[0], index: offset / Store.partBytes) }
+                guard bytes.count == min(Store.partBytes, size - offset) else { throw HostError(message: "Incomplete attachment.") }
+                hash?.update(data: bytes)
+                try handle.write(contentsOf: bytes)
+                offset += bytes.count
+                await Task.yield()
+            }
+            try handle.synchronize()
+            try handle.close()
+            return hash?.finalize().map { String(format: "%02x", $0) }.joined()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+    }
+
+    // ImageIO and PDFKit can sample from a URL without materializing an
+    // entire original in WKWebView. The caller discards the protected copy.
+    func previewFile(id: String, draft: Bool) async throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try await exportFile(id: id, draft: draft, to: file)
+            return file
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+    }
+
+    func pdfSource(id: String) async throws -> (data: Data?, file: URL?) {
+        let stream = try perform { try $0.syncRows("SELECT draft IS NOT NULL FROM file_streams WHERE asset=? OR draft=? ORDER BY draft IS NOT NULL LIMIT 1", [id, id]).first }
+        if let stream {
+            let draft = stream[0] == "1"
+            let header = try perform { try $0.filePart(id: id, index: 0, draft: draft) }
+            guard header.starts(with: "%PDF-".utf8) else { throw HostError(message: "Invalid PDF file.") }
+            return (nil, try await previewFile(id: id, draft: draft))
+        }
+        let text = try perform { store in
+            let saved = try store.asset(id: id)
+            return try (saved?["content"] as? String) ?? store.readDraftFile(id)
+        }
+        guard text.utf8.count <= 6_990_508, let bytes = Data(base64Encoded: text), bytes.starts(with: "%PDF-".utf8) else {
+            throw HostError(message: "Invalid PDF file.")
+        }
+        return (bytes, nil)
     }
 }
 
@@ -46,6 +142,11 @@ final class Store {
         try execute("CREATE INDEX IF NOT EXISTS task_reminders ON records(kind) WHERE " + Self.activeReminder)
         try execute("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS draft_files(id TEXT PRIMARY KEY,content TEXT NOT NULL,size INTEGER NOT NULL,touched INTEGER NOT NULL)")
+        // The workspace's iOS data protection covers these pages too. Publishing a
+        // draft changes only the owner, without copying every block again.
+        try execute("CREATE TABLE IF NOT EXISTS file_streams(stream INTEGER PRIMARY KEY AUTOINCREMENT,draft TEXT UNIQUE,asset TEXT UNIQUE,size INTEGER NOT NULL,touched INTEGER NOT NULL,CHECK((draft IS NULL)<>(asset IS NULL)))")
+        try execute("CREATE TABLE IF NOT EXISTS file_parts(stream INTEGER NOT NULL,seq INTEGER NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(stream,seq))")
+        try execute("CREATE TRIGGER IF NOT EXISTS retire_parts AFTER DELETE ON file_streams BEGIN DELETE FROM file_parts WHERE stream=OLD.stream; END")
         try execute("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)")
         try execute("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)")
         try prepareSync()
@@ -115,7 +216,11 @@ final class Store {
     }
 
     func attachmentSize() throws -> Int {
-        let stmt = try statement("SELECT coalesce(sum(length(json_extract(payload,'$.content'))),0) FROM records WHERE kind='attachment'", [])
+        let stmt = try statement("""
+            SELECT coalesce(sum(length(json_extract(payload,'$.content'))),0)
+                + (SELECT coalesce(sum(((size+2)/3)*4),0) FROM file_streams WHERE asset IS NOT NULL)
+            FROM records WHERE kind='attachment'
+            """, [])
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW else { throw HostError(message: "Could not check attachment storage.") }
         return Int(sqlite3_column_int64(stmt, 0))
@@ -306,8 +411,7 @@ final class Store {
                 throw HostError(message: "Disconnect cloud sync before replacing this workspace.")
             }
             if replace {
-                try writeDrafts(data["drafts"] as? String ?? "[]")
-                try execute("DELETE FROM draft_files")
+                try execute("DELETE FROM file_streams WHERE asset IS NOT NULL")
                 try execute("DELETE FROM records")
                 if hasSticky {
                     try execute("DELETE FROM sticky.task_lists")
@@ -322,26 +426,18 @@ final class Store {
             for row in drop {
                 let (kind, id) = try identity(row, row)
                 try execute("DELETE FROM records WHERE kind=? AND id=?", [kind, id])
+                if kind == "attachment" { try execute("DELETE FROM file_streams WHERE asset=?", [id]) }
                 if hasSticky && kind == "journal" {
                     try execute("DELETE FROM sticky.notes WHERE id=?", [id])
                     reloadSticky = sqlite3_changes(db) > 0 || reloadSticky
                     if !tag.isEmpty { try execute("DELETE FROM tag_widget_entries WHERE id=?", [id]) }
                 }
             }
-            var hasAttachments = false
             for row in upsert {
                 guard var value = row["value"] as? [String: Any] else { throw HostError(message: "Invalid record.") }
                 let (kind, id) = try identity(row, value)
                 if kind == "attachment" {
-                    if value["draftFile"] != nil {
-                        guard !replace, sync == nil, value["content"] == nil, value["draftFile"] as? String == id else { throw HostError(message: "Invalid draft attachment.") }
-                        value["content"] = try readDraftFile(id)
-                        value.removeValue(forKey: "draftFile")
-                    }
-                    guard let base64 = value["content"] as? String, Self.validAttachment(base64) else {
-                        throw HostError(message: "Choose a valid attachment under 5 MB.")
-                    }
-                    hasAttachments = true
+                    try publishAttachment(id, value: &value)
                 }
                 let bytes = try JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
                 let payload = String(decoding: bytes, as: UTF8.self)
@@ -360,8 +456,11 @@ final class Store {
                     reloadSticky = sqlite3_changes(db) > 0 || reloadSticky
                 }
             }
-            if hasAttachments, try attachmentSize() > 96 * 1024 * 1024 {
-                throw HostError(message: "Workspace attachment storage is full. Export a backup, then remove unused files.")
+            if replace {
+                // Restore inputs stay staged until every replacement has succeeded.
+                try writeDrafts(data["drafts"] as? String ?? "[]")
+                try execute("DELETE FROM draft_files")
+                try execute("DELETE FROM file_streams WHERE draft IS NOT NULL")
             }
             if !tag.isEmpty && !replace { reloadTag = try refreshTagPreview() }
             if listsChanged && hasSticky && !replace { reloadLists = try refreshListWidgets() }
@@ -394,6 +493,7 @@ final class Store {
         guard value.utf16.count <= 900_000 else { throw HostError(message: "The saved drafts exceed the storage limit.") }
         try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value])
         try execute("DELETE FROM draft_files WHERE touched<strftime('%s','now')-86400 AND instr(?,id)=0", [value])
+        try execute("DELETE FROM file_streams WHERE draft IS NOT NULL AND touched<strftime('%s','now')-86400 AND instr(?,draft)=0", [value])
     }
     private static func validAttachment(_ text: String) -> Bool {
         guard !text.isEmpty, text.utf8.count <= 6_990_508, let decoded = Data(base64Encoded: text) else { return false }
@@ -405,10 +505,9 @@ final class Store {
     }
     func putDraftFile(_ id: String, _ content: String) throws {
         let key = try draftFileId(id)
-        guard Self.validAttachment(content) else { throw HostError(message: "Choose an attachment under 5 MB.") }
+        guard Self.validAttachment(content) else { throw HostError(message: "Invalid attachment data.") }
         let size = String(content.utf8.count)
-        try execute("INSERT OR REPLACE INTO draft_files SELECT ?,?,?,strftime('%s','now') WHERE (SELECT coalesce(sum(size),0)+?<=41943040 AND count(*)<250 FROM draft_files WHERE id<>?)", [key,content,size,size,key])
-        guard sqlite3_changes(db) == 1 else { throw HostError(message: "Saved draft attachments are full.") }
+        try execute("INSERT OR REPLACE INTO draft_files VALUES(?,?,?,strftime('%s','now'))", [key,content,size])
     }
     func readDraftFile(_ id: String) throws -> String {
         guard let text = try syncRows("SELECT content FROM draft_files WHERE id=?", [draftFileId(id)]).first?.first else { throw HostError(message: "Draft attachment is unavailable.") }
@@ -416,5 +515,72 @@ final class Store {
     }
     func removeDraftFile(_ id: String) throws {
         try execute("DELETE FROM draft_files WHERE id=?", [draftFileId(id)])
+        try execute("DELETE FROM file_streams WHERE draft=?", [id])
+    }
+
+    static let partBytes = 384 * 1024
+
+    func stagePart(id: String, index: Int, bytes: Data) throws {
+        let draft = try draftFileId(id)
+        guard index >= 0, index < Int.max / Self.partBytes, (1...Self.partBytes).contains(bytes.count) else {
+            throw HostError(message: "Invalid attachment part.")
+        }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if index == 0 {
+                try execute("INSERT INTO file_streams(draft,size,touched) VALUES(?,0,strftime('%s','now'))", [draft])
+            }
+            // A repeated, missing or out-of-order block, including a block
+            // after a short final block, can never advance the byte count.
+            try execute("UPDATE file_streams SET size=size+?,touched=strftime('%s','now') WHERE draft=? AND size=?",
+                        [String(bytes.count), draft, String(index * Self.partBytes)])
+            guard sqlite3_changes(db) == 1 else { throw HostError(message: "Attachment part is out of order.") }
+            let stmt = try statement("INSERT INTO file_parts SELECT stream,?2,?3 FROM file_streams WHERE draft=?1", [draft,String(index)])
+            defer { sqlite3_finalize(stmt) }
+            let status = bytes.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) in
+                sqlite3_bind_blob(stmt, 3, ptr.baseAddress, Int32(ptr.count), transient)
+            }
+            guard status == SQLITE_OK, sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else {
+                throw HostError(message: "Could not save the file. Check available storage.")
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func filePart(id: String, index: Int, draft: Bool) throws -> Data {
+        let key = draft ? "draft" : "asset"
+        guard let stream = try syncRows("SELECT stream FROM file_streams WHERE \(key)=?", [id]).first?.first else {
+            throw HostError(message: "This file is unavailable.")
+        }
+        return try filePart(stream: stream, index: index)
+    }
+    func filePart(stream: String, index: Int) throws -> Data {
+        let stmt = try statement("SELECT bytes FROM file_parts WHERE stream=? AND seq=?", [stream, String(index)])
+        defer { sqlite3_finalize(stmt) }
+        guard index >= 0, sqlite3_step(stmt) == SQLITE_ROW, let pointer = sqlite3_column_blob(stmt, 0) else {
+            throw HostError(message: "This file part is unavailable.")
+        }
+        return Data(bytes: pointer, count: Int(sqlite3_column_bytes(stmt, 0)))
+    }
+
+    private func publishAttachment(_ id: String, value: inout [String: Any]) throws {
+        try execute("DELETE FROM file_streams WHERE asset=?", [id])
+        value.removeValue(forKey: "staged")
+        if let staging = value.removeValue(forKey: "draftFile") {
+            guard let key = staging as? String, value["content"] == nil else { throw HostError(message: "Invalid draft attachment.") }
+            if let length = value["byteLength"] as? Int, length > 0 {
+                try execute("UPDATE file_streams SET draft=NULL,asset=? WHERE draft=? AND size=?", [id,try draftFileId(key),String(length)])
+                guard sqlite3_changes(db) == 1 else { throw HostError(message: "The file is incomplete. Choose it again.") }
+                return
+            }
+            value["content"] = try readDraftFile(key)
+        }
+        value.removeValue(forKey: "byteLength")
+        guard let content = value["content"] as? String, Self.validAttachment(content) else {
+            throw HostError(message: "Invalid attachment data.")
+        }
     }
 }

@@ -51,7 +51,7 @@ function action(name,label,css='',id=''){
 export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,exportBook,sharing,render,notify=()=>{}}){
   let bookId='',arranging=false,lastMarkup='';
 
-  const bookmarkKey=()=> 'kritado.book.position.'+bookId;
+  const bookmarkKey=(id=bookId)=> 'kritado.book.position.'+id;
   function remember(id){
     if(data.book.get(bookId)?.entries&&Object.hasOwn(data.book.get(bookId).entries,id))localStorage.setItem(bookmarkKey(),id);
   }
@@ -60,8 +60,10 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(!book)return '';
     const chapters=chaptersInBook(data.journal,book),i=chapters.findIndex(e=>e.id===id);
     if(i<0)return '';
-    const link=(entry,name)=>entry?'<button class="quiet" data-action="book-read" data-id="'+escape(entry.id)+'">'+name+'</button>':'';
-    return '<span>'+escape(book.name)+' · '+(i+1)+' of '+chapters.length+'</span><div>'+link(chapters[i-1],'Previous chapter')+link(chapters[i+1],'Next chapter')+'</div>';
+    const link=(entry,name)=>'<button type="button" class="quiet" aria-label="'+name+' chapter"'+
+      (entry?' data-action="book-read" data-id="'+escape(entry.id)+'"':' disabled')+'>'+name+'</button>';
+    return '<span>'+escape(book.name)+' · '+(i+1)+' of '+chapters.length+'</span><div>'+link(chapters[i-1],'Previous')+
+      '<button type="button" class="quiet" data-action="journal-back">Contents</button>'+link(chapters[i+1],'Next')+'</div>';
   }
   function open(id=''){
     bookId=data.book.has(id)?id:'';
@@ -85,8 +87,11 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
   function shelf(){
     const rows=sortedBooks(data.book).map(book=>{
       const count=Object.keys(book.entries||{}).filter(id=>data.journal.has(id)&&!data.journal.get(id).deleted).length;
+      const last=localStorage.getItem(bookmarkKey(book.id));
+      const resume=last&&Object.hasOwn(book.entries||{},last)&&available(last)?data.journal.get(last):null;
       return '<li>'+action('open','<span class="book-title">'+icon('book-open')+'<span>'+escape(book.name)+'</span></span><span class="book-count">'+count+
-        (count===1?' entry':' entries')+'</span>'+icon('chevron-right'),'book-shelf-row',book.id)+'</li>';
+        (count===1?' entry':' entries')+'</span>'+icon('chevron-right'),'book-shelf-row',book.id)+
+        (resume?action('continue','Continue reading · '+escape(chapterTitle(resume)),'quiet book-continue',book.id):'')+'</li>';
     });
     return '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">Books</h1>'+
       '<div class="books-actions">'+action('import','Import book','quiet')+action('create',icon('plus')+'New book','quiet book-action')+'</div></header>'+
@@ -231,6 +236,12 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(bookAction==='import'){sharing.openImport('journal');return;}
     if(bookAction==='create'){nameForm(null);return;}
     if(bookAction==='open'){open(id);return;}
+    if(bookAction==='continue'){
+      const last=localStorage.getItem(bookmarkKey(id));
+      if(!last||!Object.hasOwn(data.book.get(id)?.entries||{},last)||!available(last)){open(id);return;}
+      bookId=id;arranging=false;
+      openChapter(data.journal.get(last));return;
+    }
     if(!book){open();return;}
     if(bookAction==='shelf'){open();return;}
     if(bookAction==='share'){sharing.shareBook(book,chaptersInBook(data.journal,book));return;}

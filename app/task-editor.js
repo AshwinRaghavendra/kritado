@@ -1,4 +1,4 @@
-import {checkedAttachment} from './sync-files.js';
+import {stageAttachment} from './sync-files.js';
 import {makeTask,localPlan} from './model.js';
 import {auditEdit} from './phase1.js';
 
@@ -10,21 +10,18 @@ export function taskFileIds(task,changes){
   return [...new Set([...(task.attachments||[]).filter(id=>!changes.removed.includes(id)),...changes.files.map(file=>file.id)])];
 }
 
-export async function stageTaskFile(form,task,asset,{native,current,changed}){
-  const file=checkedAttachment(asset), changes=taskChanges(form);
-  if(taskFileIds(task,changes).length>=25)throw Error('This task already has 25 files.');
-  await native('draftFilePut',{id:file.id,content:file.content});
+export async function stageTaskFile(form,task,asset,{native,current,changed,photo=false}){
+  const changes=taskChanges(form),file=await stageAttachment(asset,native,photo);
   if(!current(form)){
     await native('draftFileRemove',{id:file.id});
     return;
   }
-  changes.files.push({id:file.id,name:file.name,mime:file.mime});
+  changes.files.push(file);
   changed();
 }
 
 export function taskEditTransaction(previous,edited,changes,usedElsewhere){
   const attachments=taskFileIds(previous,changes);
-  if(attachments.length>25)throw Error('Keep up to 25 attachments on this task.');
   const task=auditEdit(previous,{...edited,attachments});
   const upsert=changes.files.map(file=>({kind:'attachment',value:{...file,draftFile:file.id}}));
   for(const child of changes.children){

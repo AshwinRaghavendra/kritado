@@ -29,21 +29,23 @@ namespace Kritado {
             var pairs=new List<string>();foreach(var f in fields)pairs.Add(Uri.EscapeDataString(f.Key)+"="+Uri.EscapeDataString(f.Value));return String.Join("&",pairs);
         }
         sealed class Response {public int status{get;set;} public string body{get;set;} public string retryAfter{get;set;}}
-        static Response Send(string url,string token,string type,string body,string method=null){
+        static Response Send(string url,string token,string type,string body,string method=null,byte[] upload=null,bool media=false){
             var req=(HttpWebRequest)WebRequest.Create(url);
             if(method!=null)req.Method=method;
             req.AllowAutoRedirect=false;req.Timeout=25000;req.ReadWriteTimeout=25000;
             if(token!="")req.Headers["Authorization"]="Bearer "+token;
-            if(body!=null){
+            if(body!=null||upload!=null){
                 req.Method="POST";req.ContentType=type;
-                var bytes=Encoding.UTF8.GetBytes(body);req.ContentLength=bytes.Length;
+                var bytes=upload??Encoding.UTF8.GetBytes(body);req.ContentLength=bytes.Length;
                 using(var output=req.GetRequestStream())output.Write(bytes,0,bytes.Length);
             }
             HttpWebResponse res;
             try{res=(HttpWebResponse)req.GetResponse();}catch(WebException e){res=e.Response as HttpWebResponse;if(res==null)throw new IOException("Google Drive is unreachable. Your edits are saved locally.");}
             using(res)using(var stream=res.GetResponseStream())using(var buffer=new MemoryStream()){
                 var b=new byte[8192];int n;while((n=stream.Read(b,0,b.Length))>0){if(buffer.Length+n>1800000)throw new IOException("Google response exceeds the sync limit.");buffer.Write(b,0,n);}
-                return new Response{status=(int)res.StatusCode,body=Encoding.UTF8.GetString(buffer.ToArray()),retryAfter=res.Headers["Retry-After"]};
+                var bytes=buffer.ToArray();
+                string text=media&&res.StatusCode==HttpStatusCode.OK?DriveFileBody.Download(bytes):Encoding.UTF8.GetString(bytes);
+                return new Response{status=(int)res.StatusCode,body=text,retryAfter=res.Headers["Retry-After"]};
             }
         }
         static void WritePage(Stream stream,string headers,string body){
@@ -154,8 +156,22 @@ namespace Kritado {
         internal void CancelAuthorization(){pendingRefresh="";access="";expires=DateTime.MinValue;}
         internal void Disconnect(){CancelAuthorization();File.Delete(cache);File.Delete(cache+".new");}
         static string Valid(string value,string pattern){if(!Regex.IsMatch(value,pattern,RegexOptions.CultureInvariant))throw new ArgumentException("Invalid Google Drive request.");return value;}
+        static string ListQuery(Dictionary<string,object> d,string name){
+            const string query="trashed = false";
+            object raw;
+            if(!d.TryGetValue("names",out raw))return name==""?query:query+" and name = '"+name+"'";
+            var names=raw as System.Collections.IList;
+            if(name!=""||names==null||names.Count<1||names.Count>16)throw new ArgumentException("Invalid Drive file selection.");
+            var filter=new List<string>();
+            foreach(var part in names){
+                string filename=Valid(part as string,@"\A(?:qa-[a-f0-9-]{36}-)?g-[a-f0-9-]{36}-file3-[0-9a-f]{64}\.bin\z");
+                filter.Add("name = '"+filename+"'");
+            }
+            return query+" and ("+String.Join(" or ",filter)+")";
+        }
         internal object Request(Dictionary<string,object> d){
-            string op=Store.Read(d,"op"),name=Store.Read(d,"name"),id=Store.Read(d,"id"),page=Store.Read(d,"token"),body=null,type=null;
+            string op=Store.Read(d,"op"),name=Store.Read(d,"name"),id=Store.Read(d,"id"),page=Store.Read(d,"token"),type=null;
+            byte[] upload=null;
             string root="https://www.googleapis.com/drive/v3/",path;
             string next=page==""?"":"&pageToken="+Uri.EscapeDataString(Valid(page,@"\A[A-Za-z0-9_+/=.-]{1,4096}\z"));
             if(name!="")Valid(name,@"\A(?:qa-[a-f0-9-]{36}-)?(?:kritado-workspace-v2|g-[a-f0-9-]{36}-(?:k[23]-[a-f0-9-]{36}-[0-9]{1,16}|file3-[0-9a-f]{64}))\.bin\z");
@@ -170,7 +186,7 @@ namespace Kritado {
                     if(!(count is int)||(int)count<1||(int)count>16)throw new ArgumentException("Invalid Drive reservation size.");
                     path="files/generateIds?count="+count+"&space=appDataFolder";break;
                 }
-                case "list":path="files?spaces=appDataFolder&pageSize=200&fields=nextPageToken,files(id,name,trashed,createdTime)&q="+Uri.EscapeDataString("trashed = false"+(name==""?"":" and name = '"+name+"'"))+next;break;
+                case "list":path="files?spaces=appDataFolder&pageSize=200&fields=nextPageToken,incompleteSearch,files(id,name,trashed,createdTime)&q="+Uri.EscapeDataString(ListQuery(d,name))+next;break;
                 case "read":if(id=="")throw new ArgumentException();path="files/"+id+"?alt=media";break;
                 case "remove":{
                     if(id==""||name=="")throw new ArgumentException("Missing Google Drive file identity.");
@@ -188,16 +204,21 @@ namespace Kritado {
                 case "create":
                     if(id==""||name=="")throw new ArgumentException();
                     string content=Store.Read(d,"body");if(content.Length>1700000||content.Length==0)throw new ArgumentException("Invalid Google Drive upload.");
+                    byte[] payload;
                     if(name.EndsWith("kritado-workspace-v2.bin",StringComparison.Ordinal)){
-                        if(content.Length>512||!Regex.IsMatch(content,@"\A\{""format"":""kritado-sync-(?:2|text-1)"",""id"":""[a-f0-9-]{36}"",""key"":""[A-Za-z0-9+/]{43}=""\}\z"))throw new ArgumentException("Invalid Google Drive workspace marker.");
-                    }else if(content.Length%4!=0||!Regex.IsMatch(content,@"\A[A-Za-z0-9+/]+={0,2}\z"))throw new ArgumentException("Invalid encrypted Google Drive file.");
+                        if(content.Length>512||!Regex.IsMatch(content,@"\A\{""format"":""kritado-sync-(?:2|4|5|text-1|text-4|text-5)"",""id"":""[a-f0-9-]{36}"",""key"":""[A-Za-z0-9+/]{43}=""\}\z"))throw new ArgumentException("Invalid Google Drive workspace marker.");
+                        payload=Encoding.UTF8.GetBytes(content);
+                    }else payload=DriveFileBody.Upload(content,name);
                     string boundary="kritado_"+Nonce();type="multipart/related; boundary="+boundary;
                     string meta=Store.Json().Serialize(new{id=id,name=name,parents=new[]{"appDataFolder"},mimeType="application/octet-stream"});
-                    body="--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+meta+"\r\n--"+boundary+"\r\nContent-Type: application/octet-stream\r\n\r\n"+content+"\r\n--"+boundary+"--\r\n";
-                    root="https://www.googleapis.com/upload/drive/v3/";path="files?uploadType=multipart&fields=id";break;
+                    var header=Encoding.UTF8.GetBytes("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+meta+"\r\n--"+boundary+"\r\nContent-Type: application/octet-stream\r\n\r\n");
+                    var end=Encoding.ASCII.GetBytes("\r\n--"+boundary+"--\r\n");
+                    upload=new byte[header.Length+payload.Length+end.Length];
+                    header.CopyTo(upload,0);payload.CopyTo(upload,header.Length);end.CopyTo(upload,header.Length+payload.Length);
+                    root="https://www.googleapis.com/upload/drive/v3/";path="files?uploadType=multipart&fields=id,name,size,sha256Checksum";break;
                 default:throw new ArgumentException("Unknown Google Drive operation.");
             }
-            Authorize(false);var res=Send(root+path,access,type,body);if(res.status==401)access="";return res;
+            Authorize(false);var res=Send(root+path,access,type,null,upload:upload,media:op=="read");if(res.status==401)access="";return res;
         }
     }
 }

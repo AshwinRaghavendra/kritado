@@ -1,5 +1,18 @@
 # Ways to use Kritado
 
+Start with **Settings → Home workspace**. Choose **Tasks**, **Journal** or **Tasks + Journal**, then **Save settings**. Switching changes what you see and keeps your saved work. For step-by-step instructions in the app, open **Settings → Help & privacy → Browse feature guide**.
+
+## Organize your lists
+
+On a phone, open **Tasks**. On desktop, use the sidebar. **Inbox** and **All tasks** stay above **My lists**. **More views** includes **Unscheduled**, **Completed** and **Trash**.
+
+1. Choose **Edit** beside **My lists**. Drag a handle or use the arrows to reorder lists and groups.
+2. To create a group, select a list name and choose **Move to → New group…**. Name the group and choose **Done**.
+3. Drag another list onto the group heading to join it. Drop it on **My lists** to take it out. You can also select the name and use **Move to**. Choose **Pinned** to keep a list at the top.
+4. Choose **Save changes** to keep the new layout, or **Cancel** to leave it as it was.
+
+A group organizes lists. A section divides tasks inside one list. To change a section name, open the list and choose **List actions → Edit list**. Choose **Manual** sorting to arrange its tasks yourself.
+
 ## When you go offline
 
 Leave sync connected. Keep working and reconnect to the internet when ready. If you chose manual sync, open **Settings → Workspace sync → Sync now**.
@@ -10,19 +23,42 @@ After an interrupted sign-in, **Disconnect incomplete setup** releases the local
 
 In a text-only workspace, photos and other unsupported media remain on the original device. Create a protected backup on that device to keep a copy with the media.
 
+## Photos, PDFs and recordings
+
+Kritado keeps the original file. There’s no fixed attachment size or workspace quota. You need space on your device and, if you sync files, in your cloud storage. Each device downloads synced files for offline use. Large transfers can take time. If a transfer stops, reconnect and run **Sync now**.
+
+Update Kritado on all your devices before syncing large attachments, rearranging lists or moving a workspace backup. If an older workspace pauses, finish updating each device, then choose **Sync now** and confirm. Use a protected workspace backup to move the entire library. Sharing a book or an entry includes only what you choose to share.
+
+In a journal entry, choose **Edit → Insert** to add a photo or PDF where you are writing. Choose **Save** to keep the changes. To find it later, choose **Journal → More (···) → Attachment gallery**. For a voice recording, tap to listen. If playback is unavailable, use **Save file** to open the original in another app.
+
 ## What you can do today
 
 | When you want to… | Try this |
 | --- | --- |
 | Capture something before you forget it | Add “Call tomorrow at 9am #errands” to Inbox. Review the date and tag Kritado recognizes. On a phone, you can also share text from an email into a task and keep the details in its notes. |
-| Decide what deserves today’s attention | Open **Today** and look at **Overdue**, **Due today** and **My picks**. Pick an undated task for today while keeping its deadline free. |
-| Follow through on a meeting | In the **Tasks + Journal** workspace, write and save the meeting entry. Select “Send the revised estimate” and choose **Entry options → Create follow-up task**. The task and the entry stay linked. |
+| Put a booking on your calendar | Share the message or a screenshot to Kritado, or choose **New task → Scan screenshot**. Check the suggested date, local time and reminder. Choose **Review in Calendar after saving** for a separate calendar copy. [Smart Capture](smart-capture.md) |
+| Decide what deserves today’s attention | In **Today**, select **Overdue**, **Due today** or **My picks**. Choose **Plan today** for suggestions. If a filter is active, choose **Show all** first. **Pick for Today** adds a task to your day without moving its plan or deadline. |
+| Follow through on a meeting | In **Tasks + Journal**, save the meeting entry. Select “Send the revised estimate” and choose **Create task** beside the selection. Review the title, list and date, then choose **Create task**. The entry stays linked. |
+| Record progress on a task | Use **Notes** for instructions you’ll need again. For a dated update in **Tasks + Journal**, open the saved task, choose **Write update**, check **Journal date** and choose **Save update**. Open the linked entry from the task, then choose **Back to task** to continue. |
 | Keep a book you can edit | Save each stotra, recipe or essay as a journal entry. Add the entries to a book and arrange them in your own reading order. A correction to an entry appears in every book that includes it. [Books in Journal](journal-books.md) |
 | Set aside time for a task | In a saved task, use **Schedule → Add to Calendar**. Review and save the event in your device calendar. The event and task can then be edited independently. |
-| Remember what happened this week | In Journal’s day view, open **More → Review** and choose **Week**. Look over completed tasks and open plans, then choose **Write a reflection** to keep the context with that week. |
+| Browse dates and plan ahead | In **Calendar → Week** or **Month**, select dates to change the preview without leaving the grid. Open a task directly or choose **Open day** for the full agenda. Back returns to the same date and view. |
+| Read or write on a specific date | In Calendar, choose **Tasks + Journal** and select a date. Choose **Add task** or **Write entry** for that date. Open the day to see tasks first and entries below. Select the completed count in the preview to go straight to finished work. |
+| Bring events into Kritado | In the installed app, show tasks in Calendar and choose **Calendar actions (···) → Import events**. Review the events before creating tasks. |
+| Remember what happened this week | In Calendar, show **Tasks + Journal**, select a date and choose **Review → Week**. Look over completed work and open plans, then choose **Write a reflection**. |
 | Take your work somewhere else | Use **Backups and imports** for a protected workspace file or readable JSON. For another writing app, **Export journal** can save a date range as Markdown. A workspace backup preserves book order and attachment contents. [Transfer and recovery](iphone-sync-and-restore.md) |
 
 ## Everyday workflows
+
+Choose **Settings → Planning → Default list for Quick Add** for tasks you capture from the Tasks screen. When adding directly to Inbox or an open list, Kritado uses that destination.
+
+On a phone, use **List actions (···)** beside the heading. In Today, pick a count to narrow the list before selecting or sharing tasks. Choose **Show all** to bring the other tasks back.
+
+**Search** starts in the current section. In **Tasks + Journal**, choose **Both** and type a phrase to see tasks and journal entries in separate groups. Open a result, then save or cancel the task or choose **Back to search** from an entry. Your query and filters stay in place.
+
+For a readable checklist, open **List actions → Share tasks**. Preview **Text**, **PDF** or **Image**. An image holds up to 30 tasks per page. In the browser demo, print or save a text file.
+
+To give someone an editable checklist, open a named list or Inbox and choose **List actions → Share tasks → Editable copy**. Select the tasks and details to include, preview the copy, then send the file. The recipient chooses **Import editable list** in Tasks or the desktop sidebar.
 
 These workflows work offline. Use an installed app for backup and recovery. In the browser demo, choose **Settings → Backups and imports → Export readable backup** before leaving if you want to keep your changes.
 
@@ -30,16 +66,16 @@ These workflows work offline. Use an installed app for backup and recovery. In t
 | --- | --- |
 | **Review the Inbox one task at a time** | In **Inbox → List actions → Review Inbox**, file a task, pick it for Today or leave it for later. You can undo the last decision or stop. Picking a task keeps its original plan and deadline. |
 | **Create several follow-ups from one entry** | In a saved entry choose **Entry options → Create tasks from lines**. Paste or keep the action lines, review each title and list, then choose **Create linked tasks**. Selecting lines in the entry first prefills the form. |
-| **Find work that fits the time available** | Choose **Today → List actions → Find work by time**. Enter 20 to see open tasks estimated at 20 minutes or less. Include tasks without estimates if you wish. Save this search to use it again. |
+| **Find work that fits the time available** | In **Today → Plan today**, enter 20 in **Minutes available**. Include tasks without estimates if you wish. Choose **Open in Search → Save this search** to reuse the filter. |
 | **Follow up while waiting for a reply** | Open the task’s **Schedule**, set **Waiting for a reply · Check back on** to Friday and save. It surfaces in Today from Friday. Find all waiting tasks under **Search → Filters → Status**. Clear the check-back date when the reply arrives. |
-| **Read a book straight through** | Choose **Previous chapter** or **Next chapter** while reading. Reopen the same book and choose **Continue reading**. Each book remembers its place on this device. |
+| **Read a book straight through** | Choose **Previous** or **Next** while reading. Reopen the same book and choose **Continue reading**. Each book remembers its place on this device. |
 | **Export a whole book in reading order** | Choose **Export book as Markdown** under the contents. The file contains the book title, chapter headings and entry text in reading order, including original verse breaks. |
 | **Recover one item from a backup** | Choose **Settings → Backups and imports → Restore backup → Recover one item**. Search by title, text, tag or journal date, review the item and files, then recover it. For a matching item, **Keep both copies** is selected. Replacing the local item requires an explicit choice. |
 
 ## Make a routine your own
 
-For a weekly meeting, customize a task template with notes and checklist steps. Choose **Use**, edit the draft for this week and add it. Later edits to the template apply to future tasks. For a journal routine, customize a journal template with writing prompts. Each saved entry keeps its own text.
+For a weekly meeting, open **New task → Templates**. Choose **Customize** under **Examples** to adapt the notes and checklist. Save your template, choose **Use**, and edit this week’s draft. Later changes to the template apply to future tasks.
 
-To regroup a list, choose **List actions → Edit list** and rename the existing section. Its tasks follow the new name. Choose **Manual** sort when you want to arrange tasks yourself.
+Expand **Template library** to switch between **Tasks**, **Lists** and, in a combined workspace, **Journal**. For a writing routine, you can also open **Journal → More (···) → Templates** and customize the prompts.
 
 Missing a step in your workflow? Include your device, what you tried and what you expected. [Suggest a feature](https://github.com/AshwinRaghavendra/kritado/issues/new?template=feature_request.yml)

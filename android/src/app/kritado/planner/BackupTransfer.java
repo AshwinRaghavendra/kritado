@@ -15,22 +15,22 @@ import java.util.UUID;
 final class BackupTransfer implements Closeable {
     static final class Pool implements Closeable {
         private final HashMap<String,BackupTransfer> active=new HashMap<>();
-        BackupTransfer create(Context app,String purpose) throws IOException {
+        synchronized BackupTransfer create(Context app,String purpose) throws IOException {
             if(active.size()>=4)throw new IOException("Finish the open backup operation first.");
             BackupTransfer transfer=new BackupTransfer(app,purpose);
             active.put(transfer.token,transfer);
             return transfer;
         }
-        BackupTransfer get(String token,String purpose) throws IOException {
+        synchronized BackupTransfer get(String token,String purpose) throws IOException {
             BackupTransfer transfer=active.get(token);
             if(transfer==null||!purpose.equals(transfer.purpose))throw new IOException("Backup transfer is unavailable.");
             return transfer;
         }
-        void end(String token) throws IOException {
+        synchronized void end(String token) throws IOException {
             BackupTransfer transfer=active.remove(token);
             if(transfer!=null)transfer.close();
         }
-        @Override public void close(){
+        @Override public synchronized void close(){
             for(BackupTransfer transfer:active.values())try{transfer.close();}catch(IOException ignored){}
             active.clear();
         }

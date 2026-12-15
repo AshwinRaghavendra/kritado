@@ -1,0 +1,295 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
+
+globalThis.chrome={webview:{addEventListener(){}}};
+const {packPart,unpackPart,partBytes}=await import('../app/file-parts.js');
+const {checkStaged,uploadFile,downloadFile}=await import('../app/sync-files.js');
+const {stageBackup,readFileBackup,protectedStage}=await import('../app/file-backup.js');
+const {makeTask,makeJournal,readBackup,writeBackup}=await import('../app/model.js');
+const {batchCipher,syncTasks}=await import('../app/sync.js');
+const cipher=await batchCipher(randomBytes(32).toString('base64'),'local-fixture');
+
+function device(size){
+  const id=crypto.randomUUID(),staged=new Map(),sent=new Set(),objects=new Map(),receipts=new Map();
+  const original={id,byteLength:size,mime:'text/plain',name:'Journal.md'};
+  const source=index=>Buffer.alloc(Math.min(partBytes,size-index*partBytes),65+(index%24)).toString('base64');
+  async function call(cmd,p){
+    if(cmd==='asset'){assert.equal(p.id,id);return original;}
+    if(cmd==='filePart')return p.draft?staged.get(p.id)[p.index]:source(p.index);
+    if(cmd==='stagePart'){
+      if(!staged.has(p.id))staged.set(p.id,[]);
+      const parts=staged.get(p.id);
+      assert.equal(p.index,parts.length);parts.push(p.content);return;
+    }
+    if(cmd==='draftFileRemove'){staged.delete(p.id);return;}
+    if(cmd==='syncChunk'){
+      if(p.direction==='received'){
+        if('body' in p)receipts.set(p.name,p.body);
+        return receipts.get(p.name);
+      }
+      if(p.direction==='sent'&&p.body)sent.add(p.name);
+      return p.direction==='sent'?sent.has(p.name):null;
+    }
+    assert.fail('Unexpected bridge operation '+cmd);
+  }
+  const drive={get:async name=>objects.get(name)??null,
+    create:async(name,body,verify)=>{
+      if(objects.has(name))assert(await verify(objects.get(name)));
+      else objects.set(name,body);
+    }};
+  function verify(file){
+    assert.equal(file.byteLength,size);
+    const list=staged.get(file.draftFile);
+    assert.equal(list.length,Math.ceil(size/partBytes));
+    for(const [i,part] of list.entries())assert.equal(part,source(i));
+  }
+  return {id,original,call,objects,receipts,drive,transport:{drive,call,cipher},verify,staged};
+}
+
+// Record what each native transaction exposes, including intermediate states
+// between pages, rollbacks, retries and local edits.
+function replica(d,clock=0){
+  const actor=crypto.randomUUID(),values=new Map(),shadows=new Map(),dirty=new Set(),seen=new Set(),blocked=new Set();
+  let rev=0,pending='';
+  const records=()=>Array.from(values,([key,value])=>({kind:key.split('/')[0],value}));
+  async function call(cmd,p){
+    if(cmd==='load')return records();
+    if(cmd==='asset')return values.get('attachment/'+p.id);
+    if(cmd==='syncRead'){
+      const changes=[...dirty].sort().slice(0,20);
+      const rows=[...new Set([...p.keys,...changes])].map(key=>({key,value:values.get(key),shadow:shadows.get(key),blockedLinks:[...blocked]}));
+      return {actor,clock,rev,pending,dirty:changes,seen:p.names.filter(name=>seen.has(name)),rows,
+        excludedFile:blocked.size?'old.dat':''};
+    }
+    if(cmd!=='commit')return d.call(cmd,p);
+    const t=p.syncTxn;
+    assert.equal(t.rev,rev);rev++;clock=t.clock;pending=t.pending;
+    if(t.seen)seen.add(t.seen);
+    if(t.blocked){blocked.add(t.blocked.slice(11));dirty.delete(t.blocked);}
+    for(const {key,shadow} of t.shadows){shadows.set(key,shadow);if(!t.keepDirty)dirty.delete(key);}
+    for(const {kind,value} of p.upsert)values.set(kind+'/'+value.id,value);
+    for(const {kind,id} of p.drop)values.delete(kind+'/'+id);
+    for(const key of t.received||[])d.receipts.delete(key);
+    if(!records().some(r=>r.value.byteLength))readBackup(writeBackup(records()));
+  }
+  const drive={...d.drive,async *pages(){yield [...d.objects.keys()].reverse();}};
+  return {values,shadows,seen,drive,call,blocked,
+    edit(key,value){values.set(key,value);dirty.add(key);rev++;},
+    sync:opts=>syncTasks({workspace:'local-fixture',cipher,drive,call,...opts})};
+}
+
+test('independent text travels first and a refused or interrupted original never publishes a broken owner',async()=>{
+  const d=device(1),source=replica(d),target=replica(d);
+  const good={id:'safe',name:'safe.txt',mime:'text/plain',content:btoa('usable')};
+  const bad={id:'old',name:'old.dat',mime:'application/octet-stream',content:btoa('old')};
+  source.edit('attachment/safe',good);source.edit('attachment/old',bad);
+  source.edit('task/plain',makeTask('No attachments',{id:'plain'}));
+  source.edit('task/photo',makeTask('Linked',{id:'photo',attachments:['safe','old']}));
+  source.edit('journal/j:log',makeJournal('2026-12-12',{id:'j:log',body:'Text\n[[file:old]]\n[[file:safe]]',
+    attachments:['old','safe'],history:[{body:'Earlier',at:1,attachments:['old','safe']}]}));
+  const create=source.drive.create;
+  source.drive.create=async(name,...args)=>{
+    if(name.startsWith('file3-'))throw Error('Network interrupted');
+    return create(name,...args);
+  };
+  await assert.rejects(source.sync(),/Network interrupted/);
+  await target.sync();
+  assert.deepEqual([...target.values.keys()],['task/plain']);
+  source.drive.create=create;
+  await source.sync();await target.sync();
+  assert.deepEqual(target.values.get('task/photo').attachments,['safe']);
+  const journal=target.values.get('journal/j:log');
+  assert.deepEqual(journal.attachments,['safe']);
+  assert.deepEqual(journal.history[0].attachments,['safe']);
+  assert(!journal.body.includes('[[file:old]]'));
+  assert.equal(source.values.get('attachment/old'),bad);
+});
+
+test('a link from an older writer survives delayed delivery and a local edit without breaking backup',async()=>{
+  for(const seen of [false,true]){
+    const d=device(1),target=replica(d,seen?1:0),actor=crypto.randomUUID();
+    const name='k3-'+actor+'-1.bin',key='task/linked';
+    d.objects.set(name,await cipher.seal(name,[{key,fields:{title:'Linked'},links:[{id:'file',present:true}]}]));
+    if(seen){
+      target.seen.add(name);
+      target.values.set(key,makeTask('Linked',{id:'linked',attachments:['file']}));
+      target.shadows.set(key,JSON.stringify({values:{title:'Linked'},stamps:{title:[1,actor]},links:{file:[1,actor,true,0]}}));
+    }
+    await assert.rejects(target.sync(),/linked attachment/);
+    assert.deepEqual(target.values.get(key).attachments,[]);
+    target.edit(key,{...target.values.get(key),notes:'Edited locally'});
+    const descriptor=await uploadFile(d.id,d.transport);
+    const fileName='k3-'+actor+'-2.bin';
+    d.objects.set(fileName,await cipher.seal(fileName,[{key:'attachment/file',fields:descriptor}]));
+    await target.sync();
+    assert.equal(target.values.get(key).notes,'Edited locally');
+    assert.deepEqual(target.values.get(key).attachments,['file']);
+    const removed='k3-'+actor+'-5.bin';
+    d.objects.set(removed,await cipher.seal(removed,[{key:'attachment/file',fields:null}]));
+    await target.sync();
+    assert.deepEqual(target.values.get(key).attachments,[]);
+  }
+});
+
+test('completed stage survives an editor pause and a failed commit without downloading again',async()=>{
+  const d=device(16*partBytes+7),target=replica(d),name='k3-'+crypto.randomUUID()+'-1.bin';
+  const descriptor=await uploadFile(d.id,d.transport);
+  d.objects.set(name,await cipher.seal(name,[{key:'attachment/'+d.id,fields:descriptor}]));
+  await assert.rejects(target.sync({canApply:()=>false}),/paused/);
+  assert.equal(d.staged.size,1);assert.equal(d.receipts.size,1);assert(!target.seen.has(name));
+  target.drive.get=async key=>{assert.equal(key,name);return d.objects.get(name);};
+  await assert.rejects(target.sync({commitRecords:()=>{throw Error('rolled back');}}),/rolled back/);
+  assert.equal(d.staged.size,1);assert.equal(d.receipts.size,1);assert(!target.seen.has(name));
+  await target.sync();
+  d.verify(target.values.get('attachment/'+d.id));
+  assert.equal(d.receipts.size,0);assert(target.seen.has(name));
+});
+
+test('upgrade retracts an already published unsupported link and scans only once per actor',async()=>{
+  const d=device(1),source=replica(d,1),target=replica(d);
+  const name='k3-'+crypto.randomUUID()+'-1.bin',key='task/log';
+  d.objects.set(name,await cipher.seal(name,[{key,fields:{title:'Log'},links:[{id:'old',present:true}]}]));
+  source.seen.add(name);source.blocked.add('old');
+  source.values.set('attachment/old',{id:'old',name:'old.dat',mime:'application/octet-stream',content:btoa('old')});
+  source.values.set(key,makeTask('Log',{id:'log',attachments:['old']}));
+  source.shadows.set(key,JSON.stringify({values:{title:'Log'},stamps:{title:[1,'prior']},links:{old:[1,'prior',true,0]}}));
+  let loads=0;
+  const call=(op,data)=>{if(op==='load')loads++;return source.call(op,data);};
+  await assert.rejects(target.sync(),/linked attachment/);
+  await source.sync({call});await source.sync({call});await target.sync();
+  assert.equal(loads,1);
+  assert.deepEqual(target.values.get(key).attachments,[]);
+  assert.deepEqual(source.values.get(key).attachments,['old']);
+});
+
+test('deleting several originals unlinks each atomically with a single owner scan',async()=>{
+  const d=device(1),target=replica(d),actor=crypto.randomUUID();
+  const ids=['one','two','three'],descriptor=await uploadFile(d.id,d.transport);
+  const send=async(clock,change)=>{
+    const name='k3-'+actor+'-'+clock+'.bin';
+    d.objects.set(name,await cipher.seal(name,[change]));
+  };
+  for(const [i,id] of ids.entries())await send(i+1,{key:'attachment/'+id,fields:descriptor});
+  await send(4,{key:'task/log',fields:{title:'Log'},links:ids.map(id=>({id,present:true}))});
+  await target.sync();
+  assert.deepEqual(target.values.get('task/log').attachments,ids);
+  for(const [i,id] of ids.entries())await send(i+5,{key:'attachment/'+id,fields:null});
+  let loads=0;
+  const call=(op,data)=>{if(op==='load')loads++;return target.call(op,data);};
+  await target.sync({call});
+  assert.equal(loads,1);
+  assert.deepEqual(target.values.get('task/log').attachments,[]);
+});
+
+test('compression is optional, authenticated and bounded independently of original size',async()=>{
+  const policy={media:true};
+  const raw=randomBytes(partBytes);
+  const opaque=await packPart(raw,policy);
+  assert.equal(opaque[0],0);assert.equal(policy.skip,true);
+  assert(raw.equals(await unpackPart(opaque)));
+  const text=Buffer.alloc(partBytes,65);
+  const zipped=await packPart(text);
+  assert.equal(zipped[0],1);assert(zipped.length<text.length/10);
+  assert(text.equals(await unpackPart(zipped)));
+  await assert.rejects(unpackPart(Buffer.concat([Buffer.from([1]),gzipSync(Buffer.alloc(partBytes+1))])));
+  const key='file3-'+'a'.repeat(64)+'.bin';
+  const body=await cipher.sealPart(key,raw.toString('base64'),{});
+  assert.equal(Buffer.from(body.slice(3),'base64').length,partBytes+29);
+  await assert.rejects(cipher.open(key.replace('a','b'),body));
+  assert.equal(await cipher.open(key,await cipher.seal(key,'YQ==')),'YQ==');
+});
+
+test('chunked file handles the inline padding boundary and retries confirmed batches',async()=>{
+  for(const size of [5*1024*1024+1,20*partBytes+4]){
+    const d=device(size);
+    let created=0;
+    const create=d.drive.create;
+    d.drive.create=async(...args)=>{
+      if(++created===3)throw Error('Disconnected');
+      await create(...args);
+    };
+    await assert.rejects(uploadFile(d.id,d.transport),/Disconnected/);
+    const descriptor=await uploadFile(d.id,d.transport);
+    assert.equal(created,descriptor.file.parts.length+1);
+    if(descriptor.file.parts.length>16){
+      let reads=0;
+      const get=d.drive.get;
+      d.drive.get=async n=>{
+        if(++reads===18)throw Error('Offline');
+        return get(n);
+      };
+      await assert.rejects(downloadFile(d.id,descriptor,d.transport),/Offline/);
+      d.verify(await downloadFile(d.id,descriptor,d.transport));
+      assert.equal(reads,descriptor.file.parts.length+1);
+    }else d.verify(await downloadFile(d.id,descriptor,d.transport));
+    const initial=d.staged.size;
+    d.receipts.clear(); // A fresh device cannot recover a missing part from a prior download.
+    d.objects.delete(descriptor.file.parts.at(-1));
+    await assert.rejects(downloadFile(d.id,descriptor,d.transport),/missing/);
+    assert.equal(d.staged.size,initial);
+  }
+});
+
+test('a legacy unsupported original cannot produce a broken backup',async()=>{
+  const d=device(64);
+  const file={id:d.id,name:'old.dat',mime:'application/octet-stream'};
+  await assert.rejects(stageBackup(async(cmd,p)=>cmd==='asset'?{...file,content:'YWJj'}:d.call(cmd,p),
+    '',[{kind:'attachment',value:file}]),/unsupported file/);
+  assert.equal(d.staged.size,0);
+});
+
+test('a paged original exceeds 96 MiB, deduplicates and verifies every frame',async()=>{
+  const d=device(256*partBytes+7);
+  const meta=await uploadFile(d.id,d.transport);
+  assert(meta.file.root);assert(d.objects.size<30);
+  const stagePart=d.call;
+  let count=0;
+  const read=await downloadFile(d.id,meta,{...d.transport,call:async(cmd,p)=>{
+    if(cmd==='stagePart'){
+      assert.equal(p.index,count++);
+      assert.equal(p.content,await d.call('filePart',{id:d.id,index:p.index}));
+    }else if(cmd==='filePart')return d.call(cmd,{...p,draft:false});
+    else return stagePart(cmd,p);
+  }});
+  assert.equal(read.byteLength,d.original.byteLength);
+  assert.equal(count,257);
+  d.objects.delete(meta.file.root);
+  await assert.rejects(downloadFile(d.id,meta,d.transport),/index/);
+});
+
+test('readable and protected archives restore the complete original, reject damage and discard abandoned stages',async()=>{
+  const d=device(5*1024*1024+11);
+  const rows=[{kind:'attachment',value:d.original},{kind:'task',value:makeTask('Read',{attachments:[d.id]})}];
+  for(const password of ['','temporary test password']){
+    const initial=d.staged.size;
+    await assert.rejects(stageBackup(d.call,password,rows,p=>p<.5),/cancelled/);
+    assert.equal(d.staged.size,initial);
+    const file=await stageBackup(d.call,password,rows);
+    assert.equal(await protectedStage(d.call,file),!!password);
+    let frames=0;
+    await assert.rejects(readFileBackup(d.call,file,password,()=>++frames<6),/cancelled/);
+    assert.equal(d.staged.size,initial+1);
+    const parsed=await readFileBackup(d.call,file,password);
+    d.verify(parsed.find(r=>r.kind==='attachment').value);
+    assert.deepEqual(parsed.find(r=>r.kind==='task').value.attachments,[d.id]);
+    const before=d.staged.size;
+    if(password)await assert.rejects(readFileBackup(d.call,file,'wrong password'));
+    const parts=d.staged.get(file.id),last=Buffer.from(parts.at(-1),'base64');
+    last[last.length-2]^=1;
+    parts[parts.length-1]=last.toString('base64');
+    await assert.rejects(readFileBackup(d.call,file,password));
+    assert.equal(d.staged.size,before);
+  }
+});
+
+test('attachment lists survive round trips beyond 25 and staged text rejects invalid UTF-8',async()=>{
+  const files=Array.from({length:1000},()=>({kind:'attachment',value:{id:crypto.randomUUID(),name:'a.txt',mime:'text/plain',content:'YQ=='}}));
+  const ids=files.map(f=>f.value.id);
+  const item=makeJournal('2030-01-01',{id:'j:'+crypto.randomUUID(),body:'Words',attachments:ids});
+  const list=readBackup(writeBackup([{kind:'journal',value:item},{kind:'task',value:makeTask('Read',{attachments:ids})},...files]));
+  for(const row of list.slice(0,2))assert.deepEqual(row.value.attachments,ids);
+  const file={id:ids[0],name:'a.md',mime:'text/plain',byteLength:2};
+  await assert.rejects(checkStaged(file,async()=>'/wA='));
+});

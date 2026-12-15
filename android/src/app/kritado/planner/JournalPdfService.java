@@ -49,8 +49,13 @@ public final class JournalPdfService extends Service {
         int page=data.getInt("page"),edge=data.getInt("edge");
         if(page<0||edge<64||edge>1600)throw new IOException("Invalid PDF request.");
         JSONObject saved=store.asset(id);
-        String encoded=saved==null?DraftFiles.read(app,id):saved.optString("content");
-        if(encoded==null||!encoded.startsWith("JVBERi0")||encoded.length()>6990508)throw new IOException("PDF unavailable.");
+        boolean large=saved==null?AttachmentParts.staged(app,id):saved.has("byteLength");
+        String encoded=large?null:saved==null?DraftFiles.read(app,id):saved.optString("content");
+        if(large){
+            byte[] head=AttachmentParts.part(app,id,0,saved==null);
+            if(head.length<8||!new String(head,0,8,java.nio.charset.StandardCharsets.US_ASCII).matches("%PDF-(1[.][0-9]|2[.]0)"))
+                throw new IOException("PDF unavailable.");
+        }else if(encoded==null||!encoded.startsWith("JVBERi0")||encoded.length()>6990508)throw new IOException("PDF unavailable.");
         CountDownLatch ready=new CountDownLatch(1);
         AtomicReference<IBinder> service=new AtomicReference<>();
         ServiceConnection connection=new ServiceConnection(){
@@ -70,7 +75,8 @@ public final class JournalPdfService extends Service {
                     ParcelFileDescriptor dst=ParcelFileDescriptor.open(output,ParcelFileDescriptor.MODE_WRITE_ONLY);
                     FileInputStream result=new FileInputStream(output)){
                     if(!input.delete()||!output.delete())throw new IOException("Cannot secure preview files.");
-                    bytesIn.write(Base64.decode(encoded,Base64.DEFAULT));
+                    if(large)AttachmentParts.export(app,id,saved==null,bytesIn);
+                    else bytesIn.write(Base64.decode(encoded,Base64.DEFAULT));
                     Parcel request=Parcel.obtain(),reply=Parcel.obtain();
                     try{
                         request.writeInt(page);request.writeInt(edge);

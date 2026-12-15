@@ -117,13 +117,27 @@ final class MicrosoftConnection: NSObject, ASWebAuthenticationPresentationContex
         guard let keyText = data["key"] as? String, keyText.utf8.count == 44, let bytes = Data(base64Encoded: keyText), bytes.count == 32,
               let space = data["workspace"] as? String, matches(space, uuidPattern), let name = data["name"] as? String, name.utf8.count < 128,
               let text = data["text"] as? String, text.utf8.count <= 1_700_000 else { throw HostError(message: "Invalid sync cryptography request.") }
-        let key = SymmetricKey(data: bytes), aad = Data(("Kritado 2/" + space + "/" + name).utf8)
-        if command == "syncSeal", let combined = try AES.GCM.seal(Data(text.utf8), using: key, authenticating: aad).combined {
+        let binary = data["binary"] as? Bool == true
+        let context = binary ? "Kritado 4/" : "Kritado 2/"
+        let key = SymmetricKey(data: bytes), aad = Data((context + space + "/" + name).utf8)
+        if command == "syncSeal" {
+            let payload: Data
+            if binary {
+                guard let raw = Data(base64Encoded: text), raw.base64EncodedString() == text else {
+                    throw HostError(message: "Invalid binary sync payload.")
+                }
+                payload = raw
+            } else { payload = Data(text.utf8) }
+            guard let combined = try AES.GCM.seal(payload, using: key, authenticating: aad).combined else {
+                throw HostError(message: "Could not protect sync data.")
+            }
             return combined.base64EncodedString()
         }
         if command == "syncOpen", let sealed = Data(base64Encoded: text), sealed.base64EncodedString() == text {
             let box = try AES.GCM.SealedBox(combined: sealed)
-            if let result = String(data: try AES.GCM.open(box, using: key, authenticating: aad), encoding: .utf8) { return result }
+            let payload = try AES.GCM.open(box, using: key, authenticating: aad)
+            if binary { return payload.base64EncodedString() }
+            if let result = String(data: payload, encoding: .utf8) { return result }
         }
         throw HostError(message: "Could not verify sync data.")
     }
@@ -133,13 +147,15 @@ final class MicrosoftConnection: NSObject, ASWebAuthenticationPresentationContex
 // Each hop receives a fresh GET without account headers or session cookies.
 private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
     let allowed: Bool
+    private let fileDownload: Bool
     private var remaining = 3
     private static let limit = 1_800_000
     private var body = Data()
     private var rejectedSize = false
     private let continuation: CheckedContinuation<[String: Any], Error>
-    init(allowed: Bool, continuation: CheckedContinuation<[String: Any], Error>) {
+    init(allowed: Bool, fileDownload: Bool, continuation: CheckedContinuation<[String: Any], Error>) {
         self.allowed = allowed
+        self.fileDownload = fileDownload
         self.continuation = continuation
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -161,10 +177,21 @@ private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
         defer { session.finishTasksAndInvalidate() }
         if rejectedSize { continuation.resume(throwing: HostError(message: "Microsoft response is too large.")); return }
         if error != nil { continuation.resume(throwing: HostError(message: "Microsoft could not be reached. Check the connection and try again.")); return }
-        guard let http = task.response as? HTTPURLResponse, let text = String(data: body, encoding: .utf8) else {
+        guard let http = task.response as? HTTPURLResponse else {
             continuation.resume(throwing: HostError(message: "Invalid Microsoft response.")); return
         }
         guard !(300..<400).contains(http.statusCode) else { continuation.resume(throwing: HostError(message: "Microsoft download redirect was refused.")); return }
+        let text: String
+        if fileDownload, http.statusCode == 200, body.starts(with: "K4.".utf8) {
+            guard body.count >= 3 + 28, body.count <= 3 + 1_275_000 else {
+                continuation.resume(throwing: HostError(message: "Invalid OneDrive file data.")); return
+            }
+            text = "K4." + body.dropFirst(3).base64EncodedString()
+        } else if let response = String(data: body, encoding: .utf8) {
+            text = response
+        } else {
+            continuation.resume(throwing: HostError(message: "Invalid Microsoft response.")); return
+        }
         continuation.resume(returning: ["status": http.statusCode, "body": text, "retryAfter": http.value(forHTTPHeaderField: "Retry-After") ?? ""])
     }
 }
@@ -180,6 +207,7 @@ enum MicrosoftHTTP {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = method
         var redirect = false
+        var fileDownload = false
         if !todo && url.host == "login.microsoftonline.com" && path == "/consumers/oauth2/v2.0/token" {
             guard method == "POST", parts.query == nil, token.isEmpty, body.utf8.count <= 64_000,
                   let formURL = URLComponents(string: "?" + body.replacingOccurrences(of: "+", with: "%20")) else { throw HostError(message: "Invalid token request.") }
@@ -210,12 +238,22 @@ enum MicrosoftHTTP {
                 let marker = name == "kritado-workspace-v2.bin"
                 guard marker || matches(name, batch) || matches(name, "file3-[0-9a-f]{64}[.]bin") else { throw HostError(message: "Invalid OneDrive filename.") }
                 switch method {
-                case "GET" where content && parts.query == nil: redirect = true
+                case "GET" where content && parts.query == nil:
+                    redirect = true
+                    fileDownload = name.hasPrefix("file3-")
                 case "PUT" where content && parts.query == "@microsoft.graph.conflictBehavior=fail":
                     guard !body.isEmpty, body.utf8.count <= 1_700_000 else { throw HostError(message: "Invalid OneDrive upload.") }
-                    if marker {
+                    if name.hasPrefix("file3-"), body.hasPrefix("K4.") {
+                        let encoded = String(body.dropFirst(3))
+                        guard let sealed = Data(base64Encoded: encoded), sealed.count >= 28, sealed.base64EncodedString() == encoded else {
+                            throw HostError(message: "Invalid encrypted file upload.")
+                        }
+                        request.httpBody = Data("K4.".utf8) + sealed
+                        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                        break
+                    } else if marker {
                         guard let obj = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: String], obj.count == 3,
-                              ["kritado-sync-2","kritado-sync-text-1"].contains(obj["format"] ?? ""), matches(obj["id"] ?? "", uuidPattern),
+                              ["kritado-sync-2","kritado-sync-4","kritado-sync-5","kritado-sync-text-1","kritado-sync-text-4","kritado-sync-text-5"].contains(obj["format"] ?? ""), matches(obj["id"] ?? "", uuidPattern),
                               let key = Data(base64Encoded: obj["key"] ?? ""), key.count == 32 else { throw HostError(message: "Invalid OneDrive marker.") }
                     } else {
                         guard let sealed = Data(base64Encoded: body), sealed.count >= 28, sealed.base64EncodedString() == body else { throw HostError(message: "Invalid encrypted upload.") }
@@ -239,7 +277,7 @@ enum MicrosoftHTTP {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 25
         return try await withCheckedThrowingContinuation { continuation in
-            let transfer = MicrosoftTransfer(allowed: redirect, continuation: continuation)
+            let transfer = MicrosoftTransfer(allowed: redirect, fileDownload: fileDownload, continuation: continuation)
             let session = URLSession(configuration: config, delegate: transfer, delegateQueue: nil)
             session.dataTask(with: request).resume()
         }

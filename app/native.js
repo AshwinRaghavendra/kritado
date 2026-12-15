@@ -47,7 +47,8 @@ export function native(command,data={}) {
     if(command==='export')return import('./android-backup.js').then(m=>m.androidExport(request,data));
     if(command==='pick'&&data.purpose==='backup')return import('./android-backup.js').then(m=>m.androidPickBackup(request,data));
   }
-  if(!windows||['googleDriveRequest','googleDriveAuthorize','oneDriveHttp','oneDriveSignIn','microsoftTodoRead','microsoftTodoSignIn'].includes(command))return request(command,data);
+  if(!windows||command==='export'&&data.assetId||command==='pick'&&['attachment','photo','captureImage','backup'].includes(data.purpose)||
+    ['imagePreview','filePart','recovery','googleDriveRequest','googleDriveAuthorize','oneDriveHttp','oneDriveSignIn','microsoftTodoRead','microsoftTodoSignIn'].includes(command))return request(command,data);
   const next=windowsQueue.then(async()=>{
     if(command!=='load')return request(command,data);
     const rows=await request('workspaceRows',{});
@@ -62,10 +63,11 @@ async function request(command,data) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
     const bulkWrite = command === 'commit' && (data.replace || (data.upsert?.length || 0) + (data.drop?.length || 0) >= 1000);
+    const fileTransfer=command==='readSharedFile'||command==='recovery'&&(data.assetId||data.action==='read')||command==='export'&&data.assetId||command==='pick'&&['attachment','photo','captureImage','backup'].includes(data.purpose);
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error('The app did not respond in time. Reopen Kritado before trying again.'));
-    }, ['oneDriveSignIn','googleDriveAuthorize','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'backupSeal', 'backupOpen', 'backupSnapshot', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite ? 120000 : 30000);
+    }, fileTransfer?2147483647:['oneDriveSignIn','googleDriveAuthorize','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'backupSeal', 'backupOpen', 'backupSnapshot', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite || command==='recognizeImage' ? 120000 : 30000);
     pending.set(id, { resolve, reject, timeout });
     try {
       const message = { id, command, data };

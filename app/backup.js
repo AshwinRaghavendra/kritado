@@ -24,7 +24,7 @@ async function backupCipher(mode,bytes,password,header){
   const parameters={name:'AES-GCM',iv:header.subarray(24),additionalData:header};
   return new Uint8Array(await (mode==='seal'?crypto.subtle.encrypt(parameters,key,bytes):crypto.subtle.decrypt(parameters,key,bytes)));
 }
-async function backupKey(password,salt) {
+export async function backupKey(password,salt) {
   const material=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveKey']);
   return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
     {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -106,7 +106,7 @@ export function base64Bytes(bytes){
 }
 
 // Device-specific schedule. The hosts keep verified files outside the workspace database.
-export function localRecovery({native,dialog,header,preview,waitForSaves,ready,onFailure}){
+export function localRecovery({native,hasFiles=()=>false,dialog,header,preview,waitForSaves,ready,onFailure}){
   const scheduleKey='kritado.recovery.days',checkKey='kritado.recovery.checked';
   const schedules=new Map([[0,'Off'],[1,'Daily'],[7,'Weekly'],[30,'Every 30 days']]);
   let operation=null,retryAfter=0,lastError='';
@@ -117,10 +117,17 @@ export function localRecovery({native,dialog,header,preview,waitForSaves,ready,o
     if(operation)return operation;
     operation=(async()=>{
       await waitForSaves();
-      const records=await native('all');
+      const {needsFileBackup,stageBackup}=await import('./file-backup.js');
+      const stream=hasFiles()&&await needsFileBackup(native);
+      const records=await native(stream?'load':'all');
       records.sort((a,b)=>a.kind.localeCompare(b.kind)||a.value.id.localeCompare(b.value.id));
       // Identical workspaces produce identical bytes, so an unchanged day does not evict history.
-      const id=await invoke('save',{text:await recoveryText(records)});
+      let id;
+      if(stream){
+        const staged=await stageBackup(native,'',records);
+        try{id=await invoke('save',{assetId:staged.id});}
+        finally{await native('draftFileRemove',{id:staged.id}).catch(()=>{});}
+      }else id=await invoke('save',{text:await recoveryText(records)});
       localStorage.setItem(checkKey,String(Date.now()));lastError='';retryAfter=0;
       return id;
     })();
@@ -156,8 +163,15 @@ export function localRecovery({native,dialog,header,preview,waitForSaves,ready,o
     return show(isCurrent);
   }
   async function review(id,isCurrent){
-    const rows=await readRecovery(await invoke('read',{id}));
+    const file=await invoke('read',{id});
+    let rows;
+    if(file?.staged){
+      const {readFileBackup}=await import('./file-backup.js');
+      try{rows=await readFileBackup(native,file);}
+      finally{await native('draftFileRemove',{id:file.id}).catch(()=>{});}
+    }else rows=await readRecovery(file);
     if(isCurrent())preview('Recovery point · '+label(id),rows);
+    else for(const row of rows)if(row.value.draftFile)await native('draftFileRemove',{id:row.value.draftFile}).catch(()=>{});
   }
   async function confirmRemoval(isCurrent){
     const ids=await invoke('list');

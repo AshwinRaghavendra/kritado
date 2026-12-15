@@ -83,4 +83,22 @@ test('recover a protected backup item, preserve unrelated work and isolate colli
   const task=makeTask('Recovered task',{id:'old',listId:'missing',section:'Old',parentId:'absent',attachments:[file.id]});
   const result=await recoverItem({kind:'task',value:task},files,data,'restore',async()=>file);
   assert.equal(result.at(-1).value.listId,'');assert.equal(result.at(-1).value.parentId,'');
+
+  const staged=new Map([[file.id,{id:file.id,name:file.name,mime:file.mime,draftFile:'staged',byteLength:9}]]);
+  const readPart=async(cmd,{id,draft,index})=>{
+    assert.equal(cmd,'filePart');assert.equal(index,0);
+    assert.equal(id,draft?'staged':'remapped');
+    return file.content;
+  };
+  const inline=await recoverItem(selected,staged,data,'replace',async()=>file,readPart);
+  assert.equal(inline.length,1);
+  const other={id:'remapped',name:file.name,mime:file.mime,byteLength:9};
+  data.attachment.set(other.id,other);
+  data.journal.set(entry.id,{...entry,attachments:[other.id]});
+  for(let i=0;i<3;i++){
+    const recovery=await recoverItem(selected,staged,data,'replace',id=>id===file.id?different():other,readPart);
+    assert.equal(recovery.length,1);
+    assert.deepEqual(recovery[0].value.attachments,[other.id]);
+    data.journal.set(entry.id,recovery[0].value);
+  }
 });

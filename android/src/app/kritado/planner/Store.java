@@ -36,6 +36,7 @@ final class Store extends SQLiteOpenHelper {
     @Override public void onOpen(SQLiteDatabase db){
         super.onOpen(db);
         db.execSQL("CREATE TABLE IF NOT EXISTS editing_drafts(part INTEGER PRIMARY KEY,payload BLOB NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS file_parts(owner TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,bytes INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS removed_shares(id TEXT PRIMARY KEY NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget(tag TEXT PRIMARY KEY)");
@@ -124,6 +125,7 @@ final class Store extends SQLiteOpenHelper {
         String keptDrafts=replacing?input.optString("drafts","[]"):null;
         Set<String> retiredShares=replacing?IncomingShare.replacementSnapshot(app,keptDrafts):null;
         Set<String> changed=replacing?new HashSet<>(KINDS):new HashSet<>();
+        Set<String> retiredParts=new HashSet<>();
         Set<String> indexedIds=replacing?new HashSet<>():null;
         db.beginTransactionNonExclusive();
         try(SQLiteStatement save=db.compileStatement("INSERT OR REPLACE INTO records(kind,id,payload,content,reminder) VALUES(?,?,?,?,?)")) {
@@ -136,6 +138,10 @@ final class Store extends SQLiteOpenHelper {
             if(replacing&&SyncStore.scalar(db,"SELECT workspace FROM sync_control")!=null)throw new IllegalArgumentException("Disconnect cloud sync before replacing this workspace.");
             if (replacing) {
                 LocalDrafts.replace(db,keptDrafts);
+                try(Cursor files=db.rawQuery("SELECT token FROM file_parts",null)){
+                    while(files.moveToNext())retiredParts.add(files.getString(0));
+                }
+                db.delete("file_parts",null,null);
                 db.delete("removed_shares",null,null);
                 for(String id:retiredShares)db.execSQL("INSERT INTO removed_shares(id) VALUES(?)",new Object[]{id});
                 db.delete("tag_widget",null,null);db.delete("tag_widget_entries",null,null);
@@ -149,6 +155,7 @@ final class Store extends SQLiteOpenHelper {
                 JSONObject d = deletes.getJSONObject(i);
                 String recordKind=kind(d.getString("kind")), recordId=id(d.getString("id"));
                 changed.add(recordKind);
+                if(recordKind.equals("attachment"))AttachmentParts.forget(db,recordId,retiredParts);
                 if(recordKind.equals("journal"))db.delete("sticky_widgets","entryId=?",new String[]{recordId});
                 if(recordKind.equals("journal"))db.delete("tag_widget_entries","id=?",new String[]{recordId});
                 db.delete("records", "kind=? AND id=?", new String[]{recordKind,recordId});
@@ -156,7 +163,6 @@ final class Store extends SQLiteOpenHelper {
                     if(db.delete("alarms","taskId=?",new String[]{recordId})>0)changed.add("alarms");
                 }
             }
-            boolean checkedAttachment = false;
             for (int i = 0; i < insertCount; i++) {
                 JSONObject insert = staged==null?inserts.getJSONObject(i):staged.next(), value = insert.getJSONObject("value");
                 String kind = kind(insert.getString("kind")), id = id(value.getString("id"));
@@ -168,14 +174,22 @@ final class Store extends SQLiteOpenHelper {
                 }
                 String content=null;
                 if (kind.equals("attachment")) {
-                    checkedAttachment = true;
-                    if(value.has("draftFile")){
-                        if(txn!=null||replacing||value.has("content")||!id.equals(value.getString("draftFile")))throw new IllegalArgumentException("Invalid draft attachment.");
-                        content=DraftFiles.read(app,id);
+                    AttachmentParts.forget(db,id,retiredParts);
+                    if(value.has("byteLength")&&!value.has("content")){
+                        String token=value.getString("draftFile");
+                        AttachmentParts.publish(app,db,id,token,value.getLong("byteLength"));
                         value.remove("draftFile");
-                    }else content=value.getString("content");
-                    if (!validAttachment(content)) throw new IllegalArgumentException("Attachment exceeds 5 MB.");
-                    value.remove("content");
+                        value.remove("staged");
+                    }else{
+                        if(value.has("draftFile")){
+                            if(txn!=null||replacing||value.has("content")||!id.equals(value.getString("draftFile")))throw new IllegalArgumentException("Invalid draft attachment.");
+                            content=DraftFiles.read(app,id);
+                            value.remove("draftFile");
+                        }else content=value.getString("content");
+                        if (!validAttachment(content)) throw new IllegalArgumentException("Invalid attachment data.");
+                        value.remove("content");
+                        value.remove("byteLength");
+                    }
                 }
                 if(kind.equals("task"))value.remove("location");
                 String payload = value.toString();
@@ -195,9 +209,14 @@ final class Store extends SQLiteOpenHelper {
                 }
             }
             if(txn!=null)SyncStore.update(db,txn);
-            if (checkedAttachment && attachmentSize() > 96 * 1024 * 1024) throw new IllegalArgumentException("Workspace attachment storage is full. Export a backup, then remove unused files.");
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+        for(String token:retiredParts){
+            try{AttachmentParts.discard(app,token);}
+            catch(java.io.IOException|android.database.SQLException deferred){
+                android.util.Log.w("Kritado","A retired attachment will be cleared on the next cleanup.");
+            }
+        }
         if(replacing){
             LocalDrafts.afterCommit(app,keptDrafts,true);
             try{IncomingShare.finishReplacement(app,db);}
@@ -319,7 +338,7 @@ final class Store extends SQLiteOpenHelper {
         } finally {db.endTransaction();}
     }
     long attachmentSize() {
-        try (Cursor c=getReadableDatabase().rawQuery("SELECT coalesce(sum(length(content)),0) FROM records WHERE kind='attachment'",null)) {
+        try (Cursor c=getReadableDatabase().rawQuery("SELECT coalesce(sum(length(content)),0)+(SELECT coalesce(sum(((bytes+2)/3)*4),0) FROM file_parts) FROM records WHERE kind='attachment'",null)) {
             return c.moveToFirst()? c.getLong(0) : 0;
         }
     }
@@ -341,7 +360,7 @@ final class Store extends SQLiteOpenHelper {
             while(c.moveToNext()){
                 JSONObject value=new JSONObject(c.getString(2));
                 String kind=c.getString(0);
-                if(transfer!=null&&"attachment".equals(kind))value.put("content",attachmentContent(c.getString(1)));
+                if(transfer!=null&&"attachment".equals(kind)&&!value.has("byteLength"))value.put("content",attachmentContent(c.getString(1)));
                 JSONObject row=new JSONObject().put("kind",kind).put("value",value);
                 if(transfer==null)records.put(row);else transfer.add(row);
             }
@@ -350,7 +369,9 @@ final class Store extends SQLiteOpenHelper {
     }
     JSONObject asset(String id) throws JSONException {
         try (Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='attachment' AND id=?",new String[]{id(id)})) {
-            return c.moveToFirst()? new JSONObject(c.getString(0)).put("content",attachmentContent(id)):null;
+            if(!c.moveToFirst())return null;
+            JSONObject descriptor=new JSONObject(c.getString(0));
+            return descriptor.has("byteLength")?descriptor:descriptor.put("content",attachmentContent(id));
         }
     }
     StickyNoteWidget.Note stickyNote(String id) throws JSONException {

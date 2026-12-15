@@ -8,7 +8,7 @@ import {once} from 'node:events';
 
 const {chromium}=createRequire(import.meta.url)('playwright-core');
 const root=fileURLToPath(new URL('../.build/trial',import.meta.url));
-const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.ttf':'font/ttf'};
+const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.ttf':'font/ttf'};
 const server=createServer(async(req,res)=>{
   try{
     const file=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
@@ -28,7 +28,7 @@ try{
   const origin='http://127.0.0.1:'+server.address().port;
   let passed=0;
   for(const file of suites){
-    const page=await browser.newPage({timezoneId:'America/Vancouver'});
+    const page=await browser.newPage({locale:'en-US',timezoneId:'America/Vancouver'});
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     // The sample must work without external services. Block an unexpected

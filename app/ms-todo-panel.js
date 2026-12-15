@@ -1,11 +1,13 @@
-import {$,escape,formError} from './ui.js';
+import {$,escape,formError,longDate,formatClock} from './ui.js';
 import {isAndroid,isIOS,isWindows,native} from './native.js';
 import {androidSignIn} from './onedrive.js';
 import {oneDriveClientId} from './sync-config.js';
 import {syncDigest} from './sync-crypto.js';
 import {parseMicrosoftSnapshot,planMicrosoftImport,readMicrosoftTodos} from './ms-todo.js';
 
-export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,isCurrent,from64,data,commit,closeSheet,notify}){
+const reviewDate=(day,time)=>[longDate(day),formatClock(day,time)].filter(Boolean).join(' · ');
+
+export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,isCurrent,from64,data,commit,closeSheet,notify,requestTaskAlerts}){
   const live=isWindows||isAndroid||(isIOS&&await native('microsoftTodoCapability').catch(()=>false));
   const trial=!isWindows&&!isAndroid&&!isIOS;
   if(!isCurrent())return;
@@ -57,7 +59,7 @@ export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,
     for(const group of groups){
       const section=document.createElement('section'),issues=group.rows.filter(row=>row.warnings.length);
       const count=group.rows.filter(row=>row.task&&!row.possibleMove).length;
-      section.innerHTML='<label class="check"><input type="checkbox" checked> '+escape(group.list.name)+'</label>'+
+      section.innerHTML='<label class="check-label"><input type="checkbox" checked> <span>'+escape(group.list.name)+'</span></label>'+
         '<p class="hint">'+count+' new · '+group.skipped+' already imported'+(issues.length?' · '+issues.length+' to review':'')+
         (group.shortName?' · list name shortened':'')+'</p><details><summary>Review tasks</summary><ul class="detail-list"></ul></details>';
       listArea.append(section);
@@ -71,12 +73,13 @@ export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,
         for(const row of ordered.slice(shown,shown+40)){
           const li=document.createElement('li');
           const t=row.task;
-          const display=t?[t.due&&'Due '+t.due+(t.dueTime?' '+t.dueTime:''),t.reminder&&'Reminder '+t.reminder.replace('T',' '),
-            t.repeat!=='none'&&'Repeats '+t.repeat,t.completed&&'Completed',t.steps.length&&t.steps.length+' steps'].filter(Boolean):[];
+          const display=t?[t.planned&&'Planned '+reviewDate(t.planned,t.plannedTime),t.due&&'Due '+reviewDate(t.due,t.dueTime),
+            t.reminder&&'Reminder '+reviewDate(...t.reminder.split('T')),
+            t.repeat!=='none'&&'Repeats '+t.repeat,t.completed&&'Completed',t.steps.length&&t.steps.length+(t.steps.length===1?' step':' steps')].filter(Boolean):[];
           li.innerHTML='<strong>'+escape(t?.title||row.title)+'</strong>'+
             (display.length?'<p class="hint">'+escape(display.join(' · '))+'</p>':'')+
-            (row.warnings.length?'<p>'+escape((t?'':'Skipped · ')+row.warnings.join(' · '))+'</p>':'')+
-            (row.possibleMove?'<label class="check"><input type="checkbox"> Import a separate copy</label>':'');
+            (row.warnings.length?'<p class="import-warning">'+escape((t?'':'Skipped · ')+row.warnings.join(' · '))+'</p>':'')+
+            (row.possibleMove?'<label class="check-label"><input type="checkbox"> Import a separate copy</label>':'');
           if(row.possibleMove)li.querySelector('input').onchange=event=>{if(event.target.checked)allowedCopies.add(row);else allowedCopies.delete(row);refresh();};
           ul.append(li);
         }
@@ -110,6 +113,7 @@ export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,
       if(!records.length){refresh();return;}
       const count=records.filter(r=>r.kind==='task').length;
       await commit(records);closeSheet();notify('Imported '+count+' Microsoft To Do '+(count===1?'task':'tasks'));
+      await requestTaskAlerts(records.filter(r=>r.kind==='task').map(r=>r.value));
     });
     refresh();
   }

@@ -5,7 +5,8 @@ const chronological=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
 export const journalKey=value=>value.normalize('NFKC').toLowerCase();
 export const journalHasContent=entry=>Boolean(entry.body.trim()||entry.title||entry.tags?.length||
   entry.attachments?.length||entry.taskIds?.length||entry.history?.length);
-const searchIndex=entry=>journalKey([entry.body,entry.title,...(entry.tags||[])].join('\n'));
+export const journalHashtag=tag=>tag.startsWith('#')?tag:'#'+tag;
+const searchIndex=entry=>journalKey([entry.body,entry.title,...(entry.tags||[]).map(journalHashtag)].join('\n'));
 export const journalKind=entry=>({taskNote:'Task note',daily:'Daily review',weekly:'Weekly review'}[entry.type]||'Journal entry');
 
 const contentKeys=['body','title','formatted'];
