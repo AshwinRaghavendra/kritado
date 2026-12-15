@@ -52,9 +52,17 @@ export default async page=>{
   const listTemplates=async()=>(await records()).filter(r=>r.kind==='template'&&r.value.list).map(r=>r.value);
   const [original]=await listTemplates();
   expect(original.list.sections.map(s=>s.name).join(',')==='Produce,Pantry','Example sections missing');
-  await button('Close').click();
-  const quick=page.locator('#inline-form input[name=title]');
-  await quick.fill('Pick up bread');await quick.press('Enter');
+  // Move focus before the browser dispatches the queued dialog close event.
+  // Using locator.press() would refocus the field and hide a stolen keystroke.
+  await button('Close').evaluate(async close=>{
+    const sheet=close.closest('dialog');
+    const closed=new Promise(resolve=>sheet.addEventListener('close',resolve,{once:true}));
+    close.click();
+    document.querySelector('#inline-title').focus();
+    await closed;
+  });
+  expect(await page.locator('#inline-title:focus').count()===1,'Closing Templates stole Quick Add focus');
+  await page.keyboard.insertText('Pick up bread');await page.keyboard.press('Enter');
   await page.getByText('Pick up bread',{exact:true}).first().click();
   const taskForm=page.locator('#task-form');
   await taskForm.locator('summary').filter({hasText:'Organize'}).first().click();
