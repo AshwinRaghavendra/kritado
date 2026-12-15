@@ -28,6 +28,22 @@ final class ShareViewController: SLComposeServiceViewController {
             }
         }
     }
+    private func saveMedia(_ provider: NSItemProvider, type: String, url: URL?, envelope: [String: Any], id: String) async throws {
+        if provider.hasItemConformingToTypeIdentifier(type) {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                provider.loadFileRepresentation(forTypeIdentifier: type) { selected, error in
+                    do {
+                        if let error { throw error }
+                        guard let selected else { throw ShareInboxError(message: "The source could not provide the file.") }
+                        try ShareInbox.save(envelope, id: id, source: selected)
+                        continuation.resume()
+                    } catch { continuation.resume(throwing: error) }
+                }
+            }
+        } else if let url {
+            try await Task.detached { try ShareInbox.save(envelope, id: id, source: url, requireScope: true) }.value
+        } else { throw ShareInboxError(message: "The source could not provide the file.") }
+    }
     private func string(_ provider: NSItemProvider, _ type: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             provider.loadItem(forTypeIdentifier: type) { value, error in
@@ -52,7 +68,6 @@ final class ShareViewController: SLComposeServiceViewController {
                 let title = item.attributedTitle?.string ?? ""
                 var envelope: [String:Any] = ["id":id,"event":"sharedContent","subject":String(title.prefix(160))]
                 let comment = (contentText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                var bytes: Data?
                 let types: [(String,String,String)] = [
                     ("com.apple.ical.ics","text/calendar","ics"),("public.email-message","message/rfc822","eml"),("com.apple.mail.email","message/rfc822","eml"),
                     (UTType.pdf.identifier,"application/pdf","pdf"),(UTType.png.identifier,"image/png","png"),(UTType.jpeg.identifier,"image/jpeg","jpg"),
@@ -63,29 +78,22 @@ final class ShareViewController: SLComposeServiceViewController {
                 let normalized = ext == "jpeg" ? "jpg" : ext == "md" ? "txt" : ext
                 let match = suppliedURL == nil ? types.dropLast().first(where: { provider.hasItemConformingToTypeIdentifier($0.0) }) : types.first(where: { $0.2 == normalized })
                 if let (type,mime,suffix) = match {
-                    let limit = mime.hasPrefix("text/") || mime == "message/rfc822" ? 2097152 : ShareInbox.fileLimit
-                    let raw: Data
-                    if provider.hasItemConformingToTypeIdentifier(type) { raw = try await file(provider,type,limit: limit) }
-                    else if let suppliedURL { raw = try ShareInbox.readFile(suppliedURL, limit: limit, requireScope: true) }
-                    else { throw ShareInboxError(message: "The source could not provide the file.") }
                     if mime.hasPrefix("text/") || mime == "message/rfc822" {
+                        let raw: Data
+                        if provider.hasItemConformingToTypeIdentifier(type) { raw = try await file(provider,type,limit: 2097152) }
+                        else if let suppliedURL { raw = try ShareInbox.readFile(suppliedURL, limit: 2097152, requireScope: true) }
+                        else { throw ShareInboxError(message: "The source could not provide the file.") }
                         guard let text = String(data: raw, encoding: .utf8) else { throw ShareInboxError(message:"Share a UTF-8 calendar or email file.") }
                         envelope["mime"] = mime; envelope["text"] = text
                     } else {
-                        let valid: Bool
-                        switch mime {
-                        case "image/png": valid = raw.starts(with:[137,80,78,71,13,10,26,10])
-                        case "image/jpeg": valid = raw.starts(with:[255,216,255])
-                        case "image/webp": valid = raw.starts(with:"RIFF".utf8) && raw.dropFirst(8).starts(with:"WEBP".utf8)
-                        default: valid = raw.starts(with:"%PDF-".utf8)
-                        }
-                        guard valid else { throw ShareInboxError(message:"The file contents do not match its type.") }
-                        bytes = raw
                         let proposed = ((suppliedURL?.lastPathComponent ?? provider.suggestedName ?? "Shared file") as NSString).lastPathComponent
                         let stem = (proposed as NSString).deletingPathExtension.components(separatedBy: .controlCharacters).joined()
                         let name = String(stem.prefix(100)) + "." + suffix
                         envelope["file"] = ["id":id,"name":name,"mime":mime]
                         envelope["text"] = comment
+                        try await saveMedia(provider, type: type, url: suppliedURL, envelope: envelope, id: id)
+                        extensionContext?.completeRequest(returningItems:nil)
+                        return
                     }
                 } else {
                     guard suppliedURL == nil else { throw ShareInboxError(message:"Share a text, email, calendar, PNG, JPEG, WebP, or PDF file.") }
@@ -96,7 +104,7 @@ final class ShareViewController: SLComposeServiceViewController {
                     envelope["mime"] = type == .html ? "text/html" : "text/plain"
                     if !comment.isEmpty && comment != text { envelope["comment"] = comment }
                 }
-                try ShareInbox.save(envelope,id:id,bytes:bytes)
+                try ShareInbox.save(envelope,id:id)
                 extensionContext?.completeRequest(returningItems:nil)
             } catch {
                 saving = false; validateContent()

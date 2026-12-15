@@ -26,7 +26,7 @@ export async function commitWorkspace(updates,drop,journalChanged) {
     if(row.kind==='book')return {...row,value:bookRecord(row.value)};
     if(row.kind==='attachment'&&Object.hasOwn(row.value,'draftFile')){
       const {id,draftFile,incoming,content}=row.value;
-      if(draftFile!==id||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||
+      if((draftFile!==id&&(!Number.isSafeInteger(row.value.byteLength)||row.value.byteLength<=0))||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draftFile)||
         incoming!==undefined||content!==undefined)throw new Error('Invalid staged attachment.');
     }else if(row.kind==='attachment'&&!row.value.incoming)return {...row,value:checkedAttachment(row.value)};
     return row;

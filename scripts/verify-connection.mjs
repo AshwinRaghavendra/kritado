@@ -53,6 +53,17 @@ function fixture(){
   return state;
 }
 
+test('an unreadable connection offers local recovery without guessing a provider',async()=>{
+  const s=fixture();s.config='incomplete';
+  const act=await s.start();
+  assert.match(s.html,/Disconnect this device/);
+  assert.doesNotMatch(s.html,/Sync now|Sign in again|Connect OneDrive|Connect Google Drive/);
+  await act('connect');await act('google');
+  assert.equal(s.config,'incomplete');assert.equal(s.candidate,null);
+  await act('disconnect');assert.equal(s.config,'');
+  assert.match(s.html,/Connect Google Drive/);
+});
+
 test('wrong-account reauthorization leaves the working credential and saved workspace unchanged',async()=>{
   const s=fixture(),act=await s.start();
   await act('google');

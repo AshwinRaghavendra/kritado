@@ -1,5 +1,5 @@
 import {DEFAULT_LIST_COLOR,makeJournal,makeTask,validDay,MAX_FILE} from './model.js';
-import {MAX_BOOK_ENTRIES,MAX_JOURNAL_BODY,MAX_JOURNAL_FILES,journalTags} from './phase1.js';
+import {MAX_BOOK_ENTRIES,MAX_JOURNAL_BODY,journalTags} from './phase1.js';
 import {mediaToken} from './journal-media.js';
 
 export const COPY_LIMIT=16*1024*1024;
@@ -57,8 +57,8 @@ export function validateCopy(doc){
       array(ch.tags,12);ch.tags.forEach(t=>text(t,32,true));
       requireValue(JSON.stringify(ch.tags)===JSON.stringify(journalTags(ch.tags)),'Invalid chapter tags.');
     }
-    array(ch.parts,2*MAX_JOURNAL_FILES+1,1);
-    let length=0,count=0;const localImages=new Set();
+    array(ch.parts,2*images.length+1,1);
+    let length=0;const localImages=new Set();
     for(const [i,part] of ch.parts.entries()){
       object(part,['text','image']);
       requireValue(Object.keys(part).length===1,'Invalid chapter content.');
@@ -66,11 +66,11 @@ export function validateCopy(doc){
       else{
         requireValue(Number.isInteger(part.image)&&part.image>=0&&part.image<images.length,'Missing chapter image.');
         requireValue(!localImages.has(part.image),'A chapter references an image twice.');
-        localImages.add(part.image);used.add(part.image);count++;
+        localImages.add(part.image);used.add(part.image);
         length+=45+Number(i>0&&!ch.parts[i-1].text?.endsWith('\n'))+Number(Boolean(ch.parts[i+1]?.text)&&!ch.parts[i+1].text.startsWith('\n'));
       }
     }
-    requireValue(length<=MAX_JOURNAL_BODY&&count<=MAX_JOURNAL_FILES,'Chapter exceeds the journal text or attachment limit.');
+    requireValue(length<=MAX_JOURNAL_BODY,'Chapter exceeds the journal text limit.');
   }
   requireValue(used.size===images.length,'Shared file contains unreferenced images.');
   return doc;
@@ -124,7 +124,7 @@ export function readableCopy(doc,markdown=false){
     }
   }else for(const [index,ch] of doc.chapters.entries()){
     const title=ch.title||'Chapter '+(index+1);
-    lines.push(markdown?marker+'## '+heading(title):title,'');
+    if(doc.format!=='kritado-entry')lines.push(markdown?marker+'## '+heading(title):title,'');
     if(ch.day)lines.push(ch.day,'');
     if(ch.tags?.length)lines.push(ch.tags.map(tag=>'#'+tag).join(' '),'');
     lines.push(ch.parts.map(part=>{

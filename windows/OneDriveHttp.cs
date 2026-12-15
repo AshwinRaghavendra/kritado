@@ -6,6 +6,33 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Kritado {
+    // K4 encrypted parts use Base64 only across the JSON bridge. Keep legacy
+    // envelopes, workspace markers, metadata and authentication text intact.
+    internal static class DriveFileBody {
+        internal static byte[] Upload(string text,string name){
+            if(!text.StartsWith("K4.",StringComparison.Ordinal)){
+                if(text.Length%4!=0||!Regex.IsMatch(text,@"\A[A-Za-z0-9+/]+={0,2}\z"))throw new ArgumentException("Invalid encrypted file.");
+                return Encoding.ASCII.GetBytes(text);
+            }
+            string encoded=text.Substring(3);
+            if(!Regex.IsMatch(name,@"(?:^|-)file3-[a-f0-9]{64}\.bin\z")||encoded.Length%4!=0||
+                !Regex.IsMatch(encoded,@"\A[A-Za-z0-9+/]+={0,2}\z"))throw new ArgumentException("Invalid encrypted file part.");
+            byte[] part=Convert.FromBase64String(encoded);
+            if(part.Length<28)throw new ArgumentException("Incomplete encrypted file part.");
+            var bytes=new byte[part.Length+3];
+            bytes[0]=(byte)'K';bytes[1]=(byte)'4';bytes[2]=(byte)'.';
+            Buffer.BlockCopy(part,0,bytes,3,part.Length);
+            return bytes;
+        }
+        internal static string Download(byte[] bytes){
+            if(bytes.Length>=3&&bytes[0]=='K'&&bytes[1]=='4'&&bytes[2]=='.'){
+                if(bytes.Length<31||bytes.Length>1275000)throw new IOException("Invalid encrypted file part.");
+                return "K4."+Convert.ToBase64String(bytes,3,bytes.Length-3);
+            }
+            return new UTF8Encoding(false,true).GetString(bytes);
+        }
+    }
+
     internal static class OneDriveHttp {
         internal static bool DownloadAllowed(Uri uri){
             if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.UserInfo!=""||uri.Fragment!="")return false;
@@ -45,6 +72,7 @@ namespace Kritado {
             const string itemId=@"(?:[A-Za-z0-9!_.:-]|%21|%3[Aa]){1,512}";
             const string graphPath=@"/v1[.]0/(?:me/drive/special/approot(?:/children|:/[A-Za-z0-9.-]+:/content)?|(?:drives/"+itemId+"|me/drive)/items/"+itemId+"/children)";
             bool graph=uri.Host=="graph.microsoft.com"&&System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,"^"+graphPath+"$");
+            byte[] upload=null;
             const string actorPattern=@"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
             string batchPath=@"/v1[.]0/me/drive/special/approot:/";
 #if TESTING
@@ -64,9 +92,9 @@ namespace Kritado {
                 if(method=="PUT"){
                     if(uri.Query!="?@microsoft.graph.conflictBehavior=fail"||body.Length>1700000||body.Length==0)throw new ArgumentException("Invalid OneDrive upload.");
                     if(uri.AbsolutePath.EndsWith("kritado-workspace-v2.bin:/content",StringComparison.Ordinal)){
-                        if(!Regex.IsMatch(body,"^\\{\"format\":\"kritado-sync-(?:2|text-1)\",\"id\":\""+uuid+"\",\"key\":\"[A-Za-z0-9+/]{43}=\"\\}\\z"))
+                        if(!Regex.IsMatch(body,"^\\{\"format\":\"kritado-sync-(?:2|4|text-1|text-4)\",\"id\":\""+uuid+"\",\"key\":\"[A-Za-z0-9+/]{43}=\"\\}\\z"))
                             throw new ArgumentException("Invalid OneDrive marker.");
-                    }else if(body.Length%4!=0||!Regex.IsMatch(body,@"\A[A-Za-z0-9+/]+={0,2}\z"))throw new ArgumentException("Invalid OneDrive envelope.");
+                    }else upload=DriveFileBody.Upload(body,uri.AbsolutePath.Split(':')[1].TrimStart('/'));
                 }
             }
             if(method=="PUT"&&!uri.AbsolutePath.EndsWith(":/content",StringComparison.Ordinal))throw new ArgumentException("Invalid OneDrive upload.");
@@ -80,8 +108,8 @@ namespace Kritado {
                 if((todo||graph||remove)&&redirects==0)req.Headers["Authorization"]="Bearer "+token;
                 if(remove)req.Headers["If-Match"]=Store.Read(d,"ifMatch");
                 if(method=="PUT"||method=="POST"){
-                    req.ContentType=auth?"application/x-www-form-urlencoded":"text/plain";
-                    var bytes=Encoding.UTF8.GetBytes(body);req.ContentLength=bytes.Length;
+                    req.ContentType=auth?"application/x-www-form-urlencoded":upload==null?"text/plain":"application/octet-stream";
+                    var bytes=upload??Encoding.UTF8.GetBytes(body);req.ContentLength=bytes.Length;
                     using(var stream=req.GetRequestStream())stream.Write(bytes,0,bytes.Length);
                 }
                 HttpWebResponse response;
@@ -101,7 +129,9 @@ namespace Kritado {
                             if(buffer.Length+n>1800000)throw new IOException("OneDrive response is too large.");
                             buffer.Write(chunk,0,n);
                         }
-                        return new {status=status,body=new UTF8Encoding(false,true).GetString(buffer.ToArray()),retryAfter=response.Headers["Retry-After"]};
+                        var bytes=buffer.ToArray();
+                        string text=download&&status==200?DriveFileBody.Download(bytes):new UTF8Encoding(false,true).GetString(bytes);
+                        return new {status=status,body=text,retryAfter=response.Headers["Retry-After"]};
                     }
                 }
             }

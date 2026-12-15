@@ -1,5 +1,5 @@
 import {dayKey,shiftDay,makeTask,makeJournal} from './model.js';
-import {listDetails} from './phase1.js';
+import {listDetails,bookRecord} from './phase1.js';
 
 export function trialRecords(today=dayKey()){
   const records=[];
@@ -23,6 +23,16 @@ export function trialRecords(today=dayKey()){
   add('task',makeTask('Measure the window sill',{id:'sill',parentId:'plants',listId:'projects'}));
   add('task',makeTask('Return the borrowed drill',{id:'drill',listId:'home',due:shiftDay(today,-1)}));
   add('task',makeTask('Collect potting soil',{id:'soil',listId:'projects',due:today,dueTime:'16:00'}));
-  add('journal',makeJournal(today,{id:'j:trial-garden',title:'A plan for the balcony',body:'The afternoon light reaches the window box. Start with herbs and leave space for the watering can.',tags:['garden']}));
+  const garden=[
+    ['j:trial-light',-6,'The sunny corner','I moved a chair to the end of the balcony to read. By three the whole corner was warm. That might be enough light for a few herbs.'],
+    ['j:trial-cuttings',-2,'Two cuttings from Maya','Maya brought over mint in a jam jar and a small pot of thyme. She warned me to keep the mint in its own pot. It took over her planter last summer.'],
+    ['j:trial-garden',0,'A plan for the balcony','The afternoon light reaches the window box. The thyme can go there, with just enough space left for the watering can.\n\nFind a clay pot for the mint.']
+  ];
+  for(const [id,offset,title,body] of garden){
+    const day=shiftDay(today,offset),created=offset?new Date(day+'T16:15').valueOf():Date.now();
+    add('journal',makeJournal(day,{id,title,body,created,updated:created,tags:['garden'],taskIds:offset?[]:['plants']}));
+  }
+  add('book',bookRecord({id:'b:0d47374d-401e-457b-bd56-379ce294e60a',name:'Balcony garden',
+    entries:Object.fromEntries(garden.map(([id],index)=>[id,index+1]))}));
   return records;
 }

@@ -167,7 +167,8 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var web: WKWebView!
     private var loadFailure: UIStackView?
     private let workspace = Workspace()
-    private lazy var integrations = Integrations(owner: self)
+    private let archive = ArchiveCipher()
+    private lazy var integrations = Integrations(owner: self, workspace: workspace)
     private lazy var microsoft = MicrosoftConnection(owner: self)
     private lazy var reminders = Reminders(workspace: workspace)
     private(set) var webReady = false
@@ -333,6 +334,8 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 if refresh { reminders.schedule(replacing: data["replace"] as? Bool == true) }
                 value = true
+            case "archiveBegin", "archivePart", "archiveEnd":
+                value = try await archive.run(command, data)
             case "backupSeal", "backupOpen":
                 Self.recoveryQueue.async {
                     do {
@@ -344,17 +347,42 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "recovery":
-                Self.recoveryQueue.async {
+                let staged: (file: URL, hash: String)?
+                if data["action"] as? String == "save", let asset = data["assetId"] as? String {
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                     do {
-                        let result = try RecoveryPoints.run(data)
-                        DispatchQueue.main.async { self.reply(id, value: result) }
+                        guard let hash = try await workspace.exportFile(id: asset, draft: true, to: url, verifying: true) else {
+                            throw HostError(message: "Could not verify recovery data.")
+                        }
+                        staged = (url, hash)
                     } catch {
-                        DispatchQueue.main.async { self.reply(id, error: error.localizedDescription) }
+                        try? FileManager.default.removeItem(at: url)
+                        throw error
+                    }
+                } else { staged = nil }
+                defer { if let staged { try? FileManager.default.removeItem(at: staged.file) } }
+                let result: Any = try await withCheckedThrowingContinuation { continuation in
+                    Self.recoveryQueue.async {
+                        continuation.resume(with: Result { try RecoveryPoints.run(data, staged: staged) })
                     }
                 }
-                return
+                if let stream = result as? RecoveryPoints.Stream {
+                    value = try await workspace.importFile((stream.handle,stream.size), purpose: "backup", limit: 0)
+                } else { value = result }
             case "readDrafts": value = try await workspace.perform { try $0.readDrafts() }
             case "draftFileRead": value = try await workspace.perform { try $0.readDraftFile(data["id"] as? String ?? "") }
+            case "filePart":
+                guard let key = data["id"] as? String, let index = data["index"] as? Int else { throw HostError(message: "Invalid file part request.") }
+                value = try await workspace.perform { try $0.filePart(id: key, index: index, draft: data["draft"] as? Bool == true).base64EncodedString() }
+            case "stagePart":
+                try await workspace.perform { store in
+                    guard let key = data["id"] as? String, let index = data["index"] as? Int, let content = data["content"] as? String,
+                          content.utf8.count <= Store.partBytes / 3 * 4, let bytes = Data(base64Encoded: content), bytes.base64EncodedString() == content else {
+                        throw HostError(message: "Invalid attachment part.")
+                    }
+                    try store.stagePart(id: key, index: index, bytes: bytes)
+                }
+                value = true
             case "draftFilePut":
                 try await workspace.perform { try $0.putDraftFile(data["id"] as? String ?? "", data["content"] as? String ?? "") }; value = true
             case "draftFileRemove":
@@ -404,19 +432,23 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "syncDisconnect": value = try await workspace.perform { try $0.disconnectSync(keepPending: data["keepPending"] as? Bool ?? false) }
             case "missedReminders", "dismissMissed": value = [Any]()
             case "asset": value = try await workspace.perform { try $0.asset(id: data["id"] as? String ?? "") as Any? ?? NSNull() }
+            case "imagePreview":
+                guard let key = data["id"] as? String, let edge = data["edge"] as? Int, [320, 1600].contains(edge) else {
+                    throw HostError(message: "Invalid image preview request.")
+                }
+                let file = try await workspace.previewFile(id: key, draft: data["draft"] as? Bool == true)
+                defer { try? FileManager.default.removeItem(at: file) }
+                value = try await CaptureReader.shared.preview(file, edge: edge)
             case "pdfPage":
                 let fileID = data["id"] as? String ?? ""
-                let content = try await workspace.perform { store in
-                    let saved = try store.asset(id: fileID)
-                    return try (saved?["content"] as? String) ?? store.readDraftFile(fileID)
-                }
                 guard let page = data["page"] as? Int, page >= 0,
-                      let edge = data["edge"] as? Int, (64...1600).contains(edge),
-                      content.utf8.count <= 6990508, content.hasPrefix("JVBERi0") else {
+                      let edge = data["edge"] as? Int, (64...1600).contains(edge) else {
                     throw HostError(message: "Invalid PDF page request.")
                 }
+                let source = try await workspace.pdfSource(id: fileID)
                 Self.pdfQueue.async {
-                    guard let bytes = Data(base64Encoded: content), let pdf = PDFDocument(data: bytes),
+                    defer { if let file = source.file { try? FileManager.default.removeItem(at: file) } }
+                    guard let pdf = source.file.flatMap({ PDFDocument(url: $0) }) ?? source.data.flatMap({ PDFDocument(data: $0) }),
                           !pdf.isLocked, page < pdf.pageCount, let sheet = pdf.page(at: page) else {
                         DispatchQueue.main.async { self.reply(id, error: "This PDF page could not be opened.") }; return
                     }
@@ -464,12 +496,27 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 return
             case "pick": try integrations.pick(data["purpose"] as? String ?? "attachment", reply: response(id)); return
-            case "shareCopy": try integrations.export(data, sharing: true, reply: response(id)); return
-            case "export": try integrations.export(data, reply: response(id)); return
+            case "recognizeImage":
+                let imageID = data["id"] as? String
+                let draft: URL?
+                if data["draft"] as? Bool == true {
+                    guard let imageID, data["content"] == nil, data["mime"] == nil else {
+                        throw HostError(message: "Choose one screenshot.")
+                    }
+                    draft = try await workspace.previewFile(id: imageID, draft: true)
+                } else { draft = nil }
+                defer { if let draft { try? FileManager.default.removeItem(at: draft) } }
+                value = try await CaptureReader.shared.read(id: imageID, content: data["content"] as? String,
+                                                            mime: data["mime"] as? String, draft: draft)
+            case "shareCopy": try await integrations.export(data, sharing: true, reply: response(id)); return
+            case "export": try await integrations.export(data, reply: response(id)); return
             case "calendarEvent": try integrations.calendar(data, reply: response(id)); return
             case "shareText", "shareImage": try integrations.share(data, reply: response(id)); return
             case "sharePdf": try integrations.shareChecklistPdf(web, reply: response(id)); return
-            case "readSharedFile": value = try ShareInbox.content(data["id"] as? String ?? "")
+            case "readSharedFile":
+                let url = try ShareInbox.attachmentURL(data["id"] as? String ?? "")
+                let file = try await workspace.importFile(ShareInbox.openRegularFile(url), purpose: "attachment", limit: ShareInbox.fileLimit)
+                if let content = file["content"] as? String { value = content } else { value = file }
             case "discardShared": try ShareInbox.discard(data["id"] as? String ?? ""); value = true
             case "printChecklist":
                 try integrations.printPage(web, journal: data["journal"] as? Bool == true)
@@ -525,6 +572,55 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 }
 
+private func backupKey(_ password: String, header: Data) throws -> SymmetricKey {
+    var derived = [UInt8](repeating: 0, count: 32)
+    let salt = Array(header[8..<24])
+    let status = password.withCString { pointer in
+        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pointer, password.utf8.count,
+                             salt, salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                             600_000, &derived, 32)
+    }
+    guard status == kCCSuccess else { throw HostError(message: "Could not derive the backup key.") }
+    return SymmetricKey(data: derived)
+}
+
+// Version 3 has a random 4-byte nonce prefix and a big-endian frame number.
+// The passphrase and derived key never go into the database or a recovery point.
+private actor ArchiveCipher {
+    private var session: (id: String, key: SymmetricKey, header: Data, encrypt: Bool)?
+    private var index: UInt64 = 0
+    func run(_ command: String, _ data: [String: Any]) throws -> String {
+        let invalid = HostError(message: "Invalid protected backup data.")
+        if command == "archiveBegin" {
+            guard let password = data["password"] as? String, password.utf8.count <= 4096,
+                  let mode = data["mode"] as? String, ["encrypt","decrypt"].contains(mode),
+                  let encoded = data["header"] as? String, encoded.utf8.count == 40,
+                  let header = Data(base64Encoded: encoded), header.count == 28,
+                  header.starts(with: "KRITADO\u{3}".utf8) else { throw invalid }
+            let id = UUID().uuidString
+            session = (id, try backupKey(password, header: header), header, mode == "encrypt")
+            index = 0
+            return id
+        }
+        guard let active = session, data["session"] as? String == active.id else { throw invalid }
+        if command == "archiveEnd" { session = nil; return "" }
+        guard let text = data["body"] as? String, text.utf8.count <= ((Store.partBytes + 19) / 3) * 4,
+              let body = Data(base64Encoded: text), index < UInt64.max else { throw invalid }
+        var iv = Data(active.header.suffix(4))
+        withUnsafeBytes(of: index.bigEndian) { iv.append(contentsOf: $0) }
+        index += 1
+        let nonce = try AES.GCM.Nonce(data: iv)
+        if active.encrypt {
+            guard body.count <= Store.partBytes + 1 else { throw invalid }
+            let box = try AES.GCM.seal(body, using: active.key, nonce: nonce, authenticating: active.header)
+            return (box.ciphertext + box.tag).base64EncodedString()
+        }
+        guard (16...(Store.partBytes + 17)).contains(body.count) else { throw invalid }
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: body.dropLast(16), tag: body.suffix(16))
+        return try AES.GCM.open(box, using: active.key, authenticating: active.header).base64EncodedString()
+    }
+}
+
 // Same portable format as backup.js. Authenticate the complete versioned header.
 private func backupCipher(_ command: String, _ data: [String: Any]) throws -> String {
     let limit = 128 * 1024 * 1024
@@ -536,15 +632,7 @@ private func backupCipher(_ command: String, _ data: [String: Any]) throws -> St
           let body = Data(base64Encoded: encoded), body.count <= limit - header.count else {
         throw HostError(message: "Invalid protected backup.")
     }
-    var derived = [UInt8](repeating: 0, count: 32)
-    let salt = Array(header[8..<24])
-    let status = password.withCString { pointer in
-        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pointer, password.utf8.count,
-                             salt, salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                             600_000, &derived, 32)
-    }
-    guard status == kCCSuccess else { throw HostError(message: "Could not derive the backup key.") }
-    let key = SymmetricKey(data: derived)
+    let key = try backupKey(password, header: header)
     let nonce = try AES.GCM.Nonce(data: header.suffix(12))
     if command == "backupSeal" {
         guard body.count <= limit - header.count - 16 else { throw HostError(message: "Backup is too large.") }

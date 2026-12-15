@@ -71,7 +71,7 @@ namespace Kritado {
                     return;
                 }
             }
-            var item=await Read(data);
+            var item=await Read(profile,data);
             string folder=Folder(profile);
             Directory.CreateDirectory(folder);
             using(var guard=new FileStream(Path.Combine(folder,"queue.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
@@ -83,7 +83,7 @@ namespace Kritado {
                 }finally{if(File.Exists(temp))File.Delete(temp);}
             }
         }
-        private static async Task<Dictionary<string,object>> Read(DataPackageView data){
+        private static async Task<Dictionary<string,object>> Read(string profile,DataPackageView data){
             string id=Guid.NewGuid().ToString("D");
             string subject=data.Properties.Title??"";
             var item=new Dictionary<string,object>{{"event","sharedContent"},{"id",id},{"subject",subject.Substring(0,Math.Min(500,subject.Length))}};
@@ -104,13 +104,16 @@ namespace Kritado {
                 }
                 bool binary=type.StartsWith("image/")||type=="application/pdf";
                 using(var input=await file.OpenStreamForReadAsync()){
+                    if(binary&&input.Length>Store.FileLimit){
+                        using(var store=new Store(Path.Combine(profile,"kritado.sqlite3")))
+                            item["file"]=FileInput.Stage(store,input,id,file.Name,type);
+                        item["subject"]=file.Name;
+                        return item;
+                    }
                     byte[] bytes=FileInput.Read(input,binary?Store.FileLimit:2097152);
                     if(bytes.Length==0)throw new IOException("The shared file is empty.");
                     if(binary){
-                        bool valid=type=="image/jpeg"?bytes.Take(3).SequenceEqual(new byte[]{255,216,255}):
-                            type=="image/png"?bytes.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}):
-                            type=="application/pdf"?Encoding.ASCII.GetString(bytes.Take(5).ToArray())=="%PDF-":
-                            bytes.Length>=12&&Encoding.ASCII.GetString(bytes,0,4)=="RIFF"&&Encoding.ASCII.GetString(bytes,8,4)=="WEBP";
+                        bool valid=type=="application/pdf"?Encoding.ASCII.GetString(bytes.Take(5).ToArray())=="%PDF-":FileInput.ImageType(bytes)==type;
                         if(!valid)throw new IOException("The file contents do not match its type.");
                         item["file"]=new{id=id,name=file.Name,mime=type};item["content"]=Convert.ToBase64String(bytes);
                     }else{item["text"]=new UTF8Encoding(false,true).GetString(bytes);item["mime"]=type;}

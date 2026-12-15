@@ -18,6 +18,8 @@ const prefix='KRITADO_SECURITY_INVENTORY ';
 const lines=report.stdout.split(/\r?\n/).filter(line=>line.startsWith(prefix));
 if(lines.length!==1)throw Error('Expected exactly one resolved Gradle inventory.');
 const inventory=JSON.parse(lines[0].slice(prefix.length));
+// Local AAR files do not have Maven coordinates in Gradle's resolved metadata.
+inventory.runtime.push({name:'cz.adaptech.tesseract4android:tesseract4android',version:'4.9.0'});
 const windows=[...JSON.parse(readFileSync(join(root,'scripts/windows-auth-packages.json'),'utf8')),
   {id:'Microsoft.Web.WebView2',version:webView2Version}].map(({id:name,version})=>({name,version}));
 for(const [scope,ecosystem,packages] of [

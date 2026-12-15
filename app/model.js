@@ -8,8 +8,10 @@ export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color :
 // Full workspaces have a separate budget from selected-item exports.
 export const MAX_BACKUP = 256 * 1024 * 1024;
 export const MAX_BACKUP_FILE = 128 * 1024 * 1024;
+// Inline storage and legacy JSON only. Larger originals use the native part store.
 export const MAX_FILE = 5 * 1024 * 1024;
-const MAX_BACKUP_BASE64 = 96 * 1024 * 1024;
+// Saved attachments use Base64 inside a portable workspace backup.
+export const MAX_BACKUP_BASE64 = 96 * 1024 * 1024;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const momentPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const idPattern = /^[A-Za-z0-9:_-]{1,100}$/;
@@ -476,7 +478,12 @@ export function* bookMigrationBatches(rows) {
   if(batch.length)yield batch;
 }
 
-function validateBackup(data,individualSyncRecord) {
+// Only the streaming reader can supply this map. File handles are generated on
+// this device and are never accepted from imported JSON.
+export function validateStagedBackup(records,stages){
+  return validateBackup({format:'kritado',version:1,records},false,stages);
+}
+function validateBackup(data,individualSyncRecord,stages) {
   if (data?.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000 ||
       (data.format !== 'kritado' && !isEarlierBackup(data))) {
     throw new Error('Choose a Kritado workspace backup.');
@@ -498,7 +505,7 @@ function validateBackup(data,individualSyncRecord) {
       clean = limitTaskHistory(taskRecord(title, {
         id:value.id, listId:key(value.listId), notes:string(value.notes,40000),
         steps:steps(value.steps), tags:tags(value.tags),
-        attachments:Array.isArray(value.attachments) ? value.attachments.slice(0,25).map(key).filter(Boolean) : [],
+        attachments:Array.isArray(value.attachments) ? [...new Set(value.attachments.map(key).filter(Boolean))] : [],
         planned:day(value.planned), due:day(value.due), reminder:moment(value.reminder),
         priority:value.priority===true, repeat:['daily','weekdays','weekly','monthly','yearly'].includes(value.repeat)?value.repeat:'none',
         interval:Math.max(1,Math.min(99,Math.trunc(value.interval)||1)), repeatFrom:value.repeatFrom==='completion'?'completion':'schedule',
@@ -525,6 +532,7 @@ function validateBackup(data,individualSyncRecord) {
       if (!clean.name) throw new Error('The backup contains a list without a name.');
       clean.color=normalizeListColor(value.color);
       clean.favorite=value.favorite===true;
+      if(Number.isSafeInteger(value.railRank)&&value.railRank>0)clean.railRank=value.railRank;
       Object.assign(clean,listDetails(value));
     } else if (kind === 'template') {
       clean.name=string(value.name,70).trim();
@@ -540,6 +548,11 @@ function validateBackup(data,individualSyncRecord) {
     } else if (kind === 'attachment') {
       clean.name=string(value.name,180).replace(/[\\/:*?"<>|\x00-\x1F]/g,'_') || 'Attachment';
       clean.mime=['image/png','image/jpeg','image/webp','application/pdf','text/plain','audio/webm'].includes(value.mime)?value.mime:'application/octet-stream';
+      if(stages){
+        const file=stages.get(value.id);
+        if(!file||file.name!==clean.name||file.mime!==clean.mime)throw Error('Missing or invalid backup attachment.');
+        records.push({kind,value:file});continue;
+      }
       clean.content=string(value.content,Math.ceil(MAX_FILE/3)*4);
       bytes+=clean.content.length;
       if (value.content!==clean.content || !clean.content || clean.content.length%4!==0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean.content) ||

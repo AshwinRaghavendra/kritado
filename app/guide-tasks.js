@@ -1,8 +1,8 @@
 export const taskLessons = [
   {
     id:'task-share-editable', title:'Give someone an editable checklist',
-    steps:['In a list or Inbox, choose List actions → Share editable list. Select tasks and review their sections and checklist steps. Include notes or deadlines only when you want to send them.',
-      'Preview the copy, then save or share its file. On the receiving device, choose List actions → Import editable list and review the tasks. Imported tasks and steps start unchecked.']
+    steps:['In a list or Inbox, choose List actions → Share tasks → Editable copy. Select tasks and review their sections and checklist steps. Include notes or deadlines only when you want to send them.',
+      'Preview the copy, then save or share its file. On the receiving device, choose Import editable list under Tasks and review the tasks. Imported tasks and steps start unchecked.']
   },
   {
     id: 'task-inbox-review', title: 'Review the Inbox one task at a time',
@@ -11,8 +11,8 @@ export const taskLessons = [
   },
   {
     id: 'task-time-budget', title: 'Find work that fits your available time',
-    steps: ['Open a task’s Schedule → Times and alerts, enter an estimate in minutes and save.',
-      'In Today → List actions → Find work by time enter 20 to see open tasks estimated at 20 minutes or less. Choose Include tasks without estimates to widen the search, or save the filter.']
+    steps: ['Open a task’s Schedule, enter an estimate in minutes and save.',
+      'In Today → Plan today, enter 20 in Minutes available to see open tasks estimated at 20 minutes or less. Choose Include tasks without estimates to widen the results. Choose Open in Search to save the filter.']
   },
   {
     id: 'task-check-back', title: 'Check back while waiting for a reply',
@@ -24,9 +24,9 @@ export const taskLessons = [
     title: "Capture a task before you forget it",
     requires: ['tasks'],
     steps: [
-      "Open Inbox, type “Bring the library card” in Add a task, and press Enter or Add. In a named list, the same field files the task there. On Today it plans the task for today.",
+      "On a phone, choose Tasks → Inbox. On desktop, choose Inbox in the sidebar. Type “Bring the library card” in Add a task and press Enter or Add. In a list the task goes there. In Today it’s planned for today.",
       "Try “Call tomorrow at 9am #errands”. Review the recognized fields before adding. Tap a field to keep its words in the title, or choose Keep text for the whole line. An @ followed by an existing list name selects that list.",
-      "Open New task and paste one title per line to add several tasks at once. Expand Capture options to pick the destination list, planned date or a template. Open a saved task to add notes and checklist steps."
+      "For more detail, choose the arrow beside Add a task to keep your draft in New task. Choose a list and plan date, or use Templates to fill in notes and steps. To add several tasks, enter one title per line."
     ]
   },
   {
@@ -34,8 +34,18 @@ export const taskLessons = [
     title: "Turn a link or pasted email into a task",
     requires: ['tasks'],
     steps: [
-      "Open New task → Capture options → Paste link. Paste an HTTPS address, give the task a title and choose its list. Add task saves the address in Notes. Leaving the title empty uses the website name.",
-      "For copied email or text, choose Paste email or content. Paste into Content and check the title. Choose Task if a destination picker is shown, then Save. Find it in your default Quick Add list or Inbox."
+      "Open New task → More options → Paste link. Paste an HTTPS address and check its list and plan date. Add task saves the address in Notes. Leaving the title empty uses the website name.",
+      "For an email or message, choose New task → Paste text. Paste into Message, check the title and date, then choose Save task. Choose Note to keep it in Journal with the tag #saved-note."
+    ]
+  },
+  {
+    id: 'task-smart-capture',
+    title: "Smart Capture from a screenshot",
+    requires: ['tasks', 'native'],
+    steps: [
+      "In New task, choose Scan screenshot. Kritado reads the image on this device. Scanning works even if recognition in typed titles is off.",
+      "Choose Task and check the suggested date. For a meeting, use Plan for. For a deadline, use Due by. Select the date you want or choose Change date or time. Check the local time and reminder.",
+      "Include text in notes and Attach original image are optional. To send a separate event to your calendar app, select Review in Calendar after saving. Choose Save task and finish in the calendar app."
     ]
   },
   {
@@ -43,7 +53,7 @@ export const taskLessons = [
     title: "Turn an email or text file into a task",
     requires: ['tasks', 'native'],
     steps: [
-      "From New task → Capture options, choose Open email or text file and select an email (.eml) or plain text file. Review its title and content before saving it as a task. If an unfinished share is waiting, open it from Drafts."
+      "From New task → More options, choose Open email or text file and select an email (.eml) or plain text file. Review its title and content before saving it as a task. If an unfinished share is waiting, open it from Drafts."
     ]
   },
   {
@@ -61,7 +71,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Open a task and expand Schedule. Set your workday in Plan for and your deadline in Due. For example, plan a call for Monday even if the payment is due Friday.",
-      "Under Times and alerts, set Start time, Estimate (minutes) and Due time. Use Remind me for the first alert and Add reminder for extra alerts. Choose Save changes.",
+      "Set Start time beside the plan date and Due time beside the deadline. Estimate how many minutes you need. Use Remind me for the first alert and Add reminder for extra alerts. Choose Save changes.",
       "Use Pick for Today in Schedule to pick a task while keeping its existing plan and deadline. To change a plan date, choose Set plan date to today and Save changes. The star marks a task important until you turn it off."
     ]
   },
@@ -70,8 +80,9 @@ export const taskLessons = [
     title: "Read and change a day in Calendar",
     requires: ['tasks'],
     steps: [
-      "Open Calendar and choose Week or Month. Select a date to see the tasks planned, due, selected, reminded or completed that day. Open a task title to see the details behind its date.",
-      "Look for Repeat previews on future dates. A completion-based repeat shows a tentative date. Use the arrows to visit adjacent days and Back to week or Back to month to return to the grid.",
+      "Open Calendar. The filled circle marks today. A shaded date is selected. Choose Day, Week or Month to keep that date in view. The arrows move one day, week or month.",
+      "Select a date for planned tasks, deadlines, reminders and completed work. Choose the completed count to jump to finished tasks. Add a task here to plan it for that date.",
+      "In Week or Month, select another date to change the preview without leaving the grid. Open a task directly or choose Open day for the full agenda. Week groups repeat previews by task.",
       "In the tasks view, use a task’s Plan control to choose another day. For untimed tasks planned on the selected day, use Move up or Move down in Plan task to change their order."
     ]
   },
@@ -89,8 +100,8 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Today opens with three counts. Overdue includes tasks past their due date or time. Due today includes all open deadlines today. My picks includes every task you chose for today, even when it is also due. Select a count to see its tasks, then Show all to return.",
-      "Choose tasks opens Suggestions. Choose Pick for Today or Not today. Undo reverses the last choice. For upcoming deadlines and this week’s completions, open List actions → Overview.",
-      "Expand Browse undated work to find tasks without dates, or Open full suggestions search for more choices. Group by list in Today’s List actions gathers the tasks by list."
+      "Choose Plan today to review progress, estimates and deadlines. If you selected a count, choose Show all first. Filter by list or minutes available. Pick for Today keeps the original plan and deadline. Not today skips a suggestion. Undo reverses the last choice.",
+      "Browse undated work shows tasks without dates. Find more tasks keeps the selected list in Search. Group by list in Today’s List actions gathers tasks by list."
     ]
   },
   {
@@ -98,8 +109,10 @@ export const taskLessons = [
     title: "Organize lists and sections",
     requires: ['tasks'],
     steps: [
-      "Choose New list, give it a name and color, and choose Add section for each group of tasks. Rename a section to keep its tasks together. Set Group to collect related lists, or choose Pin to the top of Lists. In a task, open Organize to select its list and section.",
-      "Open the list’s actions → Edit list to change its sort order. Choose Manual to move tasks up or down within a section.",
+      "On a phone, open Tasks. On desktop, use the sidebar. Choose the plus beside My lists and give the list a name and color. Use Add section to divide tasks within the list. Open Organize in a task to change its list or section.",
+      "Choose Edit beside My lists. Drag a list or group to reorder it, or use the arrows. Drop a list on a group heading to move it in, or on My lists to move it out.",
+      "Select a name to rename it. For a list, use Move to for an existing group, New group or Pinned. Choose Done, then Save changes. Cancel leaves the saved order intact.",
+      "Open the list’s actions → Edit list to change its sort order. With Manual, tap the arrows beside a task and choose Move up or Move down. Subtasks stay with their parent.",
       "Duplicate saved list makes a copy of its open tasks without their reminders. Remove list moves the original list’s tasks to Inbox after you confirm."
     ]
   },
@@ -119,7 +132,8 @@ export const taskLessons = [
     requires: ['tasks', 'native'],
     steps: [
       "Open the task → Files and task actions. Choose Attach file for a document or Choose photo for an existing picture. Select a supported photo or voice recording to preview it. Save file exports a copy. The × beside a filename removes the attachment.",
-      "On Windows or Android, Record voice note and Take photo can capture directly from a microphone or camera. Allow access when the system asks, then review and save the capture."
+      "On Windows or Android, Record voice note and Take photo can capture directly from a microphone or camera. Allow access when the system asks, then review and save the capture.",
+      "Leave space for the original on each device. If sync pauses after you attach a large file, update Kritado on every device, then choose Settings → Workspace sync → Sync now and confirm."
     ]
   },
   {
@@ -147,8 +161,9 @@ export const taskLessons = [
     title: "Find tasks and keep a search as a filter",
     requires: ['tasks'],
     steps: [
-      "Use Search tasks to find a title, note, tag, list name or checklist step. Open Filters to choose a list, Important only or a status such as Open, Completed, Planned or due, or Suggested for Today.",
-      "Enter a Saved filter name and choose Save filter. Reopen it under Saved filters in navigation. Change the criteria and save again, or choose Remove filter.",
+      "Search finds titles, notes, tags, lists and steps. Filters narrow results by list, importance, status or time. Clear filters keeps your search words. In Tasks + Journal, choose Both to include journal entries.",
+      "Open a result and save or cancel to return to the same search. For journal entries choose Back to search.",
+      "In task results, expand Save this search. Name the filter and choose Save filter. Reopen it under Saved filters in Tasks or the desktop sidebar. Choose Manage saved search to update or remove it.",
       "Try “vehicle maintenance” when your task is called “Book the car service”. Related tasks can show other matching English titles below direct matches, even offline."
     ]
   },
@@ -157,7 +172,7 @@ export const taskLessons = [
     title: "Reuse a task or a whole list",
     requires: ['tasks'],
     steps: [
-      "From New task, open Templates. Choose Use to fill in the task. You can edit it before adding it. Under Examples, Customize saves your own version.",
+      "From New task, open Templates. Choose Use to fill in the task or Customize to adapt an example. Expand Template library to switch between Tasks, Lists and, in a combined workspace, Journal.",
       "To reuse a saved task, choose Files and task actions → Save as template. Editing a personal template changes the starting point for future tasks.",
       "A list template creates an ordinary list. Edit its sections and tasks as usual. From its actions, choose List templates → Save current list as template. Use the same template name to update it, or a new name to keep both."
     ]
@@ -167,8 +182,8 @@ export const taskLessons = [
     title: "Change several tasks together",
     requires: ['tasks'],
     steps: [
-      "Open a day or list, then its actions menu → Select tasks. Tick the tasks you want to change. Choose Plan for a date, Pick for Today, Move to list, Complete or Move to Trash, then Apply to selected.",
-      "When moving tasks, pick the destination list. A task’s old section is cleared when it moves to a different list. Look in More views → All tasks to find deadlines across lists or Unscheduled for work without dates."
+      "In Today or a list, open List actions → Select tasks. Today’s filters also apply to Select tasks and Share tasks. Tick the tasks, choose a change and use Apply to selected.",
+      "When moving tasks, pick the destination list. The old section clears when the list changes. Open All tasks for deadlines across lists or More views → Unscheduled for work without dates."
     ]
   },
   {
@@ -176,8 +191,8 @@ export const taskLessons = [
     title: "Run a focus session and track a habit",
     requires: ['tasks'],
     steps: [
-      "Open Today → List actions → Focus and review. Choose a task and the number of minutes, then Start focus. Choose Finish session to record elapsed whole minutes. Start 5-minute break starts a separate break timer.",
-      "To track a daily habit, enable Track as a habit under Organize on the task and save. Open This week and habits in Focus and review to see completion streaks and focus minutes on tasks completed this week."
+      "Choose Focus in a saved task, or Today → Plan today → Focus to start without a task. Choose the minutes and Start focus. Finish session records elapsed whole minutes on the selected task. Start 5-minute break starts a separate break timer.",
+      "Enable Track as a habit under Organize on a repeating task and save. In Calendar, select a date and choose Review → Week to see habit streaks, focus minutes on completed tasks and plans still open that week."
     ]
   },
   {
@@ -192,10 +207,11 @@ export const taskLessons = [
   },
   {
     id: 'task-journal-link',
-    title: "Keep a dated note with a task",
+    title: "Record a dated update on a task",
     requires: ['tasks', 'journal'],
     steps: [
-      "In a task, open Files and task actions → Journal references → Add task note. Write what happened and choose Save note. Open Journal references again to revisit that dated entry.",
+      "Use Notes for instructions such as “Ask for a receipt”. For a dated record, open the saved task and choose Write update. Check Journal date, enter “Receipt requested” and choose Save update.",
+      "Open a linked entry from the task to read it. Choose Back to task to continue working.",
       "In Calendar, choose Tasks + Journal and select its date. The day shows tasks first and entries below. Choose Tasks only or Journal only when you want to focus on one."
     ]
   },
@@ -205,7 +221,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Outside an input field or dialog, press N to open New task. Press Ctrl+K or ⌘K to search.",
-      "Focus a date in Calendar. Left and Right move a day, Up and Down move a week and Home or End selects the first or last day of the displayed week. Press Enter to open the day and Escape to return."
+      "In Week and Month, use Left or Right to move a day and Up or Down to move a week. Home and End select the first and last day of the week. Tab to Open day, then press Enter. Escape returns to the grid."
     ]
   }
 ];

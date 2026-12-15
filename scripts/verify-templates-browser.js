@@ -12,6 +12,7 @@ export default async page=>{
   await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
   await action('add').click();
   await button('Templates').click();
+  await page.getByLabel('Options for Prepare for a meeting',{exact:true}).click();
   await button('Customize Prepare for a meeting').click();
   await page.getByLabel('Template name',{exact:true}).fill('Book club');
   await button('Save template').click();
@@ -27,13 +28,16 @@ export default async page=>{
   await sheet.waitFor({state:'hidden'});
   expect((await records()).some(r=>r.kind==='task'&&r.value.steps.length===3),'Task did not inherit checklist');
   await action('add').click();await button('Templates').click();
+  await sheet.locator('.template-categories summary').click();
   await sheet.getByRole('button',{name:'Journal',exact:true}).click();
+  await page.getByLabel('Options for Meeting notes',{exact:true}).click();
   await button('Customize Meeting notes').click();
   await page.getByLabel('Template name',{exact:true}).fill('Reading notes');
   await page.getByLabel('Writing prompts').fill('A passage to remember');
-  await button('Save template').click();await button('Edit Reading notes').click();
+  await button('Save template').click();await page.getByLabel('Options for Reading notes',{exact:true}).click();await button('Edit Reading notes').click();
   expect(await page.getByLabel('Writing prompts').inputValue()==='A passage to remember','Journal prompts were lost');
   await sheet.getByRole('button',{name:'Cancel',exact:true}).click();
+  await sheet.locator('.template-categories summary').click();
   await sheet.getByRole('button',{name:'Lists',exact:true}).click();
   await button('Grocery checklist').click();
   await page.getByRole('heading',{name:'Groceries',exact:true}).waitFor();

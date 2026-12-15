@@ -14,8 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class IncomingShare {
-    private static final long MAX_STAGED_BYTES=30L*1024*1024;
-    private static final int MAX_STAGED_FILES=64;
     private IncomingShare(){}
 
     static boolean accepts(String type){
@@ -48,13 +46,13 @@ final class IncomingShare {
             if(in==null)throw new IOException("Could not read the shared file.");
             byte[] buffer=new byte[8192];int count;
             while((count=in.read(buffer))!=-1){
-                if(out.size()+count>limit)throw new IOException("The shared file exceeds the size limit.");
+                if(out.size()+count>limit)throw new IOException("Share a file up to "+(limit/1024/1024)+" MiB.");
                 out.write(buffer,0,count);
             }
             return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
         }
     }
-    static synchronized void stage(Context app,Uri uri,String requestedType,JSONObject event)throws Exception{
+    static synchronized void stage(Context app,Uri uri,String requestedType,JSONObject event,MainActivity.ShareConsent consent)throws Exception{
         if(!externalContent(app,uri))throw new IOException("Share an image or PDF from a file or photo app.");
         String id=event.getString("id");
         File target=file(app,id),folder=target.getParentFile();
@@ -65,32 +63,73 @@ final class IncomingShare {
         if(app.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             !=android.content.pm.PackageManager.PERMISSION_GRANTED)throw new IOException("The sharing app did not grant permission to read this file.");
         String name=null;
+        long reportedSize=-1;
         try(Cursor cursor=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
             if(cursor!=null&&cursor.moveToFirst()){
                 if(!cursor.isNull(0))name=cursor.getString(0);
-                if(!cursor.isNull(1)&&cursor.getLong(1)>Store.FILE_LIMIT)throw new IOException("Shared files must be 5 MB or smaller.");
+                if(!cursor.isNull(1))reportedSize=cursor.getLong(1);
             }
-        }catch(UnsupportedOperationException ignored){} // The stream is still size checked.
-        long retained=0;int count=0;
-        File[] files=folder.listFiles();
-        if(files==null)throw new IOException("Could not open shared drafts.");
-        for(File file:files){
-            if(file.getName().endsWith(".bin")){retained+=file.length();count++;}
-            if(file.getName().endsWith(".part")&&file.lastModified()<System.currentTimeMillis()-86400000L)file.delete();
+        }catch(UnsupportedOperationException ignored){}
+        boolean confirm=reportedSize<=0||reportedSize>Store.FILE_LIMIT;
+        File storage=app.getNoBackupFilesDir();
+        // Unsolicited streams must leave room for the current draft and a workspace write.
+        long reserve=confirm?2L*Store.FILE_LIMIT:0;
+        long available=storage.getUsableSpace()-reserve;
+        if(available<=0||reportedSize>available)throw new IOException("Free up space before copying this file.");
+        if(confirm){
+            String display=name==null?("application/pdf".equals(requestedType)?"Shared PDF":"Shared image"):
+                MainActivity.cleanName(name).replace('\u2028',' ').replace('\u2029',' ');
+            consent.request(display,reportedSize);
         }
-        if(count>=MAX_STAGED_FILES||retained>=MAX_STAGED_BYTES)throw new IOException("Save or discard a shared draft to make room for this file.");
+        JSONObject file;
+        try(InputStream source=app.getContentResolver().openInputStream(uri)){
+            if(source==null)throw new IOException("The shared file could not be opened.");
+            // Other apps can launch this activity directly. Reject unrelated data
+            // before copying and never let a provider exceed its advertised size.
+            BufferedInputStream in=new BufferedInputStream(source);
+            in.mark(12);
+            byte[] header=new byte[12];
+            String type=AttachmentParts.fill(in,header)==header.length?headerType(header):null;
+            if(type==null||"application/pdf".equals(requestedType)!="application/pdf".equals(type))
+                throw new IOException("Share a PNG, JPEG, WebP, or PDF file.");
+            in.reset();
+            final long expected=reportedSize;
+            InputStream checked=new FilterInputStream(in){
+                long remaining=expected>0?expected:available;
+                long untilSpaceCheck=0;
+                @Override public int read(byte[] data,int offset,int length)throws IOException{
+                    consent.check();
+                    if(confirm&&untilSpaceCheck<=0){
+                        if(storage.getUsableSpace()<=reserve+AttachmentParts.PART)
+                            throw new IOException("Free up space before copying this file.");
+                        untilSpaceCheck=AttachmentParts.PART;
+                    }
+                    // One byte past the declared end detects a false size without reading the rest.
+                    int n=super.read(data,offset,remaining<length?(int)remaining+1:length);
+                    if(n>remaining||n<0&&expected>0&&remaining!=0)
+                        throw new IOException(expected>0?"The shared file changed. Share it again.":"Free up space before copying this file.");
+                    if(n>0){remaining-=n;untilSpaceCheck-=n;}
+                    return n;
+                }
+            };
+            file=AttachmentParts.pick(app,checked,reportedSize,id);
+        }
+        if(file.optBoolean("staged")){
+            try{
+                long size=file.getLong("byteLength");
+                byte[] prefix=AttachmentParts.part(app,id,0,true);
+                String mime=stagedType(app,id,prefix,size);
+                JSONObject descriptor=describe(mime,id,name,requestedType).put("staged",true).put("byteLength",size);
+                consent.check();
+                ShareReceipts.keep(app,event.put("file",descriptor));
+            }catch(Exception failure){AttachmentParts.discard(app,id);throw failure;}
+            return;
+        }
+        consent.check();
         File temp=File.createTempFile("draft-",".part",folder);
         try{
-            int size=0;
-            try(InputStream in=app.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(temp)){
-                if(in==null)throw new IOException("The shared file could not be opened.");
-                byte[] buffer=new byte[32768];int read;
-                while((read=in.read(buffer))!=-1){
-                    size+=read;
-                    if(size>Store.FILE_LIMIT)throw new IOException("Shared files must be 5 MB or smaller.");
-                    if(retained+size>MAX_STAGED_BYTES)throw new IOException("Save or discard a shared draft to make room for this file.");
-                    out.write(buffer,0,read);
-                }
+            try(FileOutputStream out=new FileOutputStream(temp)){
+                out.write(Base64.decode(file.getString("content"),Base64.NO_WRAP));
                 out.getFD().sync();
             }
             event.put("file",describe(temp,id,name,requestedType));
@@ -103,8 +142,10 @@ final class IncomingShare {
         }finally{if(temp.isFile())temp.delete();}
     }
     private static JSONObject describe(File file,String id,String name,String requestedType) throws IOException,JSONException {
-        String mime=typeOf(file);
-        if(file.length()>Store.FILE_LIMIT||mime==null||("application/pdf".equals(requestedType)!=mime.equals("application/pdf")))
+        return describe(typeOf(file),id,name,requestedType);
+    }
+    private static JSONObject describe(String mime,String id,String name,String requestedType)throws IOException,JSONException{
+        if(mime==null||("application/pdf".equals(requestedType)!=mime.equals("application/pdf")))
             throw new IOException("Share a PNG, JPEG, WebP, or PDF file.");
         String fallback=mime.equals("application/pdf")?"Shared document.pdf":
             mime.equals("image/jpeg")?"Shared image.jpg":mime.equals("image/webp")?"Shared image.webp":"Shared image.png";
@@ -140,6 +181,7 @@ final class IncomingShare {
     }
     static void discard(Context app,String id) throws IOException {
         ShareReceipts.handled(app,id);
+        AttachmentParts.discard(app,id);
         java.nio.file.Files.deleteIfExists(file(app,id).toPath());
     }
     static java.util.Set<String> replacementSnapshot(Context app,String drafts)throws JSONException{
@@ -180,6 +222,7 @@ final class IncomingShare {
         long cutoff=System.currentTimeMillis()-86400000L;
         for(File file:files){
             String name=file.getName();
+            if(name.endsWith(".part")&&file.lastModified()<cutoff)file.delete();
             if(!name.endsWith(".bin")||file.lastModified()>=cutoff)continue;
             String id=name.substring(0,name.length()-4);
             if(!drafts.contains(id)&&!ShareReceipts.retained(app,id))file.delete();
@@ -194,28 +237,66 @@ final class IncomingShare {
         if(!id.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))throw new IOException("Invalid shared draft.");
         return new File(directory(app),id+".bin");
     }
+    // Recognition is read-only. The share remains recoverable until save or discard.
+    static byte[] imageBytes(Context app,String id) throws IOException {
+        try(RandomAccessFile input=new RandomAccessFile(file(app,id),"r")){
+            long length=input.length();
+            if(length<12||length>Store.FILE_LIMIT)throw new IOException("Invalid screenshot.");
+            byte[] bytes=new byte[(int)length];
+            input.readFully(bytes);
+            return bytes;
+        }
+    }
+    private static String stagedType(Context app,String id,byte[] prefix,long size)throws Exception{
+        if(prefix.length<12)return null;
+        String mime=headerType(prefix);
+        if("application/pdf".equals(mime)){
+            long end=(size-1)/AttachmentParts.PART;
+            byte[] last=AttachmentParts.part(app,id,end,true);
+            int n=(int)Math.min(size,1536);
+            byte[] tail=new byte[n];
+            if(last.length<n){
+                byte[] prior=AttachmentParts.part(app,id,end-1,true);
+                System.arraycopy(prior,prior.length-n+last.length,tail,0,n-last.length);
+            }
+            int take=Math.min(last.length,n);
+            System.arraycopy(last,last.length-take,tail,n-take,take);
+            return new String(tail,java.nio.charset.StandardCharsets.ISO_8859_1).contains("%%EOF")?"application/pdf":null;
+        }
+        android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds=true;
+        android.graphics.BitmapFactory.decodeByteArray(prefix,0,prefix.length,bounds);
+        return mime!=null&&mime.equals(bounds.outMimeType)?mime:null;
+    }
+    private static String headerType(byte[] bytes){
+        String header=new String(bytes,0,12,java.nio.charset.StandardCharsets.ISO_8859_1);
+        if(header.startsWith("%PDF-")&&header.substring(5,8).matches("1[.][0-9]|2[.]0"))return "application/pdf";
+        if(header.startsWith("\u0089PNG\r\n\u001a\n"))return "image/png";
+        if((bytes[0]&255)==255&&(bytes[1]&255)==216&&(bytes[2]&255)==255)return "image/jpeg";
+        if(header.startsWith("RIFF")&&header.endsWith("WEBP"))return "image/webp";
+        return null;
+    }
     private static String typeOf(File file) throws IOException {
         String mime;
         try(RandomAccessFile in=new RandomAccessFile(file,"r")){
             long length=in.length();
             if(length<12||length>Store.FILE_LIMIT)return null;
             byte[] bytes=new byte[12];in.readFully(bytes);
-            String header=new String(bytes,java.nio.charset.StandardCharsets.ISO_8859_1);
-            if(header.startsWith("%PDF-")){
-                if(!header.substring(5,8).matches("1\\.[0-9]|2\\.0"))return null;
+            mime=headerType(bytes);
+            if(mime==null)return null;
+            if(mime.equals("application/pdf")){
                 byte[] tail=new byte[(int)Math.min(length,1536)];
                 in.seek(length-tail.length);in.readFully(tail);
                 return new String(tail,java.nio.charset.StandardCharsets.ISO_8859_1).contains("%%EOF")?"application/pdf":null;
             }
-            if(header.startsWith("\u0089PNG\r\n\u001a\n"))mime="image/png";
-            else if((bytes[0]&255)==255&&(bytes[1]&255)==216&&(bytes[2]&255)==255)mime="image/jpeg";
-            else if(header.startsWith("RIFF")&&header.endsWith("WEBP"))mime="image/webp";
-            else return null;
         }
         android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
         bounds.inJustDecodeBounds=true;
         android.graphics.BitmapFactory.decodeFile(file.getPath(),bounds);
+        return mime.equals(bounds.outMimeType)&&validBounds(bounds)?mime:null;
+    }
+    static boolean validBounds(android.graphics.BitmapFactory.Options bounds){
         int width=bounds.outWidth,height=bounds.outHeight;
-        return mime.equals(bounds.outMimeType)&&width>0&&height>0&&width<=8192&&height<=8192&&(long)width*height<=30000000L?mime:null;
+        return width>0&&height>0&&width<=8192&&height<=8192&&(long)width*height<=30000000L;
     }
 }

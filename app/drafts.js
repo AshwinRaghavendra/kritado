@@ -65,11 +65,11 @@ export function readJournalDraft(key,draft) {
   try {
     const metadata=value.metadata||{};
     for(const [key,items] of Object.entries(metadata)){
-      const limits={tags:12,attachments:25,taskIds:50}, max=Object.hasOwn(limits,key)?limits[key]:0;
+      const limits={tags:12,attachments:Infinity,taskIds:50}, max=Object.hasOwn(limits,key)?limits[key]:0;
       if(!max||!Array.isArray(items)||items.length>max||items.some(item=>typeof item!=='string'||
         (key==='tags'?item.length>32:!/^[A-Za-z0-9:_-]{1,100}$/.test(item))))return null;
     }
-    if(value.stagedFiles&&(!Array.isArray(value.stagedFiles)||value.stagedFiles.length>25||
+    if(value.stagedFiles&&(!Array.isArray(value.stagedFiles)||
       value.stagedFiles.some(file=>!file||typeof file.name!=='string'||file.name.length>255||typeof file.mime!=='string'||
         file.mime.length>255||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(file.id))))return null;
     const snapshot=journalDraftSnapshot(value);
@@ -83,6 +83,7 @@ export function readEditor(form) {
   for(const control of form.querySelectorAll('input, textarea, select')) {
     const field=control.name||control.id;
     if(!field||control.closest('#step-rows'))continue;
+    if(control.type==='radio'&&!control.checked)continue;
     const fixed=control.dataset.importedAlarm&&control.value===control.defaultValue;
     (values[field] ??= []).push(fixed?{instant:Number(control.dataset.importedAlarm)}:control.type==='checkbox'?control.checked:control.value);
   }
@@ -138,6 +139,10 @@ export function writeEditor(form, draft, updateSections) {
   for(const control of form.querySelectorAll('input, textarea, select')) {
     const field=control.name||control.id;
     if(!field||control.closest('#step-rows'))continue;
+    if(control.type==='radio'){
+      if(typeof values[field]?.[0]==='string')control.checked=values[field][0]===control.value;
+      continue;
+    }
     const index=positions[field]??0;
     positions[field]=index+1;
     const value=values[field]?.[index];

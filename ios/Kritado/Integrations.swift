@@ -3,6 +3,7 @@ import ImageIO
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
+import Vision
 import WebKit
 
 extension HostController {
@@ -18,11 +19,16 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     private static let backupLimit = 128 * 1024 * 1024
 
     private weak var owner: UIViewController?
+    private let workspace: Workspace
     private var active: (controller: UIViewController, reply: Reply)?
     private var exportFolder: URL?
     private var importLimit = ShareInbox.fileLimit
+    private var importPurpose = ""
 
-    init(owner: UIViewController) { self.owner = owner }
+    init(owner: UIViewController, workspace: Workspace) {
+        self.owner = owner
+        self.workspace = workspace
+    }
 
     private func present(_ controller: UIViewController, reply: @escaping Reply) throws {
         guard let owner, owner.presentedViewController == nil, active == nil else {
@@ -42,7 +48,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     }
 
     func pick(_ purpose: String, reply: @escaping Reply) throws {
-        if purpose == "photo" {
+        if purpose == "photo" || purpose == "captureImage" {
             var configuration = PHPickerConfiguration()
             configuration.filter = .images
             configuration.selectionLimit = 1
@@ -50,6 +56,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
             let picker = PHPickerViewController(configuration: configuration)
             picker.delegate = self
             try present(picker, reply: reply)
+            importPurpose = purpose
             return
         }
         let types: [UTType]
@@ -64,13 +71,19 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = self
         try present(picker, reply: reply)
+        importPurpose = purpose
         importLimit = purpose == "sharedCopy" ? 16 * 1024 * 1024 : purpose == "microsoftTodo" ? 32 * 1024 * 1024 : purpose == "backup" ? Self.backupLimit : ShareInbox.fileLimit
     }
 
-    func export(_ data: [String: Any], sharing: Bool = false, reply: @escaping Reply) throws {
-        let name = exportFilename(data["name"] as? String, binary: data["base64"] is String)
+    func export(_ data: [String: Any], sharing: Bool = false, reply: @escaping Reply) async throws {
+        let assetID = data["assetId"] as? String
+        let readableBackup = assetID != nil && data["draft"] as? Bool == true && (data["name"] as? String)?.lowercased().hasSuffix(".json") == true
+        let name = exportFilename(data["name"] as? String, binary: !readableBackup && (assetID != nil || data["base64"] is String))
         let bytes: Data
-        if let base64 = data["base64"] as? String {
+        if assetID != nil {
+            guard !sharing, data["base64"] == nil, data["text"] == nil else { throw HostError(message: "Invalid file export.") }
+            bytes = Data()
+        } else if let base64 = data["base64"] as? String {
             guard base64.utf8.count <= ((Self.backupLimit + 2) / 3) * 4,
                   let decoded = Data(base64Encoded: base64), decoded.count <= Self.backupLimit else { throw HostError(message: "Invalid or oversized export.") }
             bytes = decoded
@@ -84,7 +97,11 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let file = folder.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+            if let assetID {
+                try await workspace.exportFile(id: assetID, draft: data["draft"] as? Bool == true, to: file)
+            } else {
+                try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+            }
             if sharing {
                 guard ["Book.kritadobook","Entry.kritadoentry","List.kritadolist"].contains(name), bytes.count <= 16 * 1024 * 1024 else { throw HostError(message: "Invalid shared file.") }
                 try presentShare(file, reply: reply)
@@ -108,10 +125,16 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
             return
         }
         guard let url = urls.first else { reply(.success(NSNull())); return }
-        let limit = importLimit
+        let limit = importLimit, purpose = importPurpose
         Task {
-            let result = await Task.detached { Result { try Self.readFile(url, limit: limit) } }.value
-            reply(result.map { $0 as Any })
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            do {
+                var file = try await workspace.importFile(ShareInbox.openRegularFile(url), purpose: purpose, limit: limit)
+                file["name"] = String(url.lastPathComponent.prefix(180))
+                file["mime"] = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                reply(.success(file))
+            } catch { reply(.failure(error)) }
         }
     }
 
@@ -127,30 +150,29 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let types: [UTType] = [.jpeg, .png, .webP]
         let original = provider.registeredTypeIdentifiers.lazy.compactMap { UTType($0) }.first { types.contains($0) }
         guard let type = original ?? types.first(where: { provider.hasItemConformingToTypeIdentifier($0.identifier) }) else {
-            reply(.failure(HostError(message: "Choose a JPEG, PNG, or WebP photo under 5 MB.")))
+            reply(.failure(HostError(message: "Choose a JPEG, PNG, or WebP photo.")))
             return
         }
-        let name = provider.suggestedName
+        let name = provider.suggestedName, purpose = importPurpose, store = workspace
         provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
-            let result = Result {
+            do {
                 if let error { throw error }
                 guard let url else { throw HostError(message: "Could not open the photo.") }
-                var file = try Self.readFile(url, limit: ShareInbox.fileLimit)
-                if let name, let suffix = type.preferredFilenameExtension {
-                    file["name"] = ((name as NSString).deletingPathExtension + "." + suffix)
+                let source = try ShareInbox.openRegularFile(url)
+                let base = ((name ?? url.lastPathComponent) as NSString).deletingPathExtension
+                let suffix = type.preferredFilenameExtension ?? url.pathExtension
+                Task { @MainActor in
+                    do {
+                        var file = try await store.importFile(source, purpose: purpose, limit: ShareInbox.fileLimit)
+                        file["name"] = String(base.prefix(170)) + "." + suffix
+                        file["mime"] = type.preferredMIMEType ?? "application/octet-stream"
+                        reply(.success(file))
+                    } catch { reply(.failure(error)) }
                 }
-                file["mime"] = type.preferredMIMEType ?? "application/octet-stream"
-                return file
+            } catch {
+                Task { @MainActor in reply(.failure(error)) }
             }
-            Task { @MainActor in reply(result.map { $0 as Any }) }
         }
-    }
-
-    private nonisolated static func readFile(_ url: URL, limit: Int) throws -> [String: String] {
-        let bytes = try ShareInbox.readFile(url, limit: limit)
-        return ["name": String(url.lastPathComponent.prefix(180)),
-                "mime": UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
-                "content": bytes.base64EncodedString()]
     }
 
     private func exportFilename(_ name: String?, binary: Bool) -> String {
@@ -271,6 +293,106 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         } else {
             printer.present(animated: true, completionHandler: complete)
         }
+    }
+}
+
+// Keep image decoding and Vision off the main actor, one capture at a time.
+actor CaptureReader {
+    static let shared = CaptureReader()
+
+    func preview(_ url: URL, edge: Int) throws -> String {
+        let image = try sample(sourceURL: url, edge: edge)
+        guard let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.86) else { throw HostError(message: "Could not prepare a preview.") }
+        return jpeg.base64EncodedString()
+    }
+
+    private func sample(sourceURL url: URL, edge: Int) throws -> CGImage {
+        let (handle, _) = try ShareInbox.openRegularFile(url)
+        defer { try? handle.close() }
+        guard let head = try handle.read(upToCount: 12), let type = imageType(head),
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            throw HostError(message: "Choose a JPEG, PNG or WebP image.")
+        }
+        return try sample(source, type: type, edge: edge)
+    }
+
+    func read(id: String?, content: String?, mime: String?, draft: URL? = nil) throws -> String {
+        let image: CGImage
+        if let id, content == nil, mime == nil {
+            image = try sample(sourceURL: draft ?? ShareInbox.attachmentURL(id), edge: 3000)
+        } else if let content, id == nil, let mime,
+                  content.utf8.count <= ((ShareInbox.fileLimit + 2) / 3) * 4,
+                  let bytes = Data(base64Encoded: content), bytes.count <= ShareInbox.fileLimit,
+                  let type = imageType(bytes), mime == type.preferredMIMEType,
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil) {
+            image = try sample(source, type: type, edge: 3000)
+        } else {
+            throw HostError(message: "Choose a single JPEG, PNG, or WebP screenshot.")
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.automaticallyDetectsLanguage = true
+        do {
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        } catch {
+            throw HostError(message: "Could not read this image. Try a clearer screenshot or paste the text.")
+        }
+        return lines(request.results ?? [])
+    }
+
+    private func sample(_ source: CGImageSource, type: UTType, edge: Int) throws -> CGImage {
+        let invalid = HostError(message: "Choose a single JPEG, PNG, or WebP image.")
+        guard let identifier = CGImageSourceGetType(source), identifier as String == type.identifier,
+              CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { throw invalid }
+        guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 30_000_000 else {
+            throw HostError(message: "This image is too large. Crop it to the appointment details and try again.")
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw invalid }
+        return image
+    }
+
+    private func imageType(_ bytes: Data) -> UTType? {
+        if bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) { return .png }
+        if bytes.starts(with: [255, 216, 255]) { return .jpeg }
+        if bytes.starts(with: "RIFF".utf8), bytes.dropFirst(8).starts(with: "WEBP".utf8) { return .webP }
+        return nil
+    }
+
+    private func lines(_ observations: [VNRecognizedTextObservation]) -> String {
+        // Vision uses a bottom-left origin. Rejoin fragments on the same line,
+        // e.g. a date and time separated by a gap in an email.
+        let sorted = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+        var result = ""
+        var remaining = 40_000
+        var start = 0
+        while start < sorted.count {
+            let anchor = sorted[start].boundingBox
+            var end = start + 1
+            while end < sorted.count {
+                let next = sorted[end].boundingBox
+                guard anchor.midY - next.midY <= min(anchor.height, next.height) / 2 else { break }
+                end += 1
+            }
+            var separator = result.isEmpty ? "" : "\n"
+            for part in sorted[start..<end].sorted(by: { $0.boundingBox.minX < $1.boundingBox.minX }) {
+                guard let text = part.topCandidates(1).first?.string, !text.isEmpty else { continue }
+                remaining -= separator.utf16.count + text.utf16.count
+                guard remaining >= 0 else { return result }
+                result += separator + text
+                separator = " "
+            }
+            start = end
+        }
+        return result
     }
 }
 

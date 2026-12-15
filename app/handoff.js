@@ -158,7 +158,7 @@ export function httpsLink(raw) {
 
 let localZone;
 const zoneFormats=new Map();
-function sourceMoment(value,params) {
+export function sourceMoment(value,params) {
   const zone=/(?:^|;)TZID=(?:"([^"]+)"|([^;]+))/i.exec(params);
   const timeZone=zone?.[1]||zone?.[2];
   if(timeZone&&(timeZone.length>80||!/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(timeZone)))return null;

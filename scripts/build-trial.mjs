@@ -5,6 +5,7 @@ import {installAppAssets} from './app-assets.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),out=join(root,'.build','trial');
 installAppAssets(root,out);
+for(const image of ['today.png','today-mobile.png'])copyFileSync(join(root,'docs','screenshots',image),join(out,image));
 const page=readFileSync(join(out,'index.html'),'utf8')
   .replace('<title>Kritado</title>','<title>Kritado sample workspace</title><link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="trial.css">')
   .replace('<header class="topbar">','<header class="topbar"><a href="./" class="trial-exit" aria-label="Exit sample workspace and discard changes">Exit sample</a>')

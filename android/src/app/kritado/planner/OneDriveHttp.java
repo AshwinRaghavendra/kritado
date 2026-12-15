@@ -50,6 +50,8 @@ final class OneDriveHttp {
         boolean remove=method.equals("DELETE")&&url.getHost().equals("graph.microsoft.com")&&url.getQuery()==null&&d.optString("body").isEmpty()&&
             !d.optString("token").isEmpty()&&url.getPath().matches(batchPath+"k3-"+actorPattern+"-[1-9][0-9]{0,14}[.]bin")&&
             d.optString("ifMatch").matches("\"[!#-~]{1,200}\"");
+        byte[] upload=null;
+        boolean file=graph&&url.getPath().matches(".*/(?:qa-"+actorPattern+"-)?file3-[a-f0-9]{64}[.]bin:/content");
         if(graph&&url.getPath().endsWith(":/content")){
             String uuid="[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
             String name=(testing?"(?:qa-"+uuid+"-)?":"")+"(?:kritado-workspace-v2|k[23]-"+uuid+"-[1-9][0-9]{0,14}|file3-[a-f0-9]{64})[.]bin";
@@ -59,9 +61,9 @@ final class OneDriveHttp {
                 if(!"@microsoft.graph.conflictBehavior=fail".equals(url.getQuery())||body.isEmpty()||body.length()>1700000)
                     throw new IOException("Invalid OneDrive upload.");
                 if(url.getPath().endsWith("kritado-workspace-v2.bin:/content")){
-                    if(!body.matches("\\{\"format\":\"kritado-sync-(?:2|text-1)\",\"id\":\""+uuid+"\",\"key\":\"[A-Za-z0-9+/]{43}=\"\\}"))
+                    if(!body.matches("\\{\"format\":\"kritado-sync-(?:2|4|text-1|text-4)\",\"id\":\""+uuid+"\",\"key\":\"[A-Za-z0-9+/]{43}=\"\\}"))
                         throw new IOException("Invalid OneDrive marker.");
-                }else if(body.length()%4!=0||!body.matches("[A-Za-z0-9+/]++={0,2}"))throw new IOException("Invalid OneDrive envelope.");
+                }else upload=DrivePayload.upload(body,file);
             }
         }
         if(method.equals("PUT")&&!url.getPath().endsWith(":/content"))throw new IOException("Invalid OneDrive upload.");
@@ -75,8 +77,8 @@ final class OneDriveHttp {
                 if((todo||graph||remove)&&redirects==0)c.setRequestProperty("Authorization","Bearer "+d.getString("token"));
                 if(remove)c.setRequestProperty("If-Match",d.getString("ifMatch"));
                 if(method.equals("PUT")||method.equals("POST")){
-                    c.setDoOutput(true);c.setRequestProperty("Content-Type",auth?"application/x-www-form-urlencoded":"text/plain");
-                    byte[] bytes=d.getString("body").getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(bytes.length);
+                    c.setDoOutput(true);c.setRequestProperty("Content-Type",auth?"application/x-www-form-urlencoded":file?"application/octet-stream":"text/plain");
+                    byte[] bytes=upload==null?body.getBytes(StandardCharsets.UTF_8):upload;c.setFixedLengthStreamingMode(bytes.length);
                     try(OutputStream out=c.getOutputStream()){out.write(bytes);}
                 }
                 int status=c.getResponseCode();
@@ -92,7 +94,7 @@ final class OneDriveHttp {
                         if(out.size()+n>1800000)throw new IOException("OneDrive response is too large.");
                         out.write(chunk,0,n);
                     }
-                    String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
+                    String text=DrivePayload.download(out.toByteArray(),download&&file&&status==200);
                     return new JSONObject().put("status",status).put("body",text).put("retryAfter",c.getHeaderField("Retry-After"));
                 }
             }finally{c.disconnect();}

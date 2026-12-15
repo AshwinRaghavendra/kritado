@@ -1,8 +1,9 @@
 // Run with node scripts/check-windows-workspace.mjs on Windows.
-// Uses only an in-memory SQLite database and synthetic records.
+// Uses only in-memory SQLite, synthetic records and a disposable recovery folder.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 
 namespace Kritado {
@@ -95,7 +96,86 @@ namespace Kritado {
             var revision=Store.Object(((object[])saved["history"]).Single());
             Check(notes.Equals(saved["notes"])&&earlier.Equals(revision["notes"]),"Multilingual task and revision must round-trip.");
         }
+        static void TestAttachmentParts(Store store){
+            string token=Guid.NewGuid().ToString("D");
+            var bytes=new byte[Store.FileLimit+241];
+            new Random(24).NextBytes(bytes);
+            using(var input=new MemoryStream(bytes))store.StageStream(token,input);
+            var part=Convert.FromBase64String(store.FilePart(token,1,true));
+            Check(part.SequenceEqual(bytes.Skip(Store.PartBytes).Take(Store.PartBytes)),"The staged piece must match the input.");
+            var row=new {kind="attachment",value=new {id="saved",name="data.pdf",mime="application/pdf",draftFile=token,byteLength=bytes.Length}};
+            store.Commit(Map(new {replace=true,upsert=new[]{row},drop=new object[0]}));
+            store.RemoveDraftFile(token);
+            var descriptor=Store.Object(Map(store.Load(true).Single())["value"]);
+            Check(!descriptor.ContainsKey("content")&&!descriptor.ContainsKey("draftFile")&&(int)descriptor["byteLength"]==bytes.Length,
+                "Loading records should leave large originals in native storage.");
+            Check(store.AttachmentSize()==(bytes.Length+2)/3*4,"Legacy backup budgeting must count the full original.");
+            using(var file=store.OpenAttachment("saved"))
+            using(var copy=new MemoryStream()){
+                file.CopyTo(copy);
+                Check(bytes.SequenceEqual(copy.ToArray()),"Export must reproduce every byte.");
+                file.Position=Store.PartBytes-1;
+                var check=new byte[3];
+                Check(file.Read(check,0,3)==3&&check.SequenceEqual(bytes.Skip(Store.PartBytes-1).Take(3)),"A PDF read can straddle parts.");
+            }
+            string pending=Guid.NewGuid().ToString("D");
+            store.StagePart(pending,0,"AQI=");
+            bool refused=false;
+            try{store.StagePart(pending,1,"AQI=");}catch(IOException){refused=true;}
+            Check(refused,"A short final piece cannot be extended.");
+            refused=false;
+            try{
+                store.Commit(Map(new {replace=true,upsert=new[]{new {kind="attachment",value=new {id="saved",name="data.pdf",draftFile=pending,byteLength=3}}},drop=new object[0]}));
+            }catch(ArgumentException){refused=true;}
+            Check(refused&&store.FilePart("saved",1,false)==Convert.ToBase64String(part),"A short replacement cannot erase the existing file.");
+            store.Commit(Map(new {upsert=new object[0],drop=new[]{new {kind="attachment",id="saved"}}}));
+            refused=false;
+            try{store.FilePart("saved",0,false);}catch(IOException){refused=true;}
+            Check(refused,"Removed content must be unavailable.");
+            store.RemoveDraftFile(pending);
+            string name="file3-"+new string('1',64)+".bin";
+            string source="K4."+Convert.ToBase64String(part);
+            var wire=DriveFileBody.Upload(source,name);
+            Check(wire.Length==part.Length+3&&DriveFileBody.Download(wire)==source,"Encrypted parts must travel as binary.");
+            Check(DriveFileBody.Download(DriveFileBody.Upload("AA==",name))=="AA==","Old envelopes must still round-trip.");
+        }
+        static void TestRecovery(Store store){
+            string token=Guid.NewGuid().ToString("D");
+            string profile=Path.Combine(Path.GetTempPath(),"kritado-recovery-"+token);
+            string folder=Path.Combine(profile,"recovery");
+            try{
+                string legacy=(string)RecoveryPoints.Run(store,profile,Map(new {action="save",text="legacy"}));
+                var bytes=System.Text.Encoding.UTF8.GetBytes("{\"v\":3,\"body\":\""+new string('a',Store.PartBytes)+"\"}");
+                using(var src=new MemoryStream(bytes)){
+                    Check(FileInput.IsStreamBackup(src),"Detect readable streamed backups.");
+                    FileInput.Stage(store,src,token,"stored.json","application/x-kritado-backup");
+                }
+                var save=Map(new {action="save",assetId=token});
+                string point=(string)RecoveryPoints.Run(store,profile,save);
+                Check(RecoveryPoints.Run(store,profile,save).Equals(point),"Duplicate capture should reuse the verified point.");
+                store.RemoveDraftFile(token);
+                var request=Map(new {action="read",id=point});
+                var restored=Map(RecoveryPoints.Run(store,profile,request));
+                using(var staged=store.OpenAttachment((string)restored["id"],true))
+                using(var copy=new MemoryStream()){
+                    staged.CopyTo(copy);Check(copy.ToArray().SequenceEqual(bytes),"Streamed recovery lost data.");
+                }
+                bool refused=false;
+                File.AppendAllText(Path.Combine(folder,point+".point"),"X");
+                try{RecoveryPoints.Run(store,profile,request);}catch(IOException){refused=true;}
+                Check(refused,"Modified recovery points must fail verification.");
+                Check(RecoveryPoints.Run(store,profile,Map(new {action="read",id=legacy})).Equals("legacy"),"Read older recovery points.");
+            }finally{
+                if(Directory.Exists(folder)){
+                    foreach(var file in Directory.GetFiles(folder,"*.point"))File.Delete(file);
+                    Directory.Delete(folder);
+                }
+                if(Directory.Exists(profile))Directory.Delete(profile);
+            }
+        }
         static void Main(){
+            using(var store=new Store(":memory:"))TestRecovery(store);
+            using(var store=new Store(":memory:"))TestAttachmentParts(store);
             using(var store=new Store(":memory:"))TestMultilingualHistory(store);
             using(var store=new Store(":memory:"))TestRemindersAndWidgets(store);
             using(var store=new Store(":memory:"))TestSync(store);

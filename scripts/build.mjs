@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, existsSync, cpSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join,relative,sep } from 'node:path';
+import { delimiter,join,relative,sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {androidSdk, javaHome} from './android-tools.mjs';
 import { createHash } from 'node:crypto';
@@ -150,7 +150,34 @@ function windows(stage) {
   console.log('Windows app: '+join(output,folder,'Kritado.exe'));
 }
 
+// Use identical pinned inputs for Gradle and the standalone SDK build. No model downloads at runtime.
+function androidOcr(destination) {
+  const deps=join(temp,'deps');
+  ensure(deps,join(destination,'assets','tessdata'));
+  function verified(name,url,sha256) {
+    const file=join(deps,name);
+    const source=existsSync(file)?file:file+'.download';
+    if(source!==file)run(process.platform==='win32'?'curl.exe':'curl',[
+      '-fLsS','--proto','=https','--retry','2','--max-filesize','15000000',url,'-o',source
+    ]);
+    if(createHash('sha256').update(readFileSync(source)).digest('hex')!==sha256)
+      throw Error('Invalid Android text recognition package checksum for '+name);
+    if(source!==file)renameSync(source,file);
+    return file;
+  }
+  const aar=verified('tesseract4android-4.9.0.aar',
+    'https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar',
+    'bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a');
+  const model=verified('eng-fast-4.1.0.traineddata',
+    'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata',
+    '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2');
+  copyFileSync(aar,join(destination,'ocr.aar'));
+  copyFileSync(model,join(destination,'assets','tessdata','eng.traineddata'));
+  copyFileSync(join(root,'android','OCR-NOTICES.txt'),join(destination,'assets','OCR-NOTICES.txt'));
+}
+
 function androidInputs(destination) {
+  androidOcr(destination);
   installAppAssets(root,join(destination,'assets','app'));
   const res=join(destination,'res');
   cpSync(join(root,'android','res'),res,{recursive:true});
@@ -219,13 +246,17 @@ function android(stage) {
   run(join(tools,exe('aapt2')),['link','-o',linked,'-I',jar,'--manifest',manifest,'--java',gen,'--custom-package','app.kritado.planner',
     '--version-name',version,'--version-code',buildNumber,
     ...(testing?['--debug-mode']:[]),resources]);
-  run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java'),...sources(join(android,'local'),'.java')]);
+  const ocr=join(build,'ocr'),ocrJar=join(ocr,'classes.jar');
+  ensure(ocr);
+  run(j('jar'),['xf',join(build,'ocr.aar'),'classes.jar','jni'],ocr);
+  renameSync(join(ocr,'jni'),join(ocr,'lib'));
+  run(j('javac'),['--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',jar+delimiter+ocrJar,'-d',classes,...sources(gen,'.java'),...sources(join(android,'src'),'.java'),...sources(join(android,'local'),'.java')]);
   const classesJar=join(build,'classes.jar');
   run(j('jar'),['--create','--file',classesJar,'-C',classes,'.']);
-  run(j('java'),['-cp',join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--lib',jar,'--min-api','26','--output',dex,classesJar]);
-  run(j('jar'),['-uf',linked,'-C',dex,'classes.dex','-C',build,'assets']);
+  run(j('java'),['-cp',join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--lib',jar,'--min-api','26','--output',dex,classesJar,ocrJar]);
+  run(j('jar'),['-uf',linked,'-C',dex,'classes.dex','-C',build,'assets','-C',ocr,'lib']);
   const aligned=join(build,'aligned.apk');
-  run(join(tools,exe('zipalign')),['-f','4',linked,aligned]);
+  run(join(tools,exe('zipalign')),['-P','16','-f','4',linked,aligned]);
   // This local build uses an Android development signature. Use a separately managed distribution key for releases.
   const debugKey=join(temp,'kritado-development.keystore');
   if (!existsSync(debugKey)) run(j('keytool'),['-genkeypair','-alias','androiddebugkey','-keyalg','RSA','-keysize','2048','-validity','10000','-keystore',debugKey,

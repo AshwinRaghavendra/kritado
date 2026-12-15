@@ -41,7 +41,7 @@ globalThis.chrome={webview:{
     queueMicrotask(()=>reply({data:{id,ok:true,value}}));
   }
 }};
-const {graphDrive,openCloud}=await import('../app/onedrive.js');
+const {graphDrive,openCloud,compatibleWriter}=await import('../app/onedrive.js');
 const {checkedAttachment,attachmentExport,uploadFile,downloadFile}=await import('../app/sync-files.js');
 const {batchCipher,bytes64,decodeBatch,syncTasks}=await import('../app/sync.js');
 const {oneDriveSettings}=await import('../app/sync-ui.js');
@@ -195,7 +195,29 @@ const strictFolder={identity:async()=>'fixture/strict',get:async n=>remote.get(n
 const first=await openCloud(strictFolder,null,true),second=await openCloud(strictFolder);
 assert(first.textOnly&&second.bound.textOnly);
 const markerName='kritado-workspace-v2.bin',header=JSON.parse(remote.get(markerName));
-assert.equal(header.format,'kritado-sync-text-1');
+assert.equal(header.format,'kritado-sync-text-5');
+assert.equal(compatibleWriter(first,()=>assert.fail()),first.cipher);
+for(const format of ['kritado-sync-2','kritado-sync-text-1','kritado-sync-4','kritado-sync-text-4']){
+  let allowed=false,requests=0;
+  const writer=compatibleWriter({...first,format},()=>{requests++;return allowed;});
+  const small=await writer.sealPart(filename,'YWJj',{});
+  assert.equal(small.startsWith('K4.'),format.endsWith('-4'));
+  assert.equal(await first.cipher.open(filename,small),'YWJj');
+  await writer.seal(name,[task]);
+  assert.equal(requests,0);
+  const reorder=()=>writer.seal(name,[{key:'list/xyz',fields:{railRank:1}}]);
+  assert.throws(reorder,e=>e.needsDecision===true);
+  const large=()=>writer.beforeFile({byteLength:6*1024*1024});
+  if(format.endsWith('-4'))large();
+  else assert.throws(large,e=>e.needsDecision===true);
+  allowed=true;
+  await reorder();
+  const approved=requests;
+  large();
+  await reorder();
+  assert.equal(requests,approved);
+  assert((await writer.sealPart(filename,'YWJj',{})).startsWith('K4.'));
+}
 const context={...first,onProgress(){},call:async cmd=>cmd==='asset'?asset('sample.pdf','application/pdf','%PDF-1.7\n%%EOF'):null};
 await assert.rejects(uploadFile(key,context),/unsupported attachment/);
 assert.equal(remote.size,1);

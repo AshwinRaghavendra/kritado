@@ -1,8 +1,10 @@
 # Reporting a security issue
 
-Use **Security → Report a vulnerability** on the official Kritado GitHub repository when private reporting is enabled. If the button is unavailable, open an issue requesting a private reporting channel. Keep technical details for that private conversation.
+[Report a vulnerability privately](https://github.com/AshwinRaghavendra/kritado/security/advisories/new) on the official Kritado repository. If the form is unavailable, open a public issue asking for a private reporting channel. Keep technical details and files for the private report.
 
-Include the Kritado version, platform, affected feature, expected behavior and observed impact. Use synthetic task or journal data. Keep credentials, signing material, personal backups and OneDrive contents out of reports.
+Include the Kritado version or commit, platform, affected feature, expected behavior and observed impact. For sync problems, list the provider, device versions and the sequence of offline and online changes. For imports or Smart Capture, describe the source and file type.
+
+Use fictional tasks and entries. Remove identifying details from screenshots, filenames and logs. Keep credentials, signing material, personal backups, cloud files and recovery keys out of reports.
 
 ## Official builds and contributions
 

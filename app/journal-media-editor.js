@@ -1,5 +1,36 @@
 import {mediaParts,mediaToken} from './journal-media.js';
 
+// Text edits and formatting operate only inside the selected paragraph. Keep
+// attachment markers on their own lines, even when Select all includes a break.
+function joinSegments(field,text=field.value){
+  let body='',offset=0;
+  for(const node of field.parentElement.children){
+    if(node.tagName==='TEXTAREA'){
+      const value=node===field?text:node.value;
+      if(node.previousElementSibling&&!value.startsWith('\n'))body+='\n';
+      if(node===field)offset=body.length;
+      body+=value;
+    }else{
+      if(body&&!body.endsWith('\n'))body+='\n';
+      body+=mediaToken(node.dataset.placed);
+    }
+  }
+  return {body,offset};
+}
+
+export function formatWriting(master,transform){
+  const host=master.closest('.journal-card').querySelector('.journal-segments');
+  if(host.hidden)return transform(master);
+  const field=host.selectedField||host.querySelector('textarea');
+  const start=field.previousElementSibling&&field.value.startsWith('\n')?1:0;
+  const end=field.value.length-(field.nextElementSibling&&field.value.endsWith('\n')?1:0);
+  const selectionStart=Math.max(start,Math.min(end,field.selectionStart));
+  const selectionEnd=Math.max(selectionStart,Math.min(end,field.selectionEnd));
+  const change=transform({value:field.value,selectionStart,selectionEnd});
+  const {body,offset}=joinSegments(field,change.body);
+  return {body,caret:offset+change.caret};
+}
+
 export function focusMediaCaret(master){
   const host=master.closest('.journal-card').querySelector('.journal-segments');
   if(host.hidden){master.focus({preventScroll:true});return;}
@@ -25,28 +56,34 @@ export function showMediaEditor(card,entry,editing,renderTile,observe,update) {
   const hasMedia=parts.some(part=>part.id);
   master.parentElement.hidden=!editing||hasMedia;
   host.hidden=!hasMedia;
-  if(!hasMedia){host.replaceChildren();delete host.dataset.body;return;}
+  if(!hasMedia){host.replaceChildren();delete host.dataset.body;delete host.selectedField;return;}
+  // A fixed height from the previous orientation clips text on narrow screens.
+  // Use native content sizing where possible and measure only on older WebViews.
+  const fit=field=>{field.style.height='auto';field.style.height=field.scrollHeight+'px';};
+  const legacy=!CSS.supports('field-sizing','content');
+  if(legacy&&!host.resizeObserver){
+    let width=0;
+    host.resizeObserver=new ResizeObserver(([{contentRect}])=>{
+      if(width===contentRect.width)return;
+      width=contentRect.width;
+      host.querySelectorAll('textarea').forEach(fit);
+    });
+    host.resizeObserver.observe(host);
+  }
   const key=parts.filter(p=>p.id).map(p=>p.id).join('|');
   if(host.dataset.keys===key&&host.dataset.body===master.value)return;
   host.replaceChildren();
+  delete host.selectedField;
   host.dataset.keys=key;host.dataset.body=master.value;
   function stitch(selected,write) {
-    let body='',caret=0,end=0;
-    for(const node of host.children){
-      if(node.tagName==='TEXTAREA'){
-        if(node===selected){caret=body.length+node.selectionStart;end=body.length+node.selectionEnd;}
-        body+=node.value;
-      }else{
-        if(body&&!body.endsWith('\n'))body+='\n';
-        body+=mediaToken(node.dataset.placed);
-        if(!node.nextElementSibling?.value.startsWith('\n'))body+='\n';
-      }
-    }
+    if(selected.parentElement!==host)return;
+    host.selectedField=selected;
+    const {body,offset}=joinSegments(selected);
     if(write){
       if(body.length>master.maxLength){host.dataset.body='';update(master);master.closest('.journal-card').querySelector('.journal-limit').hidden=false;return;}
       master.value=body;host.dataset.body=body;update(master);
     }
-    master.setSelectionRange(caret,end);
+    master.setSelectionRange(offset+selected.selectionStart,offset+selected.selectionEnd);
   }
   for(const part of parts){
     if(part.id){
@@ -55,9 +92,9 @@ export function showMediaEditor(card,entry,editing,renderTile,observe,update) {
     }
     const field=document.createElement('textarea');field.value=part.text;field.rows=1;
     field.className='journal-segment';field.maxLength=master.maxLength;field.setAttribute('aria-label','Entry paragraph');
-    const resize=()=>{field.style.height='auto';field.style.height=field.scrollHeight+'px';};
+    field.setAttribute('aria-describedby',master.getAttribute('aria-describedby'));
     for(const event of ['select','focus','keyup','pointerup'])field.addEventListener(event,()=>stitch(field,false));
-    field.addEventListener('input',()=>{resize();stitch(field,true);});
-    host.append(field);requestAnimationFrame(resize);
+    field.addEventListener('input',()=>{if(legacy)fit(field);stitch(field,true);});
+    host.append(field);if(legacy)requestAnimationFrame(()=>fit(field));
   }
 }

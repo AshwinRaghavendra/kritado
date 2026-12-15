@@ -39,6 +39,22 @@ export default async page=>{
     const initial=await prefs();
     await settings();
     const home=sheet.locator('#preference-home');
+    await panel('help');
+    check(!await sheet.getByRole('button',{name:'Save settings'}).isVisible(),'Read-only help offered to save changes');
+    await sheet.getByRole('button',{name:'Getting started'}).click();
+    check(!await sheet.locator('[name=home]').count(),'Practice should leave the workspace choice in Settings');
+    check((await sheet.locator('#welcome-result').innerText()).includes('Meeting notes'),'Combined practice did not start with an entry');
+    await sheet.locator('#welcome-try').click();
+    check((await sheet.locator('#welcome-result').innerText()).includes('Linked entry'),'Practice did not link a task to its source');
+    await sheet.getByRole('button',{name:'Back to meeting notes'}).click();
+    check((await sheet.locator('#welcome-result').innerText()).includes('Friday delivery'),'Practice lost the source sentence');
+    await page.evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
+    await sheet.getByRole('heading',{name:'Help & privacy',exact:true}).waitFor();
+    check(JSON.stringify(await prefs())===JSON.stringify(initial),'Practice changed the workspace');
+    await settingsIndex();
+    await panel('reminders');
+    check(!await sheet.getByRole('button',{name:'Check reminders'}).isVisible(),'Trial offered a native permission prompt');
+    await settingsIndex();
     check(!await sheet.getByRole('button',{name:/^(Show|Hide) explanations$/,includeHidden:true}).count(),'Settings still offers an explanation toggle');
     check(/Journal/i.test(await description(home)),'Opening Settings did not explain Home workspace');
     const homeSelect=sheet.locator('[name=home]'),initialHome=await homeSelect.inputValue();
@@ -47,6 +63,7 @@ export default async page=>{
     await sheet.locator('#settings-choices button[value=journal]').click();
     await panel('appearance');
     check(!await color.isVisible()&&!await description(color),'Journal workspace exposed task list-color help');
+    check(!(await sheet.locator('#setting-note-palette').innerText()).includes('Nakshatra'),'An unselected theme occupied the palette description');
     await settingsIndex();
     await home.click();
     await sheet.locator('#settings-choices button[value="'+initialHome+'"]').click();
@@ -82,6 +99,14 @@ export default async page=>{
     await panel('backups');
     check(await sheet.getByText(/You can download a readable copy/).isVisible(),'Trial backup limitations are not visible');
     check(await sheet.getByRole('button',{name:'Export readable backup'}).isVisible(),'Trial should retain readable export');
+    check(!await sheet.locator('#preference-backupInterval').isVisible(),'Trial offered reminders for a temporary workspace');
+    await sheet.getByRole('button',{name:'Microsoft To Do'}).click();
+    await sheet.getByRole('button',{name:'Preview a sample import'}).click();
+    await sheet.getByRole('heading',{name:'Review Microsoft To Do'}).waitFor();
+    await page.keyboard.press('Escape');
+    await sheet.getByRole('button',{name:'Preview a sample import'}).waitFor();
+    await page.keyboard.press('Escape');
+    await sheet.getByRole('heading',{name:'Backups and imports'}).waitFor();
     check(await sheet.evaluate(node=>node.scrollWidth<=node.clientWidth),'Settings overflow horizontally at 320px');
     await settingsIndex();
     await panel('help');
@@ -126,6 +151,13 @@ export default async page=>{
     await sheet.waitFor({state:'hidden'});
     await page.setViewportSize({width:320,height:720});
     await settings();
+    await panel('widgets');
+    for(const action of ['widget','pin-capture-widget','journal-tag-widget']){
+      const controls=sheet.locator('button[data-action="'+action+'"]:visible');
+      check(await controls.count()===(action==='pin-capture-widget'?2:1),'Missing Android widgets for '+action);
+      for(const button of await controls.all())check(await description(button),'Missing widget help');
+    }
+    await settingsIndex();
     await panel('backups');
     check(await description(sheet.getByRole('button',{name:'Save protected backup',exact:true})),'Backup action has no explanation');
     await settingsIndex();

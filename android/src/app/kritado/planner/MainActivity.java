@@ -32,6 +32,9 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // External content providers can take arbitrarily long to return. Keep workspace writes independent.
     private final ExecutorService shareReader=Executors.newSingleThreadExecutor();
+    // Never queue large screenshots or delay saves behind a recognition request.
+    private final ExecutorService recognition=new java.util.concurrent.ThreadPoolExecutor(
+        0,1,15,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<>());
     private final java.util.Set<String> sharedThisSession=new java.util.HashSet<>();
     private final GoogleGrant googleGrant=new GoogleGrant(this);
     private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
@@ -53,6 +56,7 @@ public final class MainActivity extends Activity {
     private static final int MAX_INCOMING_SHARES=8;
     private int readingShares;
     private boolean shareQueueFull;
+    private AlertDialog shareConfirmation;
     private boolean ready;
     private android.print.PrintJob checklistJob;
     private final BackupTransfer.Pool transfers=new BackupTransfer.Pool();
@@ -325,7 +329,9 @@ public final class MainActivity extends Activity {
                 }else if(uri!=null&&IncomingShare.accepts(type)){
                     try{IncomingShare.pruneOrphans(this,LocalDrafts.read(this));}
                     catch(Exception deferred){android.util.Log.w("Kritado","Shared draft cleanup deferred.");}
-                    IncomingShare.stage(this,uri,type,event.put("text",caption==null?"":caption));
+                    try(ShareConsent consent=new ShareConsent()){
+                        IncomingShare.stage(this,uri,type,event.put("text",caption==null?"":caption),consent);
+                    }
                 }else if(uri!=null&&(type.startsWith("text/")||type.equals("message/rfc822")||type.equals("application/ics"))){
                     event.put("mime",type).put("text",IncomingShare.readText(this,uri));
                 }else if(caption!=null||html!=null){
@@ -338,12 +344,59 @@ public final class MainActivity extends Activity {
                     sharedThisSession.add(receipt);
                 }
                 shareEvent(event);
+            }catch(java.util.concurrent.CancellationException cancelled){
+                runOnUiThread(()->{
+                    readingShares--;
+                    if(receipt.equals(shareReceipt))shareHandled=true;
+                });
             }catch(Exception error){
                 try{shareEvent(new JSONObject().put("event","shareError").put("message",
                     error instanceof IOException&&!(error instanceof FileNotFoundException)&&error.getMessage()!=null?
                     error.getMessage():"The shared file could not be read."));}catch(JSONException ignored){}
             }
         });
+    }
+    // Only the external share reader waits here. The UI and workspace writer stay free.
+    final class ShareConsent implements AutoCloseable {
+        private final java.util.concurrent.CountDownLatch decision=new java.util.concurrent.CountDownLatch(1);
+        private boolean approved;
+        private volatile boolean cancelled;
+        private AlertDialog prompt;
+        void request(String display,long bytes)throws InterruptedException{
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()){cancelled=true;decision.countDown();return;}
+                String detail=bytes>0?android.text.format.Formatter.formatFileSize(MainActivity.this,bytes):
+                    "Size unknown. Only copy files from an app you trust.";
+                prompt=shareConfirmation=new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Copy this file to Kritado?")
+                    .setMessage(display+"\n"+detail)
+                    .setNegativeButton(android.R.string.cancel,(d,w)->cancelled=true)
+                    .setPositiveButton("Copy",null)
+                    .setOnCancelListener(d->cancelled=true)
+                    .setOnDismissListener(d->decision.countDown()).show();
+                View copy=prompt.getButton(AlertDialog.BUTTON_POSITIVE);
+                copy.setFilterTouchesWhenObscured(true);
+                copy.setOnClickListener(v->{
+                    prompt.setTitle("Copying shared file");
+                    prompt.setMessage(display);
+                    v.setVisibility(View.GONE);
+                    approved=true;
+                    decision.countDown();
+                });
+            });
+            decision.await();
+            if(!approved)throw new java.util.concurrent.CancellationException();
+            check();
+        }
+        void check(){
+            if(cancelled||Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+        }
+        @Override public void close(){
+            runOnUiThread(()->{
+                if(prompt!=null)prompt.dismiss();
+                if(shareConfirmation==prompt)shareConfirmation=null;
+            });
+        }
     }
     private void shareEvent(JSONObject event){
         runOnUiThread(()->{
@@ -355,6 +408,8 @@ public final class MainActivity extends Activity {
     private void replayShares(){
         try{
             IncomingShare.finishReplacement(this,Store.get(this).getWritableDatabase());
+            try{AttachmentParts.prune(this,LocalDrafts.read(this));}
+            catch(Exception deferred){android.util.Log.w("Kritado","File cleanup deferred.");}
             for(File file:ShareReceipts.pending(this)){
                 String id=file.getName();
                 if(sharedThisSession.contains(id))continue;
@@ -442,8 +497,20 @@ public final class MainActivity extends Activity {
                         case "draftFilePut":DraftFiles.put(this,d.getString("id"),d.getString("content"));reply(id,true);break;
                         case "draftFileRead":reply(id,DraftFiles.read(this,d.getString("id")));break;
                         case "draftFileRemove":DraftFiles.remove(this,d.getString("id"));reply(id,true);break;
+                        case "stagePart":AttachmentParts.append(this,d);reply(id,true);break;
+                        case "filePart":{
+                            byte[] part=AttachmentParts.part(this,d.getString("id"),d.getLong("index"),d.optBoolean("draft"));
+                            reply(id,Base64.encodeToString(part,Base64.NO_WRAP));break;
+                        }
                         case "writeDrafts":LocalDrafts.write(this,d.getString("drafts"));reply(id,true);break;
-                        case "recovery":reply(id,RecoveryPoints.run(this,d,transfers));break;
+                        case "recovery":{
+                            final int ticket=id;
+                            shareReader.execute(()->{
+                                try{reply(ticket,RecoveryPoints.run(this,d,transfers));}
+                                catch(Exception failure){fail(ticket,"Could not verify or access this recovery point.");}
+                            });
+                            break;
+                        }
                         case "backupSnapshot":{
                             BackupTransfer t=transfers.create(this,"snapshot");
                             try{store.snapshot(t);t.file.seek(0);reply(id,new JSONObject().put("token",t.token).put("count",t.count));}
@@ -485,7 +552,22 @@ public final class MainActivity extends Activity {
                                 reply(ticket,true);
                             });break;
                         }
-                        case "pdfPage":reply(id,JournalPdfService.page(MainActivity.this,store,d));break;
+                        case "pdfPage":{
+                            final int ticket=id;
+                            shareReader.execute(()->{
+                                try{reply(ticket,JournalPdfService.page(this,store,d));}
+                                catch(Exception failure){fail(ticket,"PDF preview unavailable.");}
+                            });
+                            break;
+                        }
+                        case "imagePreview":{
+                            final int ticket=id;
+                            shareReader.execute(()->{
+                                try{reply(ticket,AttachmentParts.imagePreview(this,d.getString("id"),d.optBoolean("draft"),d.getInt("edge")));}
+                                catch(Exception failed){fail(ticket,"Image preview unavailable.");}
+                            });
+                            break;
+                        }
                         case "asset": reply(id,store.asset(d.getString("id")));break;
                         case "missedReminders": reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
                         case "widgetPreview":
@@ -571,21 +653,42 @@ public final class MainActivity extends Activity {
                             final int ticket=id;
                             runOnUiThread(() -> notificationStatus(ticket));break;
                         }
+                        case "recognizeImage": {
+                            final int ticket=id;
+                            try{
+                                recognition.execute(()->{
+                                    try{reply(ticket,ScreenText.recognize(getApplicationContext(),d));}
+                                    catch(Exception|LinkageError|OutOfMemoryError failure){
+                                        fail(ticket,"Couldn’t read this screenshot. Try a cropped PNG, JPEG or WebP, or paste the text.");
+                                    }
+                                });
+                            }catch(java.util.concurrent.RejectedExecutionException busy){
+                                fail(ticket,"Finish reading the current screenshot first.");
+                            }
+                            break;
+                        }
                         case "pick": {
                             final int ticket=id; final String purpose=d.getString("purpose");
                             runOnUiThread(() -> pick(ticket,purpose));break;
                         }
                         case "export": {
                             final int ticket=id;
+                            if(d.has("assetId")){
+                                boolean readable=d.optBoolean("draft")&&d.getString("name").endsWith(".json");
+                                String name=exportName(d.getString("name"),!readable);
+                                String asset=Store.id(d.getString("assetId"));
+                                runOnUiThread(()->save(ticket,name,out->AttachmentParts.export(this,asset,d.optBoolean("draft"),out),true));
+                                break;
+                            }
                             boolean fileTransfer=d.has("documentToken");
                             String name=exportName(d.getString("name"),fileTransfer?d.getBoolean("binary"):d.has("base64"));
                             if(fileTransfer){
                                 BackupTransfer file=transfers.get(d.getString("documentToken"),"document");
-                                runOnUiThread(()->save(ticket,name,null,file));break;
+                                runOnUiThread(()->save(ticket,name,file::copyTo,false));break;
                             }
                             byte[] bytes=d.has("base64")?Base64.decode(d.getString("base64"),Base64.DEFAULT):d.getString("text").getBytes(StandardCharsets.UTF_8);
                             if(bytes.length>Store.BACKUP_LIMIT)throw new IOException("The export is larger than the supported file limit.");
-                            runOnUiThread(() -> save(ticket,name,bytes,null));break;
+                            runOnUiThread(() -> save(ticket,name,out->out.write(bytes),false));break;
                         }
                         case "printChecklist": {
                             final int ticket=id;
@@ -668,9 +771,15 @@ public final class MainActivity extends Activity {
                                 ext=name.substring(name.indexOf('.')+1);
                                 bytes=d.getString("text").getBytes(StandardCharsets.UTF_8);
                                 if(bytes.length>16*1024*1024)throw new IOException("Choose a smaller copy.");
+                            }else if(pdf){
+                                bytes=ChecklistPdf.render(MainActivity.this,d);
                             }else{
-                                bytes=pdf?ChecklistPdf.render(MainActivity.this,d):Base64.decode(d.getString("base64"),Base64.DEFAULT);
-                                if(!pdf&&bytes.length>Store.FILE_LIMIT)throw new IOException("The share image is too large.");
+                                // Only the app-rendered checklist PNG goes through this bridge.
+                                // Original photos and screenshots use the attachment streams.
+                                String png=d.getString("base64");
+                                if(png.length()>4*((Store.FILE_LIMIT+2)/3)||!png.startsWith("iVBORw0KGgo"))
+                                    throw new IOException("Could not share the checklist image. Try sharing a PDF.");
+                                bytes=Base64.decode(png,Base64.NO_WRAP);
                             }
                             final Uri uri=ShareProvider.put(MainActivity.this,bytes,ext);
                             runOnUiThread(() -> {
@@ -760,9 +869,11 @@ public final class MainActivity extends Activity {
         }
     }
     private void pick(int id, String purpose){
-        boolean backup="backup".equals(purpose), todo="microsoftTodo".equals(purpose), tasks="tasks".equals(purpose)||"calendar".equals(purpose), photo="photo".equals(purpose);
+        boolean backup="backup".equals(purpose), todo="microsoftTodo".equals(purpose), tasks="tasks".equals(purpose)||"calendar".equals(purpose);
+        boolean photo="photo".equals(purpose)||"captureImage".equals(purpose);
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
-        pendingFile=new PendingFile(id,"sharedCopy".equals(purpose)?16*1024*1024:todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null,null);
+        boolean attachment="attachment".equals(purpose)||photo;
+        pendingFile=new PendingFile(id,"sharedCopy".equals(purpose)?16*1024*1024:todo?32*1024*1024:backup?Store.BACKUP_LIMIT:tasks?2*1024*1024:Store.FILE_LIMIT,null,attachment);
         if(photo&&Build.VERSION.SDK_INT>=33){
             Intent photos=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*");
             try{startActivityForResult(photos,21);return;}catch(android.content.ActivityNotFoundException ignored){}
@@ -771,9 +882,9 @@ public final class MainActivity extends Activity {
         if(backup||todo)i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
         try{startActivityForResult(i,21);}catch(Exception e){pendingFile=null;fail(id,"The file picker is unavailable.");}
     }
-    private void save(int id,String name,byte[] bytes,BackupTransfer transfer){
+    private void save(int id,String name,DocumentWriter writer,boolean attachment){
         if(pendingFile!=null){fail(id,"Finish the open file dialog first.");return;}
-        pendingFile=new PendingFile(id,0,bytes,transfer);
+        pendingFile=new PendingFile(id,0,writer,attachment);
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(name.matches(".*\\.kritado(book|entry|list)")?"application/vnd.kritado.copy":name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".csv")?"text/csv":name.endsWith(".ics")?"text/calendar":name.endsWith(".txt")?"text/plain":name.endsWith(".md")?"text/markdown":name.endsWith(".html")?"text/html":"application/octet-stream")
             .putExtra(Intent.EXTRA_TITLE,name);
@@ -787,48 +898,73 @@ public final class MainActivity extends Activity {
         if(result!=RESULT_OK||i==null||i.getData()==null){reply(p.id,null);return;}
         Uri uri=i.getData();
         if(!"content".equals(uri.getScheme())){fail(p.id,"Choose a document from the system file picker.");return;}
-        worker.execute(() -> {
+        (p.attachment||p.limit==Store.BACKUP_LIMIT?shareReader:worker).execute(() -> {
             try {
                 if(code==22){
                     try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){
                         if(stream==null)throw new IOException();
-                        if(p.transfer!=null)p.transfer.copyTo(stream);else stream.write(p.bytes);
+                        p.writer.write(stream);
                     }
                     reply(p.id,true);
                 }else{
                     String name="File",mime=getContentResolver().getType(uri);
-                    if(!java.util.Arrays.asList("image/png","image/jpeg","image/webp","application/pdf","text/plain","text/csv").contains(mime))mime="application/octet-stream";
+                    if(!java.util.Arrays.asList("image/png","image/jpeg","image/webp","application/pdf","audio/webm","text/plain","text/csv","text/markdown").contains(mime))mime="application/octet-stream";
+                    long reportedSize=-1;
                     try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
                         if(c!=null&&c.moveToFirst()){
                             name=cleanName(c.getString(0));
-                            if(!c.isNull(1)&&c.getLong(1)>p.limit)throw new IOException("The file is larger than the supported limit.");
+                            if(!c.isNull(1))reportedSize=c.getLong(1);
+                            if(!p.attachment&&p.limit!=Store.BACKUP_LIMIT&&reportedSize>p.limit)throw new FileTooLarge();
                         }
                     }
-                    if(p.limit==Store.BACKUP_LIMIT){
-                        BackupTransfer file=transfers.create(this,"picked");
+                    if(p.attachment){
                         try(InputStream in=getContentResolver().openInputStream(uri)){
-                            if(in==null)throw new IOException("Could not read the file.");
-                            byte[] buf=new byte[65536];int n;
-                            while((n=in.read(buf))!=-1){
-                                if(file.file.length()+n>p.limit)throw new IOException("The file exceeds the backup limit.");
-                                file.file.write(buf,0,n);
+                            if(in==null)throw new IOException();
+                            JSONObject file=AttachmentParts.pick(this,in,reportedSize,java.util.UUID.randomUUID().toString());
+                            reply(p.id,file.put("name",name).put("mime",mime));
+                        }
+                        return;
+                    }
+                    if(p.limit==Store.BACKUP_LIMIT){
+                        try(InputStream source=getContentResolver().openInputStream(uri)){
+                            if(source==null)throw new IOException("Could not read the file.");
+                            PushbackInputStream in=new PushbackInputStream(source,8);
+                            byte[] header=new byte[8];int bytes=AttachmentParts.fill(in,header);in.unread(header,0,bytes);
+                            if(java.util.Arrays.equals(header,new byte[]{'K','R','I','T','A','D','O',3})||
+                                java.util.Arrays.equals(header,"{\"v\":3,\"".getBytes(StandardCharsets.US_ASCII))){
+                                JSONObject staged=AttachmentParts.stage(this,in,java.util.UUID.randomUUID().toString());
+                                reply(p.id,staged.put("name",name).put("mime",mime));
+                                return;
                             }
-                            file.file.seek(0);
-                            reply(p.id,new JSONObject().put("name",name).put("mime",mime).put("documentToken",file.token).put("size",file.file.length()));
-                        }catch(Exception error){transfers.end(file.token);throw error;}
+                            BackupTransfer file=transfers.create(this,"picked");
+                            try{
+                                byte[] buf=new byte[65536];int n;
+                                while((n=in.read(buf))!=-1){
+                                    if(file.file.length()+n>p.limit)throw new FileTooLarge();
+                                    file.file.write(buf,0,n);
+                                }
+                                file.file.seek(0);
+                                reply(p.id,new JSONObject().put("name",name).put("mime",mime).put("documentToken",file.token).put("size",file.file.length()));
+                            }catch(Exception error){transfers.end(file.token);throw error;}
+                        }
                         return;
                     }
                     try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
                         if(in==null)throw new IOException();
                         byte[] buf=new byte[32768]; int n;
                         while((n=in.read(buf))!=-1){
-                            if(out.size()+n>p.limit)throw new IOException("The file is larger than the supported limit.");
+                            if(out.size()+n>p.limit)throw new FileTooLarge();
                             out.write(buf,0,n);
                         }
                         reply(p.id,new JSONObject().put("name",name).put("mime",mime).put("content",Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP)));
                     }
                 }
-            } catch(Exception e){fail(p.id,e instanceof IOException&&"The file is larger than the supported limit.".equals(e.getMessage())?e.getMessage():"Could not read or save the selected file.");}
+            } catch(FileTooLarge e){
+                fail(p.id,"Choose a file up to "+(p.limit/1024/1024)+" MiB.");
+            } catch(Exception e){
+                fail(p.id,e.getCause() instanceof android.system.ErrnoException&&((android.system.ErrnoException)e.getCause()).errno==android.system.OsConstants.ENOSPC?
+                    "Free up space and try again.":"Could not read or save the selected file.");
+            }
         });
     }
     static String cleanName(String name){
@@ -888,16 +1024,20 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         signInHandler.removeCallbacks(cancelSignIn);
+        if(shareConfirmation!=null)shareConfirmation.dismiss();
         syncNetwork.shutdownNow();
         shareReader.shutdownNow();
+        recognition.shutdownNow();
         if(channel!=null){channel.close();channel=null;}
         if(speech!=null){speech.destroy();speech=null;}
         if(mediaRequest!=null){mediaRequest.deny();mediaRequest=null;}
         if(active.get()==this)active.clear();
         web.destroy();worker.execute(transfers::close);worker.shutdown();super.onDestroy();
     }
+    private static final class FileTooLarge extends IOException {}
+    private interface DocumentWriter { void write(OutputStream out)throws Exception; }
     private static final class PendingFile{
-        final int id,limit;final byte[] bytes;final BackupTransfer transfer;
-        PendingFile(int id,int limit,byte[] bytes,BackupTransfer transfer){this.id=id;this.limit=limit;this.bytes=bytes;this.transfer=transfer;}
+        final int id,limit;final DocumentWriter writer;final boolean attachment;
+        PendingFile(int id,int limit,DocumentWriter writer,boolean attachment){this.id=id;this.limit=limit;this.writer=writer;this.attachment=attachment;}
     }
 }

@@ -1,4 +1,5 @@
 import {chunkName} from './sync-files.js';
+import {MAX_FILE} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
 import {batchCipher,batchName,bytes64} from './sync.js';
@@ -137,7 +138,7 @@ export async function openCloud(drive,bound,requestTextOnly=false){
     // Never initialize over orphaned encrypted data.
     for await(const names of drive.pages())if(names.some(n=>batchName.test(n)||chunkName.test(n)))throw Error(`The workspace marker is missing. ${recovery}`);
     // A distinct format also prevents older clients from publishing media here.
-    const newMarker={format:requestTextOnly?'kritado-sync-text-1':'kritado-sync-2',id:crypto.randomUUID(),key:base64Bytes(crypto.getRandomValues(new Uint8Array(32)))};
+    const newMarker={format:requestTextOnly?'kritado-sync-text-5':'kritado-sync-5',id:crypto.randomUUID(),key:base64Bytes(crypto.getRandomValues(new Uint8Array(32)))};
     await drive.create(marker,JSON.stringify(newMarker));
     createdKey=newMarker.key;
     body=await drive.get(marker);
@@ -145,8 +146,8 @@ export async function openCloud(drive,bound,requestTextOnly=false){
   let data;
   try{data=JSON.parse(body);}
   catch{throw Error(`The ${service} workspace file is damaged. ${recovery}`);}
-  const textOnly=data?.format==='kritado-sync-text-1';
-  if((!textOnly&&data?.format!=='kritado-sync-2')||Object.keys(data).length!==3||typeof data.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(data.id)||
+  const textOnly=['kritado-sync-text-1','kritado-sync-text-4','kritado-sync-text-5'].includes(data?.format);
+  if((!textOnly&&!['kritado-sync-2','kritado-sync-4','kritado-sync-5'].includes(data?.format))||Object.keys(data).length!==3||typeof data.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(data.id)||
     typeof data.key!=='string'||data.key.length!==44||bytes64(data.key).length!==32)
     throw Error(`Invalid ${service} workspace file.`);
   if(bound&&bound.id!==data.id)throw Error(`The ${service} workspace changed. Reconnect explicitly to use another workspace.`);
@@ -175,5 +176,27 @@ export async function openCloud(drive,bound,requestTextOnly=false){
     if(missing&&!verified)throw Error('Workspace files changed during recovery key verification. Try syncing again.');
     if(attempts&&!verified)throw Error(keyError);
   }
-  return {bound:{id:data.id,folder,keyHash,...(textOnly?{textOnly:true}:{})},workspace:data.id,textOnly,cipher,drive};
+  return {bound:{id:data.id,folder,keyHash,...(textOnly?{textOnly:true}:{})},workspace:data.id,textOnly,cipher,drive,format:data.format};
+}
+
+// Never rewrite a connected workspace marker or key. Until all devices are
+// updated, write ordinary files in the encoding the original reader expects.
+export function compatibleWriter({format,cipher},approve){
+  if(!format||format.endsWith('-5'))return cipher;
+  const legacy=!format.endsWith('-4');
+  let ready=false;
+  function requireUpdate(){
+    if(!ready)ready=approve();
+    if(!ready)throw Object.assign(Error('Sync paused. Update Kritado on every device, then choose Sync now to send list order and large files.'),{needsDecision:true});
+  }
+  return {...cipher,
+    beforeFile(asset){if(legacy&&!ready&&asset.byteLength>MAX_FILE)requireUpdate();},
+    seal(name,value){
+      if(Array.isArray(value)&&value.some(change=>change.key.startsWith('list/')&&Object.hasOwn(change.fields||{},'railRank')))requireUpdate();
+      return cipher.seal(name,value);
+    },
+    sealPart(name,content,policy){
+      return legacy&&!ready?cipher.seal(name,content):cipher.sealPart(name,content,policy);
+    }
+  };
 }
