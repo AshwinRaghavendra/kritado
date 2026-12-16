@@ -1,5 +1,5 @@
 // Run with node scripts/check-windows-workspace.mjs on Windows.
-// Uses only in-memory SQLite, synthetic records and a disposable recovery folder.
+// Uses only synthetic records and disposable or in-memory SQLite databases.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -43,6 +43,59 @@ namespace Kritado {
                 var widget=store.WidgetTasks(source);
                 Check(widget.Selected==""&&widget.Tasks.Count==0,"Removed widget sources must stay empty.");
             }
+        }
+        static void TestReminderActions(){
+            var now=DateTime.Now;
+            string at=now.AddMinutes(-5).ToString("yyyy-MM-dd'T'HH:mm",CultureInfo.InvariantCulture);
+            string future=now.AddDays(2).ToString("yyyy-MM-dd'T'HH:mm",CultureInfo.InvariantCulture);
+            var drops=new object[0];
+            string file=Path.Combine(Path.GetTempPath(),"kritado-alert-"+Guid.NewGuid().ToString("N")+".sqlite3");
+            try{
+                using(var store=new Store(file)){
+                    var rows=new[]{"a","b","edit"}.Select(id=>new {kind="task",value=new {id,title=id,created=123,repeat="daily",reminder=at}}).ToArray();
+                    store.Commit(Map(new {upsert=rows,drop=drops}));
+                    var due=store.TakeDue().ToDictionary(item=>item.Id);
+                    store.Snooze(due["edit"]);
+                    store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="edit",title="Changed",created=123,reminder=at}}},drop=drops}));
+                    Check(!store.QueueCompletion(due["edit"])&&store.NextAlert()<now.AddHours(1),"Withdraw an old title and preserve a valid snooze.");
+                    store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="edit",title="edit",created=123,reminder=future}}},drop=drops}));
+                    store.Snooze(due["edit"]);
+                    Check(!store.CurrentReminder(due["edit"])&&store.NextAlert()>now.AddDays(1),"Moving a reminder must expire its snooze and reject stale actions.");
+                    store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="edit",title="edit",created=123,reminder=""}}},drop=drops}));
+                    Check(store.NextAlert()==null,"Clearing a schedule must remove its pending reminders.");
+                    Check(store.QueueCompletion(due["b"])&&store.QueueCompletion(due["a"]),"Queue two completions before the interface is ready.");
+                }
+                using(var store=new Store(file)){
+                    Check(store.PendingCompletion()=="b","Keep activation order across restart.");
+                    bool failed=false;
+                    try{
+                        store.Commit(Map(new {upsert=new object[]{
+                            new {kind="task",fromReminder=true,value=new {id="b",completed=1}},
+                            new {kind="task",value=new {id=""}}},drop=drops}));
+                    }catch(ArgumentException){failed=true;}
+                    Check(failed&&store.PendingCompletion()=="b","Failed recurring completion must remain retryable.");
+                    var moved=now.AddMinutes(-2).ToString("yyyy-MM-dd'T'HH:mm",CultureInfo.InvariantCulture);
+                    store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="b",title="Moved",created=123,repeat="daily",reminder=moved}}},drop=drops}));
+                    Check(store.QueueCompletion(store.TakeDue().Single())&&store.PendingCompletion()=="b",
+                        "Refresh a failed completion for a moved reminder without losing the new action or its place in line.");
+                    foreach(string id in new[]{"b","a"}){
+                        Check(store.PendingCompletion()==id,"Advance only after a successful commit.");
+                        store.Commit(Map(new {upsert=new object[]{
+                            new {kind="task",fromReminder=true,value=new {id,completed=1,nextId=id+"-next"}},
+                            new {kind="task",value=new {id=id+"-next",reminder=future}}},drop=drops}));
+                    }
+                    Check(store.PendingCompletion()==null&&store.TakeDue()==null,"Do not replay completed occurrences.");
+                    store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="private",title="Visible",reminder=at}}},drop=drops}));
+                    var alert=store.TakeDue().Single();
+                    Check(store.QueueCompletion(alert)&&store.PendingCompletion()==alert.Id,"Read a pending reminder before a sync change.");
+                    store.Commit(Map(new {upsert=new[]{new {kind="settings",value=new {id="preferences",reminderPrivacy=true}}},drop=drops}));
+                    Check(!store.CurrentReminder(alert)&&!store.QueueCompletion(alert),"Withdraw an alert after a privacy change.");
+                    bool rejected=false;
+                    try{store.Commit(Map(new {upsert=new[]{new {kind="task",fromReminder=true,value=new {id=alert.Id,completed=1}}},drop=drops}));}
+                    catch(ArgumentException){rejected=true;}
+                    Check(rejected&&store.PendingCompletion()==null,"Reject a stale completion even if the queue was read before the change.");
+                }
+            }finally{File.Delete(file);}
         }
         static void TestSync(Store store){
             Check(store.SyncLinkInfo()==null,"Inspecting the link must not create it.");
@@ -178,6 +231,7 @@ namespace Kritado {
             using(var store=new Store(":memory:"))TestAttachmentParts(store);
             using(var store=new Store(":memory:"))TestMultilingualHistory(store);
             using(var store=new Store(":memory:"))TestRemindersAndWidgets(store);
+            TestReminderActions();
             using(var store=new Store(":memory:"))TestSync(store);
             Console.WriteLine("Native Windows workspace checks passed.");
         }

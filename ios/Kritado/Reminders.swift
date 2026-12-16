@@ -40,13 +40,26 @@ final class Reminders: NSObject {
         super.init()
     }
 
-    func authorize() async throws -> String {
+    func authorize() async throws -> [String: String] {
         if await center.notificationSettings().authorizationStatus == .notDetermined {
             _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
-        let enabled = await enabled()
+        let settings = await center.notificationSettings()
         schedule()
-        return enabled ? "iOS notifications are enabled." : "Allow notifications for Kritado in iOS Settings."
+        switch settings.authorizationStatus {
+        case .notDetermined:
+            return ["status": "pending", "message": "Allow notifications when iOS asks."]
+        case .denied:
+            return ["status": "disabled", "message": "Allow notifications for Kritado in iOS Settings."]
+        default:
+            if settings.authorizationStatus == .provisional || settings.scheduledDeliverySetting == .enabled {
+                return ["status": "delayed", "message": "Alerts may arrive quietly or later. Choose immediate delivery for Kritado in iOS Settings."]
+            }
+            if settings.alertSetting == .disabled || settings.lockScreenSetting == .disabled {
+                return ["status": "disabled", "message": "Enable alerts and Lock Screen for Kritado in iOS notification settings."]
+            }
+            return ["status": "enabled", "message": "iOS notifications are enabled."]
+        }
     }
 
     private func enabled() async -> Bool {
@@ -73,6 +86,10 @@ final class Reminders: NSObject {
         }
     }
 
+    private func reminderTimes(_ task: [String: Any]) -> Set<String> {
+        Set([task["reminder"] as? String ?? ""] + (task["extraReminders"] as? [String] ?? []))
+    }
+
     private func refresh() async throws {
         // Quiet hours and vacation can change the last component of an ID
         // without changing which reminder it represents.
@@ -86,16 +103,18 @@ final class Reminders: NSObject {
         guard !needsRefresh else { return }
         let settings = records.first { $0["kind"] as? String == "settings" }?["value"] as? [String: Any] ?? [:]
         let hideTitle = settings["reminderPrivacy"] as? Bool == true
-        var active = [String: String]()
+        var active = [String: [String: Any]]()
         for row in records where row["kind"] as? String == "task" {
             guard let task = row["value"] as? [String: Any], let id = task["id"] as? String else { continue }
-            active[id] = hideTitle ? "Task reminder" : task["title"] as? String ?? "Task reminder"
+            active[id] = task
         }
         let obsolete = delivered.compactMap { alert -> String? in
             let request = alert.request
             guard request.identifier.hasPrefix("kritado:task:") else { return nil }
-            guard let id = request.content.userInfo["taskID"] as? String, active[id] == request.content.title else { return request.identifier }
-            return nil
+            guard let id = request.content.userInfo["taskID"] as? String, let task = active[id], let key = taskKey(request),
+                  reminderTimes(task).contains(where: { key == "kritado:task:\(id):\($0)" }) else { return request.identifier }
+            let title = hideTitle ? "Task reminder" : task["title"] as? String ?? "Task reminder"
+            return title == request.content.title ? nil : request.identifier
         }
         // Remember only confirmed deliveries, even after a title is withdrawn
         // or Notification Center is cleared and the app restarts.
@@ -157,7 +176,10 @@ final class Reminders: NSObject {
             content.sound = .default
             if let taskID { content.userInfo = ["taskID": taskID] }
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
-            scheduled.append((date, UNNotificationRequest(identifier: "kritado:" + id, content: content, trigger: trigger)))
+            // Reserve a slot for the running timer before applying the notification limit.
+            // Only the sort key changes. The trigger still uses the timer's actual end.
+            let order = taskID == nil ? Date.distantPast : date
+            scheduled.append((order, UNNotificationRequest(identifier: "kritado:" + id, content: content, trigger: trigger)))
         }
         if let focus = settings["focus"] as? [String: Any], let until = focus["until"] as? Double, let stamp = Int64(exactly: until) {
             add(id: "focus:\(stamp)", title: focus["mode"] as? String == "break" ? "Break complete" : "Focus session complete",
@@ -165,9 +187,8 @@ final class Reminders: NSObject {
         }
         for row in records where row["kind"] as? String == "task" {
             guard let task = row["value"] as? [String: Any], let id = task["id"] as? String else { continue }
-            let dates = Set([task["reminder"] as? String ?? ""] + (task["extraReminders"] as? [String] ?? []))
             let imported = task["calendarAlarms"] as? [[String: Any]] ?? []
-            for raw in dates {
+            for raw in reminderTimes(task) {
                 guard raw.count == 16 else { continue }
                 let date: Date
                 if let stamp = imported.first(where: { $0["local"] as? String == raw })?["instant"] as? NSNumber {

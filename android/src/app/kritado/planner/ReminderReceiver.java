@@ -5,6 +5,8 @@ import android.content.*;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
@@ -12,25 +14,60 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public final class ReminderReceiver extends BroadcastReceiver {
-    static final String COMPLETE="app.kritado.COMPLETE_LOCAL", SNOOZE="app.kritado.SNOOZE_LOCAL";
+    private static final String COMPLETE="app.kritado.COMPLETE_LOCAL", SNOOZE="app.kritado.SNOOZE_LOCAL", WIDGET_COMPLETE="app.kritado.COMPLETE_WIDGET";
     private static final String CHANNEL="task_reminders", FOCUS_CHANNEL="focus_sessions";
     private static final DateTimeFormatter FORMAT=DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm",Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter UTC=new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter(Locale.ROOT);
     static String utc(Instant instant){return UTC.format(instant);}
 
     static String missedCutoff(){return LocalDateTime.now().minusDays(1).format(FORMAT);}
-    static boolean notificationsEnabled(NotificationManager manager){
-        NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
+    static boolean notificationsEnabled(NotificationManager manager,boolean focus){
+        NotificationChannel channel=manager.getNotificationChannel(focus?FOCUS_CHANNEL:CHANNEL);
         return manager.areNotificationsEnabled()&&(channel==null||channel.getImportance()!=NotificationManager.IMPORTANCE_NONE);
     }
     static boolean validMoment(String value){
         if(value==null||value.length()!=16)return false;
         try{LocalDateTime.parse(value,FORMAT);return true;}catch(DateTimeException invalid){return false;}
     }
-    static PendingIntent action(Context context,String action,String id){
-        Intent intent=new Intent(context,ReminderReceiver.class).setAction(action).putExtra("id",id)
-            .setData(Uri.parse("kritado://local/"+action+"/"+id));
+    static final class Alert {
+        final String id,origin,title;
+        final long created;
+        final boolean hidden;
+        Alert(StatusBarNotification notice){
+            Bundle extras=notice.getNotification().extras;
+            id=notice.getTag();
+            origin=extras.getString("origin","");
+            title=extras.getCharSequence(Notification.EXTRA_TITLE,"").toString();
+            hidden=extras.getBoolean("hidden");
+            created=extras.getLong("created");
+        }
+    }
+    static PendingIntent widgetComplete(Context context,String id,long created){
+        return action(context,WIDGET_COMPLETE,id,Long.toString(created));
+    }
+    private static PendingIntent action(Context context,String action,String id,String token){
+        Intent intent=new Intent(context,ReminderReceiver.class).setAction(action).putExtra("id",id).putExtra("token",token)
+            .setData(Uri.parse("kritado://local/"+action+"/"+id+"/"+token));
         return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    private static synchronized void applyAction(Context app,String type,String id,String token) throws org.json.JSONException {
+        if(token==null)return;
+        Store store=Store.get(app);
+        if(WIDGET_COMPLETE.equals(type)){
+            if(store.complete(id,Long.parseLong(token),null))MainActivity.workspaceChanged();
+            AgendaWidget.refreshAll(app);
+            return;
+        }
+        NotificationManager nm=app.getSystemService(NotificationManager.class);
+        for(StatusBarNotification notice:nm.getActiveNotifications()){
+            if(notice.getId()!=1||!id.equals(notice.getTag())||!token.equals(notice.getNotification().extras.getString("token")))continue;
+            Alert alert=new Alert(notice);
+            if(COMPLETE.equals(type)){
+                if(store.complete(id,alert.created,alert)){MainActivity.workspaceChanged();AgendaWidget.refreshAll(app);}
+            }else store.snooze(alert,LocalDateTime.now().plusMinutes(10).format(FORMAT));
+            nm.cancel(id,1);
+            return;
+        }
     }
     @Override public void onReceive(Context context,Intent intent){
         final PendingResult pending=goAsync();
@@ -38,13 +75,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
             try{
                 Context app=context.getApplicationContext();
                 String type=intent.getAction(), id=intent.getStringExtra("id");
-                if((COMPLETE.equals(type)||SNOOZE.equals(type))&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")){
-                    Store store=Store.get(app);
-                    if(COMPLETE.equals(type)){
-                        if(store.complete(id))MainActivity.workspaceChanged();
-                        AgendaWidget.refreshAll(app);
-                    }else store.snooze(id,LocalDateTime.now().plusMinutes(10).format(FORMAT));
-                    app.getSystemService(NotificationManager.class).cancel(id,1);
+                if((COMPLETE.equals(type)||SNOOZE.equals(type)||WIDGET_COMPLETE.equals(type))&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")){
+                    applyAction(app,type,id,intent.getStringExtra("token"));
                 }
                 if(Intent.ACTION_TIMEZONE_CHANGED.equals(type)||Intent.ACTION_TIME_CHANGED.equals(type))AgendaWidget.requestRefresh(app);
                 refresh(app);
@@ -53,25 +85,25 @@ public final class ReminderReceiver extends BroadcastReceiver {
         },"Kritado reminders").start();
     }
 
-    static synchronized void refresh(Context context){
+    static void refresh(Context context){refresh(context,false);}
+    static synchronized void refresh(Context context,boolean replacing){
         Context app=context.getApplicationContext();
         Store store=Store.get(app);
         try {
             AlarmManager alarms=app.getSystemService(AlarmManager.class);
             NotificationManager nm=app.getSystemService(NotificationManager.class);
+            if(replacing)nm.cancelAll();
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Task reminders",NotificationManager.IMPORTANCE_HIGH));
             PendingIntent alarm=PendingIntent.getBroadcast(app,51,new Intent(app,ReminderReceiver.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             alarms.cancel(alarm);
             JSONObject settings=store.settings();
             boolean privateTitle=settings.optBoolean("reminderPrivacy");
-            if(privateTitle){
-                for(android.service.notification.StatusBarNotification notice:nm.getActiveNotifications()){
-                    if(notice.getId()==1&&notice.getTag()!=null&&!"Task reminder".equals(notice.getNotification().extras.getString(Notification.EXTRA_TITLE)))
-                        nm.cancel(notice.getTag(),notice.getId());
-                }
+            for(StatusBarNotification notice:nm.getActiveNotifications()){
+                if(notice.getId()==1&&notice.getTag()!=null&&!store.currentReminder(new Alert(notice)))
+                    nm.cancel(notice.getTag(),notice.getId());
             }
             refreshFocus(app,alarms,nm,settings.optJSONObject("focus"));
-            if(!notificationsEnabled(nm))return;
+            if(!notificationsEnabled(nm,false))return;
             LocalDateTime now=LocalDateTime.now();
             LocalDateTime defer=quietUntil(now,settings);
             if(defer!=null){schedule(alarms,alarm,epoch(defer));return;}
@@ -92,11 +124,17 @@ public final class ReminderReceiver extends BroadcastReceiver {
                         .setData(Uri.parse("kritado://task/"+id)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     PendingIntent tap=PendingIntent.getActivity(app,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
                     String title=privateTitle?"Task reminder":task.optString("title","Task reminder");
+                    String token=java.util.UUID.randomUUID().toString();
+                    Bundle extras=new Bundle();
+                    extras.putString("token",token);
+                    extras.putString("origin",c.getString(3));
+                    extras.putLong("created",task.optLong("created"));
+                    extras.putBoolean("hidden",privateTitle);
                     nm.notify(id,1,new Notification.Builder(app,CHANNEL).setSmallIcon(R.drawable.app_icon_glyph)
                         .setContentTitle(title).setContentText("Kritado reminder").setVisibility(Notification.VISIBILITY_PRIVATE)
-                        .setAutoCancel(true).setContentIntent(tap)
-                        .addAction(new Notification.Action.Builder(null,"Snooze 10 min",action(app,SNOOZE,id)).build())
-                        .addAction(new Notification.Action.Builder(null,"Complete",action(app,COMPLETE,id)).build()).build());
+                        .addExtras(extras).setAutoCancel(true).setContentIntent(tap)
+                        .addAction(new Notification.Action.Builder(null,"Snooze 10 min",action(app,SNOOZE,id,token)).build())
+                        .addAction(new Notification.Action.Builder(null,"Complete",action(app,COMPLETE,id,token)).build()).build());
                     store.delivered(id+"|"+date);sent++;
                 }
               }
@@ -112,8 +150,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
         alarms.cancel(alarm);
         if(focus==null){nm.cancel("focus",2);return;}
         long end=focus.optLong("until"), now=System.currentTimeMillis();
-        if(end<=0||end-now>24*60*60*1000L||now-end>30*60*1000L||!nm.areNotificationsEnabled()||
-            nm.getNotificationChannel(FOCUS_CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+        if(end<=0||end-now>24*60*60*1000L||now-end>30*60*1000L||!notificationsEnabled(nm,true))return;
         if(end>now){nm.cancel("focus",2);schedule(alarms,alarm,end);return;}
         SharedPreferences delivered=app.getSharedPreferences("focus_session",Context.MODE_PRIVATE);
         if(delivered.getLong("last",0)==end)return;

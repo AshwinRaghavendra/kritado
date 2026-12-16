@@ -52,6 +52,15 @@ export default async function run(page){
         drafts=data.drafts;window.receiptEvents.push('durable');return true;
       }
       if(command==='shareHandled'){window.receiptEvents.push('ack');return true;}
+      if(command==='pick'&&data.purpose==='backup'){
+        return {name:'empty.json',content:btoa(JSON.stringify({format:'kritado',version:1,records:[]}))};
+      }
+      if(command==='commit'&&data.replace){
+        if(data.drafts.includes(window.receipt))throw Error('The new share arrived before the snapshot.');
+        window.deliver();
+        await new Promise(requestAnimationFrame);
+        window.receiptEvents.push('replacement');
+      }
       switch(command){`);
     await route.fulfill({body:bridge,contentType:'text/javascript'});
   });
@@ -74,4 +83,29 @@ export default async function run(page){
     const records=JSON.parse(await (await import('./native.js')).native('readDrafts'));
     return records.filter(record=>JSON.stringify(record).includes(window.receipt)).length;
   }),1);
+
+  // A PDF delivered after the draft snapshot must be checkpointed after
+  // replacement and before acknowledgement, even if its receipt is replayed.
+  await page.keyboard.press('Escape');
+  await button('Settings').click();
+  await page.locator('#sheet [data-panel=backups]>summary').click();
+  await page.locator('#sheet [data-action=import]').click();
+  await page.getByText('Replace entire workspace',{exact:true}).click();
+  await page.evaluate(()=>{
+    window.receiptEvents=[];
+    const id=window.receipt=crypto.randomUUID();
+    window.deliver=()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{
+      event:'sharedContent',id,text:'',file:{id,name:'receipt.pdf',mime:'application/pdf'}
+    }}));
+  });
+  await page.locator('#sheet [data-action=import-confirm]').click();
+  await page.waitForFunction(()=>window.receiptEvents.includes('ack'));
+  assert.deepEqual(await page.evaluate(()=>window.receiptEvents),['replacement','attempt','durable','ack']);
+  await page.evaluate(()=>window.deliver());
+  await page.waitForFunction(()=>window.receiptEvents.filter(e=>e==='ack').length===2);
+  assert.deepEqual(await page.evaluate(async()=>{
+    const drafts=JSON.parse(await (await import('./native.js')).native('readDrafts'));
+    return drafts.filter(([key])=>key==='share:'+window.receipt)
+      .map(([,draft])=>JSON.parse(draft.snapshot.values.sharedFile[0]).name);
+  }),['receipt.pdf']);
 }

@@ -4,10 +4,14 @@ import {Journal} from '../app/journal.js';
 import {recordClock,recordedAt,readZone} from '../app/record-time.js';
 import {calendarChoices,eventDetails,calendarFile,readCalendarFile} from '../app/handoff.js';
 import {journalDetailsText} from '../app/journal-format.js';
-import {calendarStream} from '../app/activity.js';
+import {activityDays,calendarStream,creationDay} from '../app/activity.js';
 
 const restore=(kind,value)=>readBackup(JSON.stringify({format:'kritado',version:1,records:[{kind,value}]}))[0].value;
 process.env.TZ='America/Vancouver';
+const abroad={created:Date.parse('2026-12-16T00:30:00+05:30'),createdZone:{name:'Asia/Kolkata',offsetMinutes:330}};
+assert.equal(creationDay(abroad),'2026-12-16');
+assert.equal(creationDay({created:abroad.created}),'2026-12-15');
+assert.deepEqual(activityDays('2026-12-17',[abroad],[]).get('2026-12-16').created,[abroad]);
 const winter=Date.parse('2025-12-03T07:15:00Z'),summer=Date.parse('2025-07-03T07:15:00Z');
 const task=makeTask('Travel notes',{created:winter});
 assert.deepEqual(task.createdZone,{name:'America/Vancouver',offsetMinutes:-480});

@@ -37,17 +37,36 @@ function dates(m,today){
 // address elsewhere in an email must not supply the appointment time.
 function adjacentTime(text,start,end){
   const after=text.slice(end,end+100), before=text.slice(Math.max(0,start-64),start);
-  const clock='(\\d{1,2})(?:[:.]([0-5]\\d)(?::[0-5]\\d)?)?(?:\\s*([ap])\\.?m\\.?)?(?!\\d|[:.]\\d)';
+  const clock='(\\d{1,2})(?:[:.]([0-5]\\d)(?::[0-5]\\d(?:\\.\\d{1,9})?)?)?(?:\\s*([ap])\\.?m\\.?)?(?!\\d|[:.]\\d)';
   const zone='(?:\\s*\\(?((?:UTC|GMT)\\s*[+-]\\d{1,2}(?::?\\d{2})?|[+-]\\d{2}:?\\d{2}|[a-z_]+/[a-z_]+(?:/[a-z_]+)?|[PEMC][SD]?T|[A-Z]{1,3}[SD]T|CET|UTC|GMT|Z)\\b)?';
-  const match=new RegExp('^(?:T|[\\s,·|–-]+(?:(?:at|from|time)[:\\s]+)?)'+clock+zone,'i').exec(after)||
-    new RegExp('(?:^|\\b(?:at|from)\\s+)'+clock+zone+'(?:,?\\s+on|,)\\s*$','i').exec(before);
-  if(!match||(!match[2]&&!match[3]))return {};
-  const h=Number(match[1]), period=match[3]?.toLowerCase();
+  // In prose "09:30-11:00" is a range. ISO timestamps and explicit
+  // UTC/GMT offsets keep their original instant. Read only the start.
+  const range='(?:\\s*(?:[-–—]|to)\\s*'+clock+')?';
+  const iso=new RegExp('^T'+clock+zone,'i').exec(after);
+  const match=iso||new RegExp('^[\\s,·|–-]+(?:(?:at|from|time)[:\\s]+)?'+clock+range+zone,'i').exec(after)||
+    new RegExp('(?:^|\\b(?:at|from)\\s+)'+clock+range+zone+'(?:,?\\s+on|,)\\s*$','i').exec(before);
+  if(!match||(!match[2]&&!match[3]&&!match[6]))return {};
+  const h=Number(match[1]), endHour=Number(match[4]);
+  let period=match[3]?.toLowerCase(), uncertain=false;
+  if(!period&&match[6]&&h>=1&&h<=12){
+    period=match[6].toLowerCase();
+    if(h%12>endHour%12){
+      period=period==='p'?'a':'p';
+      uncertain=true;
+    }
+  }
   if(period?(h<1||h>12):h>23)return {uncertain:true};
-  const time=two(period?h%12+(period==='p'?12:0):h)+':'+(match[2]||'00');
-  const raw=(match[4]||'').replace(/\s+/g,'');
+  const hour24=(hour,meridiem)=>meridiem?hour%12+(meridiem==='p'?12:0):hour;
+  const startHour=hour24(h,period);
+  if(!iso&&match[4]){
+    const endPeriod=match[6]?.toLowerCase()||(endHour<=12?period:null);
+    if(endPeriod?(endHour<1||endHour>12):endHour>23)uncertain=true;
+    if(hour24(endHour,endPeriod)*60+Number(match[5]||0)<=startHour*60+Number(match[2]||0))uncertain=true;
+  }
+  const time=two(startHour)+':'+(match[2]||'00');
+  const raw=(match.at(-1)||'').replace(/\s+/g,'');
   const zoneName=/^(?:utc|gmt|z)$/i.test(raw)?'UTC':raw;
-  return {time,zone:zoneName};
+  return {time,zone:zoneName,uncertain};
 }
 
 function candidate(day,clock,uncertain){

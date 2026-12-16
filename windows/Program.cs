@@ -107,7 +107,7 @@ namespace Kritado {
         private bool wakeScheduled, wakeOnly, webStarting;
         private readonly string workspaceProfile;
         private DateTime keepAlertUntil;
-        private object pendingActivation;
+        private readonly Queue<object> pendingActivations=new Queue<object>();
         private readonly OneDriveAccount oneDrive;
         private readonly GoogleDrive googleDrive;
         private readonly System.Threading.SemaphoreSlim googleLock=new System.Threading.SemaphoreSlim(1,1);
@@ -125,7 +125,7 @@ namespace Kritado {
             workspaceProfile=profile;wakeOnly=wake;
             scheduledWake=new ReminderWake(profile);
             if(wake){WindowState=FormWindowState.Minimized;ShowInTaskbar=false;}
-            if(launch!="")pendingActivation=new{@event=launch,id=taskId};
+            if(launch!="")pendingActivations.Enqueue(new{@event=launch,id=taskId});
             appFonts=fonts;
             Text=TaskLinks.WindowCaption;Width=1210;Height=865;MinimumSize=new Size(340,500);StartPosition=FormStartPosition.CenterScreen;
             BackColor=Color.White;
@@ -327,9 +327,13 @@ namespace Kritado {
                 string title=reminders.Count==1?"Task reminder":reminders.Count+" task reminders";
                 // The tray history cannot be revoked. Keep names only in the app-owned popup.
                 tray.ShowBalloonTip(7000,title,"Open Kritado to review",ToolTipIcon.Info);
-                reminderWindow=new ReminderWindow(reminders,task=>{Reveal();Emit(new{@event="showTask",id=task.Id});},
-                    task=>{try{store.Snooze(task.Id);timer.Interval=1000;}catch(IOException){MessageBox.Show("Could not snooze the reminder.","Kritado");}},
-                    task=>{if(wakeOnly)Reveal();Emit(new{@event="completeTask",id=task.Id});}){Font=Font,Icon=Icon};
+                reminderWindow=new ReminderWindow(reminders,task=>{if(store.CurrentReminder(task)){Reveal();Emit(new{@event="showTask",id=task.Id});}},
+                    task=>{store.Snooze(task);timer.Interval=1000;},
+                    task=>{
+                        if(!store.QueueCompletion(task))return;
+                        if(wakeOnly)Reveal();
+                        if(ready)Reply(new{@event="reminderCompletions"});
+                    }){Font=Font,Icon=Icon};
                 reminderWindow.Show();
             }catch(Exception error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
             finally{reminderGate.Release();checking=false;}
@@ -407,7 +411,8 @@ namespace Kritado {
                             var pinnedTag=await Task.Run(()=>store.JournalWidgetTag());
                             if(pinnedTag!="")stickyNotes.ShowTag(pinnedTag,await Task.Run(()=>store.TagRows(pinnedTag,false)));
                         }
-                        ready=true;timer.Start();value=pendingActivation;pendingActivation=null;break;
+                        ready=true;timer.Start();value=pendingActivations.Count==0?null:pendingActivations.Dequeue();break;
+                    case "pendingReminderCompletion":value=await Task.Run(()=>store.PendingCompletion());break;
                     case "oneDriveRead":value=oneDrive.Read();break;
                     case "oneDriveSave":oneDrive.Save(Store.Read(data,"value"));value=true;break;
                     case "syncChunk":value=await Task.Run(()=>store.SyncChunk(data));break;
@@ -458,7 +463,8 @@ namespace Kritado {
                         await reminderGate.WaitAsync();
                         try{
                             changed=await Task.Run(()=>store.Commit(data));
-                            if(reminderWindow!=null&&!reminderWindow.IsDisposed)reminderWindow.Reconcile(data);
+                            if(reminderWindow!=null&&!reminderWindow.IsDisposed&&(changed.Contains("task")||changed.Contains("settings")))
+                                reminderWindow.Reconcile(store,Store.Flag(data,"replace"));
                         }finally{reminderGate.Release();}
                         if(changed.Contains("journal"))stickyNotes.Update(data);
                         bool reminderChange=changed.Contains("task")||changed.Contains("settings");
@@ -530,6 +536,10 @@ namespace Kritado {
                     default:throw new ArgumentException("Unsupported operation.");
                 }
                 Reply(new {id=id,ok=true,value=value});
+                if(command=="ready"){
+                    while(pendingActivations.Count>0)Reply(pendingActivations.Dequeue());
+                    if(store.PendingCompletion()!=null)Reply(new{@event="reminderCompletions"});
+                }
             }catch(Exception error){
                 System.Diagnostics.Trace.WriteLine(error.GetType().Name);
                 if(id>0)Reply(new{id=id,ok=false,error=error is ArgumentException||error is IOException?error.Message:"The local operation could not be completed."});
@@ -723,7 +733,7 @@ namespace Kritado {
         private void Reply(object value){
             if(!IsDisposed&&web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(Store.Json().Serialize(value));
         }
-        private void Emit(object value){if(ready)Reply(value);else pendingActivation=value;}
+        private void Emit(object value){if(ready)Reply(value);else pendingActivations.Enqueue(value);}
         [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr handle,int id,uint modifier,uint key);
         [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr handle,int id);
     }

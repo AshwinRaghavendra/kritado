@@ -24,6 +24,17 @@
 * Run `node scripts/verify-file-parts.mjs` for the offline transfer checks. The 384 KiB frame size bounds work per part. Gzip is used only when a frame saves at least 10%. Already compressed media can take the raw path. Both encodings must restore identical bytes.
 * Run `node scripts/verify-drive-reliability.mjs` to check Drive uploads. Each window looks up part names together. A fresh upload must match its reserved ID, name, byte count and SHA-256 digest. Missing checksums or sizes and retry conflicts require readback. Verify every copy of an existing part, even if another device encrypted it differently. An incomplete listing or contradictory response must stop the upload.
 
+## Regression checks for daily use
+
+* Delay a save in a new task, task editor and linked journal update. Try typing, saving twice and going back. Force the first write to fail. The draft, selection and staged files should still be usable. Oversized pasted text must be rejected as a whole with a visible explanation. Include emoji and multiline Devanagari.
+* Start Quick Add in a named list, Today and a historical calendar day. Compare direct save with expanding the editor and reopening a draft. The visible destination must match the saved record. Clear a recognized date and verify it stays cleared even when the title contains a time.
+* Review an appointment with a local time range such as 09:30–11:00 or 1:00-2:00 PM. Verify the start time, reminder and calendar handoff. An explicit ISO offset must retain its instant. A backwards or ambiguous range needs review.
+* Undo a Today pick while editing a task. Check the label and pressed state as well as the saved task. Follow a linked update across local midnight. Today should advance, while a deliberately chosen calendar date stays put. Historical creation dates use the recorded local day when available.
+* Change an entry date inside a book, advance a chapter and return to contents. Verify the reader stays in the same book even if the entry belongs to two.
+* For a conflict after remote deletion, save the surviving draft as a new entry, including an original used only by an older revision. Verify its bytes after export and restore. If an original is missing, review the warning before proceeding. Interrupt a 24-file transfer, add an earlier-sorting file and edit an unrelated task. The task should arrive before retry and confirmed parts should be reused.
+* Restore with a pending screenshot draft. Share another file during replacement. Both originals must still open after relaunch, with each new receipt consumed once. Import the same calendar file twice and check for duplicates.
+* Deny alerts and save a reminder. The task must save and explain how to enable alerts. After granting access, move and clear an alarm while it is visible and while snoozed. Verify an old action cannot change the new occurrence. On Windows complete two different alerts during startup and check both after restart.
+
 ## How to check a change
 
 Use disposable records and a fresh receiver. Compare the full saved result after a reload, including unrelated fields, links and previous versions. Repeat interrupted operations from persisted state. Try both orderings for a race. Check the contents of a restored backup as well as the return status.

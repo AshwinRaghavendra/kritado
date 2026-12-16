@@ -156,15 +156,58 @@ export default async page=>{
   busyDay=false;
 
   // A native picker resolves after the Calendar overflow menu has closed.
+  const ics=['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:calendar-check',
+    'DTSTART:20261217T093000','SUMMARY:Studio tour','END:VEVENT','END:VCALENDAR'].join('\r\n');
   await page.route('**/native.js',async route=>{
     const response=await route.fetch(),body=await response.text();
-    const text=['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:calendar-check',
-      'DTSTART:20261217T093000','SUMMARY:Studio tour','END:VEVENT','END:VCALENDAR'].join('\r\n');
     await route.fulfill({response,body:body.replace('isAndroid=false','isAndroid=true')
-      .replace("case 'load':","case 'pick':return "+JSON.stringify({name:'studio.ics',text})+";case 'load':")});
+      .replace("case 'load':","case 'pick':return "+JSON.stringify({name:'studio.ics',text:ics})+";case 'load':")});
   });
   await calendar();
   await page.locator('#calendar-task-actions summary').click();
   await page.locator('#calendar-import').click();
   await page.locator('#calendar-import-options').getByText('Studio tour',{exact:false}).first().waitFor();
+
+  // A custom WKWebView origin can expose secure randomness without SubtleCrypto.
+  // Files and Share must resolve the same UID even after a failed preview.
+  await page.unroute('**/native.js');
+  await page.route('**/native.js',async route=>{
+    const response=await route.fetch(),body=await response.text();
+    await route.fulfill({response,body:body.replace('isIOS=false','isIOS=true').replace('switch(command){',`
+      if(command==='pick')return {name:'studio.ics',content:'${Buffer.from(ics).toString('base64')}'};
+      if(command==='syncDigest'){
+        if(window.failOnce){
+          window.failOnce=false;
+          // The previous sheet's close can arrive before the digest reply.
+          document.querySelector('#sheet').dispatchEvent(new Event('close'));
+          throw Error('Try the preview again.');
+        }
+        const bytes=Uint8Array.from(atob(data.bytes),c=>c.charCodeAt(0));
+        return btoa(String.fromCharCode(...new Uint8Array(await window.hostCrypto.digest('SHA-256',bytes))));
+      }
+      if(command==='discardShared'){window.released.push(data.id);return true;}
+      switch(command){`)});
+  });
+  await calendar();
+  await page.evaluate(()=>{
+    window.hostCrypto=crypto.subtle;
+    Object.defineProperty(crypto,'subtle',{value:undefined});
+    window.released=[];
+  });
+  await page.locator('#calendar-task-actions summary').click();
+  await page.locator('#calendar-import').click();
+  await page.locator('#sheet [data-action=confirm-tasks]').click();
+  await page.locator('#sheet').waitFor({state:'hidden'});
+  const receipt=await page.evaluate(text=>{
+    const id=crypto.randomUUID();
+    window.failOnce=true;
+    dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'sharedContent',id,mime:'text/calendar',text}}));
+    return id;
+  },ics);
+  await page.locator('#retry-calendar').waitFor();
+  check(await page.evaluate(()=>!window.released.length),'Failed preview discarded the calendar');
+  await page.locator('#retry-calendar').click();
+  await page.locator('#sheet').getByText('0 new tasks · 1 duplicate · 0 skipped entries').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(id=>window.released.length===1&&window.released[0]===id,receipt);
 };

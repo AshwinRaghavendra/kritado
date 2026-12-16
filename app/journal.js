@@ -1,5 +1,7 @@
 import {makeJournal} from './model.js';
 import {journalHistory, MAX_JOURNAL_BODY} from './phase1.js';
+import {mediaFileIds,mediaToken} from './journal-media.js';
+import {isStream,originals} from './file-parts.js';
 
 const chronological=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
 export const journalKey=value=>value.normalize('NFKC').toLowerCase();
@@ -17,6 +19,54 @@ const equalList=(a=[],b=[])=>a.length===b.length&&a.every((value,i)=>value===b[i
 const sameMetadata=(a,b)=>metadataKeys.every(key=>Object.hasOwn(a,key)===Object.hasOwn(b,key)&&equalList(a[key],b[key]));
 const metadataConflict=(base,patch,saved)=>Object.entries(patch||{}).some(([key,values])=>
   !equalList(base[key],saved[key])&&!equalList(values,saved[key]));
+
+// Only owned, whole-line media tokens are links. Keep all surrounding text,
+// including examples of the syntax that the writer typed into the entry.
+function replaceMedia(entry,changes){
+  const owned=new Set(entry.attachments);
+  const body=entry.body.replace(/^\[\[file:([A-Za-z0-9:_-]{1,100})\]\]$/gm,(token,id)=>{
+    if(!owned.has(id)||!changes.has(id))return token;
+    return changes.get(id)?mediaToken(changes.get(id)):'';
+  });
+  return {...entry,body,
+    ...(entry.attachments?{attachments:entry.attachments.map(id=>changes.has(id)?changes.get(id):id).filter(Boolean)}:{}),
+    ...(entry.history?{history:entry.history.map(version=>replaceMedia(version,changes))}:{})};
+}
+
+// Old conflict copies could contain stale links, even in earlier revisions.
+// A recovery export must never change the library or retract a pending link.
+export function journalBackupRows(records,approve){
+  const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
+  const missing=new Map();
+  for(const {kind,value} of records)if(kind==='journal'){
+    for(const id of mediaFileIds(value))if(!files.has(id))missing.set(id,null);
+  }
+  if(!missing.size)return records;
+  if(!approve(missing.size))return null;
+  return records.map(row=>{
+    if(row.kind!=='journal'||!mediaFileIds(row.value).some(id=>missing.has(id)))return row;
+    return {...row,value:replaceMedia(row.value,missing)};
+  });
+}
+
+// A remote tombstone must not consume the only original still being used in
+// a local draft. Give it a new identity so the old deletion stays effective.
+async function stageOriginal(id,call){
+  const file=await call('asset',{id});
+  if(!file||file.id!==id)throw Error('The original attachment is unavailable. Sync again to retry.');
+  const copy={id:crypto.randomUUID(),name:file.name,mime:file.mime};
+  try{
+    if(isStream(file)){
+      copy.byteLength=file.byteLength;
+      let index=0;
+      for await(const content of originals(call,file))await call('stagePart',{id:copy.id,index:index++,content});
+    }else await call('draftFilePut',{id:copy.id,content:file.content});
+    return copy;
+  }catch(error){
+    await call('draftFileRemove',{id:copy.id}).catch(()=>{});
+    throw error;
+  }
+}
 
 // Older checkpoints contain just the body. Keep fields they never recorded.
 export function withJournalRevision(entry,version,stamp=Date.now()) {
@@ -50,8 +100,9 @@ const validInput=(body,title,formatted)=>typeof body==='string'&&body.length<=MA
   typeof title==='string'&&title.length<=160&&typeof formatted==='boolean';
 
 export class Journal {
-  constructor(records, save, statusChanged) {
+  constructor(records, save, statusChanged, attachments) {
     this.records=records;
+    this.attachments=attachments;
     this.writeEntry=save;
     this.statusChanged=statusChanged;
     this.byDay=new Map();
@@ -118,7 +169,7 @@ export class Journal {
     }
     draft.entry=baseline;
     draft.wasSaved=true;
-    if(sameContent(contentOf(draft),latest)&&!Object.keys(draft.metadata||{}).length)this.pending.delete(saved.id);
+    if(!draft.preservedHistory&&sameContent(contentOf(draft),latest)&&!Object.keys(draft.metadata||{}).length)this.pending.delete(saved.id);
   }
 
   rebuild() {
@@ -194,7 +245,63 @@ export class Journal {
 
   editing(id){
     const draft=this.pending.get(id), entry=this.records.get(id)||this.blank.get(id);
-    return draft?{...draft.entry,...draft.metadata,body:draft.body,title:draft.title,formatted:draft.formatted}:entry;
+    return draft?{...draft.entry,...draft.metadata,body:draft.body,title:draft.title,formatted:draft.formatted,
+      ...(draft.preservedHistory?{history:draft.preservedHistory}:{})}:entry;
+  }
+
+  async preserveDraftFiles(drop,call){
+    const files=new Set(drop.filter(row=>row.kind==='attachment').map(row=>row.id));
+    const entries=new Set(drop.filter(row=>row.kind==='journal').map(row=>row.id));
+    const staged=new Map(),used=new Set();
+    const affected=id=>mediaFileIds(this.editing(id)).filter(original=>
+      (files.has(original)||entries.has(id))&&this.attachments.has(original));
+    try{
+      for(const id of this.pending.keys())for(const original of affected(id)){
+        if(!staged.has(original))staged.set(original,await stageOriginal(original,call));
+      }
+      // Re-read edits after the last asynchronous copy. A writer may still be typing.
+      for(const [id,draft] of this.pending){
+        const current=this.editing(id),ids=affected(id);
+        const keepHistory=current.history?.length&&(entries.has(id)||current.history.some(version=>
+          version.attachments?.some(key=>files.has(key))));
+        if(!ids.length&&!keepHistory)continue;
+        const next=replaceMedia(current,new Map(ids.map(key=>[key,staged.get(key).id])));
+        if(next.body.length>MAX_JOURNAL_BODY||keepHistory&&journalHistory(next.history).length!==next.history.length)
+          throw Error('The journal draft and its history no longer fit. Save your writing before syncing deletions.');
+        draft.body=next.body;
+        if(next.attachments)draft.metadata={...draft.metadata,attachments:next.attachments};
+        if(keepHistory)draft.preservedHistory=next.history;
+        draft.stagedFiles=[...(draft.stagedFiles||[]),...ids.map(key=>staged.get(key))];
+        for(const key of ids)used.add(key);
+        this.statusChanged(id);
+      }
+    }finally{
+      for(const [original,file] of staged)if(!used.has(original))await call('draftFileRemove',{id:file.id}).catch(()=>{});
+    }
+    return used.size;
+  }
+
+  missingFiles(ids=[],staged=[]){
+    return this.attachments?ids.filter(id=>!this.attachments.has(id)&&!staged.some(file=>file.id===id)):[];
+  }
+
+  startConflictCopy(id,approve){
+    const source=this.editing(id),draft=this.pending.get(id);
+    if(!draft||draft.promise)return null;
+    // A surviving entry retains its own history. Only copy revisions whose
+    // original entry or media were removed on another device.
+    const saved=this.records.get(id);
+    const history=draft.preservedHistory||(!saved||saved.deleted?source.history:undefined);
+    const snapshot={...source,history};
+    const missing=this.missingFiles(mediaFileIds(snapshot),draft.stagedFiles);
+    if(missing.length&&!approve(missing.length))return null;
+    const entry=missing.length?replaceMedia(snapshot,new Map(missing.map(key=>[key,null]))):snapshot;
+    const copy=this.start(entry.day,{history:entry.history});
+    this.input(copy.id,entry.body,entry.title,entry.formatted);
+    for(const key of metadataKeys)if(entry[key]?.length)
+      this.setMetadata(copy.id,key,entry[key],key==='attachments'?draft.stagedFiles:undefined);
+    if(copy.history?.length)this.pending.get(copy.id).stagedFiles=draft.stagedFiles;
+    return copy;
   }
 
   setMetadata(id,key,values,files){
@@ -205,7 +312,10 @@ export class Journal {
     draft.metadata={...draft.metadata};
     if(equalList(values,draft.entry[key])&&!(draft.promise&&Object.hasOwn(draft.requested.metadata,key)))delete draft.metadata[key];
     else draft.metadata[key]=values;
-    if(files)draft.stagedFiles=files;
+    if(files){
+      const retained=new Set(mediaFileIds({history:draft.preservedHistory}));
+      draft.stagedFiles=[...files,...(draft.stagedFiles||[]).filter(file=>retained.has(file.id)&&!files.some(item=>item.id===file.id))];
+    }
     this.pending.set(id,draft);
     return this.input(id,draft.body,draft.title,draft.formatted);
   }
@@ -214,7 +324,8 @@ export class Journal {
     const draft=this.pending.get(id), saved=this.records.get(id);
     if(!draft)return saved&&!saved.deleted?'saved':'empty';
     if(draft.promise)return 'saving';
-    if(saved?.deleted||(!saved&&draft.wasSaved)||saved&&(mergeDraft(draft.entry,contentOf(draft),saved).conflict||
+    if(draft.preservedHistory&&saved||this.attachments&&this.missingFiles(mediaFileIds(this.editing(id)),draft.stagedFiles).length||
+      saved?.deleted||(!saved&&draft.wasSaved)||saved&&(mergeDraft(draft.entry,contentOf(draft),saved).conflict||
       metadataConflict(draft.entry,draft.metadata,saved)))return 'conflict';
     if(saved&&!journalHasContent(this.editing(id))&&!saved.body.trim()&&!saved.title)return 'incomplete';
     return draft.failed?'failed':'dirty';
@@ -230,8 +341,8 @@ export class Journal {
     if(!entry||entry.deleted||!validInput(body,title,formatted))return false;
     const draft=current||{entry,wasSaved:Boolean(saved)};
     Object.assign(draft,{body,title,formatted,failed:false});
-    const reverted=draft.wasSaved?sameContent(contentOf(draft),contentOf(entry)):!body.trim()&&!title.trim();
-    if(!draft.promise&&reverted&&!Object.keys(draft.metadata||{}).length)this.pending.delete(id);
+    const reverted=draft.wasSaved?sameContent(contentOf(draft),contentOf(entry)):!body.trim()&&!title.trim()&&!entry.history?.length;
+    if(!draft.promise&&!draft.preservedHistory&&reverted&&!Object.keys(draft.metadata||{}).length)this.pending.delete(id);
     else this.pending.set(id,draft);
     this.statusChanged(id);
     return true;
@@ -244,18 +355,19 @@ export class Journal {
     return true;
   }
 
-  restoreDraft({entry,wasSaved,body,title,formatted,metadata={},stagedFiles=[]}) {
+  restoreDraft({entry,wasSaved,body,title,formatted,metadata={},stagedFiles=[],preservedHistory}) {
     if(!entry||typeof wasSaved!=='boolean'||!validInput(body,title,formatted)||this.pending.has(entry.id))return false;
     const saved=this.records.get(entry.id);
-    if(saved&&!saved.deleted&&sameContent(contentOf(saved),contentOf({body,title,formatted}))&&
+    if(!preservedHistory&&saved&&!saved.deleted&&sameContent(contentOf(saved),contentOf({body,title,formatted}))&&
       Object.entries(metadata).every(([key,values])=>equalList(saved[key],values)))return false;
     if(saved?.deleted||(!saved&&wasSaved)){
-      // Never resurrect a deleted entry or its links when recovering local writing.
+      // Preserve the draft's files and tags, never the deleted ID or task links.
+      metadata={...(entry.tags?{tags:entry.tags}:{}),...(entry.attachments?{attachments:entry.attachments}:{}),...metadata};
       entry=this.start(entry.day,{type:entry.type,created:entry.created,createdZone:entry.createdZone});
-      metadata={...metadata};delete metadata.taskIds;
+      delete metadata.taskIds;
       wasSaved=false;
     }else if(!saved)this.blank.set(entry.id,entry);
-    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted,metadata,stagedFiles});
+    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted,metadata,stagedFiles,preservedHistory});
     if(saved&&!saved.deleted)this.reconcileDraft(saved);
     else this.statusChanged(entry.id);
     return this.pending.has(entry.id)?entry.id:false;
@@ -276,12 +388,13 @@ export class Journal {
     const operation=this.enqueue(async()=>{
       try{
         const saved=this.records.get(id);
-        if(saved?.deleted||(!saved&&draft.wasSaved))return false;
+        if(saved?.deleted||(!saved&&draft.wasSaved)||saved&&draft.preservedHistory)return false;
         const {next,conflict}=mergeDraft(draft.entry,requested,saved||draft.entry,changed);
         if(conflict||saved&&metadataConflict(draft.entry,metadata,saved))return false;
         let value=saved?withJournalRevision(saved,{...next,attachments:metadata.attachments??saved.attachments}):{...draft.entry,...next,updated:Date.now()};
+        if(draft.preservedHistory)value.history=draft.preservedHistory;
         if(Object.keys(metadata).length)value={...value,...metadata,updated:Math.max((saved?.updated||0)+1,value.updated,Date.now())};
-        if(!journalHasContent(value))return false;
+        if(!journalHasContent(value)||this.missingFiles(mediaFileIds(value),files).length)return false;
         if(value!==saved)await this.writeEntry(value,files);
         // Keep any keystrokes entered during the write as a separate unsaved edit.
         const live=contentOf(draft);
@@ -289,7 +402,11 @@ export class Journal {
         for(const key of Object.keys(draft.metadata||{})){
           if(equalList(draft.metadata[key],value[key]))delete draft.metadata[key];
         }
-        if(draft.stagedFiles)draft.stagedFiles=draft.stagedFiles.filter(file=>!value.attachments?.includes(file.id));
+        if(draft.stagedFiles){
+          const linked=new Set(mediaFileIds(value));
+          draft.stagedFiles=draft.stagedFiles.filter(file=>!linked.has(file.id));
+        }
+        delete draft.preservedHistory;
         draft.entry=value;
         draft.wasSaved=true;
         draft.failed=false;
@@ -300,7 +417,7 @@ export class Journal {
       }finally{
         if(draft.requested===requested){
           draft.promise=null;
-          if(!draft.failed&&draft.wasSaved&&sameContent(contentOf(draft),contentOf(draft.entry))&&
+          if(!draft.failed&&!draft.preservedHistory&&draft.wasSaved&&sameContent(contentOf(draft),contentOf(draft.entry))&&
             !Object.keys(draft.metadata||{}).length)this.pending.delete(id);
         }
         this.statusChanged(id);

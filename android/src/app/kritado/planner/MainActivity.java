@@ -41,6 +41,8 @@ public final class MainActivity extends Activity {
     private WebView web;
     private WebMessagePort channel;
     private PermissionRequest mediaRequest;
+    private int notificationTicket;
+    private boolean notificationFocus;
     private android.speech.SpeechRecognizer speech;
     private static java.lang.ref.WeakReference<MainActivity> active=new java.lang.ref.WeakReference<>(null);
     static void workspaceChanged(){
@@ -600,20 +602,21 @@ public final class MainActivity extends Activity {
                                 if(restoreTransfer.count!=d.getInt("restoreCount"))throw new IOException("Backup transfer is incomplete.");
                                 restoreTransfer.file.seek(0);
                             }
-                            java.util.Set<String> changed=store.commit(d,restoreTransfer);
+                            java.util.Set<String> changed;
+                            // A receiver must finish presenting the previous workspace before this
+                            // commit can change a title, privacy setting or delivery history.
+                            synchronized(ReminderReceiver.class){
+                                changed=store.commit(d,restoreTransfer);
+                                if(d.optBoolean("replace")||changed.contains("alarms")||changed.contains("settings"))
+                                    ReminderReceiver.refresh(this,d.optBoolean("replace"));
+                            }
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
                             if(changed.contains("journal")||changed.contains("settings")){
                                 StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
                             }
                             reply(id,true);
-                            boolean tasksChanged=changed.contains("task");
-                            boolean scheduleChanged=changed.contains("alarms")||changed.contains("settings");
-                            if(!tasksChanged&&!scheduleChanged&&!changed.contains("list"))break;
-                            android.app.NotificationManager notificationManager=getSystemService(android.app.NotificationManager.class);
-                            if(d.optBoolean("replace")){notificationManager.cancelAll();AgendaWidget.workspaceReplaced(this);}
-                            else if(tasksChanged)cancelFinishedReminders(notificationManager,d);
-                            if(scheduleChanged)ReminderReceiver.refresh(MainActivity.this);
-                            AgendaWidget.requestRefresh(MainActivity.this);
+                            if(d.optBoolean("replace"))AgendaWidget.workspaceReplaced(this);
+                            if(changed.contains("task")||changed.contains("settings")||changed.contains("list"))AgendaWidget.requestRefresh(this);
                             break;
                         case "showKeyboard":{
                             final int ticket=id;
@@ -651,7 +654,7 @@ public final class MainActivity extends Activity {
                         }
                         case "notifications": {
                             final int ticket=id;
-                            runOnUiThread(() -> notificationStatus(ticket));break;
+                            runOnUiThread(() -> notificationStatus(ticket,d.optBoolean("focus")));break;
                         }
                         case "recognizeImage": {
                             final int ticket=id;
@@ -843,24 +846,44 @@ public final class MainActivity extends Activity {
             reply(id,true);
         }catch(RuntimeException error){fail(id,"Could not open the print preview.");}
     }
-    private void notificationStatus(int id) {
+    private void notificationStatus(int id,boolean focus) {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            if(notificationTicket!=0){
+                notificationReply(id,"pending","Allow notifications when Android asks.");
+                return;
+            }
+            notificationTicket=id;
+            notificationFocus=focus;
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},7);
-            reply(id,"Allow notifications in Android to receive reminders.");
             return;
         }
+        reportNotificationAccess(id,focus);
+    }
+    private void reportNotificationAccess(int id,boolean focus){
         NotificationManager nm=getSystemService(NotificationManager.class);
-        if(!ReminderReceiver.notificationsEnabled(nm))reply(id,"Task reminders are disabled in Android notification settings.");
-        else {
-            android.app.AlarmManager am=getSystemService(android.app.AlarmManager.class);
-            reply(id,Build.VERSION.SDK_INT>=31&&!am.canScheduleExactAlarms()
-                ?"Reminders are enabled. Android may deliver them late when precise alarms are unavailable."
-                :"Reminders are enabled.");
-        }
+        String channel=focus?"Focus sessions":"Task reminders";
+        if(!nm.areNotificationsEnabled())notificationReply(id,"disabled","Allow notifications for Kritado in Android Settings.");
+        else if(!ReminderReceiver.notificationsEnabled(nm,focus))notificationReply(id,"disabled","Enable "+channel+" in Android notification settings.");
+        else if(Build.VERSION.SDK_INT>=31&&!getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms())
+            notificationReply(id,"delayed","Android may delay alerts. Allow Alarms & reminders for Kritado in Settings.");
+        else notificationReply(id,"enabled",channel+" notifications are enabled.");
+    }
+    private void notificationReply(int id,String status,String message){
+        try{reply(id,new JSONObject().put("status",status).put("message",message));}
+        catch(JSONException error){fail(id,"Could not check notification access.");}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] result){
         super.onRequestPermissionsResult(request,permissions,result);
-        if(request==7)worker.execute(() -> ReminderReceiver.refresh(this));
+        if(request==7){
+            int ticket=notificationTicket;
+            notificationTicket=0;
+            if(ticket!=0){
+                if(result.length==0)notificationReply(ticket,"pending","Check notification access in Android Settings.");
+                else if(result[0]!=PackageManager.PERMISSION_GRANTED)notificationReply(ticket,"disabled","Allow notifications for Kritado in Android Settings.");
+                else reportNotificationAccess(ticket,notificationFocus);
+            }
+            worker.execute(() -> ReminderReceiver.refresh(this));
+        }
         if(request==8&&mediaRequest!=null){
             if(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED&&(HOST+"index.html").equals(web.getUrl()))
                 mediaRequest.grant(mediaRequest.getResources());
@@ -982,32 +1005,6 @@ public final class MainActivity extends Activity {
         String ext=dot<0?"":safe.substring(dot+1).toLowerCase(java.util.Locale.ROOT);
         if(ext.matches("txt|md|csv")||ext.matches(binary?"png|jpg|jpeg|webp|pdf|webm|kritado|bin":"ics|json|html|kritadobook|kritadoentry|kritadolist"))return safe;
         return binary?"Attachment.bin":"Export.txt";
-    }
-    private static void cancelFinishedReminders(android.app.NotificationManager manager, JSONObject changes) throws JSONException {
-        JSONArray updates=changes.getJSONArray("upsert"), drops=changes.getJSONArray("drop");
-        // Large imports can contain thousands of historical tasks but very few displayed reminders.
-        java.util.Set<String> active=null;
-        if(updates.length()+drops.length()>32){
-            active=new java.util.HashSet<>();
-            for(android.service.notification.StatusBarNotification notice:manager.getActiveNotifications()){
-                if(notice.getId()==1&&notice.getTag()!=null)active.add(notice.getTag());
-            }
-            if(active.isEmpty())return;
-        }
-        for(int i=0;i<updates.length();i++){
-            JSONObject row=updates.getJSONObject(i);
-            if(!"task".equals(row.optString("kind")))continue;
-            JSONObject task=row.getJSONObject("value");
-            if(task.optLong("completed")==0&&task.optLong("deleted")==0&&task.optLong("skipped")==0)continue;
-            String tag=task.getString("id");
-            if(active==null||active.remove(tag))manager.cancel(tag,1);
-        }
-        for(int i=0;i<drops.length();i++){
-            JSONObject row=drops.getJSONObject(i);
-            if(!"task".equals(row.optString("kind")))continue;
-            String tag=row.getString("id");
-            if(active==null||active.remove(tag))manager.cancel(tag,1);
-        }
     }
     private void emit(JSONObject json){
         final String payload=json.toString();

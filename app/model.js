@@ -156,7 +156,7 @@ function recognizeDate(text,today) {
   return fields;
 }
 
-export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
+export function quickCapture(text,lists=[],literalFields=[],today=dayKey(),allowSchedule=true) {
   const fields=[];
   if(!text.trim()||/[\r\n]/.test(text.trim()))return {title:text.trim(),fields,tags:[]};
   const token=/(?:^|\s)(@(?:"[^"\r\n]+"|[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)|#[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)(?=\s|$)/gu;
@@ -200,7 +200,7 @@ export function quickCapture(text,lists=[],literalFields=[],today=dayKey()) {
   for(const field of fields) {
     field.source=text.slice(field.start,field.end);
     field.key=[field.kind,field.start,field.source].join(':');
-    field.literal=literals.has(field.key);
+    field.literal=literals.has(field.key)||(!allowSchedule&&['planned','reminder','repeat'].includes(field.kind));
     if(field.literal)continue;
     title+=text.slice(cursor,field.start);cursor=field.end;
     if(field.kind==='tag'){if(!attributes.tags.includes(field.value))attributes.tags.push(field.value);}

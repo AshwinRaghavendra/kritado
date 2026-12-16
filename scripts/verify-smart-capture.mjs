@@ -43,6 +43,18 @@ assert.ok(readCapture('Flight on 2031-01-05 at 9 AM (PST)').choices[0].unknownZo
 assert.equal(readCapture('Meeting moved to Dec 18, 2031 at 11:30 am from Dec 16, 2031 at 3pm').choices.length,2);
 assert.ok(readCapture('Your appointment was cancelled on December 15, 2031').cancelled);
 const zoned=readCapture('Meet on 2031-02-01T09:15:00Z').choices[0];
+for(const [range,time] of [['09:30-11:00','09:30'],['09:30 – 11:00','09:30'],['1:00-2:00 PM','13:00'],['1 to 2 pm','13:00'],['12:30—1:30 PM','12:30'],['9:30 am-11:00 am','09:30']]){
+  const scan=readCapture('Meeting on 2031-12-21 at '+range,'','2031-01-01');
+  assert.equal(scan.recommended,0,range);
+  assert.equal(scan.choices[0].zone,'',range);
+  assert.equal(scan.choices[0].time,time,range);
+}
+for(const range of ['11:30-1:00 PM','2:30-2:15 PM','09:30-09:30','6:45 PM-6:30 PM','23:45–00:15']){
+  assert.equal(readCapture('Meeting on 2031-12-21 at '+range,'','2031-01-01').recommended,null,range);
+}
+for(const stamp of ['T09:30:00-11:00','T09:30:00.000-11:00',' at 09:30 UTC-11:00']){
+  assert.equal(readCapture('Meeting on 2031-12-21'+stamp).choices[0].instant,Date.parse('2031-12-21T20:30:00Z'));
+}
 assert.equal(zoned.instant,Date.parse('2031-02-01T09:15:00Z'));
 assert.equal(readCapture('Meeting on 2031-02-01 at 2:45 PM GMT+05:30').choices[0].instant,zoned.instant);
 assert.equal(readCapture('Meeting on 2031-02-01 at 2:15 PM UTC+05').choices[0].instant,zoned.instant);

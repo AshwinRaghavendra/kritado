@@ -189,16 +189,18 @@ final class IncomingShare {
         java.util.Set<String> ids=new java.util.HashSet<>();
         synchronized(ShareReceipts.class){
             try{
-                for(File receipt:ShareReceipts.pending(app))ids.add(receipt.getName());
+                // A receipt can arrive while the WebView is staging restore
+                // batches. Its file and receipt are published under this lock.
                 File[] staged=directory(app).listFiles();
                 if(staged==null)throw new IOException("Cannot list shared items.");
                 for(File file:staged){
                     String name=file.getName();
-                    if(name.endsWith(".bin"))ids.add(name.substring(0,name.length()-4));
+                    if(!name.endsWith(".bin"))continue;
+                    String id=name.substring(0,name.length()-4);
+                    if(!drafts.contains(id)&&!ShareReceipts.retained(app,id))ids.add(id);
                 }
             }catch(IOException error){throw new IllegalStateException("Cannot check pending shares.",error);}
         }
-        ids.removeIf(drafts::contains);
         return ids;
     }
     // The deletion queue commits with the replacement. If the process stopped
@@ -209,7 +211,11 @@ final class IncomingShare {
             while(c.moveToNext())ids.add(c.getString(0));
         }
         for(String id:ids){
-            discard(app,id);
+            // Older versions could queue a pending receipt. Cleanup must
+            // never acknowledge it or remove the file needed for redelivery.
+            synchronized(ShareReceipts.class){
+                if(!ShareReceipts.retained(app,id))java.nio.file.Files.deleteIfExists(file(app,id).toPath());
+            }
             db.delete("removed_shares","id=?",new String[]{id});
         }
     }

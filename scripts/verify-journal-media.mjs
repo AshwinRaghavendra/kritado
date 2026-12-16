@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {insertMedia,mediaParts,mediaText,mediaFileIds} from '../app/journal-media.js';
-import {withJournalRevision} from '../app/journal.js';
+import {Journal,journalBackupRows,withJournalRevision} from '../app/journal.js';
+import {makeJournal,makeTask,readBackup,writeBackup} from '../app/model.js';
+import {journalDraftSnapshot,readJournalDraft} from '../app/drafts.js';
+import {partBytes} from '../app/file-parts.js';
 import {journalArticle} from '../app/journal-format.js';
 import {bookMarkdown} from '../app/books.js';
 
@@ -29,4 +32,127 @@ test('restoring an earlier placement keeps each original available to the versio
   assert.equal(restored.body,original.body);
   assert.deepEqual(restored.attachments,['pdf']);
   assert.deepEqual(restored.history[0].attachments,[]);
+});
+
+test('remote deletion in either order preserves current and revision-only originals across restart',async()=>{
+  for(const first of ['journal','attachment'])for(const stream of [false,true])for(const historical of [false,true]){
+    const id=crypto.randomUUID(),file={id,name:'note.txt',mime:'text/plain'};
+    const content=Buffer.alloc(stream?partBytes+19:16,65);
+    const original=makeJournal('2026-12-12',{body:'Start\n[[file:'+id+']]\nEnd',attachments:[id],tags:['draft']});
+    const source=historical?withJournalRevision(original,{body:'Current',attachments:[]}):original;
+    const entries=new Map([[source.id,source]]),files=new Map([[id,file]]),stages=new Map();
+    const call=async(op,data)=>{
+      if(op==='asset')return {...files.get(data.id),...(stream?{byteLength:content.length}:{content:content.toString('base64')})};
+      if(op==='filePart')return content.subarray(data.index*partBytes,(data.index+1)*partBytes).toString('base64');
+      if(op==='stagePart'||op==='draftFilePut'){
+        const parts=stages.get(data.id)||[];
+        assert.equal(data.index??0,parts.length);
+        parts.push(Buffer.from(data.content,'base64'));stages.set(data.id,parts);return;
+      }
+      assert.fail(op);
+    };
+    const build=()=>new Journal(entries,(entry,staged)=>{
+      for(const item of staged){
+        assert(mediaFileIds(entry).includes(item.id));
+        const bytes=Buffer.concat(stages.get(item.id));
+        assert.deepEqual(bytes,content);
+        files.set(item.id,{...item,content:bytes.toString('base64')});
+      }
+      entries.set(entry.id,entry);
+    },()=>{},files);
+    const writer=build();
+    writer.input(source.id,source.body+' edited offline');
+    assert(!journalDraftSnapshot(writer.pending.get(source.id)).preservedHistory);
+    for(const kind of first==='journal'?['journal','attachment']:['attachment','journal']){
+      await writer.preserveDraftFiles([{kind,id:kind==='journal'?source.id:id}],call);
+      const before=entries.get(source.id);
+      if(kind==='journal'){
+        writer.recordChanged(before,null);entries.delete(source.id);
+      }else{
+        files.delete(id);
+        if(before){
+          const unlinked=historical?{...before,history:[{...before.history[0],body:'Start\n\nEnd',attachments:[]}]}:
+            {...before,body:'Start\n\nEnd',attachments:[]};
+          writer.recordChanged(before,unlinked);entries.set(source.id,unlinked);
+        }
+      }
+    }
+    assert.equal(stages.size,1);
+    assert.equal(writer.status(source.id),'conflict');
+    const key='journal:'+source.id;
+    const snapshot=JSON.parse(JSON.stringify({journal:journalDraftSnapshot(writer.pending.get(source.id))}));
+    const reopened=build(),draft=reopened.restoreDraft(readJournalDraft(key,snapshot));
+    assert.notEqual(draft,source.id);
+    assert.deepEqual(mediaFileIds(reopened.editing(draft)),[...stages.keys()]);
+    assert.equal(reopened.text(draft),writer.text(source.id));
+    const copy=writer.startConflictCopy(source.id,()=>assert.fail('The original is still available'));
+    const entryId=stream?draft:copy.id;
+    assert(await (stream?reopened:writer).saveDraft(entryId));
+    assert(!entries.has(source.id));
+    const rows=[{kind:'journal',value:entries.get(entryId)},...Array.from(files.values(),value=>({kind:'attachment',value}))];
+    const [restored,asset]=readBackup(writeBackup(rows));
+    assert.notEqual(asset.value.id,id);
+    const previous='Start\n[[file:'+asset.value.id+']]\nEnd';
+    assert.equal(restored.value.body,(historical?'Current':previous)+' edited offline');
+    assert.deepEqual(restored.value.attachments||[],historical?[]:[asset.value.id]);
+    if(historical){
+      assert.equal(restored.value.history[0].body,previous);
+      assert.deepEqual(restored.value.history[0].attachments,[asset.value.id]);
+    }
+    assert.deepEqual(restored.value.tags,['draft']);
+    assert.deepEqual(Buffer.from(asset.value.content,'base64'),content);
+  }
+});
+
+test('unrelated conflicts keep the surviving entry’s history separate from the new copy',async()=>{
+  const entry=makeJournal('2026-12-12',{body:'Old',history:[{at:1,body:'Earlier'}]});
+  const entries=new Map([[entry.id,entry]]),writer=new Journal(entries,row=>entries.set(row.id,row),()=>{},new Map());
+  writer.input(entry.id,'My version');
+  const peer={...entry,body:'Theirs'};
+  writer.recordChanged(entry,peer);entries.set(entry.id,peer);
+  const copy=writer.startConflictCopy(entry.id,()=>assert.fail('No media'));
+  assert(await writer.saveDraft(copy.id));
+  assert.equal(entries.get(copy.id).history,undefined);
+  assert.deepEqual(entries.get(entry.id).history,entry.history);
+});
+
+test('missing originals require a choice, preserve available files and cannot bypass validation',async()=>{
+  const missing=crypto.randomUUID(),present=crypto.randomUUID();
+  const note={id:present,name:'note.txt',mime:'text/plain',content:btoa('words')};
+  const source=makeJournal('2026-12-12',{attachments:[missing,present],body:'Today\n[[file:'+missing+']]\n[[file:'+present+']]' });
+  const entries=new Map([[source.id,source]]),files=new Map([[present,note]]);
+  const writer=new Journal(entries,value=>entries.set(value.id,value),()=>{},files);
+  const body=source.body+'\nKeep [[file:'+missing+']] in prose';
+  writer.input(source.id,body);entries.delete(source.id);
+  assert.equal(writer.startConflictCopy(source.id,count=>{assert.equal(count,1);return false;}),null);
+  assert.equal(writer.text(source.id),body);
+  assert.equal(entries.size,0);
+  const copy=writer.startConflictCopy(source.id,()=>true);
+  files.delete(present);
+  assert.equal(await writer.saveDraft(copy.id),false);
+  assert.equal(entries.size,0);
+  files.set(present,note);
+  assert(await writer.saveDraft(copy.id));
+  const [restored]=readBackup(writeBackup([{kind:'journal',value:entries.get(copy.id)},{kind:'attachment',value:note}]));
+  assert.deepEqual(restored.value.attachments,[present]);
+  assert.equal(restored.value.body,'Today\n\n[[file:'+present+']]\nKeep [[file:'+missing+']] in prose');
+});
+
+test('legacy recovery exports preserve text and earlier revisions while leaving the live library untouched',()=>{
+  const file={id:'kept',name:'note.txt',mime:'text/plain',content:btoa('complete')};
+  const entry=makeJournal('2026-12-12',{body:'Latest\n[[file:gone]]',attachments:['gone','kept'],
+    history:[{at:1,body:'Past\n[[file:old]]\n[[file:kept]]',attachments:['old','kept']}]});
+  const rows=[{kind:'journal',value:entry},{kind:'attachment',value:file},{kind:'task',value:makeTask('Unrelated')}];
+  const before=structuredClone(rows);
+  assert.throws(()=>writeBackup(rows),/missing a journal attachment/);
+  assert.equal(journalBackupRows(rows,()=>false),null);
+  const recovered=journalBackupRows(rows,count=>{assert.equal(count,2);return true;});
+  assert.deepEqual(rows,before);
+  const [restored,asset,task]=readBackup(writeBackup(recovered));
+  assert.equal(restored.value.body,'Latest\n');
+  assert.deepEqual(restored.value.attachments,['kept']);
+  assert.deepEqual(restored.value.history,[{at:1,body:'Past\n\n[[file:kept]]',attachments:['kept']}]);
+  assert.deepEqual(asset.value,file);
+  assert.equal(task.value.title,'Unrelated');
+  assert.equal(journalBackupRows(recovered,()=>assert.fail('All links are available')),recovered);
 });
