@@ -177,6 +177,7 @@
   --selected:#3b4648;
 }
 :root[data-density=compact] { --row:46px; }
+form[aria-busy=true][inert] [type=submit] { opacity:.65; }
 
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }

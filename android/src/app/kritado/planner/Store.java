@@ -35,6 +35,20 @@ final class Store extends SQLiteOpenHelper {
     }
     @Override public void onOpen(SQLiteDatabase db){
         super.onOpen(db);
+        boolean hasOrigin=false;
+        try(Cursor columns=db.rawQuery("PRAGMA table_info(alarms)",null)){
+            while(columns.moveToNext())if("origin".equals(columns.getString(1)))hasOrigin=true;
+        }
+        if(!hasOrigin){
+            db.beginTransactionNonExclusive();
+            try{
+                db.execSQL("ALTER TABLE alarms ADD COLUMN origin TEXT");
+                // Older snoozes can only refer to previously delivered alarms still on this task.
+                db.execSQL("UPDATE alarms SET origin=(SELECT max(a.at) FROM alarms a JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.taskId=alarms.taskId AND a.snoozed=0) WHERE snoozed=1");
+                db.delete("alarms","snoozed=1 AND origin IS NULL",null);
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
         db.execSQL("CREATE TABLE IF NOT EXISTS editing_drafts(part INTEGER PRIMARY KEY,payload BLOB NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS file_parts(owner TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,bytes INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS removed_shares(id TEXT PRIMARY KEY NOT NULL)");
@@ -100,7 +114,7 @@ final class Store extends SQLiteOpenHelper {
         }catch(JSONException error){throw new IllegalStateException("Could not upgrade saved tasks.",error);}
     }
     private static void alarmsSchema(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,PRIMARY KEY(taskId,at))");
+        db.execSQL("CREATE TABLE alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,origin TEXT,PRIMARY KEY(taskId,at))");
         db.execSQL("CREATE INDEX alarm_time ON alarms(at)");
     }
 
@@ -302,22 +316,32 @@ final class Store extends SQLiteOpenHelper {
         if(extras!=null)for(int i=0;i<Math.min(extras.length(),4);i++){
             if(addAlarm(db,id,extras.optString(i),task))changed=true;
         }
+        if(reindex&&db.delete("alarms","taskId=? AND snoozed=1 AND NOT EXISTS(SELECT 1 FROM alarms a WHERE a.taskId=alarms.taskId AND a.snoozed=0 AND a.at=alarms.origin)",new String[]{id})>0)changed=true;
         return changed;
     }
     private static boolean addAlarm(SQLiteDatabase db,String id,String at,JSONObject task){
         if(!ReminderReceiver.validMoment(at))return false;
-        java.time.Instant absolute=task==null?null:CalendarTimes.alarm(task,at);
+        java.time.Instant absolute=CalendarTimes.alarm(task,at);
         if(absolute!=null)at=ReminderReceiver.utc(absolute);
         ContentValues record=new ContentValues();
-        record.put("taskId",id);record.put("at",at);record.put("snoozed",task==null?1:0);
-        return db.insertWithOnConflict("alarms",null,record,SQLiteDatabase.CONFLICT_IGNORE)>=0;
+        record.put("taskId",id);record.put("at",at);record.put("snoozed",0);
+        return db.insertWithOnConflict("alarms",null,record,SQLiteDatabase.CONFLICT_REPLACE)>=0;
     }
-    boolean complete(String taskId) throws JSONException {
+    boolean currentReminder(ReminderReceiver.Alert alert) throws JSONException {
+        SQLiteDatabase db=getReadableDatabase();
+        return currentReminder(db,alert,readTask(db,alert.id));
+    }
+    private boolean currentReminder(SQLiteDatabase db,ReminderReceiver.Alert alert,JSONObject task) throws JSONException {
+        return open(task)&&alert.created==task.optLong("created")&&alert.hidden==settings().optBoolean("reminderPrivacy")
+            &&(alert.hidden||alert.title.equals(task.optString("title","Task reminder")))
+            &&SyncStore.scalar(db,"SELECT 1 FROM alarms WHERE taskId=? AND at=? AND snoozed=0",alert.id,alert.origin)!=null;
+    }
+    boolean complete(String taskId,long created,ReminderReceiver.Alert alert) throws JSONException {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransactionNonExclusive();
         try {
             JSONObject task=readTask(db,id(taskId));
-            if(!open(task))return false;
+            if(!open(task)||task.optLong("created")!=created||alert!=null&&!currentReminder(db,alert,task))return false;
             long stamp=System.currentTimeMillis();
             JSONObject next=Occurrences.next(task,java.time.LocalDate.now(),stamp);
             String completedLocal=java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX",java.util.Locale.ROOT));
@@ -329,11 +353,12 @@ final class Store extends SQLiteOpenHelper {
             return true;
         } finally {db.endTransaction();}
     }
-    void snooze(String taskId,String at) throws JSONException {
+    void snooze(ReminderReceiver.Alert alert,String at) throws JSONException {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransactionNonExclusive();
         try{
-            if(open(readTask(db,id(taskId))))addAlarm(db,taskId,at,null);
+            if(currentReminder(db,alert,readTask(db,id(alert.id))))
+                db.execSQL("INSERT OR IGNORE INTO alarms(taskId,at,snoozed,origin) VALUES(?,?,1,?)",new String[]{alert.id,at,alert.origin});
             db.setTransactionSuccessful();
         } finally {db.endTransaction();}
     }
@@ -493,7 +518,7 @@ final class Store extends SQLiteOpenHelper {
     }
     Cursor reminderCursor(String oldest,boolean absolute) {
         String kind=absolute?"length(a.at)>16":"length(a.at)=16";
-        return getReadableDatabase().rawQuery("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND "+kind+" AND d.token IS NULL ORDER BY a.at LIMIT 32",new String[]{oldest});
+        return getReadableDatabase().rawQuery("SELECT a.taskId,r.payload,a.at,coalesce(a.origin,a.at) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.at>=? AND "+kind+" AND d.token IS NULL ORDER BY a.at LIMIT 32",new String[]{oldest});
     }
     void delivered(String token) {
         ContentValues cv=new ContentValues();cv.put("token",token);

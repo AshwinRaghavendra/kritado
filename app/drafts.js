@@ -1,5 +1,5 @@
 import {makeJournal,validDay} from './model.js';
-import {MAX_JOURNAL_BODY} from './phase1.js';
+import {journalHistory,MAX_JOURNAL_BODY} from './phase1.js';
 
 // Older builds kept drafts in the WebView. It is only read for one-time migration.
 const key='kritado.drafts.v1', limit=900000;
@@ -52,7 +52,9 @@ export function journalDraftSnapshot(pending) {
   return {
     entry:{id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments},
     wasSaved:pending.wasSaved,body:pending.body,title:pending.title,formatted:pending.formatted,
-    metadata:pending.metadata,stagedFiles:pending.stagedFiles
+    metadata:pending.metadata,stagedFiles:pending.stagedFiles,
+    // Only a pending remote deletion needs its own bounded copy of history.
+    ...(Array.isArray(pending.preservedHistory)?{preservedHistory:journalHistory(pending.preservedHistory)}:{})
   };
 }
 
@@ -95,6 +97,9 @@ export function readEditor(form) {
   if(form.dataset.importedStart&&form.elements.planned.value===form.elements.planned.defaultValue&&
     form.elements.plannedTime.value===form.elements.plannedTime.defaultValue){
     delete values.planned;delete values.plannedTime;
+  }
+  if(form.id==='capture-form'){
+    return {values,steps,origin:{list:form.elements.list.dataset.fallback,day:form.elements.plan.defaultValue}};
   }
   const changes=form.taskChanges;
   return changes&&(changes.files.length||changes.removed.length||changes.children.length)

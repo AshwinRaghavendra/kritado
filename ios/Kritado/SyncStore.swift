@@ -97,7 +97,9 @@ extension Store {
             if let after = request["cleanupAfter"] as? String {
                 return ["actor": control[1], "rev": revision, "clock": clock, "pending": control[4], "cleanup": try readOrphans(after)]
             }
-            let dirty = try syncRows("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20").map { $0[0] }
+            let after = request["dirtyAfter"] as? String ?? ""
+            guard after.isEmpty || valid(after, recordKey) else { throw HostError(message: "Invalid sync cursor.") }
+            let dirty = try syncRows("SELECT k FROM sync_dirty WHERE k>? AND NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20", [after]).map { $0[0] }
             var records: [[String: Any]] = []
             for key in Set(keys + dirty).sorted() {
                 guard valid(key, recordKey) else { throw HostError(message: "Invalid sync record.") }
@@ -161,7 +163,7 @@ extension Store {
         }
         if !seen.isEmpty {
             try execute("INSERT OR IGNORE INTO sync_seen VALUES(?)", [seen])
-            try execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'")
+            if txn["keepSent"] as? Bool != true { try execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'") }
         }
         if let receipts = txn["received"] {
             guard let names = receipts as? [String], names.count <= 14 else { throw HostError(message: "Invalid received chunks.") }

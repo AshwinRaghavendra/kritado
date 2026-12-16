@@ -10,12 +10,27 @@ export default async function run(page){
     await row.click();
   };
   const close=()=>page.keyboard.press('Escape');
+  // Exercise a slow device without depending on the speed of the test host.
+  await page.route('**/native.js',async route=>{
+    const bridge=await (await route.fetch()).text();
+    await route.fulfill({contentType:'text/javascript',body:bridge.replace("case 'commit':{",
+      "case 'commit':{if(window.holdWrite)await new Promise((ok,no)=>window.finishWrite=fail=>fail?no(Error('Write failed')):ok());")});
+  });
   await page.setViewportSize({width:390,height:844});
   await page.goto(new URL('./sample.html',page.url()).href);
   await task.waitFor();
   await page.evaluate(()=>document.fonts.ready);
   assert.equal(await page.locator('.mobile-nav .nav-item:visible').count(),4);
   assert.ok((await task.boundingBox()).y<=220,'Phone queue is below the opening controls');
+  await first('#mobile-inline #inline-title').fill(title);
+  await first('#mobile-inline .expand-capture').click();
+  const originalDay=await first('#capture-plan').inputValue();
+  assert.ok(originalDay);
+  await close();
+  await first('[data-action=drafts]:visible').click();
+  await first('[data-action=open-draft]').click();
+  assert.equal(await first('#capture-plan').inputValue(),originalDay);
+  await first('#capture-form [data-action=cancel]').click();
   await first('#mobile-inline #inline-title').fill(title);
   await first('#inline-due').fill('2031-06-20');
   const list=await first('#inline-list option:not([value=""])').getAttribute('value');
@@ -28,21 +43,49 @@ export default async function run(page){
   await openTask();
   const id=await first('#task-form').getAttribute('data-id');
   assert.equal(await first('#task-form [name=due]').inputValue(),'2031-06-20');
+  await first('#task-schedule>summary').click();
+  const pick=first('[data-action=toggle-today]');
+  await pick.click();
+  await first('#toast-undo').click();
+  await page.getByText('Today pick restored',{exact:true}).waitFor();
+  assert.equal(await pick.getAttribute('aria-pressed'),'false');
+  assert.equal(await pick.innerText(),'Pick for Today');
+  const notes=first('#task-form [name=notes]');
+  await notes.fill('Keep this');
+  await page.keyboard.insertText('x'.repeat(40004));
+  assert.equal(await notes.inputValue(),'Keep this');
+  await page.evaluate(()=>window.holdWrite=true);
+  await first('#task-form [type=submit]').click();
+  await page.waitForFunction(()=>window.finishWrite);
+  assert.ok(await first('#task-form').evaluate(form=>form.inert));
+  await close();
+  assert.ok(await first('#task-form').isVisible());
+  await page.evaluate(()=>{window.holdWrite=false;window.finishWrite(true);});
+  await first('#task-form:not([inert])').waitFor();
+  assert.equal(await notes.inputValue(),'Keep this');
+  await notes.fill('');
   await first('[data-action=start-task-focus]').click();
   assert.equal(await first('#focus-form [name=task]').inputValue(),id);
   await close();
   await openTask();
   await first('[data-action=journal-task-note]').click();
+  await first('#journal-note-text').focus();
+  await page.keyboard.insertText('x'.repeat(40004));
+  assert.equal(await first('#journal-note-text').inputValue(),'');
   await first('#journal-note-text').fill('Revised plans approved.');
   await first('#journal-note-form [type=submit]').click();
   await first('.task-source').click();
   const back=first('#journal-back');
   await back.waitFor();
   assert.match(await back.innerText(),/Back to task/);
+  const tomorrow=await page.evaluate(async()=>{const {shiftDay,dayKey}=await import('./model.js');return shiftDay(dayKey(),1);});
+  await page.clock.install({time:await page.evaluate(day=>Date.parse(day+'T01:00'),tomorrow)});
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await back.click();
   assert.equal(await first('#task-form').getAttribute('data-id'),id);
   assert.equal(await first('#task-form [name=notes]').inputValue(),'');
   await close();
+  await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
   await first('[data-action=journal-open]:visible').click();
   // The Tasks page can be taller than the viewport. Its background must never
   // intercept the fixed navigation, even when entering from Journal.
@@ -56,4 +99,15 @@ export default async function run(page){
   await page.setViewportSize({width:1194,height:826});
   await first('#inline-slot #inline-title').waitFor();
   assert.ok((await task.boundingBox()).y<=220,'Desktop queue is below the opening controls');
+  await page.getByRole('button',{name:'Journal',exact:true}).first().click();
+  await first('#journal-books-shortcut').click();
+  await first('[data-book-action=open]:visible').click();
+  await first('[data-book-action=chapter]:visible').click();
+  await first('[data-action=journal-entry-menu]:visible').click();
+  await first('#journal-date-form [name=day]').fill('2024-02-29');
+  await first('#journal-date-form [type=submit]').click();
+  assert.match(await back.innerText(),/Back to contents/);
+  await page.getByRole('button',{name:'Next chapter'}).waitFor();
+  await back.click();
+  await first('[data-book-action=chapter]:visible').waitFor();
 }

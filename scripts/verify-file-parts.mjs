@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {gzipSync} from 'node:zlib';
 
 globalThis.chrome={webview:{addEventListener(){}}};
@@ -52,13 +54,18 @@ function device(size){
 // between pages, rollbacks, retries and local edits.
 function replica(d,clock=0){
   const actor=crypto.randomUUID(),values=new Map(),shadows=new Map(),dirty=new Set(),seen=new Set(),blocked=new Set();
+  const sent=new Set();
   let rev=0,pending='';
   const records=()=>Array.from(values,([key,value])=>({kind:key.split('/')[0],value}));
   async function call(cmd,p){
     if(cmd==='load')return records();
     if(cmd==='asset')return values.get('attachment/'+p.id);
+    if(cmd==='syncChunk'&&p.direction==='sent'){
+      if(p.body)sent.add(p.name);
+      return sent.has(p.name);
+    }
     if(cmd==='syncRead'){
-      const changes=[...dirty].sort().slice(0,20);
+      const changes=[...dirty].filter(key=>key>(p.dirtyAfter||'')).sort().slice(0,20);
       const rows=[...new Set([...p.keys,...changes])].map(key=>({key,value:values.get(key),shadow:shadows.get(key),blockedLinks:[...blocked]}));
       return {actor,clock,rev,pending,dirty:changes,seen:p.names.filter(name=>seen.has(name)),rows,
         excludedFile:blocked.size?'old.dat':''};
@@ -66,7 +73,7 @@ function replica(d,clock=0){
     if(cmd!=='commit')return d.call(cmd,p);
     const t=p.syncTxn;
     assert.equal(t.rev,rev);rev++;clock=t.clock;pending=t.pending;
-    if(t.seen)seen.add(t.seen);
+    if(t.seen){seen.add(t.seen);if(!t.keepSent)sent.clear();}
     if(t.blocked){blocked.add(t.blocked.slice(11));dirty.delete(t.blocked);}
     for(const {key,shadow} of t.shadows){shadows.set(key,shadow);if(!t.keepDirty)dirty.delete(key);}
     for(const {kind,value} of p.upsert)values.set(kind+'/'+value.id,value);
@@ -75,7 +82,7 @@ function replica(d,clock=0){
     if(!records().some(r=>r.value.byteLength))readBackup(writeBackup(records()));
   }
   const drive={...d.drive,async *pages(){yield [...d.objects.keys()].reverse();}};
-  return {values,shadows,seen,drive,call,blocked,
+  return {actor,values,shadows,seen,drive,call,blocked,sent,
     edit(key,value){values.set(key,value);dirty.add(key);rev++;},
     sync:opts=>syncTasks({workspace:'local-fixture',cipher,drive,call,...opts})};
 }
@@ -107,6 +114,60 @@ test('independent text travels first and a refused or interrupted original never
   assert.equal(source.values.get('attachment/old'),bad);
 });
 
+test('each native dirty query pages past pending files without skipping owners or returning excluded IDs',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec("CREATE TABLE sync_dirty(k TEXT PRIMARY KEY); CREATE TABLE sync_excluded(id TEXT PRIMARY KEY); INSERT INTO sync_excluded VALUES('blocked')");
+  const insert=db.prepare('INSERT INTO sync_dirty VALUES(?)');
+  const keys=[...Array.from({length:42},(_,i)=>'attachment/'+i),'journal/j:item','task/plain'].sort();
+  for(const key of [...keys,'attachment/blocked'])insert.run(key);
+  for(const file of ['windows/SyncStore.cs','ios/Kritado/SyncStore.swift','android/src/app/kritado/planner/SyncStore.java']){
+    const source=readFileSync(new URL('../'+file,import.meta.url),'utf8');
+    const query=db.prepare(source.match(/"(SELECT k FROM sync_dirty [^"]+)"/)[1]);
+    const result=[];
+    for(let i=0;i<3;i++)result.push(...query.all(result.at(-1)||'').map(row=>row.k));
+    assert.deepEqual(result,keys,file);
+  }
+});
+
+test('independent edits pass every page of pending files and owners, including historical links',async()=>{
+  for(const count of [18,19,20,24,45]){
+    const d=device(1),source=replica(d),target=replica(d),large=count===45,multipart=large||count===24;
+    const ids=Array.from({length:count},(_,i)=>'file'+String(i).padStart(2,'0'));
+    for(const id of ids)source.edit('attachment/'+id,{id,name:id+'.txt',mime:'text/plain',
+      content:btoa((multipart&&id===ids[0]?'x'.repeat(partBytes):'')+id)});
+    source.edit('journal/j:log',makeJournal('2026-12-12',{id:'j:log',body:'Log',attachments:ids}));
+    if(large)for(let i=0;i<25;i++){
+      const id='j:history'+i;
+      source.edit('journal/'+id,makeJournal('2026-12-12',{id,body:'Now',history:[{at:1,body:'Then',attachments:[ids.at(-1)]}]}));
+    }
+    const tasks=Array.from({length:large?42:1},(_,i)=>'plain'+i);
+    for(const id of tasks)source.edit('task/'+id,makeTask('Independent',{id}));
+    let interrupted=false;
+    const create=source.drive.create,sent=new Set();
+    source.drive.create=async(name,...args)=>{
+      if(name.startsWith('file3-')){
+        if(!interrupted&&sent.size===Number(multipart)){interrupted=true;throw Error('Network interrupted');}
+        assert(!sent.has(name),'a confirmed part must not be uploaded again');
+        sent.add(name);
+      }
+      return create(name,...args);
+    };
+    await assert.rejects(source.sync(),/Network interrupted/);
+    await target.sync();
+    assert.deepEqual([...target.values.keys()].sort(),tasks.map(id=>'task/'+id).sort());
+    source.edit('task/plain0',makeTask('New text before retry',{id:'plain0'}));
+    if(count===24)source.edit('attachment/earlier',{id:'earlier',name:'new.txt',mime:'text/plain',content:btoa('Added before retry')});
+    await source.sync();await target.sync();
+    assert.equal(sent.size,count+Number(multipart)+Number(count===24));
+    assert.equal(source.sent.size,0);
+    assert.equal(target.values.get('task/plain0').title,'New text before retry');
+    assert.deepEqual(target.values.get('journal/j:log').attachments,ids);
+    assert.equal(target.values.size,source.values.size);
+    for(const id of ids)assert.equal(target.values.get('attachment/'+id).content,source.values.get('attachment/'+id).content);
+  }
+});
+
 test('a link from an older writer survives delayed delivery and a local edit without breaking backup',async()=>{
   for(const seen of [false,true]){
     const d=device(1),target=replica(d,seen?1:0),actor=crypto.randomUUID();
@@ -131,6 +192,30 @@ test('a link from an older writer survives delayed delivery and a local edit wit
     await target.sync();
     assert.deepEqual(target.values.get(key).attachments,[]);
   }
+});
+
+test('a previously checked library repairs stale journal links without forgetting a delayed original',async t=>{
+  const d=device(8),target=replica(d,5),actor=target.actor,key='journal/j:old';
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  const storage=new Map([['kritado.sync.fileLinks.v1',JSON.stringify({actor,keys:[]})]]);
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)}});
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'localStorage',previous);
+    else delete globalThis.localStorage;
+  });
+  const source=makeJournal('2026-12-12',{id:'j:old',body:'Latest\n[[file:late]]',attachments:['late'],
+    history:[{at:1,body:'Past\n[[file:late]]',attachments:['late']}]});
+  const {id,attachments,...fields}=source;
+  target.values.set(key,source);
+  target.shadows.set(key,JSON.stringify({values:fields,stamps:{},links:{late:[1,actor,true,0]}}));
+  await assert.rejects(target.sync(),/linked attachment/);
+  const hidden=target.values.get(key);
+  assert.deepEqual(hidden.attachments,[]);assert.deepEqual(hidden.history[0].attachments,[]);
+  assert.equal(hidden.body,'Latest\n');assert.equal(hidden.history[0].body,'Past\n');
+  const name='k3-'+crypto.randomUUID()+'-6.bin';
+  d.objects.set(name,await cipher.seal(name,[{key:'attachment/late',fields:await uploadFile(d.id,d.transport)}]));
+  await target.sync();
+  assert.deepEqual(target.values.get(key),source);
 });
 
 test('completed stage survives an editor pause and a failed commit without downloading again',async()=>{

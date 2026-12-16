@@ -47,7 +47,14 @@ namespace Kritado {
                 Execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,content TEXT,reminder TEXT,PRIMARY KEY(kind,id))");
                 Execute("CREATE INDEX IF NOT EXISTS pending_reminder ON records(reminder) WHERE reminder IS NOT NULL");
                 Execute("CREATE TABLE IF NOT EXISTS delivered(token TEXT PRIMARY KEY NOT NULL)");
-                Execute("CREATE TABLE IF NOT EXISTS alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,PRIMARY KEY(taskId,at))");
+                Execute("CREATE TABLE IF NOT EXISTS alarms(taskId TEXT NOT NULL,at TEXT NOT NULL,snoozed INTEGER NOT NULL,origin TEXT,PRIMARY KEY(taskId,at))");
+                if(!Query("PRAGMA table_info(alarms)").Any(row=>row[1]=="origin")){
+                    Execute("ALTER TABLE alarms ADD COLUMN origin TEXT");
+                    // Earlier versions did not record which delivered alarm was snoozed.
+                    Execute("UPDATE alarms SET origin=(SELECT max(a.at) FROM alarms a JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE a.taskId=alarms.taskId AND a.snoozed=0) WHERE snoozed=1");
+                    Execute("DELETE FROM alarms WHERE snoozed=1 AND origin IS NULL");
+                }
+                Execute("CREATE TABLE IF NOT EXISTS reminder_completions(sequence INTEGER PRIMARY KEY,taskId TEXT UNIQUE NOT NULL,origin TEXT NOT NULL,title TEXT NOT NULL,hidden INTEGER NOT NULL,created INTEGER NOT NULL)");
                 Execute("CREATE INDEX IF NOT EXISTS alarm_time ON alarms(at)");
                 Execute("CREATE TABLE IF NOT EXISTS local_state(name TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL)");
                 Execute("CREATE TABLE IF NOT EXISTS draft_files(id TEXT PRIMARY KEY,content TEXT NOT NULL,size INTEGER NOT NULL,touched INTEGER NOT NULL)");
@@ -196,6 +203,7 @@ namespace Kritado {
                     if(Flag(d,"replace")){
                         Execute("DELETE FROM attachment_files WHERE owner IS NOT NULL");
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
+                        Execute("DELETE FROM reminder_completions");
                         Execute("DELETE FROM journal_pins");
                         Execute("DELETE FROM local_state WHERE name='journalWidgetTag'");
                     }
@@ -207,13 +215,19 @@ namespace Kritado {
                             delete.Run(type,key);
                             if(type=="attachment")Execute("DELETE FROM attachment_files WHERE owner=?",key);
                             if(type=="journal")UnpinJournal(key);
-                            if(type=="task")Execute("DELETE FROM alarms WHERE taskId=?",key);
+                            if(type=="task"){
+                                Execute("DELETE FROM alarms WHERE taskId=?",key);
+                                Execute("DELETE FROM reminder_completions WHERE taskId=?",key);
+                            }
                         }
                     }
                     using(var save = new Statement(this,"INSERT OR REPLACE INTO records(kind,id,payload,content,reminder,contentSize) VALUES(?,?,?,?,?,?)")) {
                         foreach(object item in upserts) {
                             var row=Object(item);var val=Object(row["value"]);
                             var kind=Kind(Read(row,"kind"));var id=Id(Read(val,"id"));
+                            // Sync may have replaced the occurrence since the web view read the queue.
+                            if(Flag(row,"fromReminder")&&(kind!="task"||Number(val,"completed")==0||PendingCompletion()!=id))
+                                throw new ArgumentException("This task changed outside the reminder. Review the current task.");
                             changed.Add(kind);
                             if(kind=="task")val.Remove("location");
                             if(kind=="journal"&&JournalTrashed(val))UnpinJournal(id);
@@ -305,27 +319,60 @@ namespace Kritado {
         private void AddAlarm(string id,string at,Dictionary<string,object> task){
             DateTime parsed;
             if(!DateTimeAt(at,out parsed))return;
-            if(task!=null){
-                var absolute=CalendarTimes.Alarm(task,at);
-                if(absolute.HasValue)at=UtcAlarm(absolute.Value.UtcDateTime);
-            }
-            Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed) VALUES(?,?,?)",id,at,task==null?"1":"0");
+            var absolute=CalendarTimes.Alarm(task,at);
+            if(absolute.HasValue)at=UtcAlarm(absolute.Value.UtcDateTime);
+            Execute("INSERT OR REPLACE INTO alarms(taskId,at,snoozed) VALUES(?,?,0)",id,at);
         }
         private void IndexAlarms(string id,Dictionary<string,object> task){
             bool open=Open(task);
             Execute(open?"DELETE FROM alarms WHERE taskId=? AND snoozed=0":"DELETE FROM alarms WHERE taskId=?",id);
-            if(!open)return;
+            if(!open){
+                // Acknowledge the request in the same transaction as completion and recurrence.
+                Execute("DELETE FROM reminder_completions WHERE taskId=?",id);
+                return;
+            }
             AddAlarm(id,Read(task,"reminder"),task);
             object values;
             if(task.TryGetValue("extraReminders",out values)){
                 var extra=values as IList;
                 if(extra!=null)for(int i=0;i<Math.Min(extra.Count,4);i++)AddAlarm(id,extra[i] as string??"",task);
             }
+            Execute("DELETE FROM alarms WHERE taskId=? AND snoozed=1 AND NOT EXISTS(SELECT 1 FROM alarms a WHERE a.taskId=alarms.taskId AND a.snoozed=0 AND a.at=alarms.origin)",id);
         }
-        internal void Snooze(string id){
+        internal bool CurrentReminder(Reminder alert){
             lock(mutex){
-                var tasks=Query("SELECT payload FROM records WHERE kind='task' AND id=?",Id(id));
-                if(tasks.Count>0&&Open(DecodeRecord(tasks[0][0])))AddAlarm(id,Minute(DateTime.Now.AddMinutes(10)),null);
+                var rows=Query("SELECT r.payload,s.payload FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN records s ON s.kind='settings' AND s.id='preferences' WHERE a.taskId=? AND a.at=? AND a.snoozed=0",Id(alert.Id),alert.Origin);
+                if(rows.Count==0)return false;
+                var task=DecodeRecord(rows[0][0]);
+                bool hidden=rows[0][1]!=null&&Flag(DecodeRecord(rows[0][1]),"reminderPrivacy");
+                return Open(task)&&Number(task,"created")==alert.Created&&hidden==alert.Hidden&&(hidden||Read(task,"title")==alert.Title);
+            }
+        }
+        internal void Snooze(Reminder alert){
+            lock(mutex){
+                if(!CurrentReminder(alert))return;
+                Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed,origin) VALUES(?,?,1,?)",alert.Id,Minute(DateTime.Now.AddMinutes(10)),alert.Origin);
+            }
+        }
+        internal bool QueueCompletion(Reminder alert){
+            lock(mutex){
+                if(!CurrentReminder(alert))return false;
+                // A new occurrence can replace a failed request without losing its queue position.
+                Execute("INSERT OR REPLACE INTO reminder_completions(sequence,taskId,origin,title,hidden,created) VALUES((SELECT sequence FROM reminder_completions WHERE taskId=?),?,?,?,?,?)",
+                    alert.Id,alert.Id,alert.Origin,LocalProtection.Encrypt(alert.Title),alert.Hidden?"1":"0",alert.Created.ToString("0",System.Globalization.CultureInfo.InvariantCulture));
+                return true;
+            }
+        }
+        internal string PendingCompletion(){
+            lock(mutex){
+                while(true){
+                    var rows=Query("SELECT taskId,origin,title,hidden,created FROM reminder_completions ORDER BY sequence LIMIT 1");
+                    if(rows.Count==0)return null;
+                    var row=rows[0];
+                    var alert=new Reminder{Id=row[0],Origin=row[1],Title=LocalProtection.Decrypt(row[2]),Hidden=row[3]=="1",Created=Double.Parse(row[4],System.Globalization.CultureInfo.InvariantCulture)};
+                    if(CurrentReminder(alert))return alert.Id;
+                    Execute("DELETE FROM reminder_completions WHERE taskId=?",alert.Id);
+                }
             }
         }
         internal string FontPreference(){
@@ -473,7 +520,7 @@ namespace Kritado {
                 var preferences=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
                 var settings=preferences.Count>0?DecodeRecord(preferences[0][0]):new Dictionary<string,object>();
                 if(Quiet(settings,now))return null;
-                var rows=Query("SELECT a.taskId,r.payload,a.at FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE ((length(a.at)=16 AND a.at BETWEEN ? AND ?) OR (length(a.at)>16 AND a.at BETWEEN ? AND ?)) AND d.token IS NULL ORDER BY a.at LIMIT 64",
+                var rows=Query("SELECT a.taskId,r.payload,a.at,coalesce(a.origin,a.at) FROM alarms a JOIN records r ON r.kind='task' AND r.id=a.taskId LEFT JOIN delivered d ON d.token=a.taskId||'|'||a.at WHERE ((length(a.at)=16 AND a.at BETWEEN ? AND ?) OR (length(a.at)>16 AND a.at BETWEEN ? AND ?)) AND d.token IS NULL ORDER BY a.at LIMIT 64",
                     Minute(now.AddDays(-1)),Minute(now),UtcAlarm(now.AddDays(-1)),UtcAlarm(now));
                 if(rows.Count==0)return null;
                 bool hidden=Flag(settings,"reminderPrivacy");
@@ -482,7 +529,10 @@ namespace Kritado {
                 Execute("BEGIN IMMEDIATE");
                 try{
                     foreach(var row in rows){
-                        if(seen.Add(row[0]))due.Add(new Reminder{Id=row[0],Title=hidden?"Task reminder":Read(DecodeRecord(row[1]),"title")});
+                        if(seen.Add(row[0])){
+                            var task=DecodeRecord(row[1]);
+                            due.Add(new Reminder{Id=row[0],Origin=row[3],Hidden=hidden,Created=Number(task,"created"),Title=hidden?"Task reminder":Read(task,"title")});
+                        }
                         Execute("INSERT OR IGNORE INTO delivered(token) VALUES(?)",row[0]+"|"+row[2]);
                         Execute("DELETE FROM alarms WHERE snoozed=1 AND taskId=? AND at=?",row[0],row[2]);
                     }
@@ -519,8 +569,8 @@ namespace Kritado {
             return start<end?now>=start&&now<end:now>=start||now<end;
         }
         internal sealed class Reminder {
-            internal string Id,Title,Due;
-            internal bool Completed,Priority,Picked;
+            internal string Id,Title,Due,Origin;
+            internal bool Completed,Priority,Picked,Hidden;
             internal double Created;
             public override string ToString(){return Title;}
         }

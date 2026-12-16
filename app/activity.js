@@ -1,4 +1,4 @@
-import {completionDay,completionTime} from './record-time.js';
+import {completionDay,completionTime,recordedAt} from './record-time.js';
 import {calendarIndex,dayKey,shiftDay} from './model.js';
 
 function localClock(timestamp){
@@ -36,6 +36,11 @@ export function calendarDayItems(day,cell,entries){
     (a.record.title||'').localeCompare(b.record.title||'')||a.record.id.localeCompare(b.record.id));
 }
 
+// Legacy tasks lacked an offset. Keep their existing local-day fallback.
+export function creationDay(task){
+  return task.createdZone?recordedAt(task).slice(0,10):dayKey(new Date(task.created));
+}
+
 // The last 28 local calendar dates, including today. A task can be created
 // and completed on different days. Journal totals use the writer's entry day.
 export function activityDays(today,tasks,entries){
@@ -43,7 +48,7 @@ export function activityDays(today,tasks,entries){
   for(let i=-27;i<=0;i++)days.set(shiftDay(today,i),{created:[],completed:[],entries:[]});
   for(const task of tasks){
     if(task.deleted||task.skipped)continue;
-    if(task.created)days.get(dayKey(new Date(task.created)))?.created.push(task);
+    if(task.created)days.get(creationDay(task))?.created.push(task);
     if(task.completed)days.get(completionDay(task))?.completed.push(task);
   }
   for(const entry of entries){

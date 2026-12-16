@@ -9,7 +9,7 @@ import {chooseWorkspace,resolveConflicts} from './sync-review.js';
 const cadenceKey='kritado.sync.cadence';
 const cadences=new Map([['automatic',15000],['minute',60000],['five',300000],['manual',0]]);
 
-export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBeforeReset}){
+export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBeforeReset,beforeDrop}){
   const mobileAuth=isAndroid||isIOS;
   let available=!isIOS,googleAvailable=false;
   let config=null,session=null,timer=0,dueAt=0,signingIn=false,unreadable=false,busy=false,retryAt=0,status='Sync is off.';
@@ -117,7 +117,11 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
     config=next;inheritedLink=false;unreadable=false;
   }
   function commitRecords(data){
-    applying=native('commit',data).then(()=>onApplied(data.upsert,data.drop)).finally(()=>{applying=null;});
+    applying=(async()=>{
+      if(data.drop.length)await beforeDrop?.(data.drop);
+      await native('commit',data);
+      onApplied(data.upsert,data.drop);
+    })().finally(()=>{applying=null;});
     return applying;
   }
   // Queue user actions only during a local database write, never during a network request.

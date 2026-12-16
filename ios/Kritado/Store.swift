@@ -458,9 +458,8 @@ final class Store {
             }
             if replace {
                 // Restore inputs stay staged until every replacement has succeeded.
-                try writeDrafts(data["drafts"] as? String ?? "[]")
-                try execute("DELETE FROM draft_files")
-                try execute("DELETE FROM file_streams WHERE draft IS NOT NULL")
+                guard let drafts = data["drafts"] as? String else { throw HostError(message: "Could not read retained drafts.") }
+                try replaceDrafts(drafts)
             }
             if !tag.isEmpty && !replace { reloadTag = try refreshTagPreview() }
             if listsChanged && hasSticky && !replace { reloadLists = try refreshListWidgets() }
@@ -494,6 +493,35 @@ final class Store {
         try execute("INSERT OR REPLACE INTO drafts VALUES(1,?)", [value])
         try execute("DELETE FROM draft_files WHERE touched<strftime('%s','now')-86400 AND instr(?,id)=0", [value])
         try execute("DELETE FROM file_streams WHERE draft IS NOT NULL AND touched<strftime('%s','now')-86400 AND instr(?,draft)=0", [value])
+    }
+
+    // Only captures can retain local streams across replacement. The hidden
+    // sharedFile field contains a JSON descriptor, not the capture's own ID.
+    private func replaceDrafts(_ value: String) throws {
+        try writeDrafts(value)
+        let retained = """
+            WITH captures(file) AS (
+                SELECT nullif(json_extract(value,'$[1].snapshot.values.sharedFile[0]'),'') FROM json_each(?1)
+            ), retained(id,size) AS (
+                SELECT json_extract(file,'$.id'),json_extract(file,'$.byteLength') FROM captures
+                WHERE json_extract(file,'$.staged')=1
+            )
+            """
+        // The primary key (stream,seq) guarantees each required block can
+        // count only once. Check the final short block as well as the header.
+        let missing = try syncRows(retained + """
+             SELECT 1 FROM retained r LEFT JOIN file_streams s ON s.draft=r.id AND s.size=r.size
+             WHERE s.stream IS NULL OR s.size<=0 OR (
+                 SELECT count(*) FROM file_parts p WHERE p.stream=s.stream
+                 AND p.seq BETWEEN 0 AND (s.size-1)/?2
+                 AND length(p.bytes)=min(s.size,(p.seq+1)*?2)-p.seq*?2
+             ) <> 1+(s.size-1)/?2 LIMIT 1
+            """, [value, String(Self.partBytes)])
+        guard missing.isEmpty else {
+            throw HostError(message: "A draft’s original file is incomplete. Review the draft before restoring.")
+        }
+        try execute("DELETE FROM draft_files")
+        try execute(retained + " DELETE FROM file_streams WHERE draft IS NOT NULL AND draft NOT IN (SELECT id FROM retained)", [value])
     }
     private static func validAttachment(_ text: String) -> Bool {
         guard !text.isEmpty, text.utf8.count <= 6_990_508, let decoded = Data(base64Encoded: text) else { return false }

@@ -43,7 +43,9 @@ final class SyncStore {
             String excludedFile=excluded==null?"":new JSONObject(excluded).optString("name");
             result.put("excludedFile",excluded!=null&&excludedFile.trim().isEmpty()?"Unnamed attachment":excludedFile);
             Set<String> keys=new LinkedHashSet<>();
-            try(Cursor c=db.rawQuery("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20",null)){
+            String after=request.optString("dirtyAfter","");
+            if(!after.isEmpty()&&!after.matches(RECORD_KEY))throw new IllegalArgumentException("Invalid sync cursor.");
+            try(Cursor c=db.rawQuery("SELECT k FROM sync_dirty WHERE k>? AND NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20",new String[]{after})){
                 while(c.moveToNext()){dirty.put(c.getString(0));keys.add(c.getString(0));}
             }
             JSONArray requested=request.getJSONArray("keys"),names=request.getJSONArray("names");
@@ -129,7 +131,7 @@ final class SyncStore {
             if(!txn.optBoolean("keepDirty"))db.delete("sync_dirty","k=?",new String[]{key});
         }
         if(!seen.isEmpty()){
-            db.delete("sync_chunks","name LIKE 'sent%'",null);
+            if(!txn.optBoolean("keepSent"))db.delete("sync_chunks","name LIKE 'sent%'",null);
             db.execSQL("INSERT OR IGNORE INTO sync_seen VALUES(?)",new Object[]{seen});
         }
         if(received!=null)for(int i=0;i<received.length();i++){

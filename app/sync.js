@@ -554,7 +554,8 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
     try{previous=JSON.parse(storage?.getItem(linkRepairKey));}catch{/* Recheck the device. */}
     keys=new Set(previous?.actor===actor&&Array.isArray(previous.keys)?
       previous.keys.filter(k=>typeof k==='string'&&recordKey.test(k)&&/^(task|journal)\//.test(k)):[]);
-    if(state.clock&&previous?.actor!==actor){
+    // Recheck legacy conflict copies even on devices that completed v1.
+    if((state.clock||state.dirty.length)&&(previous?.actor!==actor||previous.version!==2)){
       const records=await call('load');
       const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
       const candidates=[];
@@ -569,7 +570,7 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
             keys.add(row.key);
       }
     }
-    storage?.setItem(linkRepairKey,JSON.stringify({actor,keys:[...keys]}));
+    storage?.setItem(linkRepairKey,JSON.stringify({actor,version:2,keys:[...keys]}));
     linkRepairs.set(actor,keys);
   }
   if(!keys.size)return;
@@ -592,7 +593,7 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
       await save(current,{shadows:[{key,shadow:JSON.stringify(base)}]},[{kind,value:restored}]);
     if(!pending)keys.delete(key);
   }
-  storage?.setItem(linkRepairKey,JSON.stringify({actor,keys:[...keys]}));
+  storage?.setItem(linkRepairKey,JSON.stringify({actor,version:2,keys:[...keys]}));
   if(keys.size)throw Error(unavailableFile);
 }
 
@@ -643,8 +644,8 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   // verified IDs only within this sync and invalidate on external edits.
   const available=new Set();
   let owners,revision;
-  async function read(keys=[],names=[]){
-    const state=await call('syncRead',{workspace,keys,names});
+  async function read(keys=[],names=[],dirtyAfter=''){
+    const state=await call('syncRead',{workspace,keys,names,dirtyAfter});
     if(state.rev!==revision){
       available.clear();owners=null;revision=state.rev;
     }
@@ -680,12 +681,31 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
     }
   }
   async function flush(s){
+    // Keys sort by kind, with all attachments before every possible owner.
+    // Walk past full pages of files and waiting owners once. Keep only IDs
+    // across pages and revisit the current page after each bounded text batch.
+    let after='',scanned=false;
+    const files=new Set();
     while(s.pending||s.dirty.length){
       if(s.pending){
         const pending=JSON.parse(s.pending);
         await drive.create(pending.name,pending.body);
-        await save(s,{seen:pending.name});
+        // A new edit or an earlier-sorting file can pass an interrupted upload.
+        // Preserve confirmed hashes until the attachment queue drains. The
+        // first dirty page always includes a file if any remain.
+        await save(s,{seen:pending.name,keepSent:s.dirty.some(key=>key.startsWith('attachment/'))});
       }else{
+        while(!scanned&&s.dirty.length===20&&s.dirty[0].startsWith('attachment/')){
+          const page=after?await read([],[],after):s;
+          if(page.rev!==s.rev||page.actor!==s.actor)throw Error('Workspace changed during sync. Try again.');
+          if(after&&page.dirty[0]<=after){scanned=true;break;} // Older host without a cursor.
+          for(const key of page.dirty)if(key.startsWith('attachment/'))files.add(key.slice(11));
+          const dirty=page.rows.filter(row=>page.dirty.includes(row.key)&&!row.key.startsWith('attachment/')&&
+            !fileLinks(row.value).some(id=>files.has(id))).map(row=>row.key);
+          if(dirty.length){s={...page,dirty};break;}
+          if(page.dirty.length<20){scanned=true;break;}
+          after=page.dirty.at(-1);
+        }
         const {changes,clock,shadows,blocked}=await prepareLocal(s,transport);
         let pending='';
         if(changes.length){
@@ -694,7 +714,9 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
         }
         await save(s,{clock,shadows,pending,...(blocked?{blocked}:{})});
       }
+      const expected=revision;
       s=await read();
+      if(s.rev!==expected){after='';scanned=false;files.clear();}
     }
   }
   const initial=await read();

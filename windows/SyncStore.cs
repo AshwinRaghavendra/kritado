@@ -43,7 +43,9 @@ namespace Kritado {
                     var excluded=Query("SELECT payload FROM records WHERE kind='attachment' AND id=(SELECT id FROM sync_excluded LIMIT 1)");
                     string excludedFile=excluded.Count==0?"":Read(DecodeRecord(excluded[0][0]),"name");
                     if(excluded.Count!=0&&String.IsNullOrWhiteSpace(excludedFile))excludedFile="Unnamed attachment";
-                    var dirty=Query("SELECT k FROM sync_dirty WHERE NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20").ConvertAll(row=>row[0]);
+                    var after=Read(request,"dirtyAfter");
+                    if(after!=""&&!Regex.IsMatch(after,SyncRecordKey))throw new ArgumentException("Invalid sync cursor.");
+                    var dirty=Query("SELECT k FROM sync_dirty WHERE k>? AND NOT EXISTS(SELECT 1 FROM sync_excluded WHERE substr(k,1,11)='attachment/' AND id=substr(k,12)) ORDER BY k LIMIT 20",after).ConvertAll(row=>row[0]);
                     if(((IList)request["keys"]).Count>20||((IList)request["names"]).Count>200)throw new ArgumentException("Invalid sync page.");
                     var keys=new HashSet<string>(dirty);
                     foreach(string key in (IList)request["keys"])keys.Add(key);
@@ -133,7 +135,10 @@ namespace Kritado {
                 Execute("INSERT OR REPLACE INTO sync_shadow(k,value) VALUES(?,?)",key,LocalProtection.Encrypt(shadow));
                 if(!Flag(txn,"keepDirty"))Execute("DELETE FROM sync_dirty WHERE k=?",key);
             }
-            if(name!=""){Execute("INSERT OR IGNORE INTO sync_seen VALUES(?)",name);Execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'");}
+            if(name!=""){
+                Execute("INSERT OR IGNORE INTO sync_seen VALUES(?)",name);
+                if(!Flag(txn,"keepSent"))Execute("DELETE FROM sync_chunks WHERE name LIKE 'sent%'");
+            }
             if(received!=null)foreach(string part in received){
                 if(!Regex.IsMatch(part,SyncChunkFile))throw new ArgumentException("Invalid received chunk.");
                 Execute("DELETE FROM sync_chunks WHERE name=?","received"+part);

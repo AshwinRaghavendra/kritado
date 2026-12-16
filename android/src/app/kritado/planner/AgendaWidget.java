@@ -95,7 +95,7 @@ public final class AgendaWidget extends AppWidgetProvider {
                     line.setContentDescription(row,(done?"Open ":"Complete ")+title);
                     PendingIntent action=done?PendingIntent.getActivity(context,0,new Intent(context,MainActivity.class)
                         .setAction("app.kritado.SHOW_TASK").putExtra("id",taskId).setData(Uri.parse("kritado://task/"+taskId)),
-                        PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT):ReminderReceiver.action(context,ReminderReceiver.COMPLETE,taskId);
+                        PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT):ReminderReceiver.widgetComplete(context,taskId,task.optLong("created"));
                     line.setOnClickPendingIntent(row,action);
                     view.addView(R.id.widget_rows,line);
                 }

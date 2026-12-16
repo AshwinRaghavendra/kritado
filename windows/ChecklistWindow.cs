@@ -127,26 +127,20 @@ namespace Kritado {
             int index=items.SelectedIndex;
             if(index<0)return;
             var selected=(Store.Reminder)items.Items[index];
+            try{run(selected);}
+            catch(System.IO.IOException){
+                dismiss.Stop();
+                MessageBox.Show(this,"Could not save this reminder action. Try again.","Kritado");
+                return;
+            }
             items.Items.RemoveAt(index);
             if(items.Items.Count==0)Close();
             else items.SelectedIndex=Math.Min(index,items.Items.Count-1);
-            run(selected);
         }
-        internal void Reconcile(Dictionary<string,object> changes){
-            if(Store.Flag(changes,"replace")){Close();return;}
-            foreach(string kind in new[]{"upsert","drop"}){
-                foreach(object raw in (System.Collections.IList)changes[kind]){
-                    var row=Store.Object(raw);
-                    var value=kind=="drop"?row:Store.Object(row["value"]);
-                    if(Store.Read(row,"kind")=="settings"&&Store.Flag(value,"reminderPrivacy")){Close();return;}
-                    if(Store.Read(row,"kind")!="task")continue;
-                    for(int i=items.Items.Count-1;i>=0;i--){
-                        var task=(Store.Reminder)items.Items[i];
-                        if(task.Id!=Store.Read(value,"id"))continue;
-                        if(kind=="drop"||Store.Number(value,"completed")!=0||Store.Number(value,"deleted")!=0||Store.Number(value,"skipped")!=0)items.Items.RemoveAt(i);
-                    }
-                }
-            }
+        internal void Reconcile(Store store,bool replacing){
+            if(replacing){Close();return;}
+            for(int i=items.Items.Count-1;i>=0;i--)
+                if(!store.CurrentReminder((Store.Reminder)items.Items[i]))items.Items.RemoveAt(i);
             if(items.Items.Count==0)Close();
             else if(items.SelectedIndex<0)items.SelectedIndex=0;
         }

@@ -8,9 +8,10 @@ import {createPlanningPanel} from './planning-panel.js';
 import {suggestedForToday} from './planning.js';
 import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
+import {syncDigest} from './sync-crypto.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
 import {recordClock,recordedAt,completionDay,completionFields} from './record-time.js';
-import {calendarStream,activityDays} from './activity.js';
+import {calendarStream,activityDays,creationDay} from './activity.js';
 import {$,escape,fmt,longDate,now,formatClock,formError,icon} from './ui.js';
 import {calendarGrid,weekLabel} from './calendar-view.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
@@ -19,7 +20,7 @@ import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} from './backup.js';
 import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
 import { native, isAndroid, isIOS, isWindows } from './native.js';
-import {Journal, journalHasContent, journalHashtag, journalKey, journalKind, withJournalRevision} from './journal.js';
+import {Journal, journalBackupRows, journalHasContent, journalHashtag, journalKey, journalKind, withJournalRevision} from './journal.js';
 import {showMediaEditor,focusMediaCaret,formatWriting} from './journal-media-editor.js';
 import {showJournalViewer} from './journal-viewer.js';
 import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
@@ -49,12 +50,13 @@ const calendarWeekStart = date => {
 };
 const state = { date:now(), day:now(), followToday:true, mode:'day', scope:'all', rail:false, calendarLayer:'tasks', calendarDetail:false, inlineDraft:'', inlineDue:'', inlineList:null, inlineLiteral:false, inlineFields:[], limit:50, busy:false, ready:false };
 const journal=new Journal(data.journal,(entry,staged=[])=>{
-  const upsert=staged.filter(file=>entry.attachments?.includes(file.id)&&!data.attachment.has(file.id))
+  const linked=new Set(mediaFileIds(entry));
+  const upsert=staged.filter(file=>linked.has(file.id)&&!data.attachment.has(file.id))
     .map(file=>put('attachment',{...file,draftFile:file.id}));
   const removed=mediaFileIds(data.journal.get(entry.id))
-    .filter(id=>!mediaFileIds(entry).includes(id)&&!assetUsed(id,'',entry.id)).map(id=>remove('attachment',id));
+    .filter(id=>!linked.has(id)&&!assetUsed(id,'',entry.id)).map(id=>remove('attachment',id));
   return commit([...upsert,put('journal',entry)],removed);
-},id=>{journalDraftChanged(id);paintJournalStatus(id);});
+},id=>{journalDraftChanged(id);paintJournalStatus(id);},data.attachment);
 let journalReturn=null, journalRollover=false, journalShowAdded=false;
 let reviewMode='', reviewLimit=15;
 let journalEntryId='', journalEditingId='', journalEntrySource=null;
@@ -593,6 +595,7 @@ function closeSheet(returnToResults=true){
   flushDrafts();editor=null;$('sheet').close();applyTheme();
 }
 $('sheet').addEventListener('cancel', event => {
+  if(savingEditor()){event.preventDefault();return;}
   if($('journal-note-form')){event.preventDefault();closeSheet();return;}
   if($('task-form')?.resultsPage){event.preventDefault();closeSheet();return;}
   if(settingsBack()){event.preventDefault();return;}
@@ -631,12 +634,32 @@ function announceError(error) {
   }
   else notify(error.message || 'Something went wrong.');
 }
-async function work(fn) {
+function savingEditor(){
+  return $('sheet').open&&$('sheet-content').querySelector('form[aria-busy=true][inert]');
+}
+
+// These editors close after committing a single snapshot. Keep their form
+// values available to FormData but do not accept edits the save cannot include.
+async function work(fn, form) {
   if (state.busy || !state.ready) return;
   state.busy = true;
+  const lock=form?.matches('#task-form,#capture-form,#journal-note-form,#intake-form');
+  const focus=lock&&document.activeElement;
+  const close=lock&&$('sheet-content').querySelector('[data-action=close]');
+  if(lock){
+    form.setAttribute('aria-busy','true');
+    form.inert=true;
+    if(close)close.disabled=true;
+  }
   try { await cloudSync.afterCommit(fn); }
   catch (error) { announceError(error); }
   finally {
+    if(lock){
+      form.inert=false;
+      form.removeAttribute('aria-busy');
+      if(close)close.disabled=false;
+      if(currentSheet(form)&&form.contains(focus))focus.focus({preventScroll:true});
+    }
     state.busy=false;
     for(const event of pendingLaunch.splice(0))handleLaunch(event);
     nextCalendarShare();nextSharedCopy();
@@ -935,7 +958,7 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null, move
       '</div>':'');
 }
 function defaultInlineList() {
-  return data.list.has(state.scope)?state.scope:state.scope==='all'?preferences().defaultList:'';
+  return data.list.has(state.scope)?state.scope:state.scope==='inbox'?'':preferences().defaultList;
 }
 function quickFieldMarkup(parsed, context) {
   return parsed.fields.map((field,i)=>{
@@ -1620,7 +1643,10 @@ async function leaveJournal() {
   resetJournalReview();
   if(previous){
     const {scroll,focusAction,focusId,resultsPage,review,taskOrigin,filter,...view}=previous;
-    todayFilter=filter||'all';
+    if(view.followToday&&view.date!==now()){
+      view.date=now();view.monthAnchor=undefined;
+      todayFilter='all';
+    }else todayFilter=filter||'all';
     Object.assign(state,view);
     if(review){
       reviewMode=review.mode;reviewLimit=review.limit;
@@ -1730,7 +1756,7 @@ function renderJournal(all) {
   for(const task of all){
     if(task.deleted)continue;
     if(task.completed&&completionDay(task)===date)journalCompleted.push(task);
-    if(task.created&&dayKey(new Date(task.created))===date)added.push(task);
+    if(task.created&&creationDay(task)===date)added.push(task);
   }
   if(insertCompleted)insertCompleted.hidden=!journalCompleted.length;
   journalCompleted.sort((a,b)=>b.completed-a.completed);
@@ -1794,23 +1820,20 @@ async function saveJournalEditor(id,keepWriting=false) {
   if(journal.status(id)==='conflict'){
     const draft=journal.pending.get(id);
     if(!draft)return false;
-    const day=draft.entry.day;
-    const copy=journal.start(day);
-    const {body,title,formatted}=draft, metadata=journal.editing(id);
-    journal.input(copy.id,body,title,formatted);
-    for(const key of ['tags','attachments','taskIds'])if(metadata[key]?.length)
-      journal.setMetadata(copy.id,key,metadata[key],key==='attachments'?draft.stagedFiles:undefined);
+    const source=journal.editing(id);
+    const copy=journal.startConflictCopy(id,count=>confirm(count+' journal attachment'+(count===1?' is':'s are')+
+      ' unavailable on this device. Save a new entry with your writing and available files? Cancel to keep the draft and retry sync.'));
+    if(!copy)return false;
     if(!await journal.saveDraft(copy.id)||!data.journal.has(copy.id)){
       journal.discardDraft(copy.id);journal.discardBlank(copy.id);
       notify('Could not save the copy. Your edits are still here.');return false;
     }
     const current=journal.editing(id);
-    if(draft.body!==body||draft.title!==title||draft.formatted!==formatted||
-      ['tags','taskIds','attachments'].some(key=>current[key]!==metadata[key])){
+    if(!current||['body','title','formatted','tags','taskIds','attachments'].some(key=>current[key]!==source[key])){
       notify('Copy saved. Your newer edits are still open.');return false;
     }
-    journal.discardDraft(id);
-    openJournal(day,copy.id,keepWriting);
+    journal.discardDraft(id);journal.discardBlank(id);
+    openJournal(copy.day,copy.id,keepWriting);
     notify('Saved as a new entry');
     return true;
   }
@@ -1881,18 +1904,19 @@ function journalInput(field) {
   if(entry)updateJournalCard(card,entry);
 }
 
-function stopOversizeJournalInput(event, text) {
+function stopOversizeInput(event, text) {
   const field=event.target;
-  if(!field.matches('.journal-text,.journal-segment')||!text)return;
+  if(!text||!field.matches('textarea[maxlength],input[type=text][maxlength],input:not([type])[maxlength]'))return;
+  const journalField=field.matches('.journal-text,.journal-segment');
   // Textareas normalize clipboard line endings before applying maxlength.
-  const length=text.includes('\r')?text.replace(/\r\n?/g,'\n').length:text.length;
-  const master=field.closest('.journal-card').querySelector('.journal-text');
-  const available=MAX_JOURNAL_BODY-master.value.length+field.selectionEnd-field.selectionStart;
+  const length=text.replace(/\r\n?|\n/g,field.tagName==='TEXTAREA'?'\n':'').length;
+  const master=journalField?field.closest('.journal-card').querySelector('.journal-text'):field;
+  const available=master.maxLength-master.value.length+field.selectionEnd-field.selectionStart;
   if(length<=available)return;
   event.preventDefault();
-  field.closest('.journal-card').querySelector('.journal-limit').hidden=false;
-  if(event.type==='paste'||event.inputType==='insertFromDrop')
-    notify('This text exceeds the entry limit by '+(length-available).toLocaleString()+' characters. Your writing is still here.');
+  if(journalField)field.closest('.journal-card').querySelector('.journal-limit').hidden=false;
+  if(!journalField||length>1||event.type==='paste'||event.inputType==='insertFromDrop')
+    notify('This text exceeds the '+(journalField?'entry':'field')+' limit by '+(length-available).toLocaleString()+' characters. Your writing is still here.');
 }
 
 function appendWriting(id,block){
@@ -2693,7 +2717,7 @@ function weeklyHabits(all,first,last) {
   for(const task of all){
     if(!task.habit||task.deleted||task.skipped)continue;
     const id=task.series||task.id;
-    if(task.created&&dayKey(new Date(task.created))>through&&!task.completed)continue;
+    if(task.created&&creationDay(task)>through&&!task.completed)continue;
     const day=task.completed?completionDay(task):'';
     if(day>through)continue;
     if(!habits.has(id))habits.set(id,{name:task.title,days:new Set()});
@@ -2842,11 +2866,11 @@ function captureFieldKeys() {
   catch {return [];}
 }
 function captureFields(title) {
-  const parsed=$('capture-smart').checked?quickCapture(title,[...data.list.values()],captureFieldKeys(),$('capture-baseline').value||now()):{title:title.trim(),fields:[],tags:[]};
-  if(preferences().keepCaptureText)parsed.title=title.trim();
   const picker=$('capture-plan'), manual=$('capture-plan-override').value==='yes';
-  // A date picked by the user takes precedence. The calendar day is a fallback for undated titles.
-  parsed.planned=(manual?picker.value:'')||parsed.planned||(manual?'':picker.defaultValue)||(parsed.repeat?now():'');
+  // An explicit clear also keeps scheduling words in the title until the user opts back in.
+  const parsed=$('capture-smart').checked?quickCapture(title,[...data.list.values()],captureFieldKeys(),$('capture-baseline').value||now(),!manual||!!picker.value):{title:title.trim(),fields:[],tags:[]};
+  if(preferences().keepCaptureText)parsed.title=title.trim();
+  parsed.planned=manual?picker.value:parsed.planned||picker.defaultValue||(parsed.repeat?now():'');
   if(parsed.reminder&&parsed.planned)parsed.reminder=parsed.planned+parsed.reminder.slice(10);
   for(const field of parsed.fields){
     if(!field.literal&&(field.kind==='planned'||field.kind==='reminder'))field.value=parsed[field.kind];
@@ -2947,18 +2971,28 @@ function nextCalendarShare(){
   if(reviewingCalendar||state.busy||!state.ready||!calendarShares.length||($('sheet').open&&!welcomeIsOpen()))return;
   const next=calendarShares.shift();
   reviewingCalendar=next;
-  void work(async()=>{
-    try{await previewCalendarImport(next);}
+  void work(async function preview(){
+    try{
+      await previewCalendarImport(next,()=>reviewingCalendar===next);
+      next.releaseOnClose=true;
+    }
     catch(error){
-      reviewingCalendar=null;
-      if(next.receipt)releaseShare('share:'+next.receipt);
-      throw error;
+      if(reviewingCalendar!==next)return;
+      next.releaseOnClose=false;
+      dialog(sheetHeader('Could not preview calendar')+'<p role="alert">'+escape(error.message||'The calendar could not be read.')+'</p>'+
+        '<div class="form-actions"><button class="outline" id="discard-calendar">Discard</button>'+
+        '<button class="primary" id="retry-calendar">Try again</button></div>','retry-calendar');
+      $('retry-calendar').onclick=()=>work(preview);
+      $('discard-calendar').onclick=()=>{next.releaseOnClose=true;closeSheet();};
     }
   });
 }
 $('sheet').addEventListener('close',()=>{
   if($('sheet').open)return;
-  if(reviewingCalendar?.receipt)releaseShare('share:'+reviewingCalendar.receipt);
+  // A queued close from the previous sheet can arrive during the first digest.
+  if(reviewingCalendar&&reviewingCalendar.releaseOnClose===undefined)return;
+  // A failed preview is still in the native inbox until reviewed or discarded.
+  if(reviewingCalendar?.releaseOnClose&&reviewingCalendar.receipt)releaseShare('share:'+reviewingCalendar.receipt);
   reviewingCalendar=null;nextCalendarShare();nextSharedCopy();
 });
 function captureDestination(){
@@ -3057,9 +3091,33 @@ async function saveSharedContent(form){
   if(task)await requestTaskAlerts([fields]);
 }
 async function requestTaskAlerts(rows){
-  if(!installedApp||!rows.some(t=>scopedActive(t)&&(t.reminder||t.extraReminders?.length)))return;
-  try{await native('notifications');}
-  catch{notify('Saved. Check reminder access in Settings → Reminders.');}
+  if(!installedApp)return;
+  const scheduled=rows.filter(t=>scopedActive(t)&&(t.reminder||t.extraReminders?.length));
+  if(scheduled.length)await checkAlertAccess(scheduled);
+}
+async function checkAlertAccess(tasks){
+  const focus=!tasks, saved=focus?'Timer started. ':'Saved. ';
+  const previousUndo=focus?null:undo;
+  let warning='';
+  try{
+    const result=await native('notifications',{focus});
+    if(result?.status&&result.status!=='enabled')warning=result.message;
+    if(!focus&&!warning){
+      const {quietStart:start,quietEnd:end,vacationUntil}=preferences();
+      for(const task of tasks){
+        const plan=localPlan(task);
+        for(const at of [plan.reminder,...(plan.extraReminders||[])]){
+          if(!at)continue;
+          const time=at.slice(11);
+          if(vacationUntil&&at.slice(0,10)<=vacationUntil)warning='Reminders are paused. Check Settings → Reminders.';
+          else if(start&&end&&(start<end?time>=start&&time<end:start>end&&(time>=start||time<end)))warning='Quiet hours will delay this reminder.';
+          if(warning)break;
+        }
+        if(warning)break;
+      }
+    }
+  }catch{warning='Check notification access in your device settings.';}
+  if(warning)notify(saved+warning,previousUndo);
 }
 function discardCaptureDraft() {
   if(editor?.form.id==='capture-form')discardSharedFile(sharedDraftFile($('capture-shared')?.value));
@@ -3088,9 +3146,14 @@ function expandCapture(){
 }
 function openCapture(onDate=!state.rail&&inCalendar()&&state.calendarLayer!=='journal',draft,key=onDate&&inCalendar()?'capture:calendar:'+state.date:'capture') {
   libraryCapture=null;
-  const list=!state.rail&&data.list.has(state.scope)?state.scope:!state.rail&&state.scope==='inbox'?'':preferences().defaultList;
+  const saved=drafts.get(key)?.snapshot, previous=saved?.values;
+  // An implicit destination belongs to the draft, even after changing views.
+  // Older drafts only recorded the resolved selections.
+  const originList=saved?.origin?.list??previous?.list?.[0]??(state.rail?preferences().defaultList:defaultInlineList());
+  const list=data.list.has(originList)?originList:'';
   const calendarDay=key.startsWith('capture:calendar:')?key.slice('capture:calendar:'.length):'';
-  const defaultDay=validDay(calendarDay)?calendarDay:onDate?state.date:'';
+  const day=saved?.origin?.day??previous?.plan?.[0]??(validDay(calendarDay)?calendarDay:onDate?state.date:'');
+  const defaultDay=validDay(day)?day:'';
   dialog(sheetHeader('New task')+'<form id="capture-form" class="task-fields">'+
     '<label class="sr-only" for="capture-title">Task title, one task per line</label><textarea autofocus id="capture-title" name="title" rows="2" maxlength="15000" placeholder="What needs doing?" required>'+escape(draft?.title||'')+'</textarea>'+
     '<input type="hidden" id="capture-shared" name="sharedFile" value="'+escape(draft?.file?JSON.stringify(draft.file):'')+'"><div id="capture-file" class="capture-file" hidden></div>'+
@@ -3120,7 +3183,11 @@ function openCapture(onDate=!state.rail&&inCalendar()&&state.calendarLayer!=='jo
     '<button type="button" data-action="capture-link">Paste link</button>'+(installedApp?'<button type="button" data-action="import-content-file">Open email or text file</button>':'')+'</div></div></details>'+
     formError()+formActions('Add task')+'</form>','capture-title');
   mountEditor($('capture-form'),key,'New task',Boolean(draft?.title||draft?.file));
-  const previous=drafts.get(key)?.snapshot?.values;
+  if(previous?.list?.[0]&&!data.list.has(previous.list[0])){
+    $('capture-list').value='';
+    $('capture-list-override').value='yes';
+    notify('The original list is unavailable. Review the list before adding.');
+  }
   if(previous?.plan?.[0]&&!Object.hasOwn(previous,'capture-plan-override'))$('capture-plan-override').value='yes';
   refreshSharedDraft();capturePreview();
 }
@@ -3251,15 +3318,16 @@ async function previewCalendarImport(incoming,isCurrent=()=>true){
   let duplicates=0, partial=0;
   const encoder=new TextEncoder();
   for(const record of records){
-    const digest=await crypto.subtle.digest('SHA-256',encoder.encode(record.uid));
-    const key=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    const digest=await syncDigest(encoder.encode(record.uid));
+    const key=Array.from(digest,n=>n.toString(16).padStart(2,'0')).join('');
     if(ids.has(key)){duplicates++;continue;}
     ids.add(key);partial+=Number(record.unsupported);
     entries.push(makeTask(record.task.title,{...record.task,calendarSource:key}));
   }
   if(!isCurrent())return;
   reviewImport(file.name,entries,incoming?undefined:'import-calendar',
-    '<p>'+entries.length+' new tasks · '+duplicates+' duplicates · '+skipped+' skipped entries</p>'+
+    '<p>'+entries.length+(entries.length===1?' new task':' new tasks')+' · '+duplicates+(duplicates===1?' duplicate':' duplicates')+
+    ' · '+skipped+(skipped===1?' skipped entry':' skipped entries')+'</p>'+
     (partial?'<p class="hint">'+partial+' entries will import with fewer details. Some recurrence rules, alerts, and calendar fields cannot be preserved.</p>':'')+
     (skipped?'<p class="hint">Entries with unsupported dates, recurrence overrides, or missing required fields were skipped.</p>':''));
 }
@@ -3845,7 +3913,7 @@ async function startFocus(mode,minutes,taskId='') {
   const started=Date.now();
   await commit([put('settings',{...preferences(),focus:{mode,taskId,started,until:started+minutes*60000}})]);
   openFocus();
-  if(isAndroid)await native('notifications');
+  if(isAndroid||isIOS)await checkAlertAccess();
 }
 function syncDay() {
   const today=now();
@@ -3977,7 +4045,14 @@ function homeField(value,welcome=false){
 }
 let syncRenderFrame=0;
 const backupSavedActions=new WeakMap();
-const cloudSync=oneDriveSettings({saveBeforeReset:action=>backupSavedActions.set(backupPassword(false,true),action),dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
+async function protectJournalDrafts(drop){
+  if(!drop.some(row=>row.kind==='attachment'||row.kind==='journal'))return;
+  if(!draftsReady)throw Error('Open Drafts to recover your writing before syncing deletions.');
+  if(!journal.pending.size)return;
+  if(await journal.preserveDraftFiles(drop,native))render();
+  if(!await checkpointJournalDrafts()&&!await persistDrafts())throw Error('Sync paused. Save your journal draft before syncing deletions.');
+}
+const cloudSync=oneDriveSettings({beforeDrop:protectJournalDrafts,saveBeforeReset:action=>backupSavedActions.set(backupPassword(false,true),action),dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
   applyWorkspaceChanges(upsert,drop,(previous,next)=>journal.recordChanged(previous,next));
   if(undo)notify('Workspace refreshed');
   missedDirty=true;
@@ -4529,21 +4604,30 @@ async function backupProgress(title,current,prepare){
 async function backup(password=''){
   const originForm=password?$('backup-password'):null;
   await journal.queue;
+  const stream=installedApp&&data.attachment.size&&await needsFileBackup(native);
+  const records=await native(stream?'load':'all');
+  const rows=journalBackupRows(records,count=>confirm(count+' journal attachment'+(count===1?' is':'s are')+
+    ' missing on this device. Save a recovery copy with all your writing, revisions and available files? Only the copy will omit the missing links. Cancel to sync and try again.'));
+  if(!rows)return;
   let result;
-  if(installedApp&&data.attachment.size&&await needsFileBackup(native)){
+  if(stream){
     const active=()=>!originForm||currentSheet(originForm);
-    const staged=await backupProgress('Preparing backup',active,async progress=>stageBackup(native,password,await native('load'),progress));
+    const staged=await backupProgress('Preparing backup',active,progress=>stageBackup(native,password,rows,progress));
     if(!staged)return;
     try{
       if(!active())return;
       result=await native('export',{name:'kritado-'+now()+(password?'.kritado':'.json'),assetId:staged.id,draft:true});
     }finally{await native('draftFileRemove',{id:staged.id}).catch(()=>{});}
   }else{
-    const value=writeBackup(await native('all'));
+    const value=writeBackup(rows);
     const file=password?{name:'kritado-'+now()+'.kritado',base64:base64Bytes(await protectBackup(value,password))}:
       {name:'kritado-'+now()+'.json',text:value};
     if(originForm&&!currentSheet(originForm))return;
     result=await native('export',file);
+  }
+  if(result&&rows!==records){
+    // A recovery copy must never satisfy the full backup required for a cloud reset.
+    notify('Recovery copy saved without missing attachments. Your workspace is unchanged.');return;
   }
   if(result){
     await commit([put('settings',{...preferences(),lastBackup:now(),backupDismissed:''})]);
@@ -4650,11 +4734,13 @@ async function toggleComplete(id){
   }
   await advanceTask(t,false);
 }
-async function advanceTask(t,skip){
+async function advanceTask(t,skip,fromReminder=false){
   const stamp=Date.now(), candidate=nextOccurrence(t);
   const next=candidate&&!data.task.has(candidate.id)?{...candidate,created:stamp}:null;
   const after={...t,...completionFields(skip?0:stamp),skipped:skip?stamp:0,nextId:next?.id||candidate?.id||''};
-  await commit([put('task',after),...(next?[put('task',next)]:[])]);
+  const update=put('task',after);
+  if(fromReminder)update.fromReminder=true;
+  await commit([update,...(next?[put('task',next)]:[])]);
   notify(skip?'Occurrence skipped':next?'Done · next occurrence scheduled':'Task completed',async ()=>{
     const restored=undoTaskChange(t,after,data.task.get(t.id));
     if(!restored){notify('Task changed since completion');return;}
@@ -4908,11 +4994,6 @@ function onAction(e){
     }if(settingsOrigin){settingsBack();return;}discardCaptureDraft();closeSheet();return;
     case 'capture-content':openSharedContent(undefined,null,captureDestination());return;
     case 'clear-capture-day':
-      for(const field of captureFields($('capture-title').value).fields){
-        if(!field.literal&&['planned','reminder','repeat'].includes(field.kind)){
-          $('capture-dismissed').value=JSON.stringify(toggleField(captureFieldKeys(),field));
-        }
-      }
       $('capture-plan').value='';
       $('capture-plan').dispatchEvent(new Event('input',{bubbles:true}));
       $('capture-plan').focus();return;
@@ -4986,9 +5067,12 @@ function onAction(e){
     case 'today':if(!inCalendar())state.mode='day';setDate(now(),true);return;
     case 'inline-smart':state.inlineLiteral=!state.inlineLiteral;syncInline();scheduleDraftSave();return;
     case 'inline-field':state.inlineFields=toggleField(state.inlineFields,inlinePreview().parsed.fields[Number(id)]);syncInline();scheduleDraftSave();return;
-    case 'capture-field':
-      $('capture-dismissed').value=JSON.stringify(toggleField(captureFieldKeys(),captureFields($('capture-title').value).fields[Number(id)]));
+    case 'capture-field':{
+      const field=captureFields($('capture-title').value).fields[Number(id)];
+      if(field?.literal&&!$('capture-plan').value&&['planned','reminder','repeat'].includes(field.kind))$('capture-plan-override').value='';
+      $('capture-dismissed').value=JSON.stringify(toggleField(captureFieldKeys(),field));
       capturePreview();scheduleDraftSave();return;
+    }
     case 'previous':moveDate(-1);return;
     case 'next':moveDate(1);return;
     case 'scope':{
@@ -5298,12 +5382,19 @@ function onAction(e){
         if(!task||!scopedActive(task))break;
         const today=now(), selection=task.dailySelection===today?'':today;
         await commit([put('task',{...task,dailySelection:selection})]);
-        b.textContent=selection?'Remove from Today':'Pick for Today';
-        b.setAttribute('aria-pressed',String(Boolean(selection)));
+        const refreshPick=()=>{
+          const button=$('task-form')?.querySelector('[data-action="toggle-today"]');
+          if(button?.dataset.id!==id)return;
+          const picked=data.task.get(id)?.dailySelection===now();
+          button.textContent=picked?'Remove from Today':'Pick for Today';
+          button.setAttribute('aria-pressed',String(picked));
+        };
+        refreshPick();
         notify(selection?'Added to Today':'Removed from Today',async()=>{
           const current=data.task.get(id);
           if(current?.dailySelection!==selection)return;
           await commit([put('task',{...current,dailySelection:task.dailySelection||''})]);
+          refreshPick();
           notify('Today pick restored');
         });
         break;
@@ -5714,7 +5805,13 @@ function onAction(e){
         $('notification-status').textContent=enabled?'Windows can start Kritado for a reminder while you are signed in. Keep this executable in its current folder.':'Keep Kritado in the notification area to receive reminders.';
         break;
       }
-      case 'notifications':{const status=await native('notifications');if($('notification-status'))$('notification-status').textContent=status;break;}
+      case 'notifications':{
+        const output=$('notification-status');
+        if(output)output.textContent='Checking notification access…';
+        const result=await native('notifications');
+        if(output)output.textContent=result?.message||result;
+        break;
+      }
     }
   });
 }
@@ -5775,8 +5872,8 @@ document.addEventListener('drop',e=>{
   }else if(target.dataset.id!==data.task.get(id)?.planned)void work(()=>movePlannedTask(id,target.dataset.id));
 });
 document.addEventListener('dragend',()=>{draggedTask='';clearDrop();});
-document.addEventListener('beforeinput',e=>stopOversizeJournalInput(e,e.data));
-document.addEventListener('paste',e=>stopOversizeJournalInput(e,e.clipboardData?.getData('text/plain')));
+document.addEventListener('beforeinput',e=>stopOversizeInput(e,e.data??e.dataTransfer?.getData('text/plain')));
+document.addEventListener('paste',e=>stopOversizeInput(e,e.clipboardData?.getData('text/plain')));
 function journalSelection(id) {
   const field=$('journal-field-'+id);
   if(!field)return '';
@@ -5889,6 +5986,7 @@ document.addEventListener('change',e=>{
 });
 const calendarKeySteps={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&savingEditor()){e.preventDefault();return;}
   if($('journal-leave').open||$('sync-review')?.open||$('backup-progress')?.open)return;
   if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'&&journalEditingId&&!$('sheet').open){
     e.preventDefault();
@@ -6019,11 +6117,16 @@ document.addEventListener('submit',e=>{
     if(form.id==='journal-date-form'){
       const id=form.dataset.id, day=form.elements.day.value;
       if(!validDay(day))throw new Error('Choose a valid entry date.');
+      // The commit redraws the old date, which can clear the reader's origin.
+      const origin=journalEntrySource;
       await updateJournalEntry(id,entry=>{
         if(entry.day===day)return;
         return commit([put('journal',{...entry,day,updated:Date.now()})]);
       });
-      if(currentSheet(form))openJournal(day,id);
+      if(currentSheet(form)){
+        journalEntryId=id;journalEntrySource=origin;
+        openJournal(day,id);
+      }
       notify('Entry date saved');return;
     }
     if(form.id==='journal-note-form'){
@@ -6146,7 +6249,7 @@ document.addEventListener('submit',e=>{
       if(pref.home!==preferences().home){applyHome();render();}
       closeSheet();notify('Settings saved');
     }
-  });
+  },form);
 });
 function handleLaunch(event){
   if(!state.ready){state.launch=event;return;}
@@ -6206,6 +6309,7 @@ function handleLaunch(event){
   if(event.event==='resumed'){checkDay();refreshMissed();return;}
   if(event.event==='flushJournal'){flushDrafts();return;}
   if(event.event==='systemBack'){
+    if(savingEditor())return;
     if($('backup-progress')?.open){$('backup-progress').querySelector('button').click();return;}
     if($('feature-guide').open){($('guide-back').hidden?$('guide-close'):$('guide-back')).click();return;}
     if($('sync-review')?.open)$('sync-review').close();
@@ -6222,12 +6326,22 @@ function handleLaunch(event){
     return;
   }
   if(event.event==='shareError'){notify(event.message||'The shared file could not be read.');return;}
-  if(event.event==='workspaceChanged'||event.event==='completeTask')void applyNativeChange(event);
+  if(event.event==='workspaceChanged'||event.event==='completeTask'||event.event==='reminderCompletions')void applyNativeChange(event);
 }
 async function applyNativeChange(event) {
   while(state.busy) await new Promise(resolve=>setTimeout(resolve,50));
   await work(async()=>{
     if(event.event==='workspaceChanged'){await reload();missedDirty=true;cloudSync.schedule();}
+    else if(event.event==='reminderCompletions'&&isWindows){
+      // The host removes each request atomically with the task and its next occurrence.
+      try{
+        for(let id; (id=await native('pendingReminderCompletion'));){
+          const task=data.task.get(id);
+          if(!task||!scopedActive(task))throw Error('Task changed.');
+          await advanceTask(task,false,true);
+        }
+      }catch{notify('Reminder action pending. Reopen Kritado to retry.');}
+    }
     else if(scopedActive(data.task.get(event.id)||{deleted:true})) await toggleComplete(event.id);
   });
 }
