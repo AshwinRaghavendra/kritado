@@ -52,7 +52,7 @@ for(const [range,time] of [['09:30-11:00','09:30'],['09:30 – 11:00','09:30'],[
 for(const range of ['11:30-1:00 PM','2:30-2:15 PM','09:30-09:30','6:45 PM-6:30 PM','23:45–00:15']){
   assert.equal(readCapture('Meeting on 2031-12-21 at '+range,'','2031-01-01').recommended,null,range);
 }
-for(const stamp of ['T09:30:00-11:00',' at 09:30 UTC-11:00']){
+for(const stamp of ['T09:30:00-11:00','T09:30:00.000-11:00',' at 09:30 UTC-11:00']){
   assert.equal(readCapture('Meeting on 2031-12-21'+stamp).choices[0].instant,Date.parse('2031-12-21T20:30:00Z'));
 }
 assert.equal(zoned.instant,Date.parse('2031-02-01T09:15:00Z'));

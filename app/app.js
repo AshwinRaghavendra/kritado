@@ -2879,6 +2879,12 @@ function captureFields(title) {
 }
 function capturePreview() {
   const title=$('capture-title').value, parsed=captureFields(title);
+  // Remember each suppressed token separately. Restoring one chip or choosing
+  // a date in the picker must not also restore a reminder or a recurrence.
+  if($('capture-plan-override').value==='yes'&&!parsed.planned){
+    const skipped=parsed.fields.filter(field=>field.literal).map(field=>field.key);
+    $('capture-dismissed').value=JSON.stringify([...new Set([...skipped,...captureFieldKeys()])].slice(0,32));
+  }
   const templateId=$('capture-template').value,template=taskTemplate(templateId);
   const templateInfo=$('capture-template-info');
   templateInfo.hidden=!templateId;

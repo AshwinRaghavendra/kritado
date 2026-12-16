@@ -37,7 +37,7 @@ function dates(m,today){
 // address elsewhere in an email must not supply the appointment time.
 function adjacentTime(text,start,end){
   const after=text.slice(end,end+100), before=text.slice(Math.max(0,start-64),start);
-  const clock='(\\d{1,2})(?:[:.]([0-5]\\d)(?::[0-5]\\d)?)?(?:\\s*([ap])\\.?m\\.?)?(?!\\d|[:.]\\d)';
+  const clock='(\\d{1,2})(?:[:.]([0-5]\\d)(?::[0-5]\\d(?:\\.\\d{1,9})?)?)?(?:\\s*([ap])\\.?m\\.?)?(?!\\d|[:.]\\d)';
   const zone='(?:\\s*\\(?((?:UTC|GMT)\\s*[+-]\\d{1,2}(?::?\\d{2})?|[+-]\\d{2}:?\\d{2}|[a-z_]+/[a-z_]+(?:/[a-z_]+)?|[PEMC][SD]?T|[A-Z]{1,3}[SD]T|CET|UTC|GMT|Z)\\b)?';
   // In prose "09:30-11:00" is a range. ISO timestamps and explicit
   // UTC/GMT offsets keep their original instant. Read only the start.
