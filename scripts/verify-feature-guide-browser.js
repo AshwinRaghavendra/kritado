@@ -37,6 +37,13 @@ export default async page=>{
         }
         await back.click();
       }
+      await search.fill('add section');
+      check(await topic('task-sections').count()===Number(home!=='journal'),'List section help visibility');
+      if(home!=='journal'){
+        await topic('task-sections').click();
+        check((await guide.innerText()).includes('Create section'),'Missing direct section instructions');
+        await back.click();
+      }
       await search.fill('nitya stotra');
       check(await topic('journal-books').count()===Number(home!=='tasks'),'Book search visibility');
       if(home!=='tasks'){

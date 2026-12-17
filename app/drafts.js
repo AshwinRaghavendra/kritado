@@ -9,7 +9,7 @@ export function parseDrafts(raw) {
   const entries=JSON.parse(raw);
   if(!Array.isArray(entries))throw new Error('Invalid draft storage.');
   return new Map(entries.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&
-    entry[0].length<=120&&entry[1]&&typeof entry[1].label==='string'));
+    entry[0].length<=(/^(inline|capture):section:/.test(entry[0])?177:120)&&entry[1]&&typeof entry[1].label==='string'));
 }
 
 export function removeRetiredTaskFields(drafts) {
@@ -99,7 +99,8 @@ export function readEditor(form) {
     delete values.planned;delete values.plannedTime;
   }
   if(form.id==='capture-form'){
-    return {values,steps,origin:{list:form.elements.list.dataset.fallback,day:form.elements.plan.defaultValue}};
+    return {values,steps,origin:{list:form.elements.list.dataset.fallback,day:form.elements.plan.defaultValue,
+      section:form.elements.section?.dataset.fallback||''}};
   }
   const changes=form.taskChanges;
   return changes&&(changes.files.length||changes.removed.length||changes.children.length)
@@ -154,7 +155,7 @@ export function writeEditor(form, draft, updateSections) {
     if(control.type==='checkbox'&&typeof value==='boolean')control.checked=value;
     else if(typeof value==='string'){
       if(control.tagName!=='SELECT'||[...control.options].some(option=>option.value===value))control.value=value;
-      if(field==='list'&&form.elements.section)updateSections(form);
+      if((field==='list'||field==='destinationList')&&form.elements.section)updateSections(form);
     }
   }
 }

@@ -12,7 +12,9 @@ In Journal, you can arrange saved entries into a book with its own table of cont
 
 To try the daily workflow, open **Today** in the demo. Select **Overdue**, **Due today** or **My picks** to narrow the list. Choose **Show all → Plan today** to find work that fits your time. **Pick for Today** leaves a task’s deadline and planned date in place.
 
-In the app, open **Settings → Help & privacy → Browse feature guide** and search for a word such as *template*, *waiting* or *restore*. The guide works offline and shows instructions for your device and workspace.
+To try sections, open [Weekend project](https://ashwinraghavendra.github.io/kritado/sample.html#weekend-project) in the demo. Choose **+ Add section**, name it *Finishing touches* and choose **Create section**. Add *Hang the string lights* in the new section. [Organize a list](docs/ways-to-use-kritado.md#add-a-section-to-a-list)
+
+In the app, open **Settings → Help & privacy → Browse feature guide** and search for a word such as *section*, *template*, *waiting* or *restore*. The guide works offline and shows instructions for your device and workspace.
 
 ## Planning, journaling and sync
 
