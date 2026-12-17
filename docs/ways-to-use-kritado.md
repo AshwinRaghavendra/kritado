@@ -11,7 +11,21 @@ On a phone, open **Tasks**. On desktop, use the sidebar. **Inbox** and **All tas
 3. Drag another list onto the group heading to join it. Drop it on **My lists** to take it out. You can also select the name and use **Move to**. Choose **Pinned** to keep a list at the top.
 4. Choose **Save changes** to keep the new layout, or **Cancel** to leave it as it was.
 
-A group organizes lists. A section divides tasks inside one list. To change a section name, open the list and choose **List actions → Edit list**. Choose **Manual** sorting to arrange its tasks yourself.
+### Add a section to a list
+
+A group holds lists. A section groups tasks within one list, like **Planting** and **Supplies** in the [Weekend project demo](https://ashwinraghavendra.github.io/kritado/sample.html#weekend-project).
+
+1. Open a list under **My lists**. On a phone, start in **Tasks**. If you’re already inside a section, choose the list name above it.
+2. Choose **+ Add section** by the list title. Enter a name such as *Finishing touches* and choose **Create section**.
+3. The new section opens. Add *Hang the string lights* there. To move an existing task, open it, choose **Organize → Section**, select the section and save.
+
+![Weekend project with the Add section button beside List actions and two sections expanded in the sidebar](screenshots/list-sections.png)
+
+To rename or reorder sections, open **List actions** (**…** on a phone) → **Edit list**. Clear a name to remove a section and keep its tasks in the list. Choose **Save list**. This editor also has **Add section** on earlier versions of Kritado.
+
+In the Windows sidebar or **Tasks** on your phone, select the arrow beside a list to show its sections. Choose a section to focus on it, **No section** for unassigned work, or the list name to see the whole list.
+
+**Quick Add** and **New task** use the selected section unless you change lists. The count includes each open subtask in its top-level task’s section, even when collapsed. Checklist steps don’t count.
 
 ## When you go offline
 

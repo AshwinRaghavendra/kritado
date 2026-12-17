@@ -34,7 +34,7 @@ export default async page=>{
   assert.equal(await loc('#filter-form [name=filterList]').inputValue(),'work');
   assert.equal(await loc('#search-results [data-id=personal]').count(),0);
   await close();
-  await click('#rail [data-id=work]');
+  await click('#rail [data-action=scope][data-id=work]');
   await page.setViewportSize({width:320,height:750});
   await click('[data-order=parent] summary');
   assert(await loc('[data-action=order-up][data-id=parent]').isDisabled());

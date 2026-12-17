@@ -76,7 +76,7 @@ export function reviewCapture(form,{file,picked,restore,tasks,recognize,active,s
   function optionalDetails(){
     saveLabel();
     const move=duplicate.value==='move';
-    if(f.destinationList)f.destinationList.parentElement.hidden=move||!isTask();
+    if(f.destinationList)f.destinationList.closest('[data-task-list]').hidden=move||!isTask();
     f.includeText.parentElement.hidden=move||!isTask()||!needsConsent()||!f.body.value;
     if(f.includeImage)f.includeImage.parentElement.hidden=move;
     f.place.parentElement.hidden=move||!scheduled()||!(parsed.location||f.place.value);

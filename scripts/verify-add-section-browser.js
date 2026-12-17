@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+
+export default async page=>{
+  const home=page.url();
+  const loc=s=>page.locator(s);
+  const tap=s=>loc(s).click();
+  const fits=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  for(const width of [1250,390,320]){
+    await page.setViewportSize({width,height:760});
+    await page.goto(home);
+    await fits();
+    await tap('.trial-tour a[href="sample.html#weekend-project"]');
+    await loc('#add-section').waitFor();
+    assert.equal(await loc('#calendar-heading h1').innerText(),'Weekend project');
+    assert.deepEqual(await loc('#agenda-content .group-count').allTextContents(),['3','1']);
+    await fits();
+    await tap('#add-section');
+    await loc('#section-name').fill('Discard');
+    await tap('#section-form [data-action=cancel]');
+    assert.equal(await loc('#sections-projects button').count(),2);
+    await tap('#add-section');
+    await loc('#section-name').fill('No section');
+    await loc('#section-name').press('Enter');
+    await loc('#form-error').waitFor();
+    assert.match(await loc('#form-error').innerText(),/Choose another name/);
+    await loc('#section-name').fill(' Planting ');
+    await loc('#section-name').press('Enter');
+    await loc('#form-error').waitFor();
+    assert.match(await loc('#form-error').innerText(),/already has a section/);
+    await loc('#section-name').fill('Finishing touches');
+    await tap('#section-form [type=submit]');
+    await loc('#sheet').waitFor({state:'hidden'});
+    assert.equal(await loc('#calendar-heading h1').innerText(),'Finishing touches');
+    assert.equal(await loc('#add-section').isVisible(),false);
+    await fits();
+    await loc('#inline-title').fill('Hang the string lights');
+    await loc('#inline-title').press('Enter');
+    await loc('#agenda-content').getByText('Hang the string lights',{exact:true}).waitFor();
+    assert.equal(await loc('#toast-text').textContent(),'Task added to Finishing touches');
+    assert.deepEqual(await loc('#sections-projects small').allTextContents(),['3','1','1']);
+    await tap('.section-back');
+    assert.deepEqual(await loc('#agenda-content .group-count').allTextContents(),['3','1','1']);
+    if(width<691)await tap('.mobile-nav [data-action=tasks-home]');
+    await tap('#rail [data-action=scope][data-id=home]');
+    await tap('#add-section');
+    await loc('#section-name').fill('First section');
+    await tap('#section-form [type=submit]');
+    await loc('.section-back').waitFor();
+    assert.equal(await loc('#calendar-heading h1').innerText(),'First section');
+    assert.deepEqual(await loc('#sections-home small').allTextContents(),['2','0']);
+    if(width<691)await tap('.mobile-nav [data-action=tasks-home]');
+    await tap('#rail [data-action=scope][data-id=inbox]');
+    assert.equal(await loc('#add-section').isVisible(),false);
+  }
+};

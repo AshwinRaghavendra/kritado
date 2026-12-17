@@ -12,7 +12,7 @@ export default async page=>{
     await tap('#list-order button[type=submit]');
     await page.locator('#sheet').waitFor({state:'hidden'});
   };
-  const names=()=>page.locator('#rail-list-rows .scope').evaluateAll(nodes=>nodes.map(node=>node.title));
+  const names=()=>page.locator('#rail-list-rows [data-action=scope]').evaluateAll(nodes=>nodes.map(node=>node.title));
   await tasks();
   const initial=await names();
   assert(initial.length>=3);
@@ -44,7 +44,7 @@ export default async page=>{
   await save();
   assert.deepEqual(await names(),[initial[2],initial[0],initial[1]]);
   await tap('#rail-list-rows summary');
-  await tap('#rail-list-rows .list-group .scope >> nth=0');
+  await tap('#rail-list-rows .list-group [data-action=scope] >> nth=0');
   await tasks();
   assert.deepEqual(await names(),[initial[2],initial[0],initial[1]]);
   await edit();
@@ -62,7 +62,7 @@ export default async page=>{
   await page.locator('.order-fields [name=label]').fill('Everyday');
   await save();
   assert.deepEqual(await names(),[initial[1]+' (pinned)',initial[0],'Everyday']);
-  assert.equal(await page.locator('#rail-list-rows .list-group .scope').count(),1);
+  assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').count(),1);
   await edit();
   const drag=async(name,destination)=>{
     const source=await page.locator('.order-row:has([aria-label="Edit '+name+'"]) .order-grip').boundingBox();
@@ -76,6 +76,6 @@ export default async page=>{
   assert.equal(await page.locator('.order-child').count(),2);
   await drag(initial[0],'[data-root]');
   await save();
-  assert.equal(await page.locator('#rail-list-rows .list-group .scope').count(),1);
-  assert.equal(await page.locator('#rail-list-rows .list-group .scope').getAttribute('title'),'Everyday');
+  assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').count(),1);
+  assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').getAttribute('title'),'Everyday');
 };

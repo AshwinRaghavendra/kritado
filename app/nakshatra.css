@@ -6,6 +6,7 @@
   font-family:"Cormorant Garamond"; src:url("fonts/CormorantGaramond-Italic.ttf") format("truetype");
   font-style:italic; font-weight:300 700; font-display:swap;
 }
+:root[data-palette=nakshatra]:not([data-theme=dark]) { --editor-fill:var(--rail); }
 :root[data-font=tiro] { --font-ui:"Tiro Sanskrit",serif; }
 :root[data-palette=nakshatra][data-font=tiro] :is(h1,h2,h3,.brand,.mobile-brand,.appearance-preview strong,.journal-timeline-entry strong,.book-title,.journal-read-title):not(.rail-label) {
   font-family:"Cormorant Garamond","Tiro Sanskrit",serif; font-style:italic; font-weight:600;

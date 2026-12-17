@@ -88,4 +88,20 @@ export default async function run(page){
   }
   await close();
   assert.equal(await entry.inputValue(),'Leave the notes for Friday.');
+  // Large type stacks status under Save. The keyboard leaves little vertical space.
+  await resize(320,360);
+  await page.evaluate(async()=>{
+    Object.assign(document.documentElement.dataset,{font:'noto',text:'large'});
+    await document.fonts.ready;
+  });
+  const layout=await el('.writing-entry .journal-card').evaluate(card=>{
+    const status=card.querySelector('.journal-status');
+    return {
+      status:status.offsetHeight,
+      line:parseFloat(getComputedStyle(status).lineHeight),
+      writing:card.querySelector('.journal-page-scroll').clientHeight,
+    };
+  });
+  assert(layout.status>0&&layout.status<=2*layout.line+1&&layout.writing>=120,
+    'Save status must leave room to write '+JSON.stringify(layout));
 }

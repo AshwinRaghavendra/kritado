@@ -106,14 +106,26 @@ export const taskLessons = [
   },
   {
     id: 'task-lists',
-    title: "Organize lists and sections",
+    title: "Organize lists and groups",
     requires: ['tasks'],
     steps: [
-      "On a phone, open Tasks. On desktop, use the sidebar. Choose the plus beside My lists and give the list a name and color. Use Add section to divide tasks within the list. Open Organize in a task to change its list or section.",
+      "Open Tasks on your phone or use the desktop sidebar. Under My lists, open a list or choose + to create one.",
       "Choose Edit beside My lists. Drag a list or group to reorder it, or use the arrows. Drop a list on a group heading to move it in, or on My lists to move it out.",
       "Select a name to rename it. For a list, use Move to for an existing group, New group or Pinned. Choose Done, then Save changes. Cancel leaves the saved order intact.",
       "Open the list’s actions → Edit list to change its sort order. With Manual, tap the arrows beside a task and choose Move up or Move down. Subtasks stay with their parent.",
       "Duplicate saved list makes a copy of its open tasks without their reminders. Remove list moves the original list’s tasks to Inbox after you confirm."
+    ]
+  },
+  {
+    id: 'task-sections',
+    title: "Add a section to a list",
+    requires: ['tasks'],
+    steps: [
+      "Open a list under My lists in the sidebar or under Tasks on your phone. If you’re in a section, tap the list name above it.",
+      "Choose + Add section by the list title. Name it and choose Create section. It opens ready for your first task.",
+      "To move an existing task, open it and choose Organize → Section. Select a section and save.",
+      "Use the arrow beside a list to see its sections. Select the list name to see everything. Counts include open subtasks, even when collapsed. Checklist steps are separate.",
+      "To rename, reorder or remove sections, choose List actions (… on a phone) → Edit list. Clear a section’s name to remove it. Its tasks stay in the list. Choose Save list."
     ]
   },
   {

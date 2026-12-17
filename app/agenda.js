@@ -33,6 +33,41 @@ export function listHierarchy(rows) {
   return {parents,children};
 }
 
+// A subtask is displayed under its open parent, even if its own saved section
+// differs. Follow the same tree for filtering and counts, including collapsed rows.
+export function listSummary(rows,lists){
+  const counts=new Map(), sections=new Map(), membership=new Map();
+  let noDate=0;
+  for(const list of lists.values()){
+    if(list.sections?.length)sections.set(list.id,new Map([['',0],...list.sections.map(s=>[s.id,0])]));
+  }
+  const nested=[];
+  function place(task,section){
+    membership.set(task.id,section);
+    if(!scopedActive(task))return;
+    const group=sections.get(task.listId);
+    group.set(section,group.get(section)+1);
+  }
+  for(const task of rows){
+    if(scopedActive(task)){
+      counts.set(task.listId,(counts.get(task.listId)||0)+1);
+      if(!task.planned&&!task.due)noDate++;
+    }
+    if(sections.has(task.listId)&&!task.deleted)nested.push(task);
+  }
+  if(nested.length){
+    const {parents,children}=listHierarchy(nested);
+    const pending=nested.filter(t=>!parents.has(t.id));
+    while(pending.length){
+      const task=pending.pop(), parent=parents.get(task.id);
+      const own=sections.get(task.listId).has(task.section)?task.section:'';
+      place(task,parent?membership.get(parent):own);
+      for(const child of children.get(task.id)||[])pending.push(child);
+    }
+  }
+  return {counts,noDate,sections,membership};
+}
+
 export function repeatSeries(task){
   if(task.series)return task.series;
   return (task.repeat&&task.repeat!=='none')||task.nextId?task.id:'';
