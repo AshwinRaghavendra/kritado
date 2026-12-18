@@ -4,6 +4,8 @@ import {Journal} from '../app/journal.js';
 import {makeTask,weekStart,shiftDay} from '../app/model.js';
 import {dailyBrief,overview} from '../app/planning.js';
 import {createPlanningPanel} from '../app/planning-panel.js';
+import {bookMarkdown,chapterTitle} from '../app/books.js';
+import {previewSlice} from '../app/ui.js';
 
 const day='2026-12-17',yesterday=shiftDay(day,-1),tomorrow=shiftDay(day,1);
 const task=(id,options)=>makeTask(id,{id,...options});
@@ -79,6 +81,23 @@ test('Briefs never read beyond task or journal scope and omit hidden, deleted an
   });
   assert.doesNotMatch(tasksOnly.briefHtml(day,'all','journal'),/brief-save|brief-entry/);
   assert.match(tasksOnly.briefHtml(day),/data-id="due"/);
+});
+
+test('Untitled journal previews, Daily brief drafts and book headings keep complete Unicode characters',()=>{
+  const journal=entries();
+  const entry=journal.records.get('j:personal');
+  const panel=createPlanningPanel({tasks:()=>[],calendarWeekStart:weekStart,
+    preferences:()=>({home:'journal',journalPreviews:true}),journal});
+  for(const length of [118,119]){
+    const prefix='x'.repeat(length);
+    entry.body=prefix+'🌲trail';
+    const expected=length===118?prefix+'🌲':prefix;
+    assert.equal(chapterTitle(entry),expected);
+    assert(panel.briefText(day).includes('• '+expected+' · '));
+    const markdown=bookMarkdown({name:'Walks',entries:{[entry.id]:1}},journal.records);
+    assert(markdown.includes('## '+expected+'\n\n'+entry.body));
+  }
+  assert.equal(previewSlice('🌳trail🌲',1,8),'trail');
 });
 
 test('Daily snapshots are short and respect the active list, date and calendar layer',()=>{

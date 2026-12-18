@@ -1,4 +1,4 @@
-import {$,escape,fmt,formError,icon} from './ui.js';
+import {$,escape,fmt,formError,icon,previewSlice} from './ui.js';
 import {boundedText,MAX_BOOK_ENTRIES} from './phase1.js';
 
 import {mediaText} from './journal-media.js';
@@ -9,7 +9,8 @@ const compareId=(a,b)=>a<b?-1:a>b?1:0;
 export function chapterTitle(entry){
   if(entry.title?.trim())return entry.title.trim();
   const body=mediaText(entry,()=>null);
-  const title=body.replace(/^\[Attachment\]\s*/gm,'').trim().split('\n',1)[0].slice(0,120);
+  const firstLine=body.replace(/^\[Attachment\]\s*/gm,'').trim().split('\n',1)[0];
+  const title=previewSlice(firstLine,0,120);
   return title||(entry.attachments?.length?'Attached media':'Untitled entry');
 }
 const orderedIds=entries=>Object.keys(entries).sort((a,b)=>entries[a]-entries[b]||compareId(a,b));
@@ -225,7 +226,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       const linked=data.book.get(book.id)?.entries||{};
       const candidates=journal.search(date?'':query,'','',limit+1,entry=>available(entry.id)&&!Object.hasOwn(linked,entry.id)&&(!date||entry.day.startsWith(query)),{includeBookOnly:true});
       const rows=candidates.slice(0,limit).map(entry=>{
-        const snippet=entry.title&&entry.body?mediaText(entry,id=>data.attachment.get(id)?.name).trimStart().slice(0,100).replace(/\s+/g,' ').trim():'';
+        const snippet=entry.title&&entry.body?previewSlice(mediaText(entry,id=>data.attachment.get(id)?.name).trimStart(),0,100).replace(/\s+/g,' ').trim():'';
         return '<label class="book-entry-option"><input type="checkbox" name="entry" value="'+escape(entry.id)+'"'+
           (selected.has(entry.id)?' checked':'')+'><span><strong>'+escape(chapterTitle(entry))+'</strong><small>'+
           escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+(entry.bookOnly?' · Book only':'')+(snippet?' · '+escape(snippet):'')+'</small></span></label>';

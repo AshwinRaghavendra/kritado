@@ -12,7 +12,7 @@ import {syncDigest} from './sync-crypto.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
 import {recordClock,recordedAt,completionDay,completionFields} from './record-time.js';
 import {calendarStream,activityDays,creationDay} from './activity.js';
-import {$,escape,fmt,longDate,now,formatClock,formError,icon} from './ui.js';
+import {$,escape,fmt,longDate,now,formatClock,formError,icon,previewSlice} from './ui.js';
 import {calendarGrid,weekLabel} from './calendar-view.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
 import {setupSettingsHelp,explainSettingsChoice,fillSettingsHints} from './settings-help.js';
@@ -2196,7 +2196,7 @@ function renderJournalLibrary() {
       rows.push('<article class="journal-timeline-row">'+
         '<button type="button" class="journal-timeline-entry" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
         '<span class="journal-row-heading"><strong dir="auto">'+escape(entry.title||journalKind(entry))+'</strong><time>'+escape(recordClock(entry))+'</time></span>'+
-        (excerpt?'<span class="journal-preview" dir="auto">'+escape(excerpt.slice(0,240)+(excerpt.length>240?'…':''))+'</span>':'')+
+        (excerpt?'<span class="journal-preview" dir="auto">'+escape(previewSlice(excerpt,0,240)+(excerpt.length>240?'…':''))+'</span>':'')+
         (entry.attachments?.length?'<span class="journal-timeline-meta">'+entry.attachments.length+' attached</span>':'')+
         '</button></article>');
     }
@@ -2542,7 +2542,7 @@ function renderJournalSearch(showMore=false) {
 function journalExcerpt(value,query) {
   const body=value.trim().replace(/\s+/g,' ');
   const start=Math.max(0,body.toLowerCase().indexOf(query.trim().toLowerCase())-24);
-  return (start?'…':'')+body.slice(start,start+120)+(body.length>start+120?'…':'');
+  return (start?'…':'')+previewSlice(body,start,start+120)+(body.length>start+120?'…':'');
 }
 
 function openJournalExport() {

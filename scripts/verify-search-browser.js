@@ -9,6 +9,7 @@ export default async page=>{
       return [
         {kind:'settings',value:{id:'preferences',home:'${home}',welcomeSeen:true,journalPreviews:false}},
         {kind:'task',value:makeTask('Garden supplies',{id:'supplies',tags:['garden']})},
+        {kind:'journal',value:makeJournal('2026-12-01',{id:'j:chapter',title:'Garden chapter',body:'Private garden text',tags:['garden'],bookOnly:true})},
         {kind:'journal',value:makeJournal('2026-12-01',{id:'j:garden',title:'My garden',body:'Private text',tags:['garden']})},
         {kind:'journal',value:makeJournal('2026-11-15',{id:'j:walk',title:'Garden walk',body:'Private text',tags:['walk']})}
       ];
@@ -27,6 +28,7 @@ export default async page=>{
   await el('#search-results .task-body').waitFor();
   await el('#journal-search-results .journal-result').first().waitFor();
   assert.equal(await el('#journal-search-results .journal-result').count(),2);
+  assert.equal(await el('#journal-search-results [data-id="j:chapter"]').count(),0);
   assert(!await el('.journal-preview').count());
   assert.equal(await el('#sheet input[type=search]:visible').count(),1);
   await el('#journal-search-results [data-id="j:garden"]').click();
@@ -71,5 +73,11 @@ export default async page=>{
     await action('search').click();
     assert.equal(await both.count(),0);
     assert.equal(await el('#search-in-'+home).count(),1);
+    if(home==='journal'){
+      await el('#journal-query').fill('Private');
+      await el('#journal-search-results [data-id="j:walk"]').waitFor();
+      assert.equal(await el('#journal-search-results .journal-result').count(),2);
+      assert.equal(await el('#journal-search-results [data-id="j:chapter"]').count(),0);
+    }
   }
 };
