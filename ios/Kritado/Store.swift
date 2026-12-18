@@ -392,7 +392,7 @@ final class Store {
         return enabled
     }
 
-    func commit(_ data: [String: Any]) throws {
+    func commit(_ data: [String: Any], assistant: AssistantTicket? = nil) throws {
         guard let upsert = data["upsert"] as? [[String: Any]], let drop = data["drop"] as? [[String: Any]], upsert.count <= 100000, drop.count <= 100000 else { throw HostError(message: "Invalid workspace commit.") }
         let replace = data["replace"] as? Bool == true
         let journalsChanged = replace || upsert.contains { $0["kind"] as? String == "journal" } || drop.contains { $0["kind"] as? String == "journal" }
@@ -464,6 +464,11 @@ final class Store {
             if !tag.isEmpty && !replace { reloadTag = try refreshTagPreview() }
             if listsChanged && hasSticky && !replace { reloadLists = try refreshListWidgets() }
             if let sync { try updateSync(sync) }
+            if replace { try saveAssistantState(nil) }
+            else if let state = data["assistantState"] as? String { try saveAssistantState(state) }
+            if let id = data["assistantTicket"] as? String, assistant?.valid(id) != true {
+                throw HostError(message: "Request expired.")
+            }
             try execute("COMMIT")
             if reloadLists { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind) }
             if reloadSticky { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind) }

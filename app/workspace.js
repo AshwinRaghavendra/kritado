@@ -18,7 +18,7 @@ export async function loadWorkspace() {
   for(const {kind,value} of prompts)data[kind].set(value.id,value);
 }
 
-export async function commitWorkspace(updates,drop,journalChanged) {
+export async function commitWorkspace(updates,drop,journalChanged,assistant) {
   const upsert=updates.map(row=>{
     const value=currentRecord(row.kind,row.value);
     if(value!==row.value)row={...row,value};
@@ -36,7 +36,7 @@ export async function commitWorkspace(updates,drop,journalChanged) {
     const task=data.task.get(id);
     return task?{id,completed:task.completed,deleted:task.deleted,skipped:task.skipped||0}:{id,absent:true};
   }) : [];
-  await native('commit',{upsert,drop,checks});
+  await native('commit',{upsert,drop,checks,...assistant});
   applyWorkspaceChanges(upsert,drop,journalChanged);
 }
 

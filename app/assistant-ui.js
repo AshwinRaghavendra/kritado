@@ -1,0 +1,162 @@
+import schema from './assistant-schema.js';
+import {createAssistants,accessState,ordinary,removeGrant,listFor,projectEntries} from './assistant.js';
+import {$,escape,previewSlice} from './ui.js';
+
+const action=(key,label,id='',style='quiet')=>'<button type="button" class="'+style+'" data-assistant="'+key+'" data-key="'+escape(id)+'">'+escape(label)+'</button>';
+const note=text=>'<p class="hint">'+escape(text)+'</p>';
+const toggle=(name,label,hint)=>'<div><label class="check-label"><input type="checkbox" name="'+name+'"> '+label+'</label>'+note(hint)+'</div>';
+const choose=(name,label,items,hint)=>'<div><label>'+label+'<select name="'+name+'"><option value="">No access</option>'+
+  items.map(item=>'<option value="'+escape(item.id)+'">'+escape(item.name)+'</option>').join('')+'</select></label>'+note(hint)+'</div>';
+const formats=['Codex','Claude Code','Claude Desktop','VS Code','Cursor','Hermes','CLI'];
+function clientConfig(command,grant,format){
+  const {id}=grant;
+  const args=['mcp','--connection',id], name='kritado-'+id.slice(0,8);
+  const server={command,args}, quote=JSON.stringify;
+  if(format==='Codex')return '[mcp_servers.'+name+']\ncommand = '+quote(command)+'\nargs = '+quote(args);
+  if(format==='Claude Code'||format==='CLI'){
+    const exe="'"+command.replaceAll("'","''")+"'";
+    const check=grant.listId?'tasks today':grant.bookId?'projects list':'books list';
+    return format==='CLI'?'& '+exe+' '+check+' --connection '+id+' --json':
+      'claude mcp add --transport stdio --scope user '+name+' -- '+exe+' '+args.join(' ');
+  }
+  if(format==='Hermes')return 'mcp_servers:\n  '+name+':\n    command: '+quote(command)+'\n    args: '+quote(args);
+  const group=format==='VS Code'?'servers':'mcpServers';
+  return JSON.stringify({[group]:{[name]:format==='VS Code'?{type:'stdio',...server}:server}},null,2);
+}
+function permissionForm(data,info){
+  const lists=[{id:'inbox',name:'Inbox'},...[...data.list.values()].filter(l=>listFor(data,l.id))];
+  const books=[...data.book.values()];
+  const entries=[...data.journal.values()].filter(ordinary).sort((a,b)=>b.updated-a.updated)
+    .map(e=>({id:e.id,name:e.day+' · '+(e.title||previewSlice(e.body,0,60)||'Untitled')}));
+  return '<form id="assistant-permissions" class="assistant-panel">'+
+    (info.system?note('This permission applies to '+info.system+' on this device.'):
+      '<div><label>Connection name<input required name="label" maxlength="48" placeholder="e.g. Codex"></label>'+note('Shown on updates and in recent changes. Use a different name for each client.')+'</div>')+
+    choose('listId','Task list',lists,'Read tasks, notes and steps in this list.')+
+    '<div data-if="listId" hidden>'+toggle('add','Add tasks','Create tasks in this list, including reminders you request.')+
+    toggle('edit','Plan and complete','Reschedule plans and complete tasks, including repeating ones.')+'</div>'+
+    (books.length?choose('bookId','Project book',books,'Read all book-only entries here, including future ones. Ordinary entries stay private.')+
+      '<div data-if="bookId" hidden>'+toggle('log','Save updates','Keep short updates in a daily book-only chapter.')+
+      choose('requestsListId','Questions for me',lists,'Create a task here for each new question. This grants no other access to the list.')+
+      toggle('muted','Hide from Daily brief','Leave this book out of the optional project summary.')+'</div>':
+      note('To share project updates, first create a book in Journal.'))+
+    '<details><summary>Personal journal</summary><div class="assistant-panel">'+
+    toggle('capture','Add entries','Save new writing without reading your journal.')+
+    toggle('search','Search titles','Return matching titles and dates from your personal timeline.')+
+    choose('entryId','Read one entry',entries,'Share the current text and future edits of this entry only.')+
+    (books.length?'<div data-if="entryId" hidden>'+choose('filingBookId','File this entry',books,'Allow adding the selected entry to this book. It stays in your timeline.')+'</div>':'')+
+    '</div></details>'+note('Allowed changes take effect without asking each time. Only grant what you need.')+
+    '<div class="form-actions">'+action('cancel','Cancel')+'<button class="primary" type="submit" data-assistant="connect">Connect</button></div></form>';
+}
+function describe(g,data){
+  const tasks=g.listId&&listFor(data,g.listId);
+  const labels=[];
+  if(g.listId)labels.push('Tasks · '+(tasks?.name||'Unavailable')+' ('+['read',g.add&&'add',g.edit&&'plan and complete'].filter(Boolean).join(', ')+')');
+  if(g.bookId)labels.push('Book · '+(data.book.get(g.bookId)?.name||'Unavailable')+(g.log?' (read and update)':' (read)')+(g.muted?' · hidden in brief':''));
+  if(g.requestsListId)labels.push('Questions → '+(listFor(data,g.requestsListId)?.name||'Unavailable'));
+  if(g.capture)labels.push('Add journal entries');
+  if(g.search)labels.push('Search personal titles');
+  if(g.entryId){
+    const entry=data.journal.get(g.entryId);
+    labels.push('Read · '+(ordinary(entry)?entry.title||entry.day:'Unavailable'));
+    if(g.filingBookId)labels.push('File in · '+(data.book.get(g.filingBookId)?.name||'Unavailable'));
+  }
+  return labels.map(note).join('');
+}
+
+export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,refresh}){
+  const service=createAssistants({schema,data,native,commit,busy,carry});
+  const read=()=>native('assistantInfo');
+  async function save(state){
+    await native('assistantConfigure',{state:JSON.stringify(state)});
+    refresh(state);
+  }
+  async function show(){
+    const info=await read(),state=accessState(info);
+    if(!info.available||!$('sheet').open)return;
+    const connected=state.connections.length>0, canAdd=info.system?!connected:state.connections.length<12;
+    const connections=state.connections.map(g=>'<section><h3>'+escape(g.label)+'</h3>'+describe(g,data)+
+      (!info.system?action('config','Set up client',g.id):'')+action('remove','Disconnect',g.id)+'</section>').join('');
+    const changes=state.receipts.map(r=>{
+      const g=state.connections.find(c=>c.id===r.connectionId);
+      return '<li>'+escape(g?.label)+' · '+escape(r.tool.replaceAll('_',' '))+
+        note(new Date(r.at).toLocaleString())+(r.undone?'Undone':service.canUndo(r)?action('undo','Undo',service.keyFor(r)):'')+'</li>';
+    }).join('');
+    draw('<div id="assistant-panel" class="assistant-panel">'+
+      '<div>'+note('Only connected clients can use the lists and entries you select on this device. A client may send that content to its provider.')+
+      note((info.system?'Keep Kritado open and unlocked for '+info.system+'.':'Keep Kritado open. Confirm the first connection in the app.')+' Close settings before making changes.')+'</div>'+
+      connections+(canAdd?action(connected?'add':'enable',connected?'Another connection':'Choose access','','primary'):'')+
+      (changes?'<details><summary>Recent changes</summary>'+note('Up to 100 changes from the last seven days. Undo is available for recent changes in this session.')+
+        '<ul>'+changes+'</ul></details>':'')+
+      (connected?action('disable','Turn off all access')+note('Disconnects clients and clears recent changes on this device. Your tasks and entries stay in Kritado.'):'')+
+      '<div id="assistant-detail" hidden></div></div>');
+    const panel=$('assistant-panel'),detail=$('assistant-detail');
+    function showDetail(html){
+      for(const child of panel.children)child.hidden=child!==detail;
+      detail.innerHTML=html;
+      detail.querySelector('input,select,button')?.focus();
+    }
+    panel.addEventListener('click',event=>{
+      const button=event.target.closest('[data-assistant]');
+      if(!button)return;
+      const {assistant:key,key:id}=button.dataset;
+      if(key==='connect')return;
+      if(key==='enable'||key==='add'){
+        showDetail(permissionForm(data,info));
+        const form=$('assistant-permissions');
+        form.onchange=()=>{
+          for(const block of form.querySelectorAll('[data-if]'))block.hidden=!form.elements[block.dataset.if].value;
+        };
+        form.onsubmit=event=>{
+          event.preventDefault();
+          const f=form.elements, label=info.system||f.label.value.trim();
+          if(!label||/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(label)||state.connections.some(g=>g.label===label)){
+            notify('Choose a unique connection name.');return;
+          }
+          const grant={id:info.systemId||crypto.randomUUID(),label,listId:f.listId.value,
+            capture:f.capture.checked,search:f.search.checked,entryId:f.entryId.value,bookId:f.bookId?.value||''};
+          if(grant.listId)Object.assign(grant,{add:f.add.checked,edit:f.edit.checked});
+          if(grant.bookId)Object.assign(grant,{log:f.log.checked,requestsListId:f.requestsListId.value,muted:f.muted.checked});
+          if(grant.entryId)grant.filingBookId=f.filingBookId?.value||'';
+          if(!grant.listId&&!grant.bookId&&!grant.entryId&&!grant.search&&!grant.capture){notify('Choose at least one permission.');return;}
+          void work(async()=>{
+            const latest=accessState(await read());
+            if(JSON.stringify(state.connections)!==JSON.stringify(latest.connections))return show();
+            await save({...latest,enabled:true,connections:[...latest.connections,grant]});
+            await show();
+          });
+        };
+        return;
+      }
+      if(key==='config'){
+        showDetail('<div class="assistant-panel"><label>Client<select id="assistant-format">'+formats.map(name=>'<option>'+name+'</option>').join('')+'</select></label>'+
+          note('Use your personal config. Run command examples in PowerShell. Never commit this to a shared project.')+
+          '<textarea id="assistant-config" rows="7" readonly aria-label="Client configuration"></textarea>'+
+          '<div class="form-actions">'+action('cancel','Back')+action('copy','Copy','','primary')+'</div></div>');
+        const select=$('assistant-format');
+        select.onchange=()=>{$('assistant-config').value=clientConfig(info.command,state.connections.find(g=>g.id===id),select.value);};
+        select.onchange();return;
+      }
+      void work(async()=>{
+        if(key==='copy'){
+          await native('copyText',{text:$('assistant-config').value});notify('Copied');return;
+        }
+        if(key==='disable'||key==='remove'){
+          const latest=accessState(await read());
+          await save(key==='disable'?accessState(null):removeGrant(latest,id));
+          service.forget();
+        }
+        if(key==='undo'){
+          try{await service.revert(id);notify('Change undone');}
+          catch{notify('This item changed or is in use. Nothing was undone.');}
+        }
+        await show();
+      });
+    });
+  }
+  async function projects(){
+    const ids=refresh(accessState(await read()));
+    const books=ids.map(id=>data.book.get(id)).filter(Boolean);
+    return books.map(book=>({book,entry:projectEntries(data,book)[0]})).filter(r=>r.entry);
+  }
+  return {...service,show,projects};
+}

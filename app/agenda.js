@@ -92,6 +92,7 @@ export function isOverdue(task,date,time) {
 }
 
 // A task can match several groups. Actual Today gives deadlines the first row.
+export const dayOrder=['overdue','due','picks','planned','reminders','checkBacks','missed'];
 export function tasksForDay(rows,date,{today=false,time='',carryPlans=false}={}) {
   const groups={picks:[],planned:[],due:[],reminders:[],overdue:[],missed:[],checkBacks:[]};
   for(const task of rows){

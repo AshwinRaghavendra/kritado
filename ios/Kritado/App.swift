@@ -65,6 +65,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.deliverLaunch(["event": "showJournalEntry", "id": id])
         return true
     }
+    func sceneWillResignActive(_ scene: UIScene) { AssistantBridge.shared.cancel() }
     func sceneDidBecomeActive(_ scene: UIScene) {
         (window?.rootViewController as? HostController)?.refreshReminders()
         if let host = window?.rootViewController as? HostController, host.webReady {
@@ -327,11 +328,28 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     throw HostError(message: "Invalid widget selection.")
                 }
                 value = try await workspace.perform { try $0.setStickyNote(id: noteID, enabled: enabled) }
+            case "assistantInfo":
+                let state = try await workspace.perform { try $0.readAssistantState() }
+                AssistantBridge.shared.activate(state)
+                value = ["available": true, "state": state as Any? ?? NSNull(),
+                         "system": "Siri and Shortcuts", "systemId": "ios-system"] as [String: Any]
+            case "assistantConfigure":
+                guard UIApplication.shared.isProtectedDataAvailable, view.window?.windowScene?.activationState == .foregroundActive,
+                      let state = data["state"] as? String else { throw HostError(message: "Unlock this device to change assistant access.") }
+                AssistantBridge.shared.cancel()
+                try await workspace.perform { try $0.saveAssistantState(state) }
+                AssistantBridge.shared.activate(state)
+                value = true
+            case "assistantReply":
+                try AssistantBridge.shared.reply(data)
+                value = true
             case "commit":
+                let ticket = try AssistantBridge.shared.authorize(data)
                 let refresh = try await workspace.perform { store in
-                    try store.commit(data)
+                    try store.commit(data, assistant: ticket)
                     return Store.affectsReminders(data)
                 }
+                if data["replace"] as? Bool == true { AssistantBridge.shared.activate(nil) }
                 if refresh { reminders.schedule(replacing: data["replace"] as? Bool == true) }
                 value = true
             case "archiveBegin", "archivePart", "archiveEnd":
@@ -391,6 +409,8 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
                 try await workspace.perform { try $0.writeDrafts(drafts) }; value = true
             case "ready":
+                let settings = try? await workspace.perform { try $0.readAssistantState() }
+                AssistantBridge.shared.activate(settings)
                 webReady = true
                 value = pendingLaunch as Any? ?? NSNull()
                 pendingLaunch = nil

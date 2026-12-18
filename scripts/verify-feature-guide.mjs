@@ -11,6 +11,7 @@ const reached=new Set();
 for(const platform of ['trial','windows','android','ios']){
   const modes=platform==='ios'?[{}, {sync:true}, {todoImport:true}, {sync:true,todoImport:true}]:
     [{sync:platform!=='trial',todoImport:platform!=='trial'}];
+  if(platform!=='trial')modes.push({assistant:true});
   for(const services of modes){
     for(const home of ['tasks','journal','both']){
       const groups=guideSections(home,platform,services);
@@ -19,6 +20,7 @@ for(const platform of ['trial','windows','android','ios']){
       assert.equal(visible.has('task-repeat'),home!=='journal');
       assert.equal(visible.has('journal-task-links'),home==='both');
       assert.equal(visible.has('workspace-sync'),Boolean(services.sync));
+      assert.equal(visible.has('assistant-access'),Boolean(services.assistant));
       assert.equal(visible.has('todo-account-import'),home!=='journal'&&Boolean(services.todoImport));
       for(const [host,id] of [['ios','ios-sticky-choice'],['windows','windows-journal-sticky'],['android','android-journal-sticky']]){
         assert.equal(visible.has(id),home!=='tasks'&&platform===host,id);

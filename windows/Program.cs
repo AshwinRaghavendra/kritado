@@ -90,6 +90,7 @@ namespace Kritado {
         [DllImport("user32.dll",SetLastError=true)]
         private static extern bool PostMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
         private bool ready,exiting,checking,working;
+        private readonly AssistantBridge assistants;
         private string latestReminder;
         private bool latestFocus;
         private ReminderWindow reminderWindow;
@@ -131,6 +132,7 @@ namespace Kritado {
             BackColor=Color.White;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;
             store=new Store(Path.Combine(profile,"kritado.sqlite3"));
+            assistants=new AssistantBridge(this,store,profile,Emit,()=>!ready||working||exiting||signingIn);
             stickyNotes=new StickyJournalWindows(store,this,id=>{Reveal();Emit(new{@event=id==""?"showJournalTag":"showJournalEntry",id=id});});
             Font=appFonts.For(store.FontPreference());
             widgetPreference=Path.Combine(profile,"widget-source.txt");
@@ -174,6 +176,7 @@ namespace Kritado {
                 }
             };
             FormClosed+=(s,e)=>{
+                assistants.Dispose();
                 timer.Stop();if(checklist!=null)checklist.Dispose();if(reminderWindow!=null)reminderWindow.Dispose();
                 stickyNotes.Dispose();
                 if(checklistShare!=null)checklistShare.Dispose();
@@ -347,6 +350,9 @@ namespace Kritado {
                 if(id<=0)return;
                 var data=Store.Object(request["data"]);
                 string command=Store.Read(request,"command");
+                if(command=="assistantReply"){
+                    Reply(new{id=id,ok=true,value=assistants.Reply(data)});return;
+                }
                 if(command=="googleDriveAuthorize"||command=="googleDriveRequest"||command=="googleDriveDisconnect"||
                    command=="googleDriveCommit"||command=="googleDriveCancel"){
                     await googleLock.WaitAsync();
@@ -403,6 +409,8 @@ namespace Kritado {
                 }
                 object value;
                 switch(command){
+                    case "assistantInfo":value=assistants.Info();break;
+                    case "assistantConfigure":assistants.Configure(Store.Read(data,"state"));value=true;break;
                     case "googleDriveCapability":value=googleDrive.Available;break;
                     case "ready":
                         if(!ready&&!wakeOnly){
@@ -462,7 +470,9 @@ namespace Kritado {
                         HashSet<string> changed;
                         await reminderGate.WaitAsync();
                         try{
-                            changed=await Task.Run(()=>store.Commit(data));
+                            assistants.ValidateCommit(data);
+                            changed=await Task.Run(()=>store.Commit(data,()=>assistants.ValidateCommit(data)));
+                            if(Store.Flag(data,"replace"))assistants.Reset();
                             if(reminderWindow!=null&&!reminderWindow.IsDisposed&&(changed.Contains("task")||changed.Contains("settings")))
                                 reminderWindow.Reconcile(store,Store.Flag(data,"replace"));
                         }finally{reminderGate.Release();}
@@ -537,6 +547,7 @@ namespace Kritado {
                 }
                 Reply(new {id=id,ok=true,value=value});
                 if(command=="ready"){
+                    assistants.Start();
                     while(pendingActivations.Count>0)Reply(pendingActivations.Dequeue());
                     if(store.PendingCompletion()!=null)Reply(new{@event="reminderCompletions"});
                 }

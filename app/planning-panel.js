@@ -93,7 +93,7 @@ function snapshot(brief){
   return parts.filter(Boolean).join('\n\n');
 }
 
-export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,dialog,sheetHeader,journal}){
+export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,dialog,sheetHeader,journal,projects=()=>false}){
   let undo=null;
   const limits=new Map();
   const expanded=new Set();
@@ -114,6 +114,7 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
     return (calendar&&home!=='journal'?'<div class="planning-summary"><div>'+progress(report)+'</div></div>':'')+
       '<div class="brief-sections" data-brief-home="'+escape(home)+'">'+sections.map(s=>sectionHtml(s,day,limits.get(day+s.key)||previewCount)).join('')+'</div>'+
       (home==='journal'&&!sections.length?'<p class="hint">No journal entries yet.</p>':'')+
+      (!calendar&&home!=='tasks'&&projects()?'<button type="button" class="quiet" data-action="brief-projects" aria-expanded="false">Project updates</button><div class="brief-projects" hidden></div>':'')+
       (home!=='tasks'&&(!calendar||canSave)?'<div class="brief-actions">'+
         (!calendar?'<button type="button" data-action="brief-reflect" data-id="'+escape(day)+'">'+reflect+'</button>':'')+
         (canSave?'<button type="button" data-action="brief-save" data-layer="'+escape(home)+'" data-id="'+escape(day)+'">Save to journal</button>':'')+'</div>':'');

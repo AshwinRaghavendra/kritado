@@ -186,7 +186,35 @@ namespace Kritado {
             if(map==null) throw new ArgumentException("Invalid record.");
             return map;
         }
-        internal HashSet<string> Commit(Dictionary<string,object> d) {
+        // Local grants and the short activity/undo history never enter records,
+        // sync or an exported workspace. A binding is authoritative here only.
+        internal string AssistantState(string id="") {
+            lock(mutex) {
+                string name=id==""?"assistant":"assistant:"+Guid.ParseExact(id,"D").ToString("D");
+                var rows=Query("SELECT value FROM local_state WHERE name=?",name);
+                return rows.Count==0?null:LocalProtection.Decrypt(rows[0][0]);
+            }
+        }
+        internal void BindAssistant(string id,string digest) {
+            lock(mutex)Execute("INSERT INTO local_state(name,value) VALUES(?,?)",
+                "assistant:"+Guid.ParseExact(id,"D").ToString("D"),LocalProtection.Encrypt(digest));
+        }
+        private void WriteAssistantState(string state) {
+            if(String.IsNullOrEmpty(state)||state.Length>2*1024*1024)throw new ArgumentException("Invalid assistant settings.");
+            Execute("INSERT OR REPLACE INTO local_state(name,value) VALUES('assistant',?)",LocalProtection.Encrypt(state));
+        }
+        internal void ConfigureAssistants(string state,ICollection<string> allowed) {
+            lock(mutex) {
+                Execute("BEGIN IMMEDIATE");
+                try {
+                    foreach(var row in Query("SELECT name FROM local_state WHERE name GLOB 'assistant:*'"))
+                        if(!allowed.Contains(row[0].Substring("assistant:".Length)))Execute("DELETE FROM local_state WHERE name=?",row[0]);
+                    WriteAssistantState(state);
+                    Execute("COMMIT");
+                }catch{Execute("ROLLBACK");throw;}
+            }
+        }
+        internal HashSet<string> Commit(Dictionary<string,object> d,Action validateAssistant=null) {
             var changed=Flag(d,"replace")?new HashSet<string>(Kinds):new HashSet<string>();
             var upserts=(IList)d["upsert"];var drops=(IList)d["drop"];
             if(upserts.Count>100000||drops.Count>100000)throw new ArgumentException("Too many records.");
@@ -206,6 +234,7 @@ namespace Kritado {
                         Execute("DELETE FROM reminder_completions");
                         Execute("DELETE FROM journal_pins");
                         Execute("DELETE FROM local_state WHERE name='journalWidgetTag'");
+                        Execute("DELETE FROM local_state WHERE name='assistant' OR name GLOB 'assistant:*'");
                     }
                     using(var delete = new Statement(this,"DELETE FROM records WHERE kind=? AND id=?")) {
                         foreach(object item in drops) {
@@ -249,6 +278,8 @@ namespace Kritado {
                         Execute("DELETE FROM draft_files");
                     }
                     if(txn!=null)SyncUpdate(txn);
+                    if(!Flag(d,"replace")&&d.ContainsKey("assistantState"))WriteAssistantState(Read(d,"assistantState"));
+                    if(validateAssistant!=null)validateAssistant();
                     Execute("COMMIT");
                 } catch { Execute("ROLLBACK");throw; }
             }

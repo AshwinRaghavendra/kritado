@@ -46,6 +46,8 @@ Update Kritado on every device before connecting to a new workspace. If an older
 
 ## Run from source
 
+[Optional assistant access](docs/assistants.md) uses existing task lists and journal books. It starts off. See the [Windows helper guide](assistant/README.md) for the local MCP and CLI development build.
+
 Install Git and Node.js 24 with npm. Clone the repository and run the shared tests.
 
 ```sh

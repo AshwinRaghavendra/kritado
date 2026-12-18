@@ -1,5 +1,14 @@
 export const platformLessons = [
   {
+    id:'assistant-access', title:'Share a list or project book with an assistant', requires:['assistant'],
+    steps:[
+      'Open Settings → Help & privacy → Assistant access. Choose access on this device. A client may send shared content to its provider.',
+      'For a project handoff, choose a book and allow updates. Only book-only chapters are shared. Optionally choose a list for questions that need your attention.',
+      'Choose Connect. On Windows, use Set up client and confirm the expected program on the first request. On mobile, access applies to the system integration. Close Settings before asking for changes.',
+      'Open Project updates in Daily brief to catch up. In Assistant access, review recent changes, undo a recent action or disconnect.'
+    ]
+  },
+  {
     id: 'settings-workspace', title: 'Choose what opens when you start Kritado',
     steps: [
       'In Settings, open Home workspace. Choose Tasks to start in Today, Journal to start in the writing timeline, or Tasks + Journal to use both.',

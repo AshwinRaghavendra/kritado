@@ -3,7 +3,7 @@ import {listLayout,orderedLists,organizeLists} from './list-order.js';
 import {reviewInbox} from './inbox-review.js';
 import {reviewFollowUps} from './follow-ups.js';
 import {openItemRestore} from './item-restore.js';
-import {tasksForDay,fitsTime,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,listSummary,completedRepeats,repeatSeries} from './agenda.js';
+import {tasksForDay,dayOrder,fitsTime,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,listSummary,completedRepeats,repeatSeries} from './agenda.js';
 import {createPlanningPanel} from './planning-panel.js';
 import {suggestedForToday} from './planning.js';
 import {relatedTasks} from './semantic.js';
@@ -30,7 +30,7 @@ import {createJournalBooks,chapterTitle} from './books.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
-  disposableOccurrence,undoTaskChange,hasTaskReference,sameValue
+  disposableOccurrence,undoTaskChange,hasTaskReference,sameValue,advanceOccurrence
 } from './model.js';
 import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor,taskDraft,taskDraftConflicts} from './drafts.js';
@@ -104,7 +104,9 @@ const preferences = () => {
 };
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
-const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal});
+let assistantAvailable=false,projectBookIds=[],assistantModule;
+const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
+  projects:()=>projectBookIds.some(id=>data.book.has(id))});
 const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
   afterImport(format,id){
     state.mode='day';state.rail=false;
@@ -710,9 +712,9 @@ async function work(fn, form) {
   }
 }
 
-async function commit(upsert = [], drop = []) {
+async function commit(upsert = [], drop = [], assistant) {
   try {
-    await commitWorkspace(upsert, drop, (previous,next)=>journal.recordChanged(previous,next));
+    await commitWorkspace(upsert, drop, (previous,next)=>journal.recordChanged(previous,next),assistant);
     cloudSync.schedule();
   } catch(error) {
     if(error.message.startsWith('This task changed outside'))await reload();
@@ -1126,8 +1128,8 @@ function openDayTasks(rows,date,time=localMinute()) {
 // The list, the selection sheet and the exported preview use the same set of rows.
 function daySelection(rows,date,time) {
   const day=openDayTasks(rows,date,time);
-  const {overdue,due,picks,planned,reminders,checkBacks,missed}=day;
-  const open=[...overdue,...due,...picks,...planned,...reminders,...checkBacks,...missed];
+  const {overdue,due}=day;
+  const open=dayOrder.flatMap(reason=>day[reason]);
   const groups={overdue,due:[...overdue.filter(t=>t.due===date),...due],picks:open.filter(t=>t.dailySelection===date)};
   return {day,open,groups,matching:groups[todayFilter]||open};
 }
@@ -4178,7 +4180,7 @@ async function browseFeatureGuide(trigger){
     isIOS?native('microsoftTodoCapability').catch(()=>false):isAndroid||isWindows
   ]);
   if(trigger.isConnected&&trigger.getClientRects().length&&$('sheet').open){
-    openFeatureGuide(trigger,home,platform,{sync,todoImport});
+    openFeatureGuide(trigger,home,platform,{sync,todoImport,assistant:assistantAvailable});
   }
 }
 
@@ -4250,6 +4252,54 @@ function settingsDialog(route){
   return (content,focus,nested)=>dialog(content,focus,route,nested);
 }
 
+function refreshAssistantBooks(access){
+  // Grants are local. Membership can change independently on another device.
+  const grants=access?.enabled?access.connections:[];
+  const muted=new Set(grants.filter(g=>g.muted).map(g=>g.bookId));
+  projectBookIds=[...new Set(grants.map(g=>g.bookId).filter(id=>id&&!muted.has(id)))];
+  return projectBookIds;
+}
+async function assistantAvailability(){
+  if(!installedApp)return;
+  try{
+    const info=await native('assistantInfo');
+    assistantAvailable=!!info?.available;
+    refreshAssistantBooks(assistantAvailable&&info.state?JSON.parse(info.state):null);
+  }catch{assistantAvailable=false;projectBookIds=[];}
+}
+function assistants(){
+  return assistantModule??=import('./assistant-ui.js').then(({assistantPanel})=>assistantPanel({
+    data,native,commit,notify,work,refresh:refreshAssistantBooks,carry:()=>preferences().carry!=='hide',
+    busy:(undoing,rows)=>!!(journalEditingId||editor||!state.ready||
+      rows.some(r=>r.kind==='journal'&&journal.pending.has(r.value.id))||
+      $('sheet').open&&(!undoing||!$('assistant-panel'))),
+    draw:html=>settingsDialog('assistant-access')(sheetHeader('Assistant access')+html,'sheet-title')
+  }));
+}
+async function handleAssistant(event){
+  let result={ok:false,error:'busy'};
+  if(assistantAvailable&&hostReady&&state.ready&&!state.busy){
+    await work(async()=>{
+      try{result=await (await assistants()).run(event);}
+      catch{result={ok:false,error:'unavailable'};}
+    });
+  }
+  await native('assistantReply',{ticket:event.ticket,result}).catch(()=>{});
+}
+async function projectBrief(button){
+  const content=button.nextElementSibling;
+  if(!content.hidden){
+    content.hidden=true;content.replaceChildren();button.setAttribute('aria-expanded','false');return;
+  }
+  const projects=await (await assistants()).projects();
+  if(!button.isConnected)return;
+  const previews=preferences().journalPreviews;
+  content.innerHTML=projects.map(({book,entry})=>'<button class="quiet" data-action="brief-book" data-id="'+escape(book.id)+'">'+
+    escape(book.name)+' · '+escape(showDate(entry.day))+'</button>'+
+    (previews?'<p class="hint">'+escape(previewSlice(mediaText(entry,()=>null).split('\n\n',1)[0],0,360))+'</p>':'')
+  ).join('')||'<p class="hint">No project updates yet.</p>';
+  content.hidden=false;button.setAttribute('aria-expanded','true');
+}
 function openActivity(){
   const home=preferences().home, showTasks=home!=='journal', showJournal=home!=='tasks';
   const today=now();
@@ -4531,7 +4581,8 @@ function openSettings() {
     '<button type="button" class="outline" data-action="import-calendar">Import calendar file</button></div>'+
     '</div></details><h3 class="settings-group">Support</h3>'+settingsSection('help','Help &amp; privacy')+'<div class="settings-fields">'+
     '<div class="settings-controls"><button type="button" class="outline" data-action="welcome-open">Getting started</button><button type="button" class="quiet" data-action="feature-guide">Browse feature guide</button>'+
-    '<button type="button" class="outline privacy-link" data-action="privacy">Privacy policy</button></div></div></details>'+
+    '<button type="button" class="outline privacy-link" data-action="privacy">Privacy policy</button></div>'+
+    (assistantAvailable?'<button type="button" class="settings-route" data-action="assistant-access">Assistant access</button><p class="hint">Choose what connected tools can read or change on this device.</p>':'')+'</div></details>'+
     formError()+formActions('Save settings')+'</form>','sheet-title');
   const form=$('settings-form');
   for(const detail of form.querySelectorAll('.notes-export'))detail.querySelector('summary').dataset.action='settings-detail';
@@ -4865,7 +4916,9 @@ function previewRestore(name,parsed,route='import',nested=false){
   importDraft=parsed;
 }
 async function reload(fromHome=false){
+  if(fromHome&&assistantModule)await assistantModule.then(service=>service.forget(),()=>{});
   await loadWorkspace();
+  await assistantAvailability();
   if(undo)notify('Workspace refreshed');
   journal.rebuild();
   if(fromHome)applyHome();
@@ -4891,9 +4944,7 @@ async function toggleComplete(id){
   await advanceTask(t,false);
 }
 async function advanceTask(t,skip,fromReminder=false){
-  const stamp=Date.now(), candidate=nextOccurrence(t);
-  const next=candidate&&!data.task.has(candidate.id)?{...candidate,created:stamp}:null;
-  const after={...t,...completionFields(skip?0:stamp),skipped:skip?stamp:0,nextId:next?.id||candidate?.id||''};
+  const {after,next}=advanceOccurrence(t,data.task,skip);
   const update=put('task',after);
   if(fromReminder)update.fromReminder=true;
   await commit([update,...(next?[put('task',next)]:[])]);
@@ -5147,6 +5198,9 @@ function onAction(e){
       }
       return;
     case 'activity':openActivity();return;
+    case 'assistant-access':if(assistantAvailable)void work(async()=>{await (await assistants()).show();});return;
+    case 'brief-projects':void work(()=>projectBrief(b));return;
+    case 'brief-book':if(data.book.has(id)){openJournal();showBook(id);}return;
     case 'cancel':if(b.closest('#backup-password')?.closest('details')){
       const details=b.closest('details');b.form.reset();details.open=false;details.querySelector('summary').focus();return;
     }if(settingsOrigin){settingsBack();return;}discardCaptureDraft();closeSheet();return;
@@ -6557,7 +6611,10 @@ async function applyNativeChange(event) {
     else if(scopedActive(data.task.get(event.id)||{deleted:true})) await toggleComplete(event.id);
   });
 }
-addEventListener('kritado-native',e=>cloudSync.afterCommit(()=>handleLaunch(e.detail)));
+addEventListener('kritado-native',e=>{
+  if(e.detail?.event==='assistant'){void handleAssistant(e.detail);return;}
+  cloudSync.afterCommit(()=>handleLaunch(e.detail));
+});
 function flushLocalEditing(){
   flushDrafts();
 }

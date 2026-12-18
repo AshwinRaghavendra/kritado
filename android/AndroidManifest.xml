@@ -19,6 +19,7 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -66,6 +67,14 @@
                 <data android:mimeType="message/rfc822"/>
             </intent-filter>
         </activity>
+        <!-- Android 16+ binds on behalf of a system-authorized caller. Never bind directly. -->
+        <service android:name=".AssistantFunctions" android:exported="true" android:enabled="false"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+            <property android:name="android.app.appfunctions" android:value="app_functions_v2.xml"/>
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService"/>
+            </intent-filter>
+        </service>
         <activity android:name=".SignInReturnActivity" android:exported="true" android:noHistory="true" android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

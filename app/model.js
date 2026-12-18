@@ -1,4 +1,4 @@
-import {captureZone,readZone,completionDay} from './record-time.js';
+import {captureZone,readZone,completionDay,completionFields} from './record-time.js';
 import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, currentRecord, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -277,6 +277,13 @@ export function nextOccurrence(task, today = dayKey()) {
     extraReminders: (schedule.extraReminders || []).map(date => shiftDay(date.slice(0, 10), days) + date.slice(10)),
     steps: task.steps.map(step => ({ ...step, done: false }))
   });
+}
+
+export function advanceOccurrence(task,tasks,skip=false,stamp=Date.now()){
+  const candidate=nextOccurrence(task,dayKey(new Date(stamp)));
+  const next=candidate&&!tasks.has(candidate.id)?{...candidate,created:stamp}:null;
+  const after={...task,...completionFields(skip?0:stamp),skipped:skip?stamp:0,nextId:candidate?.id||''};
+  return {after,next};
 }
 
 // One-off moves keep the schedule and alert offsets used by subsequent occurrences.

@@ -1,4 +1,12 @@
 .planning-panel {display:grid;gap:1rem}
+.assistant-panel,.assistant-panel [data-if]:not([hidden]){display:grid;gap:1rem;min-width:0;overflow-wrap:anywhere}
+.assistant-panel .hint,.brief-projects .hint{margin:.25rem 0 .6rem}
+.assistant-panel :is(select,textarea,input:not([type=checkbox])){width:100%;max-width:100%;min-width:0}
+.assistant-panel details[open]>summary{margin-bottom:1rem}
+.assistant-panel ul{padding:0;list-style:none}
+.assistant-panel li+li{margin-top:.8rem}
+.assistant-panel button{justify-self:start}
+.brief-projects .hint{white-space:pre-line;overflow-wrap:anywhere}
 .planning-panel small,.planning-row small {color:var(--muted)}
 .planning-lead {margin:0 0 .9rem;font-size:1.18rem;line-height:1.4;overflow-wrap:anywhere}
 .planning-group {border:0}

@@ -244,7 +244,28 @@ namespace Kritado {
                 if(Directory.Exists(profile))Directory.Delete(profile);
             }
         }
+        static void TestAssistantState(Store store){
+            var id=Guid.NewGuid().ToString("D");
+            var settings=Store.Json().Serialize(new {enabled=true,connections=new[]{new{id=id,label="Local test"}}});
+            store.ConfigureAssistants(settings,new[]{id});
+            store.BindAssistant(id,"fixture");
+            var commit=Map(new{upsert=new[]{new {kind="task",value=new{id="one",title="Private"}}},drop=new object[0],assistantState="updated"});
+            bool refused=false;
+            try{store.Commit(commit,()=>{throw new ArgumentException("Expired");});}
+            catch(ArgumentException){refused=true;}
+            Check(refused&&store.Load(true).Count==0&&store.AssistantState()==settings,"An expired grant must roll back both records and receipt.");
+            store.Commit(commit);
+            Check(store.Load(true).Count==1&&store.AssistantState()=="updated","Record and receipt must commit together.");
+            store.ConfigureAssistants("{}",new string[0]);
+            Check(store.AssistantState(id)==null,"Removed connections must forget their bindings.");
+            store.ConfigureAssistants(settings,new[]{id});
+            store.BindAssistant(id,"fixture");
+            commit["replace"]=true;
+            store.Commit(commit);
+            Check(store.AssistantState()==null&&store.AssistantState(id)==null,"A restored workspace cannot inherit assistant permissions.");
+        }
         static void Main(){
+            using(var store=new Store(":memory:"))TestAssistantState(store);
             using(var store=new Store(":memory:"))TestBookWidgets(store);
             using(var store=new Store(":memory:"))TestRecovery(store);
             using(var store=new Store(":memory:"))TestAttachmentParts(store);

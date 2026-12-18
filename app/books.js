@@ -59,7 +59,7 @@ function chapterLabel(entry){
     escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+'</time>'+(entry.bookOnly?' · Book only':'')+'</span></span>';
 }
 
-function appendedBook(book,additions){
+export function appendedBook(book,additions){
   const entries={...book.entries},ids=orderedIds(entries);
   if(ids.length+additions.length>MAX_BOOK_ENTRIES)return null;
   let rank=entries[ids.at(-1)]||0;

@@ -44,7 +44,18 @@ public final class MainActivity extends Activity {
     private int notificationTicket;
     private boolean notificationFocus;
     private android.speech.SpeechRecognizer speech;
-    private static java.lang.ref.WeakReference<MainActivity> active=new java.lang.ref.WeakReference<>(null);
+    private static volatile java.lang.ref.WeakReference<MainActivity> active=new java.lang.ref.WeakReference<>(null);
+    private final AssistantAccess assistant=new AssistantAccess(this);
+    static Runnable assistantRequest(JSONObject request,java.util.function.Consumer<JSONObject> callback)throws JSONException{
+        MainActivity app=active.get();
+        if(app==null||!app.ready||app.isFinishing()||app.isDestroyed())throw new SecurityException();
+        return app.assistant.start(request,callback,app::emit);
+    }
+    static void requireAssistantTicket(String ticket){
+        MainActivity app=active.get();
+        if(app==null)throw new SecurityException();
+        app.assistant.require(ticket);
+    }
     static void workspaceChanged(){
         MainActivity app=active.get();
         if(app!=null){
@@ -234,12 +245,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause(){
+        assistant.foreground(false);
         if(backEnabled)appEvent("flushJournal");
         super.onPause();
     }
 
     @Override protected void onResume(){
         super.onResume();
+        assistant.foreground(true);
         if(ready){try{emit(new JSONObject().put("event","resumed"));}catch(JSONException ignored){}}
         if(!worker.isShutdown())worker.execute(() -> {ReminderReceiver.refresh(this);StickyNoteWidget.refreshAll(this);});
     }
@@ -266,7 +279,9 @@ public final class MainActivity extends Activity {
     private void acceptLaunch(Intent intent) {
         if(intent==null)return;
         try {
-            if("app.kritado.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
+            if("new_task".equals(intent.getStringExtra("kritadoFeature")))launchEvent=new JSONObject().put("event","quickAdd");
+            else if("new_entry".equals(intent.getStringExtra("kritadoFeature")))launchEvent=new JSONObject().put("event","writeJournal");
+            else if("app.kritado.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
             else if("app.kritado.WRITE_JOURNAL".equals(intent.getAction()))launchEvent=new JSONObject().put("event","writeJournal");
             else if(TagJournalWidget.OPEN.equals(intent.getAction()))launchEvent=new JSONObject().put("event","showJournalTag");
             else if(StickyNoteWidget.OPEN.equals(intent.getAction())){
@@ -461,6 +476,23 @@ public final class MainActivity extends Activity {
                     JSONObject d=req.getJSONObject("data");
                     Store store=Store.get(MainActivity.this);
                     switch(req.getString("command")) {
+                        case "assistantInfo":reply(id,assistant.info(store.getWritableDatabase()));break;
+                        case "assistantConfigure":{
+                            if(Build.VERSION.SDK_INT<36||!assistant.unlocked())throw new SecurityException();
+                            String state=d.getString("state");
+                            runOnUiThread(assistant::cancel);
+                            AssistantAccess.save(store.getWritableDatabase(),state);
+                            assistant.activate(state);
+                            reply(id,true);
+                            break;
+                        }
+                        case "assistantReply":{
+                            String ticket=d.getString("ticket");
+                            JSONObject result=d.getJSONObject("result");
+                            runOnUiThread(()->assistant.finish(ticket,result));
+                            reply(id,true);
+                            break;
+                        }
                         case "googleDriveCapability":reply(id,googleGrant.available());break;
                         case "googleDriveAuthorize":{
                             final int ticket=id;runOnUiThread(()->googleGrant.authorize(ticket,d.optBoolean("interactive")));break;
@@ -610,6 +642,10 @@ public final class MainActivity extends Activity {
                                 if(d.optBoolean("replace")||changed.contains("alarms")||changed.contains("settings"))
                                     ReminderReceiver.refresh(this,d.optBoolean("replace"));
                             }
+                            if(d.optBoolean("replace")){
+                                runOnUiThread(assistant::cancel);
+                                assistant.activate(null);
+                            }
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
                             if(changed.contains("journal")||changed.contains("settings")){
                                 StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
@@ -645,6 +681,8 @@ public final class MainActivity extends Activity {
                             break;
                         }
                         case "ready": {
+                            if(Build.VERSION.SDK_INT>=36)try{assistant.info(store.getWritableDatabase());}
+                            catch(Exception unavailable){android.util.Log.w("Kritado","Assistant access unavailable.");}
                             final int ticket=id;
                             runOnUiThread(() -> {
                                 ready=true;reply(ticket,takeLaunch());
