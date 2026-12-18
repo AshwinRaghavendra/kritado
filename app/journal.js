@@ -1,5 +1,5 @@
 import {makeJournal} from './model.js';
-import {journalHistory, MAX_JOURNAL_BODY} from './phase1.js';
+import {journalHistory, MAX_JOURNAL_BODY, validBookId} from './phase1.js';
 import {mediaFileIds,mediaToken} from './journal-media.js';
 import {isStream,originals} from './file-parts.js';
 
@@ -17,7 +17,7 @@ const sameContent=(first,second)=>contentKeys.every(key=>first[key]===second[key
 const metadataKeys=['tags','taskIds','attachments'];
 const equalList=(a=[],b=[])=>a.length===b.length&&a.every((value,i)=>value===b[i]);
 const sameMetadata=(a,b)=>metadataKeys.every(key=>Object.hasOwn(a,key)===Object.hasOwn(b,key)&&equalList(a[key],b[key]));
-const metadataConflict=(base,patch,saved)=>Object.entries(patch||{}).some(([key,values])=>
+const metadataConflict=(base,patch,saved)=>base.bookOnly&&!saved.bookOnly||Object.entries(patch||{}).some(([key,values])=>
   !equalList(base[key],saved[key])&&!equalList(values,saved[key]));
 
 // Only owned, whole-line media tokens are links. Keep all surrounding text,
@@ -114,7 +114,8 @@ export class Journal {
   }
 
   index(entry) {
-    if(entry.deleted||!journalHasContent(entry))return;
+    // Personal views must stay clean even while a book's membership is in transit.
+    if(entry.deleted||entry.bookOnly||!journalHasContent(entry))return;
     if(!this.byDay.has(entry.day))this.byDay.set(entry.day,new Map());
     this.byDay.get(entry.day).set(entry.id,entry);
     for(const id of entry.taskIds||[]){
@@ -127,14 +128,21 @@ export class Journal {
     return [...(this.byTask.get(id)?.values()||[])].sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a));
   }
 
-  search(query,from='',to='',limit=60,include=()=>true) {
+  search(query,from='',to='',limit=60,include=()=>true,{includeBookOnly=false}={}) {
     const needle=journalKey(query.trim()), results=[];
+    const matches=entry=>journalHasContent(entry)&&include(entry)&&(!needle||this.searchText.get(entry.id)?.includes(needle));
+    if(includeBookOnly){
+      for(const entry of this.records.values()){
+        if(!entry.deleted&&(!from||entry.day>=from)&&(!to||entry.day<=to)&&matches(entry))results.push(entry);
+      }
+      return results.sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a)).slice(0,limit);
+    }
     const days=[...this.byDay.keys()].sort().reverse();
     for(const day of days){
       if((from&&day<from)||(to&&day>to))continue;
       const entries=[...this.byDay.get(day).values()].sort((a,b)=>chronological(b,a));
       for(const entry of entries){
-        if(journalHasContent(entry)&&include(entry)&&(!needle||this.searchText.get(entry.id)?.includes(needle))){
+        if(matches(entry)){
           results.push(entry);
           if(results.length===limit)return results;
         }
@@ -157,6 +165,9 @@ export class Journal {
     if(saved.deleted)return;
     const old=contentOf(draft.entry), edits=contentOf(draft), latest=contentOf(saved);
     const baseline={...saved};
+    // A remote move to the personal timeline cannot silently publish a
+    // book-only draft. Let the writer keep those edits as a separate chapter.
+    if(draft.entry.bookOnly)baseline.bookOnly=true;
     for(const key of contentKeys){
       // An independent edit can join the draft immediately. Keep the original
       // comparison value only for a field the writer actually changed.
@@ -212,7 +223,7 @@ export class Journal {
 
   entries(day) {
     const rows=[...(this.byDay.get(day)?.values()||[])];
-    for(const entry of this.blank.values())if(entry.day===day)rows.push(entry);
+    for(const entry of this.blank.values())if(entry.day===day&&!entry.bookOnly)rows.push(entry);
     return rows.sort(chronological);
   }
 
@@ -220,10 +231,28 @@ export class Journal {
     return this.byDay.get(day)?.size||0;
   }
 
-  start(day,fields={}) {
+  start(day,fields={},targetBookId='') {
     const row=makeJournal(day,fields);
+    if(targetBookId){
+      if(!row.bookOnly||!validBookId(targetBookId))throw Error('Invalid chapter destination.');
+      // Draft-only destination. The first Save commits the entry and membership together.
+      row.targetBookId=targetBookId;
+    }
     this.blank.set(row.id,row);
     return row;
+  }
+
+  // Return a new value for the caller's atomic book and journal commit.
+  setBookOnly(id,bookOnly) {
+    const entry=this.records.get(id);
+    if(!entry||entry.deleted)throw Error('This entry is no longer available.');
+    if(typeof bookOnly!=='boolean')throw Error('Invalid journal visibility.');
+    if(Boolean(entry.bookOnly)===bookOnly)return entry;
+    if(this.pending.has(id))throw Error('Save or discard your draft before changing where this entry appears.');
+    const next={...entry,updated:Math.max(Date.now(),entry.updated+1)};
+    if(bookOnly)next.bookOnly=true;
+    else delete next.bookOnly;
+    return next;
   }
 
   discardBlank(id) {
@@ -296,7 +325,7 @@ export class Journal {
     const missing=this.missingFiles(mediaFileIds(snapshot),draft.stagedFiles);
     if(missing.length&&!approve(missing.length))return null;
     const entry=missing.length?replaceMedia(snapshot,new Map(missing.map(key=>[key,null]))):snapshot;
-    const copy=this.start(entry.day,{history:entry.history});
+    const copy=this.start(entry.day,{history:entry.history,bookOnly:entry.bookOnly||saved?.bookOnly},entry.targetBookId);
     this.input(copy.id,entry.body,entry.title,entry.formatted);
     for(const key of metadataKeys)if(entry[key]?.length)
       this.setMetadata(copy.id,key,entry[key],key==='attachments'?draft.stagedFiles:undefined);
@@ -363,7 +392,7 @@ export class Journal {
     if(saved?.deleted||(!saved&&wasSaved)){
       // Preserve the draft's files and tags, never the deleted ID or task links.
       metadata={...(entry.tags?{tags:entry.tags}:{}),...(entry.attachments?{attachments:entry.attachments}:{}),...metadata};
-      entry=this.start(entry.day,{type:entry.type,created:entry.created,createdZone:entry.createdZone});
+      entry=this.start(entry.day,{type:entry.type,created:entry.created,createdZone:entry.createdZone,bookOnly:entry.bookOnly||saved?.bookOnly},entry.targetBookId);
       delete metadata.taskIds;
       wasSaved=false;
     }else if(!saved)this.blank.set(entry.id,entry);
@@ -391,11 +420,13 @@ export class Journal {
         if(saved?.deleted||(!saved&&draft.wasSaved)||saved&&draft.preservedHistory)return false;
         const {next,conflict}=mergeDraft(draft.entry,requested,saved||draft.entry,changed);
         if(conflict||saved&&metadataConflict(draft.entry,metadata,saved))return false;
+        const targetBookId=saved?undefined:draft.entry.targetBookId;
         let value=saved?withJournalRevision(saved,{...next,attachments:metadata.attachments??saved.attachments}):{...draft.entry,...next,updated:Date.now()};
+        if(targetBookId)delete value.targetBookId;
         if(draft.preservedHistory)value.history=draft.preservedHistory;
         if(Object.keys(metadata).length)value={...value,...metadata,updated:Math.max((saved?.updated||0)+1,value.updated,Date.now())};
         if(!journalHasContent(value)||this.missingFiles(mediaFileIds(value),files).length)return false;
-        if(value!==saved)await this.writeEntry(value,files);
+        if(value!==saved)await this.writeEntry(value,files,targetBookId);
         // Keep any keystrokes entered during the write as a separate unsaved edit.
         const live=contentOf(draft);
         for(const key of contentKeys)if(live[key]===requested[key])draft[key]=next[key];

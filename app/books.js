@@ -48,8 +48,29 @@ function action(name,label,css='',id=''){
   return '<button type="button" class="'+css+'" data-book-action="'+name+'"'+(id?' data-id="'+escape(id)+'"':'')+'>'+label+'</button>';
 }
 
-export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,exportBook,sharing,render,notify=()=>{}}){
-  let bookId='',arranging=false,lastMarkup='';
+function bookOnlyChoice(checked=false){
+  return '<label class="book-only-option"><input type="checkbox" name="bookOnly"'+(checked?' checked':'')+'>'+
+    '<span>Keep in books only<small>Hide from the timeline, calendar and journal search.</small></span></label>';
+}
+
+function chapterLabel(entry){
+  return '<span>'+escape(chapterTitle(entry))+'<span class="chapter-meta"><time datetime="'+escape(entry.day)+'">'+
+    escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+'</time>'+(entry.bookOnly?' · Book only':'')+'</span></span>';
+}
+
+function appendedBook(book,additions){
+  const entries={...book.entries},ids=orderedIds(entries);
+  if(ids.length+additions.length>MAX_BOOK_ENTRIES)return null;
+  let rank=entries[ids.at(-1)]||0;
+  if(rank>Number.MAX_SAFE_INTEGER-additions.length*rankStep){
+    Object.assign(entries,normalizedRanks(ids));rank=ids.length*rankStep;
+  }
+  for(const id of additions){rank+=rankStep;entries[id]=rank;}
+  return {...book,entries};
+}
+
+export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,writeInBook,exportBook,sharing,render,notify=()=>{}}){
+  let bookId='',arranging=false,lastMarkup='',unfiledLimit=40;
 
   const bookmarkKey=(id=bookId)=> 'kritado.book.position.'+id;
   function remember(id){
@@ -67,7 +88,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
   }
   function open(id=''){
     bookId=data.book.has(id)?id:'';
-    arranging=false;
+    arranging=false;unfiledLimit=40;
     render();
     $('journal-books-heading')?.focus({preventScroll:true});
     window.scrollTo(0,0);
@@ -85,8 +106,16 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     return true;
   }
   function shelf(){
+    // A book can disappear locally or on another device. Its chapters keep
+    // their visibility and remain reachable even before membership syncs.
+    const unfiled=new Map();
+    for(const entry of data.journal.values())if(entry.bookOnly&&!entry.deleted)unfiled.set(entry.id,entry);
     const rows=sortedBooks(data.book).map(book=>{
-      const count=Object.keys(book.entries||{}).filter(id=>data.journal.has(id)&&!data.journal.get(id).deleted).length;
+      let count=0;
+      for(const id of Object.keys(book.entries||{})){
+        unfiled.delete(id);
+        if(available(id))count++;
+      }
       const last=localStorage.getItem(bookmarkKey(book.id));
       const resume=last&&Object.hasOwn(book.entries||{},last)&&available(last)?data.journal.get(last):null;
       return '<li>'+action('open','<span class="book-title">'+icon('book-open')+'<span>'+escape(book.name)+'</span></span><span class="book-count">'+count+
@@ -96,7 +125,15 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     return '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">Books</h1>'+
       '<div class="books-actions">'+action('import','Import book','quiet')+action('create',icon('plus')+'New book','quiet book-action')+'</div></header>'+
       (rows.length?'<ul class="book-shelf" aria-label="Your books">'+rows.join('')+'</ul>':
-        '<p class="books-empty">Create a book to put journal entries in your own reading order.</p>');
+        '<p class="books-empty">Create a book to put journal entries in your own reading order.</p>')+
+      (unfiled.size?unfiledSection([...unfiled.values()]):'');
+  }
+  function unfiledSection(entries){
+    entries.sort((a,b)=>b.day.localeCompare(a.day)||b.created-a.created||compareId(a.id,b.id));
+    return '<section class="book-unfiled" aria-labelledby="unfiled-heading"><h2 id="unfiled-heading">Unfiled <span class="book-count">'+entries.length+'</span></h2>'+
+      '<p class="hint">These entries stay out of your timeline. Open one to add it to a book.</p>'+
+      '<ul class="book-shelf">'+entries.slice(0,unfiledLimit).map(entry=>'<li>'+action('chapter',chapterLabel(entry),'book-chapter',entry.id)+'</li>').join('')+'</ul>'+
+      (entries.length>unfiledLimit?action('more-unfiled','Show more','quiet'):'')+'</section>';
   }
   function moveButton(entry,name,disabled){
     const earlier=name==='earlier',label='Move '+chapterTitle(entry)+(earlier?' up':' down');
@@ -108,8 +145,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(!chapters.length)arranging=false;
     const resume=chapters.find(e=>e.id===localStorage.getItem(bookmarkKey()));
     const rows=chapters.map((entry,index)=>'<li>'+action('chapter','<span class="chapter-number" aria-hidden="true">'+(index+1)+
-      '</span><span>'+escape(chapterTitle(entry))+'<time datetime="'+escape(entry.day)+'">'+
-      escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+'</time></span>','book-chapter',entry.id)+(arranging?'<div class="book-moves">'+
+      '</span>'+chapterLabel(entry),'book-chapter',entry.id)+(arranging?'<div class="book-moves">'+
         (chapters.length>1?moveButton(entry,'earlier',index===0)+moveButton(entry,'later',index===chapters.length-1):'')+
         action('remove','Remove from book','quiet book-remove',entry.id)+'</div>':'')+'</li>');
     return action('shelf',icon('chevron-left')+'Books','quiet book-back')+
@@ -117,15 +153,17 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         action('rename','Rename','quiet book-secondary')+'</header>'+
       (resume&&!arranging?action('resume','Continue reading · '+escape(chapterTitle(resume)),'quiet book-back',resume.id):'')+
       '<section aria-labelledby="book-contents-heading"><div class="books-contents-toolbar"><h2 id="book-contents-heading">Table of contents</h2>'+
-        '<div class="books-actions">'+(arranging?'':action('add-entries',icon('plus')+'Add entries','quiet book-action'))+
-        (chapters.length?'<button type="button" class="outline book-arrange" data-book-action="arrange" aria-pressed="'+arranging+'">'+
-          (arranging?'Done':chapters.length===1?'Manage entry':'Reorder')+'</button>':'')+'</div></div>'+
-        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Choose saved journal entries to start this book.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('share','Share book','quiet')+action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
+        (chapters.length?'<button type="button" class="quiet book-arrange" data-book-action="arrange" aria-pressed="'+arranging+'">'+
+          (arranging?'Done':chapters.length===1?'Manage entry':'Reorder')+'</button>':'')+
+        (arranging?'':'<div class="books-actions">'+action('write',icon('pen-line')+'Write entry','quiet book-action')+
+          action('add-entries',icon('plus')+'Add entries','quiet')+'</div>')+'</div>'+
+        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Write a book-only entry or add one from your journal.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('share','Share book','quiet')+action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
   }
-  function nameForm(book,withEntry=''){
+  function nameForm(book,withEntry='',bookOnly=false){
     const title=book?'Rename book':'New book';
     dialog(sheetHeader(title)+'<form id="book-name-form"><label>Book name<input id="book-name" name="bookName" required maxlength="160" value="'+
-      escape(book?.name||'')+'"></label>'+formError()+'<div class="form-actions"><button type="button" class="quiet" data-action="close">Cancel</button>'+
+      escape(book?.name||'')+'"></label>'+(withEntry&&!data.journal.get(withEntry)?.bookOnly?bookOnlyChoice(bookOnly):'')+
+      formError()+'<div class="form-actions"><button type="button" class="quiet" data-action="close">Cancel</button>'+
       '<button type="submit" class="primary">'+(book?'Save name':'Create book')+'</button></div></form>','book-name');
     const form=$('book-name-form');
     form.onsubmit=event=>{
@@ -136,7 +174,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         if(book&&data.book.get(book.id)?.name!==book.name)throw Error('This book changed. Reopen it to see its current name.');
         if(withEntry&&!available(withEntry))throw Error('This entry is no longer available.');
         const value=book?{...data.book.get(book.id),name}:{id:'b:'+crypto.randomUUID(),name,entries:withEntry?{[withEntry]:rankStep}:{}};
-        if(name!==book?.name)await commit([{kind:'book',value}]);
+        if(name!==book?.name)await saveBook(value,withEntry?[withEntry]:[],form.elements.bookOnly?.checked);
         if(form.isConnected&&$('sheet').open){
           closeSheet();
           if(withEntry)notify('Added to '+value.name+'.');else open(value.id);
@@ -148,27 +186,36 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     const entry=data.journal.get(id);
     return Boolean(entry&&!entry.deleted);
   }
-  async function append(bookId,selected){
+  // A new chapter and its membership are saved together by the journal.
+  function appendChapter(bookId,entryId){
+    const book=data.book.get(bookId);
+    if(!book||Object.hasOwn(book.entries||{},entryId))return null;
+    return appendedBook(book,[entryId]);
+  }
+  async function saveBook(book,ids,bookOnly){
+    const changes=[{kind:'book',value:book}];
+    if(bookOnly){
+      for(const id of ids){
+        if(!data.journal.get(id)?.bookOnly)changes.push({kind:'journal',value:journal.setBookOnly(id,true)});
+      }
+    }
+    await commit(changes);
+  }
+  async function append(bookId,selected,bookOnly){
     const book=data.book.get(bookId);
     if(!book)throw Error('This book is no longer available.');
-    let entries={...book.entries};
-    const additions=[...selected].filter(id=>available(id)&&!Object.hasOwn(entries,id));
-    const ids=orderedIds(entries);
-    if(ids.length+additions.length>MAX_BOOK_ENTRIES)throw Error('A book can hold up to '+MAX_BOOK_ENTRIES.toLocaleString()+' entries.');
+    const additions=[...selected].filter(id=>available(id)&&!Object.hasOwn(book.entries||{},id));
     if(!additions.length)return 0;
-    let rank=entries[ids.at(-1)]||0;
-    if(rank>Number.MAX_SAFE_INTEGER-additions.length*rankStep){
-      entries=normalizedRanks(ids);rank=ids.length*rankStep;
-    }
-    for(const id of additions){rank+=rankStep;entries[id]=rank;}
-    await commit([{kind:'book',value:{...book,entries}}]);
+    const updated=appendedBook(book,additions);
+    if(!updated)throw Error('A book can hold up to '+MAX_BOOK_ENTRIES.toLocaleString()+' entries.');
+    await saveBook(updated,additions,bookOnly);
     return additions.length;
   }
   function entryPicker(book){
     const selected=new Set();
     dialog(sheetHeader('Add entries',book.name)+'<form id="book-entry-picker"><label>Search journal entries'+
       '<input id="book-entry-search" type="search" autocomplete="off"></label><div class="book-entry-results" id="book-entry-results"></div>'+
-      '<button type="button" class="quiet" id="book-entry-more" hidden>Show more</button>'+formError()+
+      '<button type="button" class="quiet" id="book-entry-more" hidden>Show more</button>'+bookOnlyChoice()+formError()+
       '<div class="form-actions"><span id="book-selected-count" role="status"></span><button type="button" class="quiet" data-action="close">Cancel</button>'+
       '<button type="submit" class="primary" disabled>Add to book</button></div></form>','book-entry-search');
     const form=$('book-entry-picker'),search=$('book-entry-search'),results=$('book-entry-results'),more=$('book-entry-more');
@@ -176,12 +223,12 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     function refreshResults(){
       const query=search.value.trim(),date=/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(query);
       const linked=data.book.get(book.id)?.entries||{};
-      const candidates=journal.search(date?'':query,'','',limit+1,entry=>available(entry.id)&&!Object.hasOwn(linked,entry.id)&&(!date||entry.day.startsWith(query)));
+      const candidates=journal.search(date?'':query,'','',limit+1,entry=>available(entry.id)&&!Object.hasOwn(linked,entry.id)&&(!date||entry.day.startsWith(query)),{includeBookOnly:true});
       const rows=candidates.slice(0,limit).map(entry=>{
         const snippet=entry.title&&entry.body?mediaText(entry,id=>data.attachment.get(id)?.name).trimStart().slice(0,100).replace(/\s+/g,' ').trim():'';
         return '<label class="book-entry-option"><input type="checkbox" name="entry" value="'+escape(entry.id)+'"'+
           (selected.has(entry.id)?' checked':'')+'><span><strong>'+escape(chapterTitle(entry))+'</strong><small>'+
-          escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+(snippet?' · '+escape(snippet):'')+'</small></span></label>';
+          escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+(entry.bookOnly?' · Book only':'')+(snippet?' · '+escape(snippet):'')+'</small></span></label>';
       });
       results.innerHTML=rows.join('')||'<p class="books-empty">'+(query?'No matching journal entries.':'No other saved entries to add.')+'</p>';
       more.hidden=candidates.length<=limit;
@@ -198,7 +245,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     form.onsubmit=event=>{
       event.preventDefault();event.stopPropagation();
       void work(async()=>{
-        const count=await append(book.id,selected);
+        const count=await append(book.id,selected,form.elements.bookOnly.checked);
         if(!form.isConnected||!$('sheet').open)return;
         closeSheet();
         notify(count?'Added '+count+(count===1?' entry.':' entries.'):'No new entries to add.');
@@ -214,17 +261,18 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     dialog(sheetHeader('Add to book')+'<form id="entry-book-form"><label>Book<select name="book" id="entry-book-choice">'+choices.map(book=>{
       const included=Object.hasOwn(book.entries||{},entryId);
       return '<option value="'+escape(book.id)+'"'+(included?' disabled':'')+'>'+escape(book.name)+(included?' · Already added':'')+'</option>';
-    }).join('')+'<option value="">New book…</option></select></label>'+formError()+
+    }).join('')+'<option value="">New book…</option></select></label>'+(data.journal.get(entryId).bookOnly?'':bookOnlyChoice())+formError()+
       '<div class="form-actions"><button type="button" class="quiet" data-action="close">Cancel</button>'+
       '<button type="submit" class="primary">Add to book</button></div></form>','entry-book-choice');
     const form=$('entry-book-form');
     form.onsubmit=event=>{
       event.preventDefault();event.stopPropagation();
       const id=form.elements.book.value;
-      if(!id){nameForm(null,entryId);return;}
+      const bookOnly=form.elements.bookOnly?.checked;
+      if(!id){nameForm(null,entryId,bookOnly);return;}
       void work(async()=>{
         if(!available(entryId))throw Error('This entry is no longer available.');
-        const count=await append(id,[entryId]);
+        const count=await append(id,[entryId],bookOnly);
         if(form.isConnected&&$('sheet').open){closeSheet();notify(count?'Added to '+data.book.get(id).name+'.':'Already in this book.');}
       });
     };
@@ -236,6 +284,13 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(bookAction==='import'){sharing.openImport('journal');return;}
     if(bookAction==='create'){nameForm(null);return;}
     if(bookAction==='open'){open(id);return;}
+    if(bookAction==='more-unfiled'){
+      const firstNew=unfiledLimit;
+      unfiledLimit+=40;show();
+      $('journal-books').querySelectorAll('.book-unfiled .book-chapter')[firstNew]?.focus();
+      return;
+    }
+    if(!bookId&&bookAction==='chapter'&&available(id)&&data.journal.get(id).bookOnly){openChapter(data.journal.get(id));return;}
     if(bookAction==='continue'){
       const last=localStorage.getItem(bookmarkKey(id));
       if(!last||!Object.hasOwn(data.book.get(id)?.entries||{},last)||!available(last)){open(id);return;}
@@ -244,11 +299,17 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     }
     if(!book){open();return;}
     if(bookAction==='shelf'){open();return;}
+    if(bookAction==='write'){
+      if(Object.keys(book.entries||{}).length>=MAX_BOOK_ENTRIES){notify('This book is full. Remove an entry or create another book.');return;}
+      writeInBook(book.id);return;
+    }
     if(bookAction==='share'){sharing.shareBook(book,chaptersInBook(data.journal,book));return;}
     if(bookAction==='export'){void work(()=>exportBook(book,bookMarkdown(book,data.journal)));return;}
     if(bookAction==='rename'){nameForm(book);return;}
     if(bookAction==='delete'){
-      dialog(sheetHeader('Delete book?')+'<p>Delete <strong>'+escape(book.name)+'</strong> from your shelf? Its journal entries and attachments stay in your journal and in any other books.</p>'+
+      const hasHidden=Object.keys(book.entries||{}).some(id=>data.journal.get(id)?.bookOnly);
+      dialog(sheetHeader('Delete book?')+'<p>Delete <strong>'+escape(book.name)+'</strong> from your shelf? All entries and attachments will be kept.</p>'+
+        (hasHidden?'<p class="hint">Book-only entries stay out of your timeline. Those without another book move to Unfiled in Books.</p>':'')+
         formError()+'<div class="form-actions"><button class="quiet" id="keep-book" data-action="close">Keep book</button><button class="danger" id="delete-book">Delete book</button></div>','keep-book');
       $('delete-book').onclick=()=>void work(async()=>{
         if(data.book.get(book.id)!==book)throw Error('This book changed. Reopen it before deleting it.');
@@ -273,7 +334,8 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         const entries={...current.entries};delete entries[id];
         await commit([{kind:'book',value:{...current,entries}}]);
         if(bookId===book.id){
-          notify('Removed from '+current.name+'.');
+          const unfiled=chapter.bookOnly&&![...data.book.values()].some(other=>Object.hasOwn(other.entries||{},id));
+          notify(unfiled?'Moved to Unfiled in Books.':'Removed from '+current.name+'.');
           $('journal-books').querySelector('[data-book-action=remove],[data-book-action=add-entries]')?.focus({preventScroll:true});
         }
         return;
@@ -301,5 +363,5 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     }
     if(markup!==lastMarkup){host.firstElementChild.innerHTML=markup;lastMarkup=markup;}
   }
-  return {render:show,open,back,addEntryToBook,navigation,remember,get bookId(){return bookId;}};
+  return {render:show,open,back,addEntryToBook,appendChapter,navigation,remember,get bookId(){return bookId;}};
 }

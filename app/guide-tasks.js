@@ -12,7 +12,7 @@ export const taskLessons = [
   {
     id: 'task-time-budget', title: 'Find work that fits your available time',
     steps: ['Open a task’s Schedule, enter an estimate in minutes and save.',
-      'In Today → Plan today, enter 20 in Minutes available to see open tasks estimated at 20 minutes or less. Choose Include tasks without estimates to widen the results. Choose Open in Search to save the filter.']
+      'In Today → Daily brief, expand Plan the rest of your day. Enter 20 in Minutes available to see open tasks estimated at 20 minutes or less. Choose Include tasks without estimates to widen the results. Choose Open in Search to save the filter.']
   },
   {
     id: 'task-check-back', title: 'Check back while waiting for a reply',
@@ -100,7 +100,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Today opens with three counts. Overdue includes tasks past their due date or time. Due today includes all open deadlines today. My picks includes every task you chose for today, even when it is also due. Select a count to see its tasks, then Show all to return.",
-      "Choose Plan today to review progress, estimates and deadlines. If you selected a count, choose Show all first. Filter by list or minutes available. Pick for Today keeps the original plan and deadline. Not today skips a suggestion. Undo reverses the last choice.",
+      "Open Daily brief to review progress, estimates and deadlines. Expand Plan the rest of your day for suggestions. If you selected a count, choose Show all first. Filter by list or minutes available. Pick for Today keeps the original plan and deadline. Not today skips a suggestion. Undo reverses the last choice.",
       "Browse undated work shows tasks without dates. Find more tasks keeps the selected list in Search. Group by list in Today’s List actions gathers tasks by list."
     ]
   },
@@ -203,7 +203,7 @@ export const taskLessons = [
     title: "Run a focus session and track a habit",
     requires: ['tasks'],
     steps: [
-      "Choose Focus in a saved task, or Today → Plan today → Focus to start without a task. Choose the minutes and Start focus. Finish session records elapsed whole minutes on the selected task. Start 5-minute break starts a separate break timer.",
+      "Choose Focus in a saved task, or Today → Daily brief → Focus to start without a task. Choose the minutes and Start focus. Finish session records elapsed whole minutes on the selected task. Start 5-minute break starts a separate break timer.",
       "Enable Track as a habit under Organize on a repeating task and save. In Calendar, select a date and choose Review → Week to see habit streaks, focus minutes on completed tasks and plans still open that week."
     ]
   },

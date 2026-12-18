@@ -181,7 +181,7 @@ final class Store extends SQLiteOpenHelper {
                 JSONObject insert = staged==null?inserts.getJSONObject(i):staged.next(), value = insert.getJSONObject("value");
                 String kind = kind(insert.getString("kind")), id = id(value.getString("id"));
                 changed.add(kind);
-                if(kind.equals("journal")&&value.optLong("deleted")!=0)db.delete("sticky_widgets","entryId=?",new String[]{id});
+                if(kind.equals("journal")&&(value.optLong("deleted")!=0||value.optBoolean("bookOnly")))db.delete("sticky_widgets","entryId=?",new String[]{id});
                 if(kind.equals("journal")&&!replacing){
                     if(widgetTag==null)widgetTag=tag(db);
                     if(!widgetTag.isEmpty())indexTagEntry(db,widgetTag,value);
@@ -250,7 +250,7 @@ final class Store extends SQLiteOpenHelper {
     private static boolean indexTagEntry(SQLiteDatabase db,String tag,JSONObject value) throws JSONException {
         String id=value.getString("id");
         JSONArray labels=value.optJSONArray("tags");
-        for(int i=0;value.optLong("deleted")==0&&labels!=null&&i<labels.length();i++){
+        for(int i=0;value.optLong("deleted")==0&&!value.optBoolean("bookOnly")&&labels!=null&&i<labels.length();i++){
             if(tagKey(tag).equals(tagKey(labels.optString(i)))){
                 db.execSQL("INSERT OR REPLACE INTO tag_widget_entries(id,day,created) VALUES(?,?,?)",
                     new Object[]{id,value.optString("day"),value.optLong("created")});

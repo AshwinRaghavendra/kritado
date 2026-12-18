@@ -192,9 +192,27 @@ namespace Kritado {
             Check(wire.Length==part.Length+3&&DriveFileBody.Download(wire)==source,"Encrypted parts must travel as binary.");
             Check(DriveFileBody.Download(DriveFileBody.Upload("AA==",name))=="AA==","Old envelopes must still round-trip.");
         }
+        static void TestBookWidgets(Store store){
+            const string id="j:chapter";
+            var entry=Map(new {id,title="Reading notes",day="2026-12-17",tags=new[]{"reading"}});
+            Action save=()=>store.Commit(Map(new {upsert=new[]{new {kind="journal",value=entry}},drop=new object[0]}));
+            save();
+            store.PinJournal(id);
+            Check(store.PinnedJournals().Count==1&&store.TagRows("reading",false).Count==1,"Journal widgets missed a personal entry.");
+            entry["bookOnly"]=true;
+            save();
+            Check(store.PinnedJournals().Count==0&&store.TagRows("reading",false).Count==0,"Book-only entries must disappear from both widgets.");
+            bool refused=false;
+            try{store.PinJournal(id);}catch(ArgumentException){refused=true;}
+            Check(refused,"A stale shortcut cannot pin a book-only entry.");
+            entry.Remove("bookOnly");
+            save();
+            Check(store.PinnedJournals().Count==0&&store.TagRows("reading",false).Count==1,"Showing an entry in Journal must not silently repin it.");
+        }
         static void TestRecovery(Store store){
             string token=Guid.NewGuid().ToString("D");
-            string profile=Path.Combine(Path.GetTempPath(),"kritado-recovery-"+token);
+            // Leave room for the full timestamp and digest under long Windows temp roots.
+            string profile=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
             string folder=Path.Combine(profile,"recovery");
             try{
                 string legacy=(string)RecoveryPoints.Run(store,profile,Map(new {action="save",text="legacy"}));
@@ -227,6 +245,7 @@ namespace Kritado {
             }
         }
         static void Main(){
+            using(var store=new Store(":memory:"))TestBookWidgets(store);
             using(var store=new Store(":memory:"))TestRecovery(store);
             using(var store=new Store(":memory:"))TestAttachmentParts(store);
             using(var store=new Store(":memory:"))TestMultilingualHistory(store);

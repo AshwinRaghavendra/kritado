@@ -25,6 +25,17 @@ Use two fictional entries. A new installation has its own local workspace.
 4. Close and relaunch Kritado. Check the book order and each entry’s original date in Journal and Calendar. Choose **Manage entry → Remove from book** in the second book if it has just one entry. For multiple entries, choose **Reorder → Remove from book**. The entry should remain in the first book and in Journal.
 5. With the entry still in the first book, move it to Trash from Journal. It should disappear from the table of contents. Restore it from Trash and check that it returns to its previous position.
 
+## Verify Daily brief and book-only entries
+
+Update every device before syncing book-only entries. Use fictional data for these checks.
+
+1. In **Tasks + Journal**, give a task a deadline today and pick it for Today. Add a second task and complete it. Write a regular journal entry. Open **Today → Daily brief**. Check the first task appears once in the summary, the second appears under **Completed** and the entry opens and returns to the brief.
+2. Choose **Save to journal**, edit the draft and discard it. The timeline should be unchanged. Repeat and choose **Save**. Reopen the saved text, then check **Calendar → Review** for that date.
+3. Open a book and choose **Write entry**. Save a chapter with a distinctive title. Relaunch the app. The chapter should appear in the book and stay out of the timeline, Calendar, journal search, widgets and Daily brief.
+4. Pin an ordinary journal entry to a widget. Add it to the book and choose **Entry options → Keep in books only**. After the widget refreshes, check it no longer shows the entry. Try opening a stale widget shortcut.
+5. Remove the chapter from its last book. Open it in **Books → Unfiled**. Choose **Entry options → Show in journal** and verify its original date and text. Check that a second book-only chapter retains its visibility after a full backup and restore.
+6. In the **Journal** workspace open **Daily brief** on the timeline and check for journal content only. In **Tasks**, check that the brief displays no journal content or writing actions.
+
 ## Check the rest of the workflow offline
 
 1. In **Tasks + Journal**, create two lists. Open **Tasks**, choose **Edit** beside **My lists** and move a list into a new group. Drag the other list onto the group heading and save. Verify the order after relaunch. Try another move and choose **Cancel**. The saved order should remain.

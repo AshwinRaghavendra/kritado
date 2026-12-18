@@ -29,6 +29,7 @@ export default async page=>{
   await close();
   await click('#today-attention [data-id=all]');
   await click('#today-attention [data-action=suggest-today]');
+  await click('#planning-tools > summary');
   await loc('#planning-scope').selectOption('work');
   await click('[data-action=all-suggestions]');
   assert.equal(await loc('#filter-form [name=filterList]').inputValue(),'work');

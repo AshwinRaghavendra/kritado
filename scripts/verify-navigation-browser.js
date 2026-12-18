@@ -34,6 +34,7 @@ export default async page=>{
   await escape();
   await escape();
   await tap('#today-attention [data-action=suggest-today]');
+  await tap('#planning-tools > summary');
   await tap('.planning-group summary');
   await tap('.planning-group[open] .planning-title');
   await escape();

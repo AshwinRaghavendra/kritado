@@ -11,6 +11,9 @@ test('a selective import preserves order and text and assigns fresh local identi
   const decoded=parseCopy(pack(book));
   const receive=()=>importRecords(decoded,[1,0],'My copy',day);
   const first=receive(),second=receive(),[a,b,c]=first.rows.map(row=>row.value);
+  assert(a.bookOnly&&b.bookOnly,'Imported books stay out of the personal timeline.');
+  const standalone=importRecords({...decoded,format:'kritado-entry',chapters:[chapter]},[0],'My note',day);
+  assert(!Object.hasOwn(standalone.rows[0].value,'bookOnly'));
   assert.deepEqual(Object.keys(c.entries),[a.id,b.id]);
   assert.deepEqual([a.day,b.day],[book.chapters[1].day,day]);
   assert.equal(b.body,chapter.parts[0].text);

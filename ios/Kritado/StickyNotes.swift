@@ -25,7 +25,7 @@ struct StickyPreview {
     }
 
     init?(record: [String: Any]) {
-        guard let id = record["id"] as? String, Self.validID(id) else { return nil }
+        guard let id = record["id"] as? String, Self.validID(id), record["bookOnly"] as? Bool != true else { return nil }
         if let deleted = record["deleted"] {
             guard let timestamp = deleted as? NSNumber, CFGetTypeID(timestamp) != CFBooleanGetTypeID(),
                   timestamp.compare(0) == .orderedSame else { return nil }

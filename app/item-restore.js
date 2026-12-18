@@ -53,6 +53,9 @@ export async function recoverItem({kind,value},files,data,mode,readFile,native){
   }
   if(value.attachments)item.attachments=value.attachments.map(id=>remap.get(id));
   if(kind==='journal'){
+    // An older backup may predate the move to Books. Neither restore mode
+    // should bring that content back onto the personal calendar.
+    if(existing?.bookOnly)item.bookOnly=true;
     const remapBody=version=>mediaParts(version.body,version.attachments??value.attachments).map(part=>part.id?mediaToken(remap.get(part.id)):part.text).join('');
     item.body=remapBody(value);
     if(value.history)item.history=value.history.map(version=>({...version,body:remapBody(version),
@@ -107,6 +110,7 @@ export function openItemRestore(records,{data,dialog,back,sheetHeader,work,commi
       '<div class="recover-body">'+escape(kind==='journal'?mediaText(value,id=>files.get(id)?.name):value.notes||'')+'</div>'+
       (value.steps?.length?'<ul>'+value.steps.map(step=>'<li>'+escape(step.text)+'</li>').join('')+'</ul>':'')+
       (attached.length?'<p>Attachments</p><ul>'+attached.map(name=>'<li>'+escape(name)+'</li>').join('')+'</ul>':'')+
+      (kind==='journal'&&(value.bookOnly||current?.bookOnly)?'<p class="hint">This entry will stay in Books, outside your timeline and calendar.</p>':'')+
       (kind==='task'&&value.listId&&!data.list.has(value.listId)?'<p class="hint">This list is unavailable. The task will go to Inbox.</p>':'')+
       '<form id="recover-item">'+(current?'<fieldset><legend>A matching item is on this device</legend>'+
         '<label class="check-label"><input type="radio" name="mode" value="copy" checked> Keep both copies</label>'+

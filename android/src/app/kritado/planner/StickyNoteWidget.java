@@ -30,7 +30,7 @@ public final class StickyNoteWidget extends AppWidgetProvider {
             this.id=id;this.day=day;this.title=title;this.excerpt=excerpt;this.created=created;
         }
         static Note from(String id,JSONObject entry){
-            if(!validId(id)||entry.optLong("deleted")!=0)return null;
+            if(!validId(id)||entry.optLong("deleted")!=0||entry.optBoolean("bookOnly"))return null;
             String day=entry.optString("day");
             String title=crop(entry.optString("title").trim(),96);
             return new Note(id,day,title.isEmpty()?(day.isEmpty()?"Journal entry":day):title,

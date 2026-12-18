@@ -400,9 +400,13 @@ function isEarlierBackup(data) {
     Number.isFinite(Date.parse(data.exported));
 }
 
+// Older readers discard unknown entry fields. Require a newer reader only
+// when ignoring visibility would put a chapter in the personal timeline.
+export const hasBookOnlyEntries=records=>records.some(r=>r?.kind==='journal'&&r.value?.bookOnly===true);
+
 export function writeBackup(records,includeExportTime=true) {
-  const data={format:'kritado',version:1,...(includeExportTime?{exported:new Date().toISOString()}:{}),records};
   if(!Array.isArray(records)||records.length>100000)throw Error('The backup exceeds the supported record limit.');
+  const data={format:'kritado',version:hasBookOnlyEntries(records)?2:1,...(includeExportTime?{exported:new Date().toISOString()}:{}),records};
   function* parts(){
     const header={format:data.format,version:data.version,...(data.exported?{exported:data.exported}:{})};
     yield JSON.stringify(header).slice(0,-1)+',"records":[';
@@ -484,8 +488,8 @@ export function validateStagedBackup(records,stages){
   return validateBackup({format:'kritado',version:1,records},false,stages);
 }
 function validateBackup(data,individualSyncRecord,stages) {
-  if (data?.version !== 1 || !Array.isArray(data.records) || data.records.length > 100000 ||
-      (data.format !== 'kritado' && !isEarlierBackup(data))) {
+  const supported=data?.format==='kritado'?(data.version===1||data.version===2):data?.version===1&&isEarlierBackup(data);
+  if (!supported || !Array.isArray(data.records) || data.records.length > 100000) {
     throw new Error('Choose a Kritado workspace backup.');
   }
   let bytes = 0;

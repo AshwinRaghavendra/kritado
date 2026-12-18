@@ -78,10 +78,18 @@ export const journalLessons = [
     ]
   },
   {
+    id: 'journal-brief', title: 'Save a daily brief or write a reflection',
+    steps: [
+      'Choose Daily brief on Today. In the Journal workspace, choose it beside Books. Book-only entries stay out of the brief.',
+      'Choose Save to journal to edit a short summary before saving. For your own words, choose Write a reflection. Calendar → Review opens a brief for the selected date.'
+    ]
+  },
+  {
     id: 'journal-books', title: 'Arrange journal entries into a book',
     steps: [
-      'For a Nitya Stotra book, save each stotra as a titled journal entry. Paste its text in the script you read, keeping the verse breaks.',
-      'Open Journal → Books → New book. Enter Nitya Stotra, choose Create book, then Add entries. Select each stotra, searching again as needed, and choose Add to book.',
+      'Open Journal → Books → New book. Enter a name, such as Nitya Stotra, and choose Create book.',
+      'If you sync, update Kritado on every device before using book-only entries.',
+      'Choose Write entry in a book for a book-only chapter. For existing entries, choose Add entries. Select Keep in books only if you want them out of your diary.',
       'Open Reorder. Move entries into your recitation order and choose Done. Tap a title to read it, then use Previous, Contents or Next. Choose Continue reading on the shelf or in the contents to return to your last chapter on this device.',
       'Choose Export book as Markdown to save the chapters in order with the original line breaks.'
     ]
@@ -90,9 +98,9 @@ export const journalLessons = [
     id: 'journal-book-membership', title: 'Use the same entry in two books',
     steps: [
       'Read an entry from a book and choose Entry options → Add to book. Select a second book, or create one. Each book keeps its own reading order.',
-      'Edit a verse and choose Save. The correction appears in both books and on the entry’s original date in Timeline and Calendar.',
-      'To take it out of just one book, open that book and choose Reorder (Manage entry for a single entry), then Remove from book. You can still read the entry in Journal and in its other books.',
-      'To remove the book itself, choose Delete book and confirm. The entries and their attachments stay in Journal and in other books.'
+      'Edits appear in every book. In Entry options, choose Keep in books only to remove the entry from your timeline, Calendar, search, widgets and brief. Show in journal puts it back on its original date.',
+      'Choose Reorder (Manage entry for a single entry), then Remove from book to remove a chapter. Delete book removes the whole table of contents. Both actions keep your entries and attachments.',
+      'Find book-only entries without a book in Books → Unfiled. Open one to add it to another book or show it in your journal.'
     ]
   },
   {

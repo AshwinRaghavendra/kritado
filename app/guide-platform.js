@@ -25,7 +25,7 @@ export const platformLessons = [
   {
     id: 'settings-journal-privacy', title: 'Choose how much writing appears in previews', requires: ['journal'],
     steps: [
-      'Open Settings → Journal. Turn on Show journal previews in Calendar and search to read excerpts while browsing. Turn it off to hide excerpts and show only entry counts in calendar previews.',
+      'Open Settings → Journal. Show journal previews includes excerpts in Calendar, Daily brief and search. Turn it off to hide excerpts and show only entry counts in calendar previews.',
       'In a Journal-only workspace, Settings → Calendar → First day of the week sets the week boundary. Choose Save settings and open Calendar to see the result.'
     ]
   },

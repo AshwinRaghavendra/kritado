@@ -1,5 +1,6 @@
 import {completionDay} from './record-time.js';
-import {dayKey,shiftDay} from './model.js';
+import {shiftDay} from './model.js';
+import {tasksForDay} from './agenda.js';
 
 const byDeadline = (a,b) => a.due.localeCompare(b.due) ||
   (a.dueTime||'24:00').localeCompare(b.dueTime||'24:00') || a.id.localeCompare(b.id);
@@ -27,6 +28,36 @@ export function overview(rows, today, weekStart) {
   inbox.sort(oldest);
   completed.sort((a,b)=>b.completed-a.completed);
   return {open,picks,deadlines,important,inbox,completed};
+}
+
+// A brief is a projection of the selected date, never an additional record.
+// Use Today’s disjoint groups even when opening the brief from Calendar.
+export function dailyBrief(facts,day,{today,minute,carry,home,journal}) {
+  const current=day===today;
+  const groups=tasksForDay(home==='journal'?[]:facts.open,day,{
+    today:current,time:minute,carryPlans:carry!=='hide'
+  });
+  const {overdue,due,checkBacks,missed,picks,planned,reminders}=groups;
+  // Calendar normally files a day's picks before deadlines. A brief gives
+  // each deadline a single row regardless of where the user opened it.
+  const plans=[...picks,...planned,...reminders];
+  const attention=current?[...overdue,...due,...checkBacks,...missed]:
+    [...due,...plans.filter(t=>t.due===day)].sort(byDeadline);
+  const scheduled=current?plans:plans.filter(t=>t.due!==day);
+  const open=[...attention,...scheduled];
+  const included=new Set(open.map(t=>t.id));
+  const upcoming=current&&home!=='journal'?facts.deadlines.filter(t=>t.due>day&&!included.has(t.id)):[];
+  const completed=home==='journal'?[]:facts.completed.filter(t=>completionDay(t)===day);
+  const estimated=open.filter(t=>t.duration>0);
+  const personal=e=>!e.deleted&&!e.bookOnly;
+  // Use the day index directly. Opening a new blank editor must not count as writing.
+  const entries=home==='tasks'?[]:journal.entries(day).filter(e=>personal(e)&&journal.records.has(e.id)).reverse();
+  const memories=home!=='journal'?[]:journal.search('','',day,3,e=>
+    personal(e)&&e.day<day&&e.day.slice(5)===day.slice(5));
+  return {day,current,home,minute,open,attention,scheduled,upcoming,completed,entries,memories,
+    missed:missed.length,unknown:open.length-estimated.length,
+    minutes:estimated.reduce((sum,t)=>sum+t.duration,0),
+    focus:completed.reduce((sum,t)=>sum+(t.focusMinutes||0),0)};
 }
 
 export const eligibleToday=(t,today)=>t.dailySelection!==today&&t.dismissedDay!==today&&(!t.planned||t.planned<today);

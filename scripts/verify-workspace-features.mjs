@@ -64,6 +64,18 @@ test('Markdown uses current chapter order and retains Unicode, spaces and verse 
     '# Stotra\n\n## B \\#2\n\nಓಂ\n\n## A\n\n  Śāntiḥ\r\n\r\nशान्तिः  \n');
 });
 
+test('recovering one entry respects book-only visibility from either version',async()=>{
+  const visible=makeJournal(day,{title:'Reference',body:'Original'});
+  const hidden={...visible,bookOnly:true};
+  for(const [saved,local] of [[visible,hidden],[hidden,visible]]){
+    const data={journal:new Map([[local.id,local]])};
+    for(const mode of ['copy','replace']){
+      const [row]=await recoverItem({kind:'journal',value:saved},new Map(),data,mode);
+      assert.equal(row.value.bookOnly,true);
+    }
+  }
+});
+
 test('recover a protected backup item, preserve unrelated work and isolate colliding attachments',async()=>{
   const file={id:'original',name:'verse.txt',mime:'text/plain',content:btoa('old verse')};
   const entry=makeJournal(day,{title:'Verse',body:'Earlier draft',attachments:[file.id],taskIds:['absent']});

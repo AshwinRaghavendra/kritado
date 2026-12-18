@@ -344,6 +344,26 @@ test('a paged original exceeds 96 MiB, deduplicates and verifies every frame',as
   await assert.rejects(downloadFile(d.id,meta,d.transport),/index/);
 });
 
+test('book-only archives preserve native stream detection and require a visibility-aware reader',async()=>{
+  const d=device(320);
+  const original='{"v":3,"format":"kritado","records":[';
+  for(const bookOnly of [false,true]){
+    const entry=makeJournal('2026-12-17',{body:'Reading notes',bookOnly,attachments:[d.id]});
+    const rows=[{kind:'attachment',value:d.original},{kind:'journal',value:entry}];
+    for(const password of ['','temporary test password']){
+      const file=await stageBackup(d.call,password,rows);
+      if(!password){
+        const header=Buffer.from(d.staged.get(file.id)[0],'base64').toString().split('\n')[0];
+        assert.equal(header.slice(0,8),original.slice(0,8));
+        assert.equal(header===original,!bookOnly);
+      }
+      const restored=await readFileBackup(d.call,file,password);
+      assert.equal(Boolean(restored.find(r=>r.kind==='journal').value.bookOnly),bookOnly);
+      d.verify(restored.find(r=>r.kind==='attachment').value);
+    }
+  }
+});
+
 test('readable and protected archives restore the complete original, reject damage and discard abandoned stages',async()=>{
   const d=device(5*1024*1024+11);
   const rows=[{kind:'attachment',value:d.original},{kind:'task',value:makeTask('Read',{attachments:[d.id]})}];

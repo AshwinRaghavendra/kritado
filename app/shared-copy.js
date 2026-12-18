@@ -226,7 +226,11 @@ export function importRecords(doc,selected,title,defaultDay){
       const after=ch.parts[i+1]?.text&&!ch.parts[i+1].text.startsWith('\n')?'\n':'';
       return before+mediaToken(id)+after;
     }).join('');
-    const entry=add('journal',makeJournal(ch.day||defaultDay,{title:doc.format==='kritado-entry'?title:ch.title.trim()||'Chapter '+(index+1),body,tags:ch.tags||[],formatted:ch.formatted===true,attachments:[...new Set(attachments)]}));
+    const entry=add('journal',makeJournal(ch.day||defaultDay,{
+      bookOnly:doc.format==='kritado-book',
+      title:doc.format==='kritado-entry'?title:ch.title.trim()||'Chapter '+(index+1),
+      body,tags:ch.tags||[],formatted:ch.formatted===true,attachments:[...new Set(attachments)]
+    }));
     ranks[entry.id]=(rank+1)*1024;
   }
   if(doc.format==='kritado-entry')return {rows,id:Object.keys(ranks)[0]};

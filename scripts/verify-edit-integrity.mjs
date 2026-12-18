@@ -11,6 +11,76 @@ const pendingDrafts=new Map(['capture','share:abc','inline:scope:all','task:old'
 assert.deepEqual([...parseDrafts(encodeDrafts(retainedOnRestore(pendingDrafts))).keys()],['capture','share:abc','inline:scope:all']);
 assert.equal(pendingDrafts.size,5,'A failed restore can keep the complete original draft map.');
 {
+  const records=new Map(),bookId='b:'+crypto.randomUUID(),writes=[];
+  const library=new Journal(records,async(value,files,target)=>{
+    writes.push({value,target});
+    library.recordChanged(records.get(value.id),value);
+    records.set(value.id,value);
+  },()=>{});
+  const chapter=library.start(day,{bookOnly:true},bookId),id=chapter.id,key='journal:'+id;
+  assert.deepEqual(library.entries(day),[]);
+  library.input(id,'Hello 🌱','Garden');
+  library.setMetadata(id,'taskIds',['seeds']);
+  const draft=JSON.parse(JSON.stringify({journal:journalDraftSnapshot(library.pending.get(id))}));
+  library.discardDraft(id);library.discardBlank(id);
+  assert.equal(library.restoreDraft(readJournalDraft(key,draft)),id);
+  assert(await library.saveDraft(id));
+  assert.equal(writes[0].target,bookId);
+  assert.equal(writes[0].value.bookOnly,true);
+  assert(!Object.hasOwn(writes[0].value,'targetBookId'));
+  library.input(id,'Hello, world 🌱');
+  assert.throws(()=>library.setBookOnly(id,false),/draft/);
+  assert(await library.saveDraft(id));
+  assert.equal(writes[1].target,undefined);
+  const saved=records.get(id), restored=withJournalRevision(saved,saved.history[0]);
+  assert.equal(restored.bookOnly,true);
+  assert.equal(restored.body,'Hello 🌱');
+  const backup=writeBackup([{kind:'journal',value:restored}]);
+  assert.equal(JSON.parse(backup).version,2,'An older reader must reject chapters it would expose.');
+  assert.equal(JSON.parse(writeBackup([{kind:'journal',value:restored}],false)).version,2);
+  assert.throws(()=>readBackup(backup.replace('"version":2','"version":99')),/backup/);
+  const [orphan]=readBackup(backup);
+  assert.equal(orphan.value.bookOnly,true,'Removal of the last membership must never make an entry personal.');
+  assert.throws(()=>readBackup(backup.replace('"bookOnly":true','"bookOnly":"true"')),/visibility/);
+  const personal=makeJournal(day,{title:'Garden',body:'On the terrace',taskIds:['seeds'],created:stamp});
+  assert.equal(JSON.parse(writeBackup([{kind:'journal',value:personal}])).version,1);
+  records.set(personal.id,personal);
+  library.rebuild();
+  assert.equal(library.datedCount(day),1);
+  assert.deepEqual(library.entries(day),[personal]);
+  assert.deepEqual(library.references('seeds'),[personal]);
+  assert.deepEqual(library.search('Garden'),[personal]);
+  assert.deepEqual(library.search('🌱','','',1,()=>true,{includeBookOnly:true}),[saved]);
+  await library.writeEntry(library.setBookOnly(id,false));
+  assert(!Object.hasOwn(records.get(id),'bookOnly'));
+  assert.equal(library.datedCount(day),2);
+  assert.equal(library.references('seeds').length,2);
+  await library.writeEntry(library.setBookOnly(id,true));
+  assert.deepEqual(library.search('🌱'),[]);
+  assert.equal(library.datedCount(day),1);
+  assert.deepEqual(library.references('seeds'),[personal]);
+  library.input(id,'A later private edit');
+  const edit=JSON.parse(JSON.stringify({journal:journalDraftSnapshot(library.pending.get(id))}));
+  library.discardDraft(id);
+  assert.equal(library.restoreDraft(readJournalDraft(key,edit)),id);
+  assert.equal(library.editing(id).bookOnly,true);
+  const changed={...records.get(id)};
+  delete changed.bookOnly;
+  await library.writeEntry(changed);
+  assert.equal(library.status(id),'conflict');
+  assert.equal(await library.saveDraft(id),false);
+  const copy=library.startConflictCopy(id);
+  assert(await library.saveDraft(copy.id));
+  assert.equal(records.get(copy.id).bookOnly,true);
+  assert.equal(records.get(copy.id).body,'A later private edit');
+  assert.deepEqual(library.search('private'),[]);
+  library.discardDraft(id);
+  records.delete(id);
+  const rescued=library.restoreDraft(readJournalDraft(key,edit));
+  assert(rescued&&rescued!==id);
+  assert.equal(library.editing(rescued).bookOnly,true);
+}
+{
   const book={kind:'book',value:{id:'b:'+crypto.randomUUID(),name:'Nitya stotra'}};
   const chapters=Array.from({length:23},(_,i)=>({kind:'journal',value:{
     ...makeJournal(day,{title:'Prayer '+i,body:'श्री गुरुभ्यो नमः ।\n\nಓಂ ಶಾಂತಿಃ ॥'}),

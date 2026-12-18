@@ -313,7 +313,7 @@ final class Store {
         guard let id = entry["id"] as? String else { return false }
         let key = tag.precomposedStringWithCompatibilityMapping.lowercased()
         let matches = (entry["tags"] as? [String] ?? []).contains { $0.precomposedStringWithCompatibilityMapping.lowercased() == key }
-        if matches && ((entry["deleted"] as? NSNumber)?.int64Value ?? 0) == 0 {
+        if matches && entry["bookOnly"] as? Bool != true && ((entry["deleted"] as? NSNumber)?.int64Value ?? 0) == 0 {
             let stamp = (entry["created"] as? NSNumber)?.int64Value ?? 0
             try execute("INSERT OR REPLACE INTO tag_widget_entries VALUES(?,?,?)", [id, entry["day"] as? String ?? "", String(stamp)])
             return true

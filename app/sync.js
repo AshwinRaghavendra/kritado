@@ -68,7 +68,7 @@ const skeletons={
 const optionalFields={
   list:['railRank'],
   task:['createdZone','completedLocal','calendarStart','calendarAlarms','checkBack'],
-  journal:['createdZone','taskIds','history','title','tags','formatted','bookId','chapterOrder'],
+  journal:['createdZone','taskIds','history','title','tags','formatted','bookOnly','bookId','chapterOrder'],
   template:['list','items','prompt'],settings:['journalTemplates']
 };
 function validateFields(key,fields){
@@ -76,6 +76,7 @@ function validateFields(key,fields){
   if(Object.hasOwn(Object.prototype,id)||kind==='settings'&&id!=='preferences'||kind==='book'&&!validBookId(id)||
     kind==='journal'&&!/^j:[A-Za-z0-9_-]{1,98}$/.test(id))throw Error('Invalid sync record.');
   if(fields===null)return;
+  if(kind==='journal'&&fields.bookOnly===false)fields.bookOnly=null;
   if(kind==='settings'&&Array.isArray(fields.journalTemplates)&&fields.journalTemplates.length===0)fields.journalTemplates=null;
   for(const field of retiredFields[kind]||[])delete fields[field];
   if(kind==='attachment'){
