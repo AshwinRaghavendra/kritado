@@ -279,9 +279,7 @@ public final class MainActivity extends Activity {
     private void acceptLaunch(Intent intent) {
         if(intent==null)return;
         try {
-            if("new_task".equals(intent.getStringExtra("kritadoFeature")))launchEvent=new JSONObject().put("event","quickAdd");
-            else if("new_entry".equals(intent.getStringExtra("kritadoFeature")))launchEvent=new JSONObject().put("event","writeJournal");
-            else if("app.kritado.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
+            if("app.kritado.QUICK_ADD".equals(intent.getAction()))launchEvent=new JSONObject().put("event","quickAdd");
             else if("app.kritado.WRITE_JOURNAL".equals(intent.getAction()))launchEvent=new JSONObject().put("event","writeJournal");
             else if(TagJournalWidget.OPEN.equals(intent.getAction()))launchEvent=new JSONObject().put("event","showJournalTag");
             else if(StickyNoteWidget.OPEN.equals(intent.getAction())){

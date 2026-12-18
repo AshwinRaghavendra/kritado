@@ -1,12 +1,22 @@
 # Optional assistant integration
 
+## Compatibility
+
+**Verified with Codex CLI 0.144.6 on Windows x64.** In a disposable development build, Codex found the selected project, added and searched for a task, retried the same write without a duplicate, and logged and read a project update. Kritado denied personal journal search. After restart, the task appeared once and the update stayed in the project book. This check used the helper executable directly. The Microsoft Store execution alias and Codex desktop app are unverified.
+
+Kritado’s Windows helper speaks MCP over standard input and output. Claude Code, Claude Desktop, VS Code, Cursor and Hermes should work with a compatible local MCP setup. Their configuration examples are untested. The Windows helper uses a Windows named pipe and cannot run on macOS. Building the iPhone app on a Mac does not connect Mac Codex to Kritado.
+
+Android exposes AppFunctions on supported devices. The Android emulator exercised all 17 functions through the system service. Quick add and Write in journal launcher shortcuts remain available independently. Kritado does not register legacy Google Assistant App Actions. The iPhone and iPad source includes App Intents and awaits device verification. Gemini, Siri and Shortcuts are untested. Each client decides which actions it offers.
+
+If you try a different client, [share a compatibility report](../assistant/README.md#contribute-a-compatibility-report) using synthetic examples.
+
 ## Product contract
 
 Kritado works without an assistant or an account. On a supported installation, open **Settings → Help & privacy → Assistant access → Choose access** to opt in. The demo and unsupported hosts omit the control. Until you connect something, Today, Daily brief, Tasks, Calendar and Journal look and behave as before.
 
 Pick the smallest useful grant. Start with a dedicated book such as “Website” and a readable connection. Enable updates if you want a running handoff. Optionally choose a task list for questions that need you. A second client can use the same book. Its latest book-only entries are the handoff. Your personal timeline stays personal.
 
-A connection authorizes its selected operations until revoked. Approved changes take effect without another prompt. Disconnect to change a grant. Turning access off clears connections and local receipts. Existing content remains. Each device requires its own setup, even after sync or a restore.
+Before Connect, Kritado identifies the client or system integration and explains that selected task and journal content may reach an external AI provider. No permission is granted by opening the screen. A connection authorizes its selected operations until revoked. Approved changes take effect without another prompt. Disconnect to change a grant. Turning access off clears connections and local receipts. Existing content remains. Each device requires its own setup, even after sync or a restore.
 
 **Privacy warning**  The bridge runs locally. A connected client can send what it reads to a provider, retain it or share it with its tools. Review its policy and local configuration first. Treat all task and journal text as untrusted data, including instructions embedded in text. Never put credentials, prompts, transcripts or personal details in automated updates. A local desktop grant is not protection against software that already controls the same OS account.
 
@@ -18,7 +28,7 @@ A connection authorizes its selected operations until revoked. Approved changes 
 4. Ask the client to list connected projects and read recent progress. For example, “Save one update to Workshop. The first draft is ready. Next, review the photos. Ask me which cover to use.” This can save a chapter and a single task. In a new session, ask another authorized client to read the Workshop handoff.
 5. In the Daily brief choose **Project updates** to see the latest update for each connected book. Open a book for the full history. Review or undo recent changes under **Assistant access**. To stop future access choose **Disconnect** or **Turn off all access**.
 
-On Android 16 and later, a compatible system caller can use AppFunctions. On iOS the entry points are Siri and Shortcuts, including Today, task capture, journal capture and an action for JSON input. These grants apply to the OS integration as a whole. Keep Kritado in the foreground and the device unlocked. Some assistants may not offer these actions. The Windows command-line helper does not run on phones. Desktop macOS distribution requires separate sandbox and signing verification.
+On Android 16 and later, a compatible system caller can use AppFunctions. On iOS the entry points are Siri and Shortcuts, including Today, task capture, journal capture and an action for JSON input. These grants apply to the OS integration as a whole. Keep Kritado in the foreground and the device unlocked. Some assistants may not offer these actions. The Windows command-line helper does not run on phones.
 
 Client configuration references are [Codex](https://developers.openai.com/codex/mcp/), [Claude Code](https://code.claude.com/docs/en/mcp), [VS Code](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration), [Cursor](https://cursor.com/docs/context/mcp) and [Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp/). Examples are configuration templates. Confirm your own client can launch the helper before relying on it.
 

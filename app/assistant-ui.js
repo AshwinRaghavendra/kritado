@@ -24,6 +24,8 @@ function clientConfig(command,grant,format){
   return JSON.stringify({[group]:{[name]:format==='VS Code'?{type:'stdio',...server}:server}},null,2);
 }
 function permissionForm(data,info){
+  const recipient=info.systemId==='android-system'
+    ?'Apps authorized by Android to use AppFunctions':info.system||'The program you pair';
   const lists=[{id:'inbox',name:'Inbox'},...[...data.list.values()].filter(l=>listFor(data,l.id))];
   const books=[...data.book.values()];
   const entries=[...data.journal.values()].filter(ordinary).sort((a,b)=>b.updated-a.updated)
@@ -44,7 +46,7 @@ function permissionForm(data,info){
     toggle('search','Search titles','Return matching titles and dates from your personal timeline.')+
     choose('entryId','Read one entry',entries,'Share the current text and future edits of this entry only.')+
     (books.length?'<div data-if="entryId" hidden>'+choose('filingBookId','File this entry',books,'Allow adding the selected entry to this book. It stays in your timeline.')+'</div>':'')+
-    '</div></details>'+note('Allowed changes take effect without asking each time. Only grant what you need.')+
+    '</div></details>'+note(recipient+' may send the task or journal content you share to a third-party AI provider. Allowed changes take effect without asking each time. Disconnect here to stop access.')+
     '<div class="form-actions">'+action('cancel','Cancel')+'<button class="primary" type="submit" data-assistant="connect">Connect</button></div></form>';
 }
 function describe(g,data){

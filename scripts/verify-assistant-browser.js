@@ -17,7 +17,7 @@ export default async page=>{
   const trial=readFileSync(new URL('../.build/trial/native.js',import.meta.url),'utf8');
   await page.route('**/native.js',route=>route.fulfill({contentType:'text/javascript',body:trial
     .replace('isWindows=false','isWindows=true').replace('switch(command){',`switch(command){
-      case 'assistantInfo':return {available:true,command:'C:/Apps/Kritado.exe',state:window.grants};
+      case 'assistantInfo':return {available:true,command:'C:/Apps/Kritado.exe',state:window.grants,...window.assistantHost};
       case 'assistantConfigure':window.grants=data.state;return true;
       case 'assistantReply':window.reply=data.result;return true;
       case 'sharedInbox':return null;`)
@@ -36,6 +36,9 @@ export default async page=>{
   await click('[data-action=assistant-access]');
   await click('[data-assistant=enable]');
   const form=page.locator('#assistant-permissions');
+  const consent=form.locator('p.hint').filter({hasText:'third-party AI provider'});
+  assert(await consent.isVisible());
+  assert.match(await consent.innerText(),/program you pair.*Disconnect here/);
   const option=await form.locator('[name=entryId] option').last().textContent();
   assert(option.endsWith('x'.repeat(59)), 'Untitled entry label must stop before a split emoji');
   await form.locator('[name=label]').fill('Client <A>');
@@ -86,4 +89,19 @@ export default async page=>{
   await click('[data-assistant=disable]');
   await page.locator('[data-assistant=enable]').waitFor();
   assert.equal((await invoke('list_projects')).error,'disabled');
+  for(const [systemId,system,recipient] of [
+    ['android-system','Android AppFunctions','Apps authorized by Android'],
+    ['ios-system','Siri and Shortcuts','Siri and Shortcuts']
+  ]){
+    await click('#sheet [data-action=close]');
+    await page.evaluate(host=>window.assistantHost=host,{system,systemId});
+    await support();
+    await click('[data-action=assistant-access]');
+    await click('[data-assistant=enable]');
+    assert(await consent.isVisible());
+    assert((await consent.innerText()).startsWith(recipient));
+    assert(await form.evaluate(f=>f.scrollWidth<=f.clientWidth+1));
+    await click('[data-assistant=cancel]');
+    await page.locator('[data-assistant=enable]').waitFor();
+  }
 };

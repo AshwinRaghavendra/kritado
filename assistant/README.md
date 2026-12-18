@@ -18,6 +18,18 @@ The test executable is `dist/Kritado-Windows-test/assistant/Kritado.Assistant.ex
 
 When testing manually, give both test processes the same absolute `KRITADO_TEST_PROFILE` path to a new disposable directory. Never point a test build at your daily workspace. Ordinary builds ignore this variable and require a matching Windows package identity.
 
+### Codex CLI on Windows
+
+In the test app choose **Settings → Help & privacy → Assistant access**, connect a disposable list, then choose **Set up client → Codex**. Use the generated server block in a temporary [Codex MCP configuration](https://developers.openai.com/codex/mcp/). For development builds only, forward the test profile to the server by adding `env_vars = ["KRITADO_TEST_PROFILE"]` to that block and starting Codex with the same environment variable as Kritado.
+
+Keep the app open and close Settings. Ask Codex to list shared projects or search the shared list, then check the program path in Kritado’s first connection prompt. Codex may ask separately before each write. In noninteractive sessions it can cancel a write before Kritado receives it. Confirm the client’s approval outcome before retrying, and use the same request ID if the write might have reached Kritado.
+
+### Contribute a compatibility report
+
+Use a new test profile and fictional data. Grant one task list and a dedicated project book. Leave personal journal access off. Try a task search, one write, a retry with the same request ID, a project update and a personal journal search. Verify the task appears once, the update stays in the book, and journal search is denied. Disconnect and check that another read is refused.
+
+Report the client and OS versions, Kritado commit, steps and results in a [GitHub issue](https://github.com/AshwinRaghavendra/kritado/issues/new). Omit logs, client configuration, identifiers and personal content. Report unexpected access [privately](../SECURITY.md).
+
 ## Using the helper
 
 Create a connection in the open, unlocked Windows app. Use the executable and connection ID from its settings. For MCP, launch the executable directly with the arguments `mcp`, `--connection`, and the ID as separate strings. Tool discovery reads only the embedded [catalog](tools.json). The first tool call triggers an in-app check of the calling program. If you do not recognize that program, decline and disconnect it. Never add a password, pairing key or provider token to client configuration.

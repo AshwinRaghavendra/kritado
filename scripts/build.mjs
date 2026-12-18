@@ -203,8 +203,6 @@ function androidInputs(destination,packageName='com.ashwinraghavendra.kritado') 
   });
   const res=join(destination,'res');
   cpSync(join(root,'android','res'),res,{recursive:true});
-  const shortcuts=join(res,'xml','shortcuts.xml');
-  writeFileSync(shortcuts,readFileSync(shortcuts,'utf8').replaceAll('android:targetPackage="app.kritado.planner"','android:targetPackage="'+packageName+'"'));
   installAndroidBrand(brand,res);
   installAndroidWidgetIcons(root,res);
   ensure(join(res,'font'));
