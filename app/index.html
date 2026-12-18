@@ -11,6 +11,7 @@
 </head>
 <body>
 <!-- kritado-ui-icons -->
+<div class="opening-mark" aria-hidden="true"><span class="brand-mark"><svg viewBox="0 0 256 256"><path pathLength="1" d="M86 101 109 119 154 70"/></svg></span></div>
 <span id="startup-status" class="sr-only" role="status">Opening your workspace…</span>
 <div class="shell" inert aria-busy="true">
   <aside class="rail" id="rail" aria-label="Workspace navigation">
@@ -52,6 +53,10 @@
     <div class="workspace-inner">
       <div class="view-title">
         <section id="calendar-heading" class="calendar-heading" aria-label="Current workspace view"></section>
+        <div id="task-progress" role="img" hidden>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100"/></svg>
+          <span aria-hidden="true"></span>
+        </div>
         <div class="agenda-tools">
           <button type="button" class="quiet" id="add-section" data-action="section-new" hidden><svg class="ui-icon icon-plus" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"></use></svg>Add section</button>
           <details id="day-actions" class="action-disclosure" hidden>

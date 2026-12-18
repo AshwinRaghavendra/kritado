@@ -210,7 +210,7 @@ function androidInputs(destination,packageName='com.ashwinraghavendra.kritado') 
   // RemoteViews fontFamily is resolved at inflation; derive layout variants from one source.
   for(const [key,filename] of [['atkinson','Atkinson.ttf'],['noto','NotoSerif.ttf'],['tiro','TiroSanskrit.ttf']]){
     copyFileSync(join(root,'app','fonts',filename),join(res,'font',key+'.ttf'));
-    for(const layout of ['agenda_widget','agenda_widget_row','sticky_journal']){
+    for(const layout of ['agenda_widget','agenda_widget_row','sticky_journal','next_widget','tag_journal']){
       const source=readFileSync(join(res,'layout',layout+'.xml'),'utf8');
       writeFileSync(join(res,'layout',layout+'_'+key+'.xml'),source.replaceAll('@font/ubuntu_sans','@font/'+key));
     }

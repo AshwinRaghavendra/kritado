@@ -6,10 +6,13 @@
     <string name="sticky_choose">Choose an entry</string>
     <string name="sticky_unavailable">Entry unavailable</string>
     <string name="sticky_choose_hint">Tap to choose an entry.</string>
-    <color name="sticky_surface">#E4EFFC</color>
-    <color name="sticky_heading">#142C48</color>
-    <color name="sticky_ink">#304B69</color>
-    <color name="widget_surface">#F7F8FA</color>
-    <color name="widget_ink">#182034</color>
-    <color name="widget_action">#075EB5</color>
+    <color name="sticky_surface">#FFF0AD</color>
+    <color name="sticky_sky">#DCEAFF</color>
+    <color name="sticky_peach">#FFDCCA</color>
+    <color name="sticky_linen">#FAF5E7</color>
+    <color name="sticky_heading">#2B2A33</color>
+    <color name="sticky_ink">#403C42</color>
+    <color name="widget_surface">#FFFFFF</color>
+    <color name="widget_ink">#172A41</color>
+    <color name="widget_action">#2348B5</color>
 </resources>

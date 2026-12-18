@@ -139,7 +139,7 @@ export const journalLessons = [
   {
     id: 'journal-print', title: 'Print an entry or export its photos', requires: ['native'],
     steps: [
-      'Open a saved entry and choose Entry options → Print / PDF. Printing includes the text and attachment names. Choose a printer or an available PDF destination.',
+      'Open a saved entry and choose Entry options → Print / PDF. Share PDF includes the saved title, date and full text with a small Kritado footer. Print includes tags and attachment names and skips the footer.',
       'To share a web page with pictures, use Journal → More (···) → Export journal, choose Web page and turn on Embed attached photos before saving the export.'
     ]
   },

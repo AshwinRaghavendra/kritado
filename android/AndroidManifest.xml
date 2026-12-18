@@ -99,9 +99,17 @@
         <activity android:name=".WidgetConfigActivity" android:label="Kritado widget" android:taskAffinity="" android:excludeFromRecents="true" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
         </activity>
-        <receiver android:name=".AgendaWidget" android:exported="false">
+        <receiver android:name=".AgendaWidget" android:label="@string/widget_list" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/agenda_widget"/>
+        </receiver>
+        <receiver android:name="app.kritado.planner.AgendaWidget$Next" android:label="@string/widget_next" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/next_widget"/>
+        </receiver>
+        <receiver android:name="app.kritado.planner.CaptureWidget$Both" android:label="@string/widget_capture" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_capture"/>
         </receiver>
         <receiver android:name="app.kritado.planner.CaptureWidget$Task" android:label="@string/widget_add_task" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>

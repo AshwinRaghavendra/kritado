@@ -174,7 +174,7 @@ export const platformLessons = [
     id: 'ios-task-widget', title: 'Show a task list on the iPhone or iPad Home Screen', requires: ['tasks', 'ios'],
     steps: [
       'Open a named list → List actions → Task list widget → Allow this list.',
-      'Add Kritado’s Task list widget to the Home Screen. Touch and hold it, choose Edit Widget and select the list. Tap the widget to open the list in Kritado.',
+      'Add Task list or Next up from the widget gallery. Choose Edit Widget and select the allowed list. Next up shows just the first open task.',
       'To stop sharing titles, reopen Task list widget in the list and choose Remove from widget choices.'
     ]
   },
@@ -188,28 +188,28 @@ export const platformLessons = [
   {
     id: 'android-task-widget', title: 'Keep a live list on the Android Home Screen', requires: ['tasks', 'android'],
     steps: [
-      'Open Settings → Widgets → Task list widget, or add the Kritado checklist from your launcher’s widget picker.',
+      'Open Settings → Widgets. Choose Task list for a checklist or Next up for just the first open task.',
       'In the widget configuration, choose Today, a list or a saved filter. Complete an item from the widget or open it in Kritado.'
     ]
   },
   {
     id: 'ios-journal-shortcut', title: 'Start writing from the iPhone Home Screen', requires: ['journal', 'ios'],
     steps: [
-      'Open Settings → Widgets → Write journal widget. Follow the device instructions.',
+      'Open Settings → Widgets → Write journal widget. For both a task and a writing button, choose Quick capture instead.',
       'Tap the widget, write an entry and choose Save. You can reopen it from the journal timeline.'
     ]
   },
   {
     id: 'android-journal-shortcut', title: 'Start writing from the Android Home Screen', requires: ['journal', 'android'],
     steps: [
-      'Long-press Kritado and choose Write in journal. To keep a writing button on the Home Screen, add Kritado’s Write journal widget from the widget picker.',
+      'Long-press Kritado and choose Write in journal. Add Write journal to your Home Screen, or use Quick capture for both a task and a writing button.',
       'Write and save the entry, then open the timeline to find it again.'
     ]
   },
   {
     id: 'windows-journal-sticky', title: 'Display an entry as a desktop sticky note', requires: ['journal', 'windows'],
     steps: [
-      'Open a saved entry and choose Entry options → Sticky note → Show on desktop. Its title and an excerpt will be visible on your desktop.',
+      'Open a saved entry and choose Entry options → Sticky note. Choose a paper color or Show title only, then Show on desktop. These choices apply to all your desktop notes.',
       'Open the note to return to its saved entry.'
     ]
   },
@@ -217,13 +217,14 @@ export const platformLessons = [
     id: 'android-journal-sticky', title: 'Pin an entry as a Home Screen sticky note', requires: ['journal', 'android'],
     steps: [
       'Open a saved entry and choose Entry options → Sticky note → Add to Home Screen. Review the launcher’s widget prompt.',
-      'The note shows its title and an excerpt. Tap the widget to reopen the saved entry.'
+      'Tap the widget to reopen the entry. In Settings → Widgets → Sticky note appearance, choose a paper color or Show title only for all your notes.'
     ]
   },
   {
     id: 'ios-sticky-choice', title: 'Choose the entry shown on an iPhone sticky note', requires: ['journal', 'ios'],
     steps: [
       'Open the entry in Journal and choose Entry options → Sticky note → Make available to widgets.',
+      'In Settings → Widgets → Sticky note appearance, choose a paper color or Show title only for all sticky notes on this device.',
       'In the iPhone widget gallery, add Kritado’s Sticky note. Edit the widget to choose your entry. To withdraw an entry, reopen its Sticky note options and choose Remove from widget choices.'
     ]
   },

@@ -213,6 +213,7 @@ export const taskLessons = [
     requires: ['tasks'],
     steps: [
       "Select the circle beside a task to complete it. Undo reverses a recent completion. Open More views → Completed to find completed work across lists.",
+      "The ring shows completed tasks on Today and in lists. For a soft tap or chime, choose Settings → Planning → Completion sound. Undo and synced changes stay quiet.",
       "Files and task actions → Move to Trash removes a task from your active lists. Open More views → Trash, choose the task, then Restore task to bring it back. Delete permanently requires confirmation and cannot be undone.",
       "For old repeats, open Completed → List actions → Clean up completed repeats. Select the list, series and age, then inspect the occurrences before choosing which ones to move to Trash."
     ]

@@ -152,10 +152,11 @@ export default async page=>{
     await page.setViewportSize({width:320,height:720});
     await settings();
     await panel('widgets');
-    for(const action of ['widget','pin-capture-widget','journal-tag-widget']){
-      const controls=sheet.locator('button[data-action="'+action+'"]:visible');
-      check(await controls.count()===(action==='pin-capture-widget'?2:1),'Missing Android widgets for '+action);
-      for(const button of await controls.all())check(await description(button),'Missing widget help');
+    for(const name of ['Task list widget','Add task widget','Next up widget','Quick capture widget',
+      'Write journal widget','Tag widget','Sticky note appearance']){
+      const button=sheet.getByRole('button',{name,exact:true});
+      check(await button.isVisible(),'Missing Android widget control for '+name);
+      check(await description(button),'Missing widget help for '+name);
     }
     await settingsIndex();
     await panel('backups');

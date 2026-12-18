@@ -725,6 +725,23 @@ details .hint { padding:7px 0 10px; }
 #print-document { display:none }
 @media print {
   @page { margin: 17mm }
+  /* WebView2 reserves this margin for each generated PDF page, including
+     page breaks inside an entry. The ordinary print dialog stays plain. */
+  @page shared {
+    margin:17mm 17mm 26mm;
+    @bottom-left {
+      content:"Kritado"; color:#526681; font:600 10.5pt "Ubuntu Sans",sans-serif;
+      background:url("kritado-mark.svg") left center / 15.5pt 15.5pt no-repeat;
+      print-color-adjust:exact; -webkit-print-color-adjust:exact;
+      padding-left:21pt; border-top:.55pt solid #dbe3ef; width:70%;
+    }
+    @bottom-right {
+      content:counter(page) " / " counter(pages); color:#526681;
+      font:10pt "Ubuntu Sans",sans-serif; border-top:.55pt solid #dbe3ef; width:30%;
+    }
+  }
+  #print-document.branded-pdf { page:shared }
+  html:has(#print-document.branded-pdf),body:has(#print-document.branded-pdf) { print-color-adjust:exact }
   html, body { height:auto!important; min-height:0!important; width:auto!important; overflow:visible!important; color:#141414!important; background:#fff!important }
   body > :not(#print-document), #sheet::backdrop { display:none!important }
   #print-document { display:block!important; font:12pt/1.4 var(--font-ui) }
@@ -2160,3 +2177,49 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
   #journal-review .journal-actions { gap:0 12px; }
   #journal-review .journal-actions button { min-height:44px; padding-inline:0; }
 }
+
+/* Local feedback. The logo never holds the workspace open or takes input. */
+.opening-mark { display:none; }
+#task-progress:not([hidden]) {
+  display:grid; place-items:center; position:relative; width:2.7rem; height:2.7rem;
+  flex:none; font-size:.76rem; font-weight:600; font-variant-numeric:tabular-nums;
+}
+#task-progress svg { position:absolute; inset:0; width:100%; height:100%; transform:rotate(-90deg); fill:none; stroke-width:3; stroke:var(--hover); }
+#task-progress circle:last-child { stroke:var(--accent); stroke-linecap:round; stroke-dasharray:100; }
+#task-progress span { font-size:min(.75rem,12px); }
+.task-row.finishing .check span { background:var(--accent); color:var(--on-accent); border-color:var(--accent); position:relative; }
+.ink-check { width:1em; height:1em; stroke:currentColor; stroke-width:2.6; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+.journal-status .ink-check { color:var(--accent); margin-inline-end:.4em; vertical-align:-.15em; }
+.sticky-paper { padding:0; border:0; margin:16px 0; display:flex; flex-wrap:wrap; gap:4px 12px; }
+.sticky-paper label { display:flex; flex-direction:column; align-items:center; gap:6px; min-width:46px; min-height:44px; cursor:pointer; }
+.sticky-paper legend { margin-bottom:6px; }
+.sticky-paper input { appearance:none; width:26px; height:26px; border-radius:50%; border:1px solid #0002; margin:3px; }
+.sticky-paper input[value=butter] { background:#fff0ad; }
+.sticky-paper input[value=sky] { background:#dceaff; }
+.sticky-paper input[value=peach] { background:#ffdcca; }
+.sticky-paper input[value=linen] { background:#faf5e7; }
+.sticky-paper input:checked { box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--accent); }
+@media(forced-colors:active) { .sticky-paper input { appearance:auto; } }
+@media screen and (prefers-reduced-motion:no-preference) {
+  .opening-mark { position:fixed; inset:0; z-index:100; display:grid; place-items:center; pointer-events:none; background:var(--bg); animation:launch 360ms ease-out forwards; }
+  .opening-mark .brand-mark { width:76px; height:76px; }
+  .opening-mark path { stroke:#f2ca70; stroke-width:19; fill:none; stroke-linecap:square; stroke-dasharray:1 2; animation:uncover 245ms ease-out forwards; }
+  @keyframes launch { 0%,68% {opacity:1} 100% {opacity:0; visibility:hidden} }
+  @keyframes uncover { to {stroke-dashoffset:-1.15} }
+  #task-progress circle:last-child { transition:stroke-dashoffset 230ms ease-out; }
+  #task-progress.list-finished::after {
+    content:""; position:absolute; inset:-10px; border-radius:50%; pointer-events:none;
+    background:repeating-conic-gradient(#c38c22 0 4deg,transparent 4deg 30deg);
+    mask:radial-gradient(closest-side,transparent 74%,black 77%); animation:radiate 500ms ease-out forwards;
+  }
+  .ink-check path { stroke-dasharray:1; animation:draw-check 160ms ease-out; }
+  @keyframes draw-check { from {stroke-dashoffset:1} }
+  .journal-status .ink-check { animation:confirm-save 380ms ease-out; }
+  @keyframes confirm-save { 0% {transform:scale(.85)} 55% {transform:scale(1.17)} 100% {transform:scale(1)} }
+  .finishing .check span::after { content:""; position:absolute; inset:-6px; border:2px solid var(--accent); border-radius:50%; animation:radiate 210ms ease-out forwards; }
+  @keyframes radiate { from {transform:scale(.75);opacity:1} to {transform:scale(1.16);opacity:0} }
+  .finishing .task-title { background:linear-gradient(currentColor,currentColor) left center/100% 1px no-repeat; animation:cross-out 180ms ease-out forwards; }
+  .finishing .check .ink-check { width:14px; height:14px; }
+  @keyframes cross-out { from {background-size:0 1px} to {opacity:.62} }
+}
+@media print { #task-progress:not([hidden]) {display:none;} }

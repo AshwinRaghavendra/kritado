@@ -39,6 +39,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
             WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind)
             WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind)
             WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind)
+            WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.nextKind)
         }
     }
 }
@@ -90,11 +91,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         case "kritado-capture://journal": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "writeJournal"])
         case "kritado-capture://tag": stickyIDAfterUnlock = nil; host.deliverLaunch(["event": "showJournalTag"])
         default:
-            if url.host == "list" && url.scheme == "kritado-capture" {
+            if (url.host == "list" || url.host == "next") && url.scheme == "kritado-capture" {
                 let id = String(url.path.dropFirst())
                 guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil,
                       !StickyPreview.taskLists(id: id).isEmpty else { return false }
-                host.deliverLaunch(["event": "openWidget", "source": "list/" + id])
+                stickyIDAfterUnlock = nil
+                if url.host == "next" { host.openNextWidgetTask(id) }
+                else { host.deliverLaunch(["event": "openWidget", "source": "list/" + id]) }
                 return true
             }
             let prefix = "kritado-capture://entry/"
@@ -191,6 +194,15 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 arguments: ["event": event], in: nil, in: .page, completionHandler: nil)
     }
 
+    func openNextWidgetTask(_ listID: String) {
+        Task {
+            let task = try? await workspace.perform { try $0.nextWidgetTask(listID) }
+            guard UIApplication.shared.isProtectedDataAvailable,
+                  !StickyPreview.taskLists(id: listID).isEmpty else { return }
+            if let task { deliverLaunch(["event": "showTask", "id": task]) }
+            else { deliverLaunch(["event": "openWidget", "source": "list/" + listID]) }
+        }
+    }
     func refreshReminders() { reminders.schedule() }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -318,6 +330,22 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "load", "all":
                 value = try await workspace.perform { try $0.records(content: command == "all") }
                 if command == "load" { refreshReminders() }
+            #if !targetEnvironment(macCatalyst)
+            case "completionHaptic":
+                if view.window?.windowScene?.activationState == .foregroundActive {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                value = true
+            #endif
+            case "stickyStyle":
+                if data.isEmpty {
+                    value = try await workspace.perform { try $0.stickyStyle() }
+                } else {
+                    guard let name = data["paper"] as? String, let paper = StickyPreview.Paper(rawValue: name),
+                          let titleOnly = data["titleOnly"] as? Bool else { throw HostError(message: "Invalid sticky note style.") }
+                    try await workspace.perform { try $0.setStickyStyle(paper: paper, titleOnly: titleOnly) }
+                    value = ["paper": name, "titleOnly": titleOnly] as [String: Any]
+                }
             case "stickyNoteStatus":
                 guard let noteID = data["id"] as? String, StickyPreview.validID(noteID) else {
                     throw HostError(message: "Invalid journal entry.")
@@ -552,7 +580,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "export": try await integrations.export(data, reply: response(id)); return
             case "calendarEvent": try integrations.calendar(data, reply: response(id)); return
             case "shareText", "shareImage": try integrations.share(data, reply: response(id)); return
-            case "sharePdf": try integrations.shareChecklistPdf(web, reply: response(id)); return
+            case "sharePdf": try integrations.sharePDF(web, journal: data["journal"] as? Bool == true, reply: response(id)); return
             case "readSharedFile":
                 let url = try ShareInbox.attachmentURL(data["id"] as? String ?? "")
                 let file = try await workspace.importFile(ShareInbox.openRegularFile(url), purpose: "attachment", limit: ShareInbox.fileLimit)

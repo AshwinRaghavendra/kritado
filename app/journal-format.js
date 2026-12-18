@@ -91,6 +91,11 @@ export function journalArticle(entry,label,attachmentName,photoSource=()=>null) 
   return boundedText(articleParts(entry,label,attachmentName,photoSource));
 }
 
+// Resolve inline media positions, without sharing files, names or private metadata.
+export function sharedJournalArticle({day,title,body,formatted,attachments}) {
+  return journalArticle({day,title,body,formatted,attachments},'Journal entry',()=>null);
+}
+
 export function journalHtml(entries,kind,attachmentName,photoSource=()=>null) {
   const header='<!doctype html><html lang="en"><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'">'+

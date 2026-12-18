@@ -2,6 +2,40 @@
 <resources>
     <string name="widget_add_task">Add task</string>
     <string name="widget_write_journal">Write journal</string>
+    <string name="widget_capture">Quick capture</string>
+    <string name="widget_capture_description">Add a task or write a journal entry.</string>
+    <string name="widget_list">Task list</string>
+    <string name="widget_next">Next up</string>
+    <string name="widget_next_description">See the first open task in Today, a list or a filter.</string>
+    <style name="DualCaptureLabel" parent="CaptureWidgetLabel">
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">6dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">normal</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">match_parent</item>
+    </style>
+    <style name="TagTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/widget_ink</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">1</item>
+    </style>
+    <style name="TagDay">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">7dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/widget_ink</item>
+        <item name="android:alpha">0.78</item>
+    </style>
     <style name="CaptureWidgetLabel">
         <item name="android:background">@drawable/widget_bg</item>
         <item name="android:gravity">center_vertical|start</item>

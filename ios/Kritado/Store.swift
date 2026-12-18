@@ -243,6 +243,7 @@ final class Store {
                 throw HostError(message: "Could not protect widget previews.")
             }
             try execute("CREATE TABLE IF NOT EXISTS sticky.notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,excerpt TEXT NOT NULL,day TEXT NOT NULL)")
+            try execute("CREATE TABLE IF NOT EXISTS sticky.style(id INTEGER PRIMARY KEY CHECK(id=1),paper TEXT NOT NULL,title_only INTEGER NOT NULL CHECK(title_only IN (0,1)))")
             try execute("CREATE TABLE IF NOT EXISTS sticky.task_lists(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,lines TEXT NOT NULL)")
             try execute("CREATE TABLE IF NOT EXISTS sticky.tag(id INTEGER PRIMARY KEY CHECK(id=1),label TEXT NOT NULL,lines TEXT NOT NULL)")
         } catch {
@@ -250,6 +251,29 @@ final class Store {
             throw error
         }
         return true
+    }
+
+    // Next up uses the same order and approval as the list. Task identifiers
+    // remain in the app and never appear in the widget snapshot or deep link.
+    private func widgetTasks(_ listID: String) throws -> [[String]] {
+        try syncRows("""
+            SELECT id, substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120)
+            FROM records WHERE kind='task' AND json_extract(payload,'$.listId')=?
+            AND coalesce(json_extract(payload,'$.completed'),0)=0 AND coalesce(json_extract(payload,'$.deleted'),0)=0
+            AND coalesce(json_extract(payload,'$.skipped'),0)=0
+            ORDER BY json_extract(payload,'$.priority') DESC,json_extract(payload,'$.created'),id LIMIT 5
+            """, [listID])
+    }
+
+    func nextWidgetTask(_ listID: String) throws -> String? {
+        guard let title = StickyPreview.taskLists(id: listID).first?.firstTitle,
+              let task = try widgetTasks(listID).first, task[1] == title else { return nil }
+        return task[0]
+    }
+
+    private func reloadListWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind)
+        WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.nextKind)
     }
 
     // Only lists explicitly selected in Kritado can expose task titles to WidgetKit.
@@ -262,13 +286,7 @@ final class Store {
                 changed = true
                 continue
             }
-            let titles = try syncRows("""
-                SELECT substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120)
-                FROM records WHERE kind='task' AND json_extract(payload,'$.listId')=?
-                AND coalesce(json_extract(payload,'$.completed'),0)=0 AND coalesce(json_extract(payload,'$.deleted'),0)=0
-                AND coalesce(json_extract(payload,'$.skipped'),0)=0
-                ORDER BY json_extract(payload,'$.priority') DESC,json_extract(payload,'$.created'),id LIMIT 5
-                """, [id]).compactMap { $0.first }.joined(separator: "\n")
+            let titles = try widgetTasks(id).map { $0[1] }.joined(separator: "\n")
             if row[1] != title || row[2] != titles {
                 try execute("UPDATE sticky.task_lists SET title=?,lines=? WHERE id=?", [title, titles, id])
                 changed = true
@@ -296,7 +314,7 @@ final class Store {
             try? execute("ROLLBACK")
             throw error
         }
-        WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind)
+        reloadListWidgets()
     }
 
     private func activeWidgetTag() throws -> String {
@@ -330,7 +348,7 @@ final class Store {
         var status = sqlite3_step(stmt)
         while status == SQLITE_ROW {
             let day = String(cString: sqlite3_column_text(stmt, 0))
-            let title = String(cString: sqlite3_column_text(stmt, 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = String(cString: sqlite3_column_text(stmt, 1)).split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             rows.append(day + (title.isEmpty ? "" : " · " + String(title.unicodeScalars.prefix(64))))
             status = sqlite3_step(stmt)
         }
@@ -369,20 +387,65 @@ final class Store {
         WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind)
     }
 
+    private func currentStickyStyle() throws -> (paper: StickyPreview.Paper, titleOnly: Bool) {
+        let row = try syncRows("SELECT paper,title_only FROM sticky.style WHERE id=1").first
+        return (StickyPreview.Paper(rawValue: row?[0] ?? "") ?? .butter, row?[1] == "1")
+    }
+
+    func stickyStyle() throws -> [String: Any] {
+        guard try attachSticky() else { return ["paper": StickyPreview.Paper.butter.rawValue, "titleOnly": false] }
+        defer { try? execute("DETACH DATABASE sticky") }
+        let style = try currentStickyStyle()
+        return ["paper": style.paper.rawValue, "titleOnly": style.titleOnly]
+    }
+
+    func setStickyStyle(paper: StickyPreview.Paper, titleOnly: Bool) throws {
+        guard try attachSticky(create: true) else { throw HostError(message: "Widget storage is unavailable.") }
+        defer { try? execute("DETACH DATABASE sticky") }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let previous = try currentStickyStyle()
+            try execute("INSERT OR REPLACE INTO sticky.style VALUES(1,?,?)", [paper.rawValue, titleOnly ? "1" : "0"])
+            if titleOnly {
+                // Also clear the text used by the WidgetKit entry picker.
+                try execute("UPDATE sticky.notes SET excerpt='' WHERE excerpt<>''")
+            } else if previous.titleOnly {
+                // Rebuild only approved, still-visible previews. Never scan all journals.
+                let ids = try syncRows("SELECT id FROM sticky.notes")
+                for row in ids {
+                    if let preview = try savedSticky(id: row[0], titleOnly: false) {
+                        try execute("UPDATE sticky.notes SET excerpt=? WHERE id=?", [preview.excerpt, row[0]])
+                    } else {
+                        try execute("DELETE FROM sticky.notes WHERE id=?", [row[0]])
+                    }
+                }
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind)
+    }
+
+    private func savedSticky(id: String, titleOnly: Bool) throws -> StickyPreview? {
+        let stmt = try statement("SELECT payload FROM records WHERE kind='journal' AND id=?", [id])
+        defer { sqlite3_finalize(stmt) }
+        switch sqlite3_step(stmt) {
+        case SQLITE_ROW: return StickyPreview(record: try recordValue(stmt, column: 0), titleOnly: titleOnly)
+        case SQLITE_DONE: return nil
+        default: throw HostError(message: "Could not read the selected journal entry.")
+        }
+    }
+
     func setStickyNote(id: String, enabled: Bool) throws -> Bool {
         guard StickyPreview.validID(id) else { throw HostError(message: "Invalid journal entry.") }
-        var preview: StickyPreview?
-        if enabled {
-            let stmt = try statement("SELECT payload FROM records WHERE kind='journal' AND id=?", [id])
-            defer { sqlite3_finalize(stmt) }
-            guard sqlite3_step(stmt) == SQLITE_ROW, let saved = StickyPreview(record: try recordValue(stmt, column: 0)) else {
-                throw HostError(message: "Choose an existing journal entry.")
-            }
-            preview = saved
-        }
         guard try attachSticky(create: enabled) else { return false }
         defer { try? execute("DETACH DATABASE sticky") }
-        if let preview {
+        if enabled {
+            guard let preview = try savedSticky(id: id, titleOnly: currentStickyStyle().titleOnly) else {
+                throw HostError(message: "Choose an existing journal entry.")
+            }
             try execute("INSERT OR REPLACE INTO sticky.notes(id,title,excerpt,day) VALUES(?,?,?,?)",
                         [id, preview.title, preview.excerpt, preview.day])
         } else {
@@ -402,6 +465,7 @@ final class Store {
         defer { if hasSticky { try? execute("DETACH DATABASE sticky") } }
         var reloadSticky = false
         let tag = hasSticky && journalsChanged ? try activeWidgetTag() : ""
+        let titleOnly = hasSticky && journalsChanged ? try currentStickyStyle().titleOnly : false
         var reloadTag = false
         try execute("BEGIN IMMEDIATE")
         do {
@@ -447,7 +511,7 @@ final class Store {
                 try execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", [kind, id, payload])
                 if hasSticky && kind == "journal" && !replace {
                     if !tag.isEmpty { try indexTagEntry(value, tag: tag) }
-                    if let note = StickyPreview(record: value) {
+                    if let note = StickyPreview(record: value, titleOnly: titleOnly) {
                         try execute("UPDATE sticky.notes SET title=?,excerpt=?,day=? WHERE id=? AND (title<>? OR excerpt<>? OR day<>?)",
                                     [note.title, note.excerpt, note.day, id, note.title, note.excerpt, note.day])
                     } else {
@@ -470,7 +534,7 @@ final class Store {
                 throw HostError(message: "Request expired.")
             }
             try execute("COMMIT")
-            if reloadLists { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.listKind) }
+            if reloadLists { reloadListWidgets() }
             if reloadSticky { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind) }
             if reloadTag { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind) }
         } catch {

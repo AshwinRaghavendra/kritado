@@ -20,11 +20,12 @@ import {oneDriveSettings} from './sync-ui.js';
 import {protectedBackup,protectBackup,unlockBackup,base64Bytes,localRecovery} from './backup.js';
 import {data,loadWorkspace,commitWorkspace,applyWorkspaceChanges} from './workspace.js';
 import { native, isAndroid, isIOS, isWindows } from './native.js';
+import * as feedback from './feedback.js';
 import {Journal, journalBackupRows, journalHasContent, journalHashtag, journalKey, journalKind, withJournalRevision} from './journal.js';
 import {showMediaEditor,focusMediaCaret,formatWriting} from './journal-media-editor.js';
 import {showJournalViewer} from './journal-viewer.js';
 import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
-import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml} from './journal-format.js';
+import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml, sharedJournalArticle} from './journal-format.js';
 import {createSharing} from './sharing.js';
 import {createJournalBooks,chapterTitle} from './books.js';
 import {
@@ -106,6 +107,7 @@ const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
 let assistantAvailable=false,projectBookIds=[],assistantModule;
 let isMac=false;
+const mobileHaptics=()=>isAndroid||(isIOS&&!isMac);
 const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
   projects:()=>projectBookIds.some(id=>data.book.has(id))});
 const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
@@ -713,7 +715,7 @@ async function work(fn, form) {
   }
 }
 
-async function commit(upsert = [], drop = [], assistant) {
+async function persist(upsert = [], drop = [], assistant) {
   try {
     await commitWorkspace(upsert, drop, (previous,next)=>journal.recordChanged(previous,next),assistant);
     cloudSync.schedule();
@@ -722,6 +724,9 @@ async function commit(upsert = [], drop = [], assistant) {
     throw error;
   }
   if(upsert.some(r=>r.kind==='task'&&(r.value.reminder||r.value.extraReminders?.length||missed.some(item=>item.id===r.value.id)))||drop.some(r=>r.kind==='task'))missedDirty=true;
+}
+async function commit(upsert,drop,assistant) {
+  await persist(upsert,drop,assistant);
   render();
 }
 
@@ -1269,6 +1274,8 @@ function renderAgenda(visible,forecast,summaryIndex) {
     const today=now();
     const order=listOrder(sort,today);
     const focus=selectedSection(), totals=summaryIndex.sections.get(state.scope);
+    feedback.progress(focus?totals?.get(focus.id):summaryIndex.counts.get(list?.id||''),
+      visible.reduce((n,t)=>t.completed&&!t.deleted&&!t.skipped?n+1:n,0));
     const groups = new Map(focus?[[focus.id,[]]]:[['',[]],...(list?.sections || []).map(s => [s.id,[]])]);
     for(const children of tree.children.values())children.sort(order);
     for (const t of roots.filter(scopedActive).sort(order)) groups.get(summaryIndex.membership.get(t.id)??'').push(t);
@@ -1294,6 +1301,7 @@ function renderAgenda(visible,forecast,summaryIndex) {
       nextDueMinute=due.find(t=>t.dueTime)?.dueTime||'';
     }
     const total=open.length+done.length;
+    if(todayMenu&&todayFilter==='all')feedback.progress(open.length,done.length);
     if(todayMenu&&groupToday()&&missedPlans.length)summary='<div class="agenda-summary">'+
       missedPlans.length+(missedPlans.length===1?' missed plan':' missed plans')+'</div>';
     let groups='';
@@ -1346,6 +1354,7 @@ function renderAgenda(visible,forecast,summaryIndex) {
   renderMissed();syncInline();
 }
 function render() {
+  feedback.progress();
   if(!selectedSection())state.listSection=null;
   $('add-section').hidden=!data.list.has(state.scope)||!!state.listSection;
   applyTheme();
@@ -1909,6 +1918,7 @@ async function saveJournalEditor(id,keepWriting=false) {
     }
     journal.discardDraft(id);journal.discardBlank(id);
     openJournal(copy.day,copy.id,keepWriting);
+    feedback.saved($('journal-entries'));
     notify('Saved as a new entry');
     return true;
   }
@@ -1918,6 +1928,7 @@ async function saveJournalEditor(id,keepWriting=false) {
     if(card)card.dataset.savedAt=String(data.journal.get(id).updated);
     switchJournalEditor(id,false);
   }
+  if(journalEntryId===id)feedback.saved($('journal-entries'));
   return true;
 }
 
@@ -2472,14 +2483,16 @@ function showJournalTagWidget(active,choice=active) {
   if(picker)picker.onchange=()=>{showJournalTagWidget(active,picker.value);$('widget-journal-tag')?.focus();};
 }
 
-function showStickyNote(id,enabled) {
+async function showStickyNote(id,enabled) {
+  const style=await native('stickyStyle');
   const entry=journalSource(id),surface=isWindows?'desktop':'Home Screen';
   const label=isIOS?(enabled?'Remove from widget choices':'Make available to widgets'):
     isWindows?'Show on desktop':'Add to Home Screen';
   dialog(sheetHeader('Sticky note')+
     '<p class="plan-title">'+escape(entry.title||longDate(entry.day))+'</p>'+
-    '<p>'+(enabled?'In the iOS widget gallery, add Kritado’s Sticky note. Edit the widget to choose this entry.':
-      'The title and an excerpt will be visible on your '+surface+'. Open the note to read or edit the full entry.')+'</p>'+
+    '<p>'+(enabled?'Add Kritado’s Sticky note from the widget gallery. Edit the widget to choose this entry.':
+      'Your '+surface+' will show the title and, unless hidden, an excerpt.')+'</p>'+
+    (enabled?'':feedback.stickyControls(style))+
     '<div class="journal-actions"><button type="button" class="'+(enabled?'quiet':'primary')+'" data-action="journal-pin" data-id="'+
     escape(id)+'" data-enable="'+String(!enabled)+'">'+label+'</button></div>'+formError(),'sheet-title');
 }
@@ -2584,13 +2597,21 @@ async function exportJournal(form) {
   }
 }
 
-async function printJournal(id) {
+function journalPdfOptions(id) {
+  const entry=journalSource(id);
+  dialog(sheetHeader('Print / PDF',entry.title||journalKind(entry))+
+    '<p>Share the saved title, date and full entry text. Tags, files and attachment names stay out of the shared PDF.</p>'+
+    '<p class="hint">Print includes tags and attachment names, without a footer.</p>'+
+    '<div class="form-actions"><button class="outline" type="button" data-action="journal-print" data-id="'+escape(id)+'">Print</button>'+
+    (isWindows?'<button class="outline" type="button" data-action="journal-save-pdf" data-id="'+escape(id)+'">Save PDF</button>':'')+
+    '<button class="primary" type="button" data-action="journal-share-pdf" data-id="'+escape(id)+'">Share PDF</button></div>'+formError(),'sheet-title');
+}
+
+async function printJournal(id,action='print') {
   await journal.queue;
   const entry=journalSource(id);
-  $('print-document').classList.add('journal-print');
-  $('print-document').innerHTML=journalArticle(entry,journalKind(entry),attachmentLabel);
-  await document.fonts.ready;
-  await native('printChecklist',{journal:true});
+  const html=action==='print'?journalArticle(entry,journalKind(entry),attachmentLabel):sharedJournalArticle(entry);
+  await outputDocument(action,html,true);
 }
 
 function recordStamp(label,record){
@@ -2618,7 +2639,7 @@ async function openJournalEntryMenu(id,selection) {
     (preferences().home==='both'?'<button type="button" class="quiet" data-action="journal-create-task" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">'+icon('plus')+'Create follow-up task</button>':'')+
     (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">'+icon('list-checks')+'Create tasks from lines</button>':'')+
     '<button type="button" class="quiet" data-action="share-entry-copy" data-id="'+escape(id)+'" data-selection="'+escape(journalEditingId===id?'':selection)+'">'+icon('arrow-up-right')+'Share a copy</button>'+
-    '<button type="button" class="quiet" data-action="journal-print" data-id="'+escape(id)+'">'+icon('file')+'Print / PDF</button>'+
+    '<button type="button" class="quiet" data-action="'+(installedApp?'journal-pdf-options':'journal-print')+'" data-id="'+escape(id)+'">'+icon('file')+'Print / PDF</button>'+
     (installedApp&&!isMac&&!entry.bookOnly?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">'+icon('sticky-note')+'Sticky note</button>':'')+
     '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">'+icon('templates')+'Save as template</button>'+
     '<button type="button" class="quiet danger" data-action="journal-delete" data-id="'+escape(id)+'">'+icon('trash-2')+'Move to Trash</button></div>'+
@@ -4526,8 +4547,10 @@ function widgetSettings(){
   return settingsSection('widgets','Widgets')+'<div class="settings-fields">'+
     '<div class="settings-controls" data-task-settings>'+
     (isIOS?'<p>For a task list widget, open a named list and choose List actions → Task list widget to allow that list.</p>':
-      '<button type="button" class="outline" data-action="widget">Task list widget</button>')+pin('task','Add task widget')+'</div>'+
+      '<button type="button" class="outline" data-action="widget">Task list widget</button>')+pin('next','Next up widget')+pin('task','Add task widget')+'</div>'+
+    '<div class="settings-controls" data-both-settings>'+pin('capture','Quick capture widget')+'</div>'+
     '<div class="settings-controls" data-journal-settings>'+pin('journal','Write journal widget')+
+    '<button type="button" class="outline" data-action="sticky-style">Sticky note appearance</button>'+
     '<button type="button" class="outline" data-action="journal-tag-widget">Tag widget</button></div></div></details>';
 }
 function openSettings() {
@@ -4547,7 +4570,10 @@ function openSettings() {
     settingsSection('planning','Planning')+'<div class="settings-fields">'+
     '<label>First day of the week<select name="firstDay">'+[['locale','System region'],['mon','Monday'],['sun','Sunday']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.firstDay,k)+'>'+v+'</option>').join('')+'</select></label>'+
-    '<div class="settings-fields" data-task-settings><label class="check-label"><input name="smartCapture" type="checkbox"'+checked(pref.smartCapture)+'> Recognize fields in new task titles</label>'+
+    '<div class="settings-fields" data-task-settings>'+
+    '<label>Completion sound<select name="completionSound"><option value="silent">Silent</option><option value="tap">Soft tap</option><option value="chime">Chime</option></select></label>'+
+    (mobileHaptics()?'<label class="check-label"><input name="completionHaptic" type="checkbox"'+checked(feedback.haptic())+'> Light haptic</label>':'')+
+    '<label class="check-label"><input name="smartCapture" type="checkbox"'+checked(pref.smartCapture)+'> Recognize fields in new task titles</label>'+
     '<label class="check-label"><input name="keepCaptureText" type="checkbox"'+checked(pref.keepCaptureText)+'> Keep recognized words in the task title</label>'+
     '<label>Default list for Quick Add<select name="defaultList">'+options(pref.defaultList)+'</select></label>'+
 
@@ -4587,6 +4613,10 @@ function openSettings() {
     (assistantAvailable?'<button type="button" class="settings-route" data-action="assistant-access">Assistant access</button><p class="hint">Choose what connected tools can read or change on this device.</p>':'')+'</div></details>'+
     formError()+formActions('Save settings')+'</form>','sheet-title');
   const form=$('settings-form');
+  form.elements.completionSound.value=feedback.sound();
+  form.elements.completionSound.addEventListener('change',event=>{
+    feedback.prepareSound(event.target.value);feedback.playSound(event.target.value);
+  });
   for(const detail of form.querySelectorAll('.notes-export'))detail.querySelector('summary').dataset.action='settings-detail';
   setupSettingsChoices(form);
   setupSettingsHelp(form);
@@ -4597,6 +4627,7 @@ function openSettings() {
   }
   function updateWorkspaceControls(){
     const home=form.elements.home.value;
+    for(const element of form.querySelectorAll('[data-both-settings]'))element.hidden=home!=='both'||isWindows;
     for(const element of form.querySelectorAll('[data-task-settings],[data-panel=reminders]'))element.hidden=home==='journal';
     for(const element of form.querySelectorAll('[data-journal-settings]'))element.hidden=home==='tasks';
     $('device-group').hidden=!installedApp&&home==='journal';
@@ -4698,14 +4729,56 @@ async function printChecklist(action='print') {
   const {title,rows}=$('share-form').preview;
   if(!rows.length)throw new Error('Choose a checklist with tasks to print.');
   if(rows.length>1000)throw new Error('Choose a list or day with at most 1,000 tasks to print.');
-  $('print-document').classList.remove('journal-print');
-  $('print-document').innerHTML='<h1>'+escape(title)+'</h1><ul>'+rows.map(task=>
+  const html='<h1>'+escape(title)+'</h1><ul>'+rows.map(task=>
     '<li><span class="print-mark'+(task.completed?' done':'')+'" aria-hidden="true"></span><span>'+escape(task.title)+'</span></li>').join('')+'</ul>';
-  await document.fonts.ready;
-  if(action==='share')await native('sharePdf',isAndroid?{title,rows:rows.map(t=>({title:t.title,done:Boolean(t.completed)})),font:preferences().fontFamily}:{});
-  else if(action==='save'){if(await native('saveChecklistPdf'))notify('Checklist PDF saved');}
-  else if(installedApp)await native('printChecklist');
-  else window.print();
+  await outputDocument(action,html,false,{title,rows});
+}
+
+// Android draws the PDF on a native canvas. Extract only the blocks already
+// selected for sharing, retaining paragraph breaks and list numbering.
+function journalPdfText(article){
+  for(const br of article.querySelectorAll('br'))br.replaceWith('\n');
+  const [title,date,...blocks]=article.children;
+  const lines=blocks.map(block=>{
+    if(!block.matches('ul,ol'))return block.textContent;
+    return [...block.children].map((item,i)=>(block.matches('ol')?(i+1)+'. ':'• ')+item.textContent).join('\n');
+  });
+  return {title:title.textContent,date:date.textContent,body:lines.join(blocks.every(b=>b.classList.contains('journal-literal'))?'':'\n\n')};
+}
+
+async function outputDocument(action,html,journal,list){
+  const target=$('print-document');
+  target.classList.toggle('journal-print',journal);
+  target.innerHTML=html;
+  if(action==='print'){
+    await document.fonts.ready;
+    if(installedApp)await native('printChecklist',{journal});
+    else window.print();
+    return;
+  }
+  // Only generated PDFs carry the mark. A normal print job stays plain.
+  target.classList.toggle('branded-pdf',isWindows);
+  try{
+    if(isWindows){
+      // Load the SVG before WebView2 creates the print-only margin boxes.
+      const mark=new Image();
+      mark.hidden=true;mark.alt='';mark.src='kritado-mark.svg';
+      target.append(mark);
+      await mark.decode();
+    }
+    await document.fonts.ready;
+    if(action==='save'){
+      if(await native('saveChecklistPdf',{journal}))notify(journal?'Journal PDF saved':'Checklist PDF saved');
+    }else{
+      const payload={journal};
+      if(isAndroid)Object.assign(payload,{font:preferences().fontFamily},journal?journalPdfText(target.firstElementChild):
+        {title:list.title,rows:list.rows.map(t=>({title:t.title,done:Boolean(t.completed)}))});
+      await native('sharePdf',payload);
+    }
+  }finally{
+    target.classList.remove('branded-pdf');
+    target.replaceChildren();
+  }
 }
 async function share(asImage,local=false) {
   const {title,rows:items}=$('share-form').preview;
@@ -4926,7 +4999,7 @@ async function reload(fromHome=false){
   if(fromHome)applyHome();
   state.ready=true;render();
 }
-async function toggleComplete(id){
+async function toggleComplete(id,button){
   const t=data.task.get(id);if(!t||t.deleted||t.skipped)return;
   if(t.completed){
     const next=t.nextId&&data.task.get(t.nextId);
@@ -4943,13 +5016,16 @@ async function toggleComplete(id){
     await commit([put('task',updated)],safe?[remove('task',next.id)]:[]);
     notify('Task reopened');return;
   }
-  await advanceTask(t,false);
+  if(button)feedback.prepareSound();
+  await advanceTask(t,false,false,button);
 }
-async function advanceTask(t,skip,fromReminder=false){
+async function advanceTask(t,skip,fromReminder=false,button){
   const {after,next}=advanceOccurrence(t,data.task,skip);
   const update=put('task',after);
   if(fromReminder)update.fromReminder=true;
-  await commit([update,...(next?[put('task',next)]:[])]);
+  await persist([update,...(next?[put('task',next)]:[])]);
+  if(button)feedback.finishCompletion(button,render,mobileHaptics());
+  else render();
   notify(skip?'Occurrence skipped':next?'Done · next occurrence scheduled':'Task completed',async ()=>{
     const restored=undoTaskChange(t,after,data.task.get(t.id));
     if(!restored){notify('Task changed since completion');return;}
@@ -5160,6 +5236,7 @@ function onAction(e){
     if(!open.contains(e.target))open.open=false;
   }
   const b=e.target.closest('[data-action]');if(!b)return;
+  if(b.closest('.finishing'))return;
   const {action,id}=b.dataset;
   const stillHere=()=>b.isConnected&&b.getClientRects().length>0&&(!b.closest('dialog')||b.closest('dialog').open);
   if(!state.ready){if(action==='retry') boot();return;}
@@ -5614,7 +5691,7 @@ function onAction(e){
         break;
       }
       case 'dismiss-missed':missedRead++;missed=await native('dismissMissed',{id});renderMissed();notify('Missed reminders dismissed');break;
-      case 'complete':await toggleComplete(id);break;
+      case 'complete':await toggleComplete(id,b);break;
       case 'toggle-today':{
         const task=data.task.get(id);
         if(!task||!scopedActive(task))break;
@@ -5794,7 +5871,11 @@ function onAction(e){
             (enabled?'Remove from widget choices':'Allow this list')+'</button>'+formError());
           break;
         }
-        if(isIOS){dialog(sheetHeader('Add a widget')+'<p>Press and hold the Home Screen, open the widget gallery, and choose Kritado. Add the '+(id==='journal'?'Write journal':'Add task')+' widget.</p>','sheet-title','pin-capture-widget');break;}
+        if(isIOS){
+          const title={journal:'Write journal',task:'Add task',next:'Next up',capture:'Quick capture'}[id];
+          dialog(sheetHeader('Add a widget')+'<p>Press and hold the Home Screen, open the widget gallery and choose Kritado. Add the '+title+' widget.</p>'+
+            (id==='next'?'<p>Allow a list in List actions → Task list widget, then choose it in Edit Widget.</p>':''),'sheet-title','pin-capture-widget');break;
+        }
         const message=await native('widget',action==='pin-capture-widget'?{kind:id}:{});
         if(message)notify(message);
         break;
@@ -5893,17 +5974,28 @@ function onAction(e){
         notify(hide?'Kept in Books only.':'Shown in your journal.');
         break;
       }
+      case 'sticky-style':{
+        const style=await native('stickyStyle');
+        if(currentSheet(b))dialog(sheetHeader('Sticky note appearance')+feedback.stickyControls(style)+
+          '<footer class="form-actions"><button class="primary" data-action="save-sticky-style">Apply to sticky notes</button></footer>'+formError(),'sheet-title','sticky-style');
+        break;
+      }
+      case 'save-sticky-style':
+        await feedback.saveStickyStyle();
+        if(currentSheet(b)){if(!settingsBack())closeSheet();notify('Sticky notes updated');}
+        break;
       case 'journal-sticky':{
         await journal.queue;
         const enabled=isIOS&&await native('stickyNoteStatus',{id});
-        showStickyNote(id,enabled);break;
+        await showStickyNote(id,enabled);break;
       }
       case 'journal-pin':{
         journalSource(id);
+        if(b.dataset.enable==='true')await feedback.saveStickyStyle();
         if(isIOS){
           const enabled=b.dataset.enable==='true';
           await native('setStickyNote',{id,enabled});
-          if(currentSheet(b))showStickyNote(id,enabled);
+          if(currentSheet(b))await showStickyNote(id,enabled);
         }else{
           const message=await native('widget',{kind:'sticky',id});
           if(currentSheet(b))closeSheet();
@@ -5951,7 +6043,10 @@ function onAction(e){
           openJournalTemplates();
         }
         break;
+      case 'journal-pdf-options':journalPdfOptions(id);break;
       case 'journal-print':await printJournal(id);break;
+      case 'journal-share-pdf':await printJournal(id,'share');break;
+      case 'journal-save-pdf':await printJournal(id,'save');break;
       case 'journal-link-task':openJournalTaskPicker(id);break;
       case 'journal-unlink':
         changeJournalMetadata(id,'taskIds',(journal.editing(id)?.taskIds||[]).filter(task=>task!==b.dataset.task));
@@ -6497,7 +6592,7 @@ document.addEventListener('submit',e=>{
       const f=new FormData(form), initial=new URLSearchParams(form.dataset.initialValues), pref=preferences(), changes={};
       for(const control of form.elements){
         const name=control.name;
-        if(!name||f.get(name)===initial.get(name))continue;
+        if(!name||name==='completionSound'||name==='completionHaptic'||f.get(name)===initial.get(name))continue;
         const key=name==='private'?'reminderPrivacy':name;
         changes[key]=control.type==='checkbox'?f.has(name):name==='backupInterval'?Number(f.get(name)):f.get(name);
       }
@@ -6512,6 +6607,7 @@ document.addEventListener('submit',e=>{
       if('carry' in changes)carryoverDay='';
       if(changes.backupInterval&&!pref.backupSince)changes.backupSince=now();
       if(Object.keys(changes).length)await commit([put('settings',{...pref,...changes})]);
+      feedback.saveFeedback(form);
       if(pref.home!==preferences().home){applyHome();render();}
       closeSheet();notify('Settings saved');
     }

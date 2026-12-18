@@ -19,7 +19,8 @@ public final class WidgetConfigActivity extends Activity {
         setResult(RESULT_CANCELED);
         int id=getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
         AppWidgetProviderInfo info=AppWidgetManager.getInstance(this).getAppWidgetInfo(id);
-        if(info==null||!new ComponentName(this,AgendaWidget.class).equals(info.provider)){finish();return;}
+        boolean next=info!=null&&new ComponentName(this,AgendaWidget.Next.class).equals(info.provider);
+        if(info==null||(!next&&!new ComponentName(this,AgendaWidget.class).equals(info.provider))){finish();return;}
         setTitle("Kritado widget");
         LinearLayout content=new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -29,6 +30,9 @@ public final class WidgetConfigActivity extends Activity {
         title.setText("Choose what to show");title.setTextSize(24);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         content.addView(title);
+        TextView hint=new TextView(this);
+        hint.setText(next?"Next up shows the first open task in this view on your home screen.":"Task titles in this view will appear on your home screen.");
+        content.addView(hint);
         Spinner list=new Spinner(this,Spinner.MODE_DIALOG);list.setPrompt("Widget source");list.setContentDescription("Widget source");content.addView(list);
         CheckBox overdue=new CheckBox(this);overdue.setText("Show overdue tasks");overdue.setChecked(AgendaWidget.showsOverdue(this,id));
         overdue.setVisibility(View.GONE);content.addView(overdue);
@@ -49,7 +53,7 @@ public final class WidgetConfigActivity extends Activity {
                     }
                     Typeface typeface=getResources().getFont(font);
                     title.setTypeface(typeface);save.setTypeface(typeface);status.setTypeface(typeface);
-                    overdue.setTypeface(typeface);
+                    overdue.setTypeface(typeface);hint.setTypeface(typeface);
                     ContextThemeWrapper themed=new ContextThemeWrapper(this,theme);
                     List<String> labels=new ArrayList<>();
                     int selected=0;

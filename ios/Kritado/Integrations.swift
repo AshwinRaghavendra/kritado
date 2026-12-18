@@ -237,20 +237,24 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         try presentShare(item, reply: reply)
     }
 
-    func shareChecklistPdf(_ web: WKWebView, reply: @escaping Reply) throws {
-        let renderer = ChecklistPages()
+    func sharePDF(_ web: WKWebView, journal: Bool, reply: @escaping Reply) throws {
+        guard let mark = UIImage(named: "KritadoPdfMark") else { throw HostError(message: "Could not prepare this PDF.") }
+        let renderer = SharedPDFPages()
         renderer.addPrintFormatter(web.viewPrintFormatter(), startingAtPageAt: 0)
         let count = renderer.numberOfPages
-        guard count > 0, count <= 1001 else { throw HostError(message: "Could not paginate this checklist.") }
+        guard count > 0, count <= 1001 else { throw HostError(message: "Could not paginate this PDF.") }
         renderer.prepare(forDrawingPages: NSRange(location: 0, length: count))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let file = folder.appendingPathComponent("Kritado checklist.pdf")
+        let file = folder.appendingPathComponent(journal ? "Kritado journal.pdf" : "Kritado checklist.pdf")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
             try UIGraphicsPDFRenderer(bounds: renderer.paperRect).writePDF(to: file) { context in
                 for index in 0..<count {
                     context.beginPage()
+                    context.cgContext.saveGState()
                     renderer.drawPage(at: index, in: renderer.paperRect)
+                    context.cgContext.restoreGState()
+                    renderer.drawSignature(mark, page: index + 1, total: count)
                 }
             }
             try presentShare(file, reply: reply)
@@ -396,9 +400,26 @@ actor CaptureReader {
     }
 }
 
-private final class ChecklistPages: UIPrintPageRenderer {
+private final class SharedPDFPages: UIPrintPageRenderer {
     override var paperRect: CGRect { CGRect(x: 0, y: 0, width: 595, height: 842) }
-    override var printableRect: CGRect { paperRect.insetBy(dx: 40, dy: 40) }
+    override var printableRect: CGRect { paperRect.inset(by: UIEdgeInsets(top: 42, left: 42, bottom: 82, right: 42)) }
+
+    func drawSignature(_ mark: UIImage, page: Int, total: Int) {
+        let left = printableRect.minX, right = printableRect.maxX, bottom = paperRect.maxY
+        UIColor(red: 0.86, green: 0.89, blue: 0.94, alpha: 1).setStroke()
+        let line = UIBezierPath()
+        line.move(to: CGPoint(x: left, y: bottom - 72))
+        line.addLine(to: CGPoint(x: right, y: bottom - 72))
+        line.lineWidth = 0.55
+        line.stroke()
+        mark.draw(in: CGRect(x: left, y: bottom - 51, width: 16, height: 16))
+        let ink = UIColor(red: 0.32, green: 0.40, blue: 0.51, alpha: 1)
+        let label: [NSAttributedString.Key: Any] = [.foregroundColor: ink, .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold)]
+        ("Kritado" as NSString).draw(at: CGPoint(x: left + 21, y: bottom - 49), withAttributes: label)
+        let folio = "\(page) / \(total)" as NSString
+        let style: [NSAttributedString.Key: Any] = [.foregroundColor: ink, .font: UIFont.systemFont(ofSize: 10.5)]
+        folio.draw(at: CGPoint(x: right - folio.size(withAttributes: style).width, y: bottom - 49), withAttributes: style)
+    }
 }
 
 extension Integrations: UIAdaptivePresentationControllerDelegate {

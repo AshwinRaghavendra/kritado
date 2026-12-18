@@ -5,7 +5,7 @@ import {Journal,journalBackupRows,withJournalRevision} from '../app/journal.js';
 import {makeJournal,makeTask,readBackup,writeBackup} from '../app/model.js';
 import {journalDraftSnapshot,readJournalDraft} from '../app/drafts.js';
 import {partBytes} from '../app/file-parts.js';
-import {journalArticle} from '../app/journal-format.js';
+import {journalArticle,sharedJournalArticle} from '../app/journal-format.js';
 import {bookMarkdown} from '../app/books.js';
 
 test('inline placement preserves both paragraphs and only resolves owned references',()=>{
@@ -21,6 +21,15 @@ test('inline placement preserves both paragraphs and only resolves owned referen
   const exported=bookMarkdown({name:'Diary',entries:{a:1}},new Map([['a',entry]]));
   assert.ok(exported.includes('[Attachment]'));
   assert.ok(!exported.includes(name()));
+});
+
+test('a shared journal PDF includes current text and date but no private metadata or active markup',()=>{
+  const entry={day:'2026-12-08',title:'River <walk>',body:'First\n[[file:private-photo]]\n**Last** <script>',
+    formatted:true,attachments:['private-photo'],created:10,tags:['private-tag'],history:[{body:'private draft'}]};
+  const html=sharedJournalArticle(entry);
+  assert.match(html,/River &lt;walk&gt;.*2026-12-08.*First.*\[Attachment\].*<strong>Last<\/strong> &lt;script&gt;/);
+  assert.doesNotMatch(html,/private|Recorded|<script>|<img/);
+  assert.match(journalArticle(entry,'Journal entry',()=>'private-photo.png'),/private-tag.*private-photo\.png/);
 });
 
 test('restoring an earlier placement keeps each original available to the versions that use it',()=>{

@@ -24,12 +24,24 @@ public abstract class CaptureWidget extends AppWidgetProvider {
         public Journal() { super(R.layout.widget_write_journal, "app.kritado.WRITE_JOURNAL"); }
     }
 
-    @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+    public static final class Both extends AppWidgetProvider {
+        @Override public void onUpdate(Context context,AppWidgetManager manager,int[] ids){
+            RemoteViews views=new RemoteViews(context.getPackageName(),R.layout.widget_capture);
+            views.setOnClickPendingIntent(R.id.capture_task,open(context,"app.kritado.QUICK_ADD"));
+            views.setOnClickPendingIntent(R.id.capture_journal,open(context,"app.kritado.WRITE_JOURNAL"));
+            manager.updateAppWidget(ids,views);
+        }
+    }
+
+    private static PendingIntent open(Context context,String action){
         Intent open = new Intent(context, MainActivity.class).setAction(action)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         RemoteViews views = new RemoteViews(context.getPackageName(), layout);
-        views.setOnClickPendingIntent(R.id.capture_action, PendingIntent.getActivity(
-            context, 0, open, PendingIntent.FLAG_IMMUTABLE));
+        views.setOnClickPendingIntent(R.id.capture_action,open(context,action));
         manager.updateAppWidget(ids, views);
     }
 }

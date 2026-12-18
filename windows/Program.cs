@@ -484,6 +484,7 @@ namespace Kritado {
                         else if(reminderChange||changed.Contains("list"))RefreshWidget();
                         if(reminderChange)timer.Interval=1000;
                         value=true;break;
+                    case "stickyStyle":value=stickyNotes.Style(data);break;
                     case "journalWidgetTag":value=await Task.Run(()=>store.JournalWidgetTag());break;
                     case "setJournalWidgetTag":{
                         var tag=Store.Read(data,"tag");
@@ -500,8 +501,8 @@ namespace Kritado {
                     case "calendarEvent":value=await OpenCalendar(data);break;
                     case "printChecklist":
                         web.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);value=true;break;
-                    case "saveChecklistPdf":value=await SaveChecklistPdf();break;
-                    case "sharePdf":await ShareChecklistPdf();value=null;break;
+                    case "saveChecklistPdf":value=await SaveChecklistPdf(Store.Flag(data,"journal"));break;
+                    case "sharePdf":await ShareChecklistPdf(Store.Flag(data,"journal"));value=null;break;
                     case "shareCopy":{
                         string copyName=Store.Read(data,"name"), copyText=Store.Read(data,"text");
                         if((copyName!="Book.kritadobook"&&copyName!="Entry.kritadoentry"&&copyName!="List.kritadolist")||Encoding.UTF8.GetByteCount(copyText)>16*1024*1024)
@@ -629,24 +630,24 @@ namespace Kritado {
                 });
             }
         }
-        private async Task<bool> SaveChecklistPdf(){
+        private async Task<bool> SaveChecklistPdf(bool journal){
 #if TESTING
-            return await WriteChecklistPdf(Path.Combine(Path.GetDirectoryName(widgetPreference),"verified-checklist.pdf"));
+            return await WriteChecklistPdf(Path.Combine(Path.GetDirectoryName(widgetPreference),journal?"verified-journal.pdf":"verified-checklist.pdf"));
 #else
-            using(var dialog=new SaveFileDialog{FileName="kritado-checklist.pdf",Filter="PDF document (*.pdf)|*.pdf",AddExtension=true,DefaultExt="pdf",OverwritePrompt=true}){
+            using(var dialog=new SaveFileDialog{FileName=journal?"kritado-journal.pdf":"kritado-checklist.pdf",Filter="PDF document (*.pdf)|*.pdf",AddExtension=true,DefaultExt="pdf",OverwritePrompt=true}){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
                 return await WriteChecklistPdf(dialog.FileName);
             }
 #endif
         }
-        private async Task ShareChecklistPdf(){
+        private async Task ShareChecklistPdf(bool journal){
             byte[] content;
             using(var stream=await web.CoreWebView2.PrintToPdfStreamAsync(null))
             using(var bytes=new MemoryStream()){
                 await stream.CopyToAsync(bytes);
                 content=bytes.ToArray();
             }
-            await ShareDocument("Kritado checklist.pdf",content);
+            await ShareDocument(journal?"Kritado journal.pdf":"Kritado checklist.pdf",content);
         }
         private async Task ShareDocument(string name,byte[] content){
             try{
@@ -666,7 +667,7 @@ namespace Kritado {
         private async Task<bool> WriteChecklistPdf(string file){
             string temporary=TemporaryExport(file);
             try{
-                if(!await web.CoreWebView2.PrintToPdfAsync(temporary))throw new IOException("Could not generate the checklist PDF.");
+                if(!await web.CoreWebView2.PrintToPdfAsync(temporary))throw new IOException("Could not generate the PDF.");
                 FinishExport(temporary,file);
             }finally{if(File.Exists(temporary))File.Delete(temporary);}
             return true;
