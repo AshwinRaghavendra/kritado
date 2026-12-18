@@ -97,6 +97,18 @@ function validateFields(key,fields){
 function historyFull(){
   return Object.assign(Error('Sync paused. Competing edits do not fit in version history. Back up both devices before resolving the edits.'),{historyFull:true});
 }
+// Build 58 retained synced bodies separately from the visible checkpoints.
+// A skipped draft between two known versions is evidence of a fork. Don't
+// promote an expired predecessor just because it came from another device.
+function recoverLegacyDraft(base,history){
+  if(base.edits?.body||base.gone||base.values.deleted||base.unavailable||!history?.length)return history;
+  const [current,draft,earlier]=base.versions||[];
+  if(!earlier||current.body!==base.values.body||current.actor===draft.actor||
+    !draft.body||draft.body.includes('[[file:')||history.some(h=>h.body===draft.body)||
+    base.values.history?.some(h=>h.body===draft.body)||
+    !(current.clock===draft.clock||base.values.history?.some(h=>h.body===earlier.body)))return history;
+  return journalHistory([draft,...history]);
+}
 function shown(key,base){
   const value={...base.values};
   if(key.startsWith('book/')){
@@ -124,6 +136,7 @@ function shown(key,base){
     history.sort((a,b)=>b.at-a.at);
     value.history=journalHistory([...competing,...history]);
     if(value.history.length<competing.length)throw historyFull();
+    if(!competing.length)value.history=recoverLegacyDraft(base,value.history);
   }
   return value;
 }
@@ -590,23 +603,34 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
     try{previous=JSON.parse(storage?.getItem(linkRepairKey));}catch{/* Recheck the device. */}
     keys=new Set(previous?.actor===actor&&Array.isArray(previous.keys)?
       previous.keys.filter(k=>typeof k==='string'&&recordKey.test(k)&&/^(task|journal)\//.test(k)):[]);
-    // Recheck legacy conflict copies even on devices that completed v1.
-    if((state.clock||state.dirty.length)&&(previous?.actor!==actor||previous.version!==2)){
+    // Reuse the one-time attachment scan. Only full histories can hide a draft.
+    if((state.clock||state.dirty.length)&&(previous?.actor!==actor||previous.version!==3)){
       const records=await call('load');
       const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
       const candidates=[];
       for(const {kind,value} of records)if(kind==='task'||kind==='journal'){
         const ids=fileLinks(value),key=kind+'/'+value.id;
         if(ids.some(id=>!files.has(id)))keys.add(key);
-        else if(state.excludedFile&&ids.length)candidates.push(key);
+        else if((state.excludedFile&&ids.length)||(kind==='journal'&&!value.deleted&&
+          (value.history?.length===6||value.history?.reduce((n,h)=>n+h.body.length,0)>80000-MAX_JOURNAL_BODY)))candidates.push(key);
       }
       for(let i=0;i<candidates.length;i+=20){
-        for(const row of (await read(candidates.slice(i,i+20))).rows)
-          if(row.blockedLinks?.length&&row.shadow&&fileLinks(shown(row.key,shadow(row))).some(id=>row.blockedLinks.includes(id)))
+        const page=await read(candidates.slice(i,i+20)),updates=[];
+        if(page.dirty.length||page.pending)throw Error('Workspace changed during history repair. Sync again.');
+        for(const row of page.rows){
+          if(!row.shadow||!row.value)continue;
+          const base=shadow(row);
+          if(row.blockedLinks?.length&&fileLinks(shown(row.key,base)).some(id=>row.blockedLinks.includes(id))){
             keys.add(row.key);
+          }else if(row.key.startsWith('journal/')&&!row.blockedLinks?.length&&!row.value.deleted&&row.value.body===base.values.body){
+            const history=recoverLegacyDraft(base,row.value.history);
+            if(history!==row.value.history)updates.push({kind:'journal',value:{...row.value,history}});
+          }
+        }
+        if(updates.length)await save(page,{},updates);
       }
     }
-    storage?.setItem(linkRepairKey,JSON.stringify({actor,version:2,keys:[...keys]}));
+    storage?.setItem(linkRepairKey,JSON.stringify({actor,version:3,keys:[...keys]}));
     linkRepairs.set(actor,keys);
   }
   if(!keys.size)return;
@@ -629,7 +653,7 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
       await save(current,{shadows:[{key,shadow:JSON.stringify(base)}]},[{kind,value:restored}]);
     if(!pending)keys.delete(key);
   }
-  storage?.setItem(linkRepairKey,JSON.stringify({actor,version:2,keys:[...keys]}));
+  storage?.setItem(linkRepairKey,JSON.stringify({actor,version:3,keys:[...keys]}));
   if(keys.size)throw Error(unavailableFile);
 }
 
