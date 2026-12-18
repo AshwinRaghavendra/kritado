@@ -160,6 +160,51 @@ for(const reverse of [false,true]){
   }
 }
 
+// Build 58 sent a note-only delta with the previous details in its checkpoint.
+// Its title and schedule must travel with the note in either replay order.
+{
+  const cloud=await workspace(),a=client(cloud),key='task/packing';
+  const task=makeTask('Pack',{id:'packing',notes:'Initial',due:'2026-12-17',dueTime:'15:00',duration:10});
+  a.edit(key,task);await a.sync();
+  a.edit('task/other',makeTask('Other',{id:'other'}));await a.sync();
+  a.edit(key,auditEdit(task,{...task,title:'Changed',notes:'A',due:'',dueTime:'',duration:0}));
+  await a.sync();
+  const {history}=auditEdit(task,{...task,notes:'B'});
+  await cloud.send(2,[{key,fields:{notes:'B',history}}]);
+  for(const order of [[...cloud.files.keys()],[...cloud.files.keys()].reverse()]){
+    const reader=client(cloud);
+    await reader.sync({drive:{...cloud.drive,async *pages(){yield order;}}});
+    const saved=reader.values.get(key),copy=saved.history.find(v=>v.notes==='B');
+    assert.equal(saved.title,'Changed');
+    assert.deepEqual([copy.title,copy.due,copy.dueTime,copy.duration],['Pack',task.due,'15:00',10]);
+  }
+}
+
+// An upgraded installation has already seen the batches. Restore only the
+// omitted fork, without uploading anything or reviving an expired checkpoint.
+{
+  const cloud=await workspace(),reader=client(cloud),actor=crypto.randomUUID();
+  const draft='B'.repeat(20001),history=[{at:4,body:'x'.repeat(30000)},{at:3,body:'y'.repeat(30000)}];
+  const shadows=[],upsert=[];
+  for(const id of ['j:fork','j:ordinary']){
+    const value=makeJournal('2026-12-17',{id,body:'Current',history,bookOnly:true});
+    const values={...value,history:[...history,{at:1,body:id==='j:fork'?'Start':'Different'}]};
+    const versions=[{actor,clock:3,at:5,body:value.body},{actor:reader.actor,clock:2,at:2,body:draft},
+      {actor:reader.actor,clock:1,at:1,body:'Start'}];
+    upsert.push({kind:'journal',value});
+    shadows.push({key:'journal/'+id,shadow:JSON.stringify({values,versions,stamps:{body:[3,actor]}})});
+  }
+  reader.call('commit',{upsert,drop:[],syncTxn:{rev:0,clock:3,pending:'',shadows}});
+  await reader.sync();await reader.sync();
+  assert.equal(cloud.files.size,0);
+  const secret='Upgrade fixture';
+  const restored=readBackup(await unlockBackup(await protectBackup(writeBackup(reader.records()),secret),secret));
+  const entry=restored.find(r=>r.value.id==='j:fork').value;
+  assert(entry.bookOnly&&entry.body==='Current');
+  assert.equal(entry.history.filter(v=>v.body===draft).length,1);
+  assert.deepEqual(reader.values.get('journal/j:ordinary').history,history);
+}
+
 // Seven competing alternatives cannot all fit. Leave the offending batch
 // retryable while still allowing unrelated rows and later resolutions through.
 {

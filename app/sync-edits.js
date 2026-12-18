@@ -122,7 +122,7 @@ export function decodeEdits(change,version,steps,text){
 // order. Its known predecessors are skipped by the same covers() check.
 function revision(base,change,field,version){
   const edit=metadata.get(change)?.[field];
-  if(edit||!base.edits?.[field])return edit;
+  if(edit||!base.edits?.[field]?.seen)return edit;
   if(field==='steps')return change.fields?.steps&&{seen:[version],checks:change.fields.steps.map(()=>version)};
   return {seen:[version],at:0};
 }
@@ -153,10 +153,19 @@ export function chooseChecklist(base,change,choice,version,incoming){
 
 export function mergeEdit(base,change,field,version){
   const edit=revision(base,change,field,version),stamp=base.stamps[field];
+  // Older clients sent a before-edit checkpoint plus only the changed fields.
+  // Combine those two from the same writer, never the other device's rename.
+  const previous=field==='notes'&&change.key.startsWith('task/')&&!metadata.get(change)?.notes&&change.fields.history?.[0];
+  const snapshot=previous&&{at:previous.at,context:taskContext({...previous,...change.fields},field)};
   if(!edit){
-    if(base.edits?.[field]&&(!stamp||newer(version,stamp)))delete base.edits[field];
+    if(!stamp||newer(version,stamp)){
+      // Keep the context for reverse replay without inventing a causal clock.
+      if(snapshot)(base.edits??={}).notes=snapshot;
+      else if(base.edits)delete base.edits[field];
+    }
     return false;
   }
+  if(snapshot)Object.assign(edit,snapshot);
   const known=prior(base,field);
   if(covers(known,version))return true;
   const seen=union(known,edit.seen),old=base.edits?.[field],value=change.fields[field];
