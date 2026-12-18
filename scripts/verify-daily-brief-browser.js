@@ -41,6 +41,8 @@ export default async page=>{
   assert.equal(await loc('#sheet').evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
   await click('[data-brief-group=entries] [data-action=brief-more]');
   assert.equal(await loc('[data-brief-group=entries] .brief-row').count(),4);
+  const expanded=await loc('[data-brief-group=entries] .brief-row span').allTextContents();
+  assert.equal(await loc('[data-action=brief-save]').innerText(),'Draft journal entry');
   assert.match(await body(),/Lunch with friends/);
   assert.doesNotMatch(await body(),/Private chapter|Private untitled passage/);
   await click('[data-action=brief-entry][data-id="j:lunch"]');
@@ -53,6 +55,7 @@ export default async page=>{
   const editor=loc('.journal-text:visible');
   await editor.waitFor();
   assert.match(await editor.inputValue(),/Confirm the new appointment/);
+  for(const title of expanded)assert.ok((await editor.inputValue()).includes(title),'Missing expanded title '+title);
   assert.doesNotMatch(await editor.inputValue(),/Private|Diary text/);
   assert.equal((await saved()).length,count);
   await click('[data-action=journal-cancel]:visible');

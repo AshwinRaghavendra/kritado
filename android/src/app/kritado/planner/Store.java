@@ -53,6 +53,23 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS file_parts(owner TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,bytes INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS removed_shares(id TEXT PRIMARY KEY NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS task_widgets(widgetId INTEGER PRIMARY KEY,source TEXT NOT NULL,overdue INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS widget_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT NOT NULL)");
+        if(SyncStore.scalar(db,"SELECT token FROM widget_scope")==null){
+            // Migrate only explicit selections. An absent preference used to imply Today.
+            android.content.SharedPreferences legacy=app.getSharedPreferences("widgets",Context.MODE_PRIVATE);
+            db.beginTransactionNonExclusive();
+            try{
+                db.execSQL("INSERT INTO widget_scope VALUES(1,hex(randomblob(16)))");
+                for(java.util.Map.Entry<String,?> pref:legacy.getAll().entrySet()){
+                    String key=pref.getKey();
+                    if(key.matches("[1-9][0-9]{0,9}")&&pref.getValue() instanceof String&&!pref.getValue().equals(""))
+                        db.execSQL("INSERT INTO task_widgets VALUES(?,?,?)",new Object[]{key,pref.getValue(),legacy.getBoolean("overdue/"+key,true)?1:0});
+                }
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+            legacy.edit().clear().apply();
+        }
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget(tag TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS tag_widget_entries(id TEXT PRIMARY KEY,day TEXT NOT NULL,created INTEGER NOT NULL)");
         db.execSQL("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)");
@@ -160,6 +177,8 @@ final class Store extends SQLiteOpenHelper {
                 for(String id:retiredShares)db.execSQL("INSERT INTO removed_shares(id) VALUES(?)",new Object[]{id});
                 db.delete("tag_widget",null,null);db.delete("tag_widget_entries",null,null);
                 db.delete("sticky_widgets",null,null);
+                db.delete("task_widgets",null,null);
+                db.execSQL("UPDATE widget_scope SET token=hex(randomblob(16))");
                 db.delete("records", null, null);db.delete("alarms",null,null);db.delete("delivered",null,null);
             }
             String widgetTag=null;
@@ -172,6 +191,7 @@ final class Store extends SQLiteOpenHelper {
                 if(recordKind.equals("attachment"))AttachmentParts.forget(db,recordId,retiredParts);
                 if(recordKind.equals("journal"))db.delete("sticky_widgets","entryId=?",new String[]{recordId});
                 if(recordKind.equals("journal"))db.delete("tag_widget_entries","id=?",new String[]{recordId});
+                if(recordKind.equals("list"))db.delete("task_widgets","source=?",new String[]{"list/"+recordId});
                 db.delete("records", "kind=? AND id=?", new String[]{recordKind,recordId});
                 if(recordKind.equals("task")){
                     if(db.delete("alarms","taskId=?",new String[]{recordId})>0)changed.add("alarms");
@@ -220,6 +240,18 @@ final class Store extends SQLiteOpenHelper {
                 if(kind.equals("task")){
                     boolean reindex=!replacing||!indexedIds.add(id);
                     if(indexAlarms(db,id,value,reindex))changed.add("alarms");
+                }
+            }
+            if(!replacing&&(changed.contains("settings")||changed.contains("list"))){
+                // Never re-enable a removed filter when its list or id is reused.
+                java.util.List<String> filters=new java.util.ArrayList<>();
+                try(Cursor rows=db.rawQuery("SELECT DISTINCT source FROM task_widgets WHERE source LIKE 'filter/%'",null)){
+                    while(rows.moveToNext())filters.add(rows.getString(0));
+                }
+                if(!filters.isEmpty()){
+                    WidgetCatalog catalog=widgetCatalog();
+                    for(String source:filters)if(catalog.source(source)==WidgetSource.MISSING)
+                        db.delete("task_widgets","source=?",new String[]{source});
                 }
             }
             if(txn!=null)SyncStore.update(db,txn);
@@ -408,11 +440,12 @@ final class Store extends SQLiteOpenHelper {
             return row.moveToFirst()?StickyNoteWidget.Note.from(id,new JSONObject(row.getString(0))):null;
         }
     }
-    boolean selectStickyNote(int widgetId,String entryId,boolean onlyIfUnset) throws JSONException {
+    String widgetScope(){return SyncStore.scalar(getReadableDatabase(),"SELECT token FROM widget_scope");}
+    boolean selectStickyNote(int widgetId,String entryId,String scope,boolean onlyIfUnset) throws JSONException {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransactionNonExclusive();
         try{
-            if(stickyNote(entryId)==null)return false;
+            if(!widgetScope().equals(scope)||stickyNote(entryId)==null)return false;
             ContentValues value=new ContentValues();
             value.put("widgetId",widgetId);value.put("entryId",entryId);
             db.insertWithOnConflict("sticky_widgets",null,value,onlyIfUnset?SQLiteDatabase.CONFLICT_IGNORE:SQLiteDatabase.CONFLICT_REPLACE);
@@ -466,6 +499,27 @@ final class Store extends SQLiteOpenHelper {
             for(WidgetSource source:sources)if(source.key.equals(key))return source;
             return WidgetSource.MISSING;
         }
+    }
+    boolean selectTaskWidget(int id,String key,boolean overdue,String scope,boolean onlyIfUnset) throws JSONException {
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try{
+            if(!widgetScope().equals(scope)||widgetCatalog().source(key)==WidgetSource.MISSING)return false;
+            ContentValues value=new ContentValues();
+            value.put("widgetId",id);value.put("source",key);value.put("overdue",overdue);
+            long saved=db.insertWithOnConflict("task_widgets",null,value,onlyIfUnset?SQLiteDatabase.CONFLICT_IGNORE:SQLiteDatabase.CONFLICT_REPLACE);
+            db.setTransactionSuccessful();
+            return saved!=-1;
+        }finally{db.endTransaction();}
+    }
+    WidgetSelection taskWidget(int id,WidgetCatalog catalog){
+        try(Cursor row=getReadableDatabase().rawQuery("SELECT source,overdue FROM task_widgets WHERE widgetId=?",new String[]{Integer.toString(id)})){
+            if(!row.moveToFirst())return new WidgetSelection(WidgetSource.MISSING,true);
+            return new WidgetSelection(catalog.source(row.getString(0)),row.getInt(1)!=0);
+        }
+    }
+    void removeTaskWidget(int id){
+        getWritableDatabase().delete("task_widgets","widgetId=?",new String[]{Integer.toString(id)});
     }
     WidgetCatalog widgetCatalog() throws JSONException {
         java.util.Map<String,String> lists=new java.util.LinkedHashMap<>();

@@ -117,6 +117,74 @@ test('book-only handoff is compact, isolated, human-edit safe and restored as or
   assert.equal(readBackup(backup).filter(r=>r.value.bookOnly).length,2);
   t.disconnect(grant.id);assert.equal((await call('list_projects')).error,'denied');
 });
+test('project chapters continue separately from older chapters and reject revoked or stale continuations',async()=>{
+  const t=setup(),{book,grant,call,save,data}=t,projectId=book.id;
+  Object.assign(grant,{bookId:projectId,log:true});
+  const reader=uuid();
+  t.connect({id:reader,label:'Reader',bookId:projectId});
+  const context=cursor=>call('get_project_context',{projectId,limit:1,...(cursor?{cursor}:{})},reader);
+  const issue='Waiting for the supplier';
+  for(let i=0;i<6;i++){
+    const update=await call('log_update',{projectId,requestId:uuid(),status:i?'progress':'blocked',
+      summary:i?'a'.repeat(380):issue});
+    assert(update.ok);
+  }
+  const initial=(await context()).items[0];
+  assert(!initial.complete&&!initial.text.includes(issue));
+  const tail=(await context(initial.nextTextCursor)).items[0];
+  assert(tail.complete&&!tail.nextTextCursor);
+  assert.equal(initial.text+tail.text,data.journal.get(initial.id).body);
+  assert(tail.text.includes(issue));
+  const original=data.journal.get(initial.id);
+  const latest=save('journal',makeJournal(today,{id:'j:'+'x'.repeat(98),bookOnly:true,
+    updated:original.updated+1,body:'a'.repeat(1799)+'😀'+'a'.repeat(5997)+'🦋'+'b'.repeat(30500)}));
+  const entries={...data.book.get(projectId).entries,[latest.id]:2};
+  save('book',{...book,entries});
+  const first=await context();
+  assert.equal((await context(first.nextCursor)).items[0].id,original.id);
+  let item=first.items[0],text='';
+  for(let n=0;n<10;n++){
+    assert.equal(item.id,latest.id);
+    assert(item.text.isWellFormed()&&item.text.length>0&&item.text.length<=6000);
+    text+=item.text;
+    if(item.complete)break;
+    const page=await context(item.nextTextCursor);
+    assert.equal(page.items.length,1);
+    item=page.items[0];
+  }
+  assert(item.complete);
+  assert.equal(text,latest.body);
+  const cursor=first.items[0].nextTextCursor;
+  assert.equal((await call('list_projects',{cursor},reader)).error,'invalid_request');
+  assert.equal((await context(cursor+'!')).error,'invalid_request');
+  save('journal',{...latest,body:'Changed'});
+  assert.equal((await context(cursor)).error,'conflict');
+  save('journal',{...latest,bookOnly:false});
+  assert.equal((await context(cursor)).error,'not_found');
+  save('journal',{...latest,deleted:Date.now()});
+  assert.equal((await context(cursor)).error,'not_found');
+  save('journal',latest);
+  save('book',book);
+  assert.equal((await context(cursor)).error,'not_found');
+  t.disconnect(reader);
+  assert.equal((await context(cursor)).error,'denied');
+});
+test('disconnecting one client preserves Undo for unrelated changes without recording titles',async()=>{
+  const t=setup(),{grant,call,data,service}=t;
+  Object.assign(grant,{listId:'inbox',add:true});
+  const reader=uuid();
+  t.connect({...grant,id:reader,label:'Second client'});
+  const own=await call('add_task',{requestId:uuid(),title:'Private first'});
+  const other=await call('add_task',{requestId:uuid(),title:'Private second'},reader);
+  const [second,first]=t.access().receipts;
+  assert.doesNotMatch(JSON.stringify(t.access().receipts),/Private/);
+  t.disconnect(grant.id);
+  service.forget(grant.id);
+  assert(!service.canUndo(first)&&service.canUndo(second));
+  assert.deepEqual(t.access().receipts,[second]);
+  await service.revert(service.keyFor(second));
+  assert(data.task.has(own.id)&&!data.task.has(other.id));
+});
 test('filing an update in another book never shares later updates with that book',async()=>{
   const t=setup(),{book,grant,call,save,data}=t;
   Object.assign(grant,{bookId:book.id,log:true});

@@ -14,7 +14,7 @@ Open **Today → Daily brief** for a live summary. In the Journal workspace, ope
 
 Expand **Plan the rest of your day** for suggestions by list and time. In Calendar, choose a date and **Review** to look back at completed work, decide what to do with open plans or write a reflection. Weekly review stays available.
 
-Opening a brief never creates a journal entry. Choose **Save to journal** to start an editable draft, then **Save** to keep it. [Book-only entries](journal-books.md) stay out of the brief.
+Opening a brief never creates a journal entry. Use **Show more** to include more rows. Choose **Draft journal entry** to edit the summary, then **Save** to keep it. [Book-only entries](journal-books.md) stay out of the brief.
 
 ## Organize your lists
 

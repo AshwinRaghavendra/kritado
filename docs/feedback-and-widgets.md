@@ -10,8 +10,11 @@
 
 ## Home screen and desktop
 
-- **Next up** gives the first open task from a chosen source. Choose a list you have allowed on iPhone or iPad. **Quick capture** offers both **Add task** and **Write entry** on a single mobile widget. The separate launchers are still available.
-- Pin a saved journal entry as a **Sticky note**. Choose Butter, Sky, Peach or Linen. Use **Show title only** to hide the excerpt. The style applies to sticky notes on this device. An untitled entry uses its date, never a line from the body as a title.
+- **Task list** and **Next up** follow the manual order of a named list on Android, iPhone and iPad. Unranked tasks follow, oldest first. Changing a temporary sort in Kritado leaves the widget order alone. If the task under an old preview changes, tapping it can open the list.
+- On Android, open a named list and choose **List actions → Task list widget**. Confirm the pin in the launcher. If the launcher leaves the source blank, tap **Choose a list**. Widgets added through Settings or the Home Screen can also use Today or a saved filter. Replacing the workspace clears all selections, including Today.
+- On iPhone or iPad, choose **List actions → Task list widget → Allow this list**. Add the widget, then use **Edit Widget** to select the list. Reopen the same list action in Kritado to revoke access.
+- **Quick capture** offers **Add task** and **Write entry** on a single mobile widget. The separate launchers are still available.
+- Pin a saved journal entry as a **Sticky note**. In **Settings → Widgets → Sticky note appearance**, choose Butter, Sky, Peach or Linen. Use **Show title only** to hide the excerpt. The style applies to all sticky notes on this device. Cancelling an Android pin keeps existing previews unchanged. An untitled entry uses its date, never a line from the body as a title.
 - Anyone who can see the desktop or Home Screen can see the selected preview. Book-only and deleted entries are ineligible. Open the entry in Kritado to edit it. Unpinning keeps the original intact.
 - The small logo and page number belong to PDF exports. No tracking, promotional link or new record is added.
 

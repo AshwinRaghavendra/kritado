@@ -1,6 +1,6 @@
 import schema from './assistant-schema.js';
 import {createAssistants,accessState,ordinary,removeGrant,listFor,projectEntries} from './assistant.js';
-import {$,escape,previewSlice} from './ui.js';
+import {$,escape,fmt,previewSlice} from './ui.js';
 
 const action=(key,label,id='',style='quiet')=>'<button type="button" class="'+style+'" data-assistant="'+key+'" data-key="'+escape(id)+'">'+escape(label)+'</button>';
 const note=text=>'<p class="hint">'+escape(text)+'</p>';
@@ -36,7 +36,7 @@ function permissionForm(data,info){
     choose('listId','Task list',lists,'Read tasks, notes and steps in this list.')+
     '<div data-if="listId" hidden>'+toggle('add','Add tasks','Create tasks in this list, including reminders you request.')+
     toggle('edit','Plan and complete','Reschedule plans and complete tasks, including repeating ones.')+'</div>'+
-    (books.length?choose('bookId','Project book',books,'Read all book-only entries here, including future ones. Ordinary entries stay private.')+
+    (books.length?choose('bookId','Project book',books,'Read all book-only entries here, including future ones synced from other devices. Ordinary entries stay private.')+
       '<div data-if="bookId" hidden>'+toggle('log','Save updates','Keep short updates in a daily book-only chapter.')+
       choose('requestsListId','Questions for me',lists,'Create a task here for each new question. This grants no other access to the list.')+
       toggle('muted','Hide from Daily brief','Leave this book out of the optional project summary.')+'</div>':
@@ -65,6 +65,33 @@ function describe(g,data){
   return labels.map(note).join('');
 }
 
+// Resolve labels only while showing this panel. Receipts never store extra content.
+const changeLabels={add_task:'Added task',plan_task:'Planned task',complete_task:'Completed task',
+  create_journal_entry:'Added entry',add_entry_to_book:'Filed entry',log_update:'Project update',raise_for_human:'Question'};
+const changedAt=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
+function receiptItem(data,grant,receipt){
+  const {tool,id}=receipt;
+  let label,route,bookId='';
+  if(tool==='log_update'||tool==='add_entry_to_book'||tool==='create_journal_entry'){
+    const entry=data.journal.get(id);
+    if(!entry||entry.deleted)return;
+    const date=fmt(entry.day,{month:'short',day:'numeric',year:'numeric'});
+    const book=data.book.get(tool==='log_update'?grant?.bookId:grant?.filingBookId);
+    if(tool!=='create_journal_entry'&&book&&Object.hasOwn(book.entries,id)){
+      label=book.name+' · '+date;
+      if(entry.bookOnly){route='brief-book';bookId=book.id;}
+    }else label='Journal · '+date;
+    if(!route&&ordinary(entry))route='journal-view-entry';
+  }else{
+    const task=data.task.get(id);
+    if(task&&!task.deleted&&!task.skipped){label=task.title;route='task';}
+  }
+  if(!route)return;
+  return {label,open:'<button type="button" class="quiet" data-action="'+route+
+    '" data-id="'+escape(bookId||id)+'"'+(bookId?' data-entry="'+escape(id)+'"':'')+
+    ' aria-label="Open '+escape(label)+'">Open</button>'};
+}
+
 export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,refresh}){
   const service=createAssistants({schema,data,native,commit,busy,carry});
   const read=()=>native('assistantInfo');
@@ -72,7 +99,7 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
     await native('assistantConfigure',{state:JSON.stringify(state)});
     refresh(state);
   }
-  async function show(){
+  async function show(keepHistory=false){
     const info=await read(),state=accessState(info);
     if(!info.available||!$('sheet').open)return;
     const connected=state.connections.length>0, canAdd=info.system?!connected:state.connections.length<12;
@@ -80,15 +107,18 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
       (!info.system?action('config','Set up client',g.id):'')+action('remove','Disconnect',g.id)+'</section>').join('');
     const changes=state.receipts.map(r=>{
       const g=state.connections.find(c=>c.id===r.connectionId);
-      return '<li>'+escape(g?.label)+' · '+escape(r.tool.replaceAll('_',' '))+
-        note(new Date(r.at).toLocaleString())+(r.undone?'Undone':service.canUndo(r)?action('undo','Undo',service.keyFor(r)):'')+'</li>';
+      const item=receiptItem(data,g,r), change=changeLabels[r.tool]||'Change';
+      return '<li><strong>'+escape(item?.label||change)+'</strong>'+
+        note([g?.label,item&&change,changedAt.format(r.at)].filter(Boolean).join(' · '))+(item?.open||'')+
+        (r.undone?'Undone':service.canUndo(r)?action('undo','Undo',service.keyFor(r)):'')+'</li>';
     }).join('');
     draw('<div id="assistant-panel" class="assistant-panel">'+
       '<div>'+note('Only connected clients can use the lists and entries you select on this device. A client may send that content to its provider.')+
       note((info.system?'Keep Kritado open and unlocked for '+info.system+'.':'Keep Kritado open. Confirm the first connection in the app.')+' Close settings before making changes.')+
-      (info.offline?note('The Mac bridge is unavailable. Unlock your Mac and reopen Kritado. You can still disconnect here.'):'')+'</div>'+
+      (info.pathTooLong?note('The Mac home path is too long for assistant access. Use a Mac account with a shorter home path.'+(connected?' You can still disconnect here.':'')):
+        info.offline?note('The Mac bridge is unavailable. Unlock your Mac and reopen Kritado. You can still disconnect here.'):'')+'</div>'+
       connections+(canAdd?action(connected?'add':'enable',connected?'Another connection':'Choose access','','primary'):'')+
-      (changes?'<details><summary>Recent changes</summary>'+note('Up to 100 changes from the last seven days. Undo is available for recent changes in this session.')+
+      (changes?'<details'+(keepHistory?' open':'')+'><summary>Recent changes</summary>'+note('Up to 100 changes from the last seven days. Undo is available for recent changes in this session.')+
         '<ul>'+changes+'</ul></details>':'')+
       (connected?action('disable','Turn off all access')+note('Disconnects clients and clears recent changes on this device. Your tasks and entries stay in Kritado.'):'')+
       '<div id="assistant-detail" hidden></div></div>');
@@ -156,13 +186,13 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
         if(key==='disable'||key==='remove'){
           const latest=accessState(await read());
           await save(key==='disable'?accessState(null):removeGrant(latest,id));
-          service.forget();
+          service.forget(key==='remove'?id:undefined);
         }
         if(key==='undo'){
           try{await service.revert(id);notify('Change undone');}
           catch{notify('This item changed or is in use. Nothing was undone.');}
         }
-        await show();
+        await show(key==='undo');
       });
     });
   }

@@ -5,7 +5,7 @@ import Foundation
 import Security
 import UIKit
 
-private enum BridgeFailure: Error { case unavailable, invalid, expired }
+private enum BridgeFailure: Error { case unavailable, invalid, expired, pathTooLong }
 
 // The IPC group contains only the socket and a lock file. Neither peer uses
 // the other app's private Keychain group or reads the other's data container.
@@ -148,15 +148,23 @@ private final class MacPeer: @unchecked Sendable {
 private final class MacListener {
     let source: DispatchSourceRead
 
-    init(accept: @escaping (MacPeer) -> Void) throws {
+    static func socketPath() throws -> String {
         let group = "group.com.ashwinraghavendra.kritado.assistant"
         guard let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             throw BridgeFailure.unavailable
         }
-        let path = directory.appendingPathComponent("k.sock").path
+        // Keep the socket in the entitled group, even for long home paths.
+        // Darwin's limit counts UTF-8 bytes including the trailing NUL.
+        let path = directory.appendingPathComponent("k").path
+        guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
+            throw BridgeFailure.pathTooLong
+        }
+        return path
+    }
+
+    init(path: String, accept: @escaping (MacPeer) -> Void) throws {
         var address = sockaddr_un()
         let bytes = Array(path.utf8) + [UInt8(0)]
-        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw BridgeFailure.invalid }
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         address.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
@@ -214,6 +222,7 @@ private final class MacListener {
         return BridgeKey(group: group)
     }
     private var listener: MacListener?
+    private var pathTooLong = false
     private var grants = [String: String]()
     private var peers = [ObjectIdentifier: MacPeer]()
     private var configuring = false
@@ -239,7 +248,7 @@ private final class MacListener {
     func info(_ state: String?) -> [String: Any] {
         let installed = key != nil && FileManager.default.isExecutableFile(atPath: command)
         return ["mac": true, "available": installed || !grants.isEmpty, "state": state as Any? ?? NSNull(),
-                "command": command, "offline": !grants.isEmpty && listener == nil]
+                "command": command, "offline": !grants.isEmpty && listener == nil, "pathTooLong": pathTooLong]
     }
 
     // Check resources before saving the first grant. The listener cannot
@@ -247,8 +256,15 @@ private final class MacListener {
     private func prepare() throws {
         guard listener == nil else { return }
         guard let key, FileManager.default.isExecutableFile(atPath: command) else { throw BridgeFailure.unavailable }
+        pathTooLong = false
+        let path: String
+        do { path = try MacListener.socketPath() }
+        catch BridgeFailure.pathTooLong {
+            pathTooLong = true
+            throw BridgeFailure.pathTooLong
+        }
         _ = try key.read(create: true)
-        listener = try MacListener { [weak self] peer in self?.receive(peer, key: key) }
+        listener = try MacListener(path: path) { [weak self] peer in self?.receive(peer, key: key) }
     }
 
     func configure(_ state: String, save: () async throws -> Void) async throws {
@@ -263,6 +279,8 @@ private final class MacListener {
             if adding { try prepare() }
             try await save()
             AssistantBridge.shared.activate(state)
+        } catch BridgeFailure.pathTooLong {
+            throw HostError(message: "The Mac home path is too long for assistant access. Use a Mac account with a shorter home path.")
         } catch {
             if grants.isEmpty { listener = nil; key?.remove() }
             throw HostError(message: "Could not save access. Check the signed Mac helper and App Group.")

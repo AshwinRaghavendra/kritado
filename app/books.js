@@ -21,6 +21,37 @@ export function chaptersInBook(journals,book){
   return orderedIds(book.entries||{}).map(id=>journals.get(id)).filter(entry=>entry&&!entry.deleted);
 }
 
+// Evaluate the complete local transaction. Filing a chapter and changing
+// its visibility can grant access through several books at once.
+export function newlyReadableChapters(data,changes,connections){
+  const books=new Map(),entries=new Map(),affected=new Map();
+  for(const {kind,value} of changes){
+    if(kind==='book')books.set(value.id,value);
+    if(kind==='journal')entries.set(value.id,value);
+  }
+  if(!books.size&&!entries.size)return [];
+  const visible=entry=>entry?.bookOnly&&!entry.deleted;
+  for(const {bookId,label} of connections){
+    if(!bookId)continue;
+    const previous=data.book.get(bookId),book=books.get(bookId)||previous;
+    if(!book)continue;
+    let scope=affected.get(bookId);
+    if(!scope){
+      const ids=books.has(bookId)?Object.keys(book.entries):entries.keys();
+      let count=0;
+      for(const id of ids){
+        const old=data.journal.get(id);
+        if(Object.hasOwn(book.entries,id)&&visible(entries.get(id)||old)&&
+          !(visible(old)&&Object.hasOwn(previous?.entries||{},id)))count++;
+      }
+      scope={name:book.name,count,clients:new Set()};
+      affected.set(bookId,scope);
+    }
+    scope.clients.add(label);
+  }
+  return [...affected.values()].filter(b=>b.count);
+}
+
 export function bookMarkdown(book,journals){
   const chapters=chaptersInBook(journals,book);
   const marker=chapterMarker(chapters.map(entry=>entry.body||''));

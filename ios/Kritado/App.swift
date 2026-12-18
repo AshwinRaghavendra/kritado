@@ -96,8 +96,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 guard id.range(of: #"\A[A-Za-z0-9:_-]{1,100}\z"#, options: .regularExpression) != nil,
                       !StickyPreview.taskLists(id: id).isEmpty else { return false }
                 stickyIDAfterUnlock = nil
-                if url.host == "next" { host.openNextWidgetTask(id) }
-                else { host.deliverLaunch(["event": "openWidget", "source": "list/" + id]) }
+                if url.host == "next" {
+                    let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "row" }?.value
+                    host.openNextWidgetTask(id, token: token ?? "")
+                } else { host.deliverLaunch(["event": "openWidget", "source": "list/" + id]) }
                 return true
             }
             let prefix = "kritado-capture://entry/"
@@ -194,9 +196,9 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 arguments: ["event": event], in: nil, in: .page, completionHandler: nil)
     }
 
-    func openNextWidgetTask(_ listID: String) {
+    func openNextWidgetTask(_ listID: String, token: String) {
         Task {
-            let task = try? await workspace.perform { try $0.nextWidgetTask(listID) }
+            let task = try? await workspace.perform { try $0.nextWidgetTask(listID, token: token) }
             guard UIApplication.shared.isProtectedDataAvailable,
                   !StickyPreview.taskLists(id: listID).isEmpty else { return }
             if let task { deliverLaunch(["event": "showTask", "id": task]) }

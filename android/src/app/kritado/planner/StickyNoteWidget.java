@@ -74,29 +74,29 @@ public final class StickyNoteWidget extends AppWidgetProvider {
         AppWidgetProviderInfo info=AppWidgetManager.getInstance(context).getAppWidgetInfo(id);
         return info!=null&&new ComponentName(context,StickyNoteWidget.class).equals(info.provider);
     }
-    static PendingIntent pinCallback(Context context,String entryId){
+    static PendingIntent pinCallback(Context context,String entryId,String scope){
         if(!validId(entryId))return null;
         // The launcher supplies the new widget ID. Keep the entry and unique request in immutable base fields.
         Uri data=new Uri.Builder().scheme("kritado").authority("sticky-pin")
-            .appendPath(UUID.randomUUID().toString()).appendPath(entryId).build();
+            .appendPath(UUID.randomUUID().toString()).appendPath(scope).appendPath(entryId).build();
         Intent success=new Intent(context,StickyNoteWidget.class).setAction(PINNED).setData(data);
         return PendingIntent.getBroadcast(context,0,success,PendingIntent.FLAG_ONE_SHOT|
             (Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
     }
-    static synchronized boolean select(Context context,int id,String entryId,boolean onlyIfUnset) throws JSONException {
-        if(!owns(context,id)||!Store.get(context).selectStickyNote(id,entryId,onlyIfUnset))return false;
+    static synchronized boolean select(Context context,int id,String entryId,String scope,boolean onlyIfUnset) throws JSONException {
+        if(!owns(context,id)||!Store.get(context).selectStickyNote(id,entryId,scope,onlyIfUnset))return false;
         render(context,AppWidgetManager.getInstance(context),new int[]{id});
         return true;
     }
     @Override public void onReceive(Context context,Intent intent){
         if(!PINNED.equals(intent.getAction())){super.onReceive(context,intent);return;}
         Uri data=intent.getData();
-        if(data==null||!"sticky-pin".equals(data.getAuthority())||data.getPathSegments().size()!=2)return;
+        if(data==null||!"sticky-pin".equals(data.getAuthority())||data.getPathSegments().size()!=3)return;
         String entryId=data.getLastPathSegment();
         int id=intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
         PendingResult result=goAsync();
         new Thread(()->{
-            try{select(context,id,entryId,true);}catch(JSONException|RuntimeException ignored){}
+            try{select(context,id,entryId,data.getPathSegments().get(1),true);}catch(JSONException|RuntimeException ignored){}
             finally{result.finish();}
         },"Kritado pin note").start();
     }
@@ -112,12 +112,10 @@ public final class StickyNoteWidget extends AppWidgetProvider {
         },"Kritado remove widget").start();
     }
     static void refreshAll(Context context){
-        try{
+        AgendaWidget.deliver(()->{
             AppWidgetManager manager=AppWidgetManager.getInstance(context);
             render(context,manager,manager.getAppWidgetIds(new ComponentName(context,StickyNoteWidget.class)));
-        }catch(RuntimeException unavailable){
-            android.util.Log.w("Kritado","Sticky note refresh unavailable.");
-        }
+        });
     }
     private static synchronized void render(Context context,AppWidgetManager manager,int[] ids){
         if(ids.length==0)return;

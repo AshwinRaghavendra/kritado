@@ -19,18 +19,27 @@ function agendaLines(day,{open,done,entries,entry,forecasts},color,week,selected
     return '<'+tag+' class="calendar-line '+style+'"'+target+drag+'>'+body+'</'+tag+'>';
   }
   const visible=selected?5:2;
-  const lines=open.slice(0,visible).map(({record,clock})=>{
+  const rows=open.slice(0,visible);
+  const deadlines=rows.filter(({record})=>record.due===day);
+  const sharedDeadline=deadlines.length>1;
+  const ordered=sharedDeadline?[...deadlines,...rows.filter(({record})=>record.due!==day)]:rows;
+  const lines=ordered.map(({record,clock})=>{
     const drag=week&&record.planned===day?' draggable="true" data-calendar-plan="'+escape(record.id)+'"':'';
     const due=record.due===day;
     const plan=record.planned===day?record.plannedTime:'';
     const times=[];
     if(plan&&(!due||plan!==record.dueTime))times.push(formatClock(day,plan));
     if(!plan&&clock&&(!due||!record.dueTime))times.push('Reminder '+formatClock(day,clock));
-    if(due)times.push(record.dueTime?'Due '+formatClock(day,record.dueTime):'Due');
+    if(due&&record.dueTime)times.push('Due '+formatClock(day,record.dueTime));
+    else if(due&&!sharedDeadline)times.push('Due');
     const body=icon('circle')+'<span class="calendar-text">'+escape(record.title)+'</span>'+
       (times.length?'<span class="calendar-clock">'+times.map(escape).join('<br>')+'</span>':'');
     return line('task-line '+color(record),body,'task',record.id,drag);
   });
+  if(sharedDeadline){
+    if(rows.length>deadlines.length)lines.splice(deadlines.length,0,'<span class="calendar-section">Also planned</span>');
+    lines.unshift('<span class="calendar-section">Due</span>');
+  }
   if(open.length>visible)lines.push(line('calendar-extra','+'+count(open.length-visible,'more task')));
   if(done)lines.push(line('calendar-secondary',icon('circle-check')+done+' completed','open-day','completed'));
   if(entries){
@@ -63,10 +72,10 @@ function selectedAgenda(day,heading,content,color,week,layer){
 function dateSummary({open,done,entries,forecasts},color,month){
   // Keep the compact grid legible at seven columns. The selected date gets full lines below.
   const first=open[0]?.record;
-  return '<span class="month-signals">'+
-    (first?'<span class="month-task-count '+color(first)+'">'+icon('circle')+(open.length>99?'99+':open.length)+'</span>':done?icon('circle-check'):'')+
-    (entries?icon('notebook-pen'):'')+
-    (!open.length&&!done&&forecasts.length?icon('calendar-clock'):'')+'</span>'+
+  return '<span class="month-signals" aria-hidden="true">'+
+    (first?'<span class="month-task-count '+color(first)+'">'+(open.length>99?'99+':open.length)+'</span>':
+      done?'<span class="day-done">✓</span>':forecasts.length?icon('calendar-clock'):'')+
+    (entries?icon('book-open'):'')+'</span>'+
     (month&&first?'<span class="month-title">'+escape(first.title)+'</span>':'');
 }
 

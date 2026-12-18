@@ -9,6 +9,7 @@ import {syncDigest} from './sync-crypto.js';
 import {previewSlice} from './ui.js';
 
 const week=7*86400000;
+const chapterCursor=/^(j:[A-Za-z0-9_-]{1,98})\.([1-9]\d{0,7})\.([0-9a-f]{64})$/;
 const row=(kind,value)=>({kind,value});
 const failure=error=>({ok:false,error});
 class Rejected extends Error {}
@@ -42,17 +43,18 @@ function checkArgs(schema,request){
       (!p.pattern||new RegExp(p.pattern).test(value)),'invalid_request');
     if(['planned','day','due'].includes(key))requireAccess(validDay(value),'invalid_request');
     if(key==='reminder')requireAccess(localMoment(value),'invalid_request');
-    if(key==='cursor')requireAccess(/^(0|[1-9]\d{0,7})$/.test(value),'invalid_request');
+    if(key==='cursor')requireAccess(/^(0|[1-9]\d{0,7})$/.test(value)||
+      (request.tool==='get_project_context'&&chapterCursor.test(value)),'invalid_request');
   }
 }
 function page(items,{cursor,limit=10}){
   const offset=Number(cursor||0), end=offset+limit;
   return {items:items.slice(offset,end),...(items.length>end?{nextCursor:String(end)}:{})};
 }
-function textPage(text,cursor){
+function textPage(text,cursor,size=6000){
   const start=Number(cursor||0);
   requireAccess(start<=text.length&&!/[\udc00-\udfff]/.test(text[start]),'invalid_request');
-  let end=start+6000;
+  let end=start+size;
   if(/[\udc00-\udfff]/.test(text[end]))end--;
   return {text:text.slice(start,end),...(end<text.length?{nextCursor:String(end)}:{})};
 }
@@ -79,16 +81,34 @@ const update=(kind,value)=>({upsert:[row(kind,value)],id:value.id});
 const projectPrefix=async book=>'rq:'+ (await digest(book.id)).slice(0,24)+':';
 const isRequest=id=>/^rq:[0-9a-f]{24}:[0-9a-f]{32}$/.test(id);
 
+// Only hash the visible projection. A cursor carries position and revision,
+// never authority. Recheck book membership and visibility on every request.
+async function chapterPage(book,entry,continuation){
+  const body=mediaText(entry,()=>null);
+  const summary=journalSummary(entry);
+  const revision=continuation||body.length>1800?await digest([book.id,summary,body]):'';
+  requireAccess(!continuation||revision===continuation[3],'conflict');
+  const {text,nextCursor}=textPage(body,continuation?.[2],continuation?6000:1800);
+  return {...summary,text,complete:!nextCursor,
+    ...(nextCursor?{nextTextCursor:entry.id+'.'+nextCursor+'.'+revision}:{})};
+}
+
 async function projectOperation(data,state,grant,tool,args,date){
   const book=data.book.get(grant.bookId);
   if(tool==='list_projects')return page(book?[{id:book.id,name:book.name}]:[],args);
   requireAccess(book&&book.id===args.projectId);
   if(tool==='get_project_context'){
+    const continuation=chapterCursor.exec(args.cursor||'');
+    if(continuation){
+      const entry=data.journal.get(continuation[1]);
+      requireAccess(entry?.bookOnly&&!entry.deleted&&Object.hasOwn(book.entries,entry.id),'not_found');
+      return {items:[await chapterPage(book,entry,continuation)]};
+    }
     const prefix=await projectPrefix(book), list=listFor(data,grant.requestsListId);
     const openRequests=list?[...data.task.values()].filter(t=>t.id.startsWith(prefix)&&isRequest(t.id)&&
       t.listId===list.id&&scopedActive(t)).slice(0,25).map(t=>t.id):[];
     const result=page(projectEntries(data,book),{...args,limit:Math.min(args.limit||5,5)});
-    result.items=result.items.map(e=>({...journalSummary(e),text:clip(mediaText(e,()=>null),1800)}));
+    result.items=await Promise.all(result.items.map(e=>chapterPage(book,e)));
     return {...result,openRequests};
   }
   if(tool==='raise_for_human'){
@@ -260,6 +280,10 @@ export function createAssistants({data,schema,commit,native,busy=()=>false,carry
       try{return await execute(event);}
       catch(e){return failure(e instanceof Rejected?e.message:'unavailable');}
     },
-    revert,canUndo:r=>undo.has(keyFor(r))&&!r.undone,keyFor,forget:()=>undo.clear()
+    revert,canUndo:r=>undo.has(keyFor(r))&&!r.undone,keyFor,
+    forget(connectionId){
+      if(!connectionId){undo.clear();return;}
+      for(const key of undo.keys())if(key.startsWith(connectionId+'/'))undo.delete(key);
+    }
   };
 }

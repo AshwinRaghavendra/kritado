@@ -43,6 +43,19 @@ test('only Catalyst embeds the separately provisioned helper and compiles its so
   assert.match(payload.find(({file})=>file.includes('libKritadoMac.dylib;')).entry,/CodeSignOnCopy/);
 });
 
+test('Mac peers agree on the shortest group socket name and its UTF-8 path budget',()=>{
+  // Check the two build targets agree. Signed sandbox access still needs a Mac.
+  const socket=source=>[source.match(/let group = "([^"]+)"/)[1],
+    source.match(/directory\.appendingPathComponent\("([^"]+)"\)/)[1]];
+  const [group,name]=socket(read('ios/Kritado/MacBridge.swift'));
+  assert.deepEqual(socket(read('mac/KritadoMac.swift')),[group,name]);
+  assert.equal(Buffer.byteLength(name),1);
+  const size=user=>Buffer.byteLength('/Users/'+user+'/Library/Group Containers/'+group+'/'+name)+1;
+  assert.equal(size('a'.repeat(23)),104);
+  assert.equal(size('é'.repeat(11)+'a'),104);
+  assert.equal(size('é'.repeat(12)),105);
+});
+
 test('Mac helper shares only the bridge groups and its JIT entitlement stays out of the host',()=>{
   const host=read('ios/Kritado/Mac.entitlements'), helper=read('mac/KritadoMac.entitlements');
   const shared=['group.com.ashwinraghavendra.kritado.assistant','$(AppIdentifierPrefix)com.ashwinraghavendra.kritado.assistant'];

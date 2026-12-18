@@ -77,13 +77,13 @@ function sectionHtml(section,day,limit){
     (rows.length>limit?'<button type="button" class="brief-more" data-action="brief-more" data-id="'+escape(day)+'">Show more<span class="sr-only"> · '+title+'</span></button>':'')+'</section>';
 }
 
-// Only the same short preview shown on screen becomes an editable snapshot.
-function snapshot(brief){
+// Keep the same sections and expansion limits as the visible brief.
+function snapshot(brief,limits,calendar){
   const done=brief.completed.length, total=brief.open.length+done;
   const parts=total?[done+' of '+total+' done',workload(brief)]:[];
-  for(const section of briefSections(brief)){
+  for(const section of briefSections(brief,calendar)){
     const {title,rows,meta}=section;
-    const lines=rows.slice(0,previewCount).map(row=>{
+    const lines=rows.slice(0,limits.get(brief.day+section.key)||previewCount).map(row=>{
       const note=meta?.(row);
       return '• '+titleOf(section,row).replace(/\s+/g,' ').trim()+(note?' · '+note:'');
     });
@@ -105,7 +105,7 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
     const facts=overview(rows,day,calendarWeekStart(day));
     return {...dailyBrief(facts,day,{today:now(),minute:new Date().toTimeString().slice(0,5),carry,home,journal}),facts,journalPreviews};
   }
-  const briefText=(day,scope,layer)=>snapshot(brief(day,scope,layer));
+  const briefText=(day,scope,layer,calendar=false)=>snapshot(brief(day,scope,layer),limits,calendar);
   function content(report,calendar){
     const {home,day,entries}=report;
     const sections=briefSections(report,calendar);
@@ -117,7 +117,7 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
       (!calendar&&home!=='tasks'&&projects()?'<button type="button" class="quiet" data-action="brief-projects" aria-expanded="false">Project updates</button><div class="brief-projects" hidden></div>':'')+
       (home!=='tasks'&&(!calendar||canSave)?'<div class="brief-actions">'+
         (!calendar?'<button type="button" data-action="brief-reflect" data-id="'+escape(day)+'">'+reflect+'</button>':'')+
-        (canSave?'<button type="button" data-action="brief-save" data-layer="'+escape(home)+'" data-id="'+escape(day)+'">Save to journal</button>':'')+'</div>':'');
+        (canSave?'<button type="button" data-action="brief-save" data-layer="'+escape(home)+'" data-id="'+escape(day)+'">Draft journal entry</button>':'')+'</div>':'');
   }
   function briefHtml(day,scope,layer){return content(brief(day,scope,layer),true);}
   function more(day,button){

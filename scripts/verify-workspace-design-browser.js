@@ -104,6 +104,8 @@ export default async function run(page){
   await first('[data-book-action=open]:visible').click();
   await first('[data-book-action=chapter]:visible').click();
   await first('[data-action=journal-entry-menu]:visible').click();
+  assert.equal(await page.locator('#journal-date-form [name=day]').isVisible(),false);
+  await first('#journal-date-form .entry-date summary').click();
   await first('#journal-date-form [name=day]').fill('2024-02-29');
   await first('#journal-date-form [type=submit]').click();
   assert.match(await back.innerText(),/Back to contents/);

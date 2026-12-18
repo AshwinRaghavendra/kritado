@@ -17,11 +17,32 @@ public class AgendaWidget extends AppWidgetProvider {
     private static final int MAX_ROWS=8;
     private static final int ROW_HEIGHT=40;
     private static final int HEADER_AND_PADDING=76;
-    private static SharedPreferences settings(Context context){return context.getSharedPreferences("widgets",Context.MODE_PRIVATE);}
-    static String savedSource(Context context,int id){return settings(context).getString(Integer.toString(id),"today");}
-    static boolean showsOverdue(Context context,int id){return settings(context).getBoolean("overdue/"+id,true);}
-    static void configure(Context context,int id,String key,boolean showOverdue){
-        settings(context).edit().putString(Integer.toString(id),key).putBoolean("overdue/"+id,showOverdue).apply();
+    private static final String PINNED="app.kritado.LIST_PINNED";
+    static PendingIntent pinCallback(Context context,String source,String scope){
+        if(!source.matches("list/[A-Za-z0-9:_-]{1,100}"))return null;
+        // Only the launcher-assigned widget id is supplied at delivery.
+        Uri data=new Uri.Builder().scheme("kritado").authority("list-pin")
+            .appendPath(java.util.UUID.randomUUID().toString()).appendPath(scope).appendPath(source).build();
+        Intent success=new Intent(context,AgendaWidget.class).setAction(PINNED).setData(data);
+        return PendingIntent.getBroadcast(context,0,success,PendingIntent.FLAG_ONE_SHOT|
+            (android.os.Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
+    }
+    @Override public void onReceive(Context context,Intent intent){
+        if(!PINNED.equals(intent.getAction())){super.onReceive(context,intent);return;}
+        Uri data=intent.getData();
+        if(data==null||!"list-pin".equals(data.getAuthority())||data.getPathSegments().size()!=3)return;
+        int id=intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
+        PendingResult pending=goAsync();
+        new Thread(()->{
+            try{
+                AppWidgetProviderInfo info=AppWidgetManager.getInstance(context).getAppWidgetInfo(id);
+                if(info!=null&&new ComponentName(context,AgendaWidget.class).equals(info.provider)&&
+                    Store.get(context).selectTaskWidget(id,data.getLastPathSegment(),true,data.getPathSegments().get(1),true))
+                    refresh(context,id);
+            }catch(org.json.JSONException|RuntimeException unavailable){
+                android.util.Log.w("Kritado","Tap the widget to choose a list.");
+            }finally{pending.finish();}
+        },"Kritado pin list").start();
     }
     // Both sizes use the same pool of task selections and one pass through task records.
     private static int[] allIds(Context context,AppWidgetManager manager){
@@ -32,15 +53,12 @@ public class AgendaWidget extends AppWidgetProvider {
         System.arraycopy(next,0,ids,list.length,next.length);
         return ids;
     }
-    static void workspaceReplaced(Context context){
-        AppWidgetManager manager=AppWidgetManager.getInstance(context);
-        for(int id:allIds(context,manager))
-            if(!"today".equals(savedSource(context,id)))configure(context,id,"",true);
-    }
     @Override public void onDeleted(Context context,int[] ids){
-        SharedPreferences.Editor editor=settings(context).edit();
-        for(int id:ids)editor.remove(Integer.toString(id)).remove("overdue/"+id);
-        editor.apply();
+        PendingResult result=goAsync();
+        new Thread(()->{
+            try{for(int id:ids)Store.get(context).removeTaskWidget(id);}
+            finally{result.finish();}
+        },"Kritado remove widget").start();
     }
     @Override public void onUpdate(Context context,AppWidgetManager manager,int[] ids){
         PendingResult result=goAsync();
@@ -54,6 +72,20 @@ public class AgendaWidget extends AppWidgetProvider {
         render(context,manager,new int[]{id});
     }
     private static final java.util.concurrent.ScheduledExecutorService updates=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+    // Retry the display only. Read current selections and titles again on retry
+    // so a revoked grant can never be revived from a cached RemoteViews.
+    static void deliver(Runnable display){
+        try{display.run();}
+        catch(RuntimeException unavailable){
+            android.util.Log.w("Kritado","Widget display unavailable. Retrying.");
+            try{
+                updates.schedule(()->{
+                    try{display.run();}
+                    catch(RuntimeException ignored){android.util.Log.w("Kritado","Widget display unavailable.");}
+                },1,java.util.concurrent.TimeUnit.SECONDS);
+            }catch(java.util.concurrent.RejectedExecutionException ignored){}
+        }
+    }
     private static java.util.concurrent.ScheduledFuture<?> pending;
     static synchronized void requestRefresh(Context context){
         Context app=context.getApplicationContext();
@@ -61,8 +93,10 @@ public class AgendaWidget extends AppWidgetProvider {
         pending=updates.schedule(()->refreshAll(app),180,java.util.concurrent.TimeUnit.MILLISECONDS);
     }
     static void refreshAll(Context context){
-        AppWidgetManager manager=AppWidgetManager.getInstance(context);
-        render(context,manager,allIds(context,manager));
+        deliver(()->{
+            AppWidgetManager manager=AppWidgetManager.getInstance(context);
+            render(context,manager,allIds(context,manager));
+        });
     }
     private static PendingIntent openTask(Context context,String id){
         return PendingIntent.getActivity(context,0,new Intent(context,MainActivity.class)
@@ -92,6 +126,7 @@ public class AgendaWidget extends AppWidgetProvider {
         if(ids.length==0)return;
         try{
             Store store=Store.get(context);
+            String scope=store.widgetScope();
             Store.WidgetCatalog catalog=store.widgetCatalog();
             int layout=R.layout.agenda_widget,rowLayout=R.layout.agenda_widget_row,next=R.layout.next_widget;
             switch(catalog.fontFamily){
@@ -103,13 +138,15 @@ public class AgendaWidget extends AppWidgetProvider {
             Map<String,Store.WidgetSelection> selections=new HashMap<>();
             Map<Integer,Store.WidgetSelection> widgets=new HashMap<>();
             for(int id:ids){
-                WidgetSource source=catalog.source(savedSource(context,id));
-                boolean showOverdue=!"today".equals(source.key)||showsOverdue(context,id);
+                Store.WidgetSelection saved=store.taskWidget(id,catalog);
+                WidgetSource source=saved.source;
+                boolean showOverdue=!"today".equals(source.key)||saved.showOverdue;
                 String selection=showOverdue?source.key:"today/hide-overdue";
                 widgets.put(id,selections.computeIfAbsent(selection,key->new Store.WidgetSelection(source,showOverdue)));
             }
             selections.remove("");
             store.widgetTasks(today,selections.values(),catalog,MAX_ROWS+1);
+            if(!scope.equals(store.widgetScope()))return; // Replacement triggers a clean render.
             for(int id:ids){
                 WidgetSource source=widgets.get(id).source;
                 AppWidgetProviderInfo info=manager.getAppWidgetInfo(id);

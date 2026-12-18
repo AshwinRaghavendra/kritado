@@ -293,7 +293,7 @@ struct NextUpWidget: Widget {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .privacySensitive()
-            .widgetURL(entry.list.flatMap { URL(string: "kritado-capture://next/" + $0.id) })
+            .widgetURL(entry.list.flatMap { URL(string: "kritado-capture://next/" + $0.id + "?row=" + $0.token) })
             .containerBackground(for: .widget) { Color(uiColor: .systemBackground) }
         }
         .configurationDisplayName("Next up")

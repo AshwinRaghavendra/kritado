@@ -39,3 +39,7 @@
   .trial-exit + .mobile-brand { order: -1; margin-inline-end: auto; padding-inline-end: 4px; }
   .trial-exit { display: inline-flex; align-items: center; min-height: 44px; }
 }
+@media (max-width: 375px) {
+  .shell .trial-exit + .mobile-brand { font-size: 0; gap: 0; padding-inline: 0; }
+  .shell .trial-exit { font-size: .8rem; }
+}

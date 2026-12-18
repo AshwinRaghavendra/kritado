@@ -442,7 +442,8 @@ export class Journal {
         draft.wasSaved=true;
         draft.failed=false;
         return true;
-      }catch{
+      }catch(error){
+        if(error.name==='AbortError')throw error;
         draft.failed=true;
         return false;
       }finally{

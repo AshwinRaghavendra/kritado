@@ -1,0 +1,189 @@
+// A checklist and the text a user writes deserve finer-grained reconciliation
+// than ordinary scalar preferences. Keep version vectors in the encrypted shadow,
+// never on tasks, journal entries or in backups. Only edits after initial creation
+// need metadata. Each writer contributes one clock, independent of edit count.
+const metadata=new WeakMap();
+const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const newer=([n,a],[m,b])=>n>m||n===m&&a>b;
+const covers=(seen,[n,a])=>seen.some(([m,b])=>a===b&&m>=n);
+const sameLayout=(a,b)=>a.length===b.length&&a.every((row,i)=>row.text===b[i].text);
+const prior=(base,field)=>base.edits?.[field]?.seen??(base.stamps[field]?[base.stamps[field]]:[]);
+function union(a,b){
+  const clocks=new Map(a.map(([n,id])=>[id,n]));
+  for(const [n,id] of b)clocks.set(id,Math.max(n,clocks.get(id)||0));
+  if(clocks.size>256)throw Error('Sync paused. Too many writers for this record. Save a protected backup before reconnecting to a new workspace.');
+  return Array.from(clocks,([id,n])=>[n,id]);
+}
+
+// Old readers already project steps and history to their allowed fields. Put
+// optional wire data on the first row so they can still read the ordinary value.
+// With an empty array a metadata-only row projects to no steps or revisions.
+const attach=(rows,edits)=>[{...rows[0],syncEdits:edits},...rows.slice(1)];
+export function encodeEdits(change,base,value,version){
+  if(!value||change.revive||!/^(task|journal)\//.test(change.key))return change;
+  const {fields}=change,edits={};
+  // A normal save explicitly archives the competing snapshots. Acknowledge
+  // both halves of those snapshots, even when editing just one field, so an
+  // old note never resurfaces later under a title it did not belong to.
+  if(fields.history&&(Object.hasOwn(fields,'title')||Object.hasOwn(fields,'notes')))for(const key of ['title','notes']){
+    if(base.edits?.[key]?.others?.length)fields[key]=value[key]??null;
+  }
+  const wire={...fields};
+  if(fields.steps&&base.stamps.steps){
+    const old=base.values.steps||[],ordered=sameLayout(old,fields.steps);
+    const checks=fields.steps.map((row,i)=>ordered&&row.done===old[i].done?
+      base.edits?.steps?.checks[i]??base.stamps.steps:version);
+    const layout=ordered?base.edits?.steps?.layout??base.stamps.steps:version;
+    edits.steps={seen:union(prior(base,'steps'),[version]),checks,layout};
+    wire.steps=attach(fields.steps,edits.steps);
+  }
+  const text={};
+  for(const field of ['title','notes']){
+    if(!Object.hasOwn(fields,field)||!base.stamps[field]&&!base.stamps.body)continue;
+    text[field]={seen:union(prior(base,field),[version]),at:Date.now()};
+    if(field==='title'&&base.stamps.body&&!Object.hasOwn(fields,'body'))text[field].basis=base.stamps.body;
+    edits[field]=text[field];
+  }
+  if(Object.keys(text).length){
+    // A direct edit can omit history. Don't replace a peer's checkpoints just
+    // to send causal information.
+    if(!Object.hasOwn(fields,'history'))text.unchanged=true;
+    wire.history=attach(value.history||[],text);
+  }
+  metadata.set(change,edits);
+  return {...change,fields:wire};
+}
+
+export function decodeEdits(change,version,steps,text){
+  if(!steps&&!text)return;
+  const edits={};
+  function invalid(){throw Error('Invalid edit revision.');}
+  const valid=stamp=>Array.isArray(stamp)&&stamp.length===2&&Number.isSafeInteger(stamp[0])&&stamp[0]>0&&
+    typeof stamp[1]==='string'&&uuid.test(stamp[1])&&(stamp[0]<version[0]||stamp[0]===version[0]&&stamp[1]===version[1]);
+  function vectors({seen}){
+    if(!Array.isArray(seen)||seen.length>256||!seen.every(valid)||!covers(seen,version)||
+      new Set(seen.map(v=>v[1])).size!==seen.length)invalid();
+    return seen;
+  }
+  if(steps){
+    const seen=vectors(steps),{checks,layout}=steps;
+    if(!Array.isArray(checks)||!Array.isArray(change.fields.steps)||checks.length!==change.fields.steps.length||
+      !checks.every(mark=>valid(mark)&&covers(seen,mark))||layout&&(!valid(layout)||!covers(seen,layout)))invalid();
+    edits.steps={seen,checks,layout};
+  }
+  if(text){
+    for(const field of ['title','notes'])if(text[field]){
+      const {at,basis}=text[field];
+      if(!Object.hasOwn(change.fields,field)||!Number.isSafeInteger(at)||at<=0||at>=253402300799000||basis&&!valid(basis))invalid();
+      edits[field]={seen:vectors(text[field]),at,basis};
+    }
+    if(text.unchanged===true)delete change.fields.history;
+  }
+  metadata.set(change,edits);
+}
+
+// Before per-field metadata, each update was a single stamped snapshot. Once
+// an annotated writer is involved, merge a plain snapshot in either replay
+// order. Its known predecessors are skipped by the same covers() check.
+function revision(base,change,field,version){
+  const edit=metadata.get(change)?.[field];
+  if(edit||!base.edits?.[field])return edit;
+  if(field==='steps')return change.fields?.steps&&{seen:[version],checks:change.fields.steps.map(()=>version)};
+  return {seen:[version],at:0};
+}
+
+// Different layouts are not safe to align by label. A later explicit choice
+// supersedes both versions, including on devices replaying in reverse order.
+export function checklistConflict(base,change,version){
+  if(!change.fields?.steps)return false;
+  const incoming=revision(base,change,'steps',version);
+  if(!incoming||base.removed&&!newer(version,base.removed))return false;
+  const seen=prior(base,'steps');
+  if(covers(seen,version)||seen.every(stamp=>covers(incoming.seen,stamp)))return false;
+  const previous=base.values.steps||[],next=change.fields.steps,layout=base.edits?.steps?.layout;
+  if(!sameLayout(previous,next))return true;
+  // Two independent layout edits can produce identical labels while resetting
+  // all per-step clocks. Never guess which of the checks were intentional.
+  return !!(layout&&incoming.layout&&(layout[0]!==incoming.layout[0]||layout[1]!==incoming.layout[1])&&
+    previous.some((row,i)=>row.done!==next[i].done));
+}
+export function chooseChecklist(base,change,choice,version,incoming){
+  const seen=union(prior(base,'steps'),revision(base,change,'steps',incoming).seen);
+  const steps=choice==='local'?base.values.steps||[]:change.fields.steps;
+  const edit={seen:union(seen,[version]),checks:steps.map(()=>version),layout:version};
+  base.values.steps=steps;base.stamps.steps=version;
+  (base.edits??={}).steps=edit;
+  return {key:change.key,fields:{steps:attach(steps,edit)}};
+}
+
+export function mergeEdit(base,change,field,version){
+  const edit=revision(base,change,field,version),stamp=base.stamps[field];
+  if(!edit){
+    if(base.edits?.[field]&&(!stamp||newer(version,stamp)))delete base.edits[field];
+    return false;
+  }
+  const known=prior(base,field);
+  if(covers(known,version))return true;
+  const seen=union(known,edit.seen),old=base.edits?.[field],value=change.fields[field];
+  base.edits??={};
+  if(field==='steps'){
+    // One version per position makes duplicate labels safe. A layout edit resets
+    // all positions. An incomparable layout must go through explicit review.
+    const checks=edit.checks.slice(),annotated=!!metadata.get(change)?.steps;
+    base.values.steps=value.map((row,i)=>{
+      const previous=old?.checks[i]??stamp;
+      if(!previous||!base.values.steps?.[i])return row;
+      // On a clock tie prefer a known change over a legacy whole-list write.
+      const mixedTie=previous[0]===checks[i][0]&&!!old!==annotated;
+      if(mixedTie?annotated:!newer(previous,checks[i]))return row;
+      checks[i]=previous;
+      return base.values.steps[i];
+    });
+    base.edits.steps={seen,checks,layout:edit.layout??old?.layout};
+    if(!stamp||newer(version,stamp))base.stamps.steps=version;
+    return true;
+  }
+  const contenders=[{version,at:edit.at,basis:edit.basis,value}];
+  if(stamp&&!covers(edit.seen,stamp))contenders.push({version:stamp,at:old?.at||0,basis:old?.basis,value:base.values[field]});
+  for(const row of old?.others||[])if(!covers(edit.seen,row.version))contenders.push(row);
+  contenders.sort((a,b)=>newer(a.version,b.version)?-1:1);
+  const [winner,...others]=contenders;
+  base.values[field]=winner.value;base.stamps[field]=winner.version;
+  base.edits[field]={seen,at:winner.at,basis:winner.basis,...(others.length?{others:others.slice(0,6)}:{})};
+  return true;
+}
+
+export function discardOldEdits(base,tombstone){
+  if(!base.edits)return;
+  for(const [key,edit] of Object.entries(base.edits)){
+    if(!base.stamps[key])delete base.edits[key];
+    else if(edit.others)edit.others=edit.others.filter(v=>newer(v.version,tombstone));
+  }
+  if(!Object.keys(base.edits).length)delete base.edits;
+}
+
+// Keep one recoverable snapshot per competing edit, pairing title with body
+// when the writer changed both. A later normal edit carries history forward.
+export function recoverText(base,value,journal){
+  if(!base.edits?.notes?.others&&!base.edits?.title?.others)return [];
+  const copies=new Map();
+  for(const field of ['title','notes'])for(const row of base.edits[field]?.others||[]){
+    if(row.value===value[field])continue;
+    const [clock,actor]=row.basis||row.version,key=row.version.join('/');
+    if(!copies.has(key)){
+      const {title,notes,planned,due,plannedTime,dueTime,duration}=value;
+      const body=base.versions?.find(v=>v.clock===clock&&v.actor===actor)?.body??value.body;
+      const at=row.at||base.edits[field].at||value.updated||value.created||1;
+      copies.set(key,journal?{at,title,body,formatted:value.formatted,attachments:value.attachments}:
+        {at,title,notes,notesComplete:true,planned,due,plannedTime,dueTime,duration});
+    }
+    copies.get(key)[field]=row.value??'';
+  }
+  const text=journal?'body':'notes',history=[...(value.history||[])];
+  const alternate=[];
+  for(const copy of copies.values()){
+    if([...history,...alternate].some(h=>h.title===copy.title&&h[text]===copy[text]))continue;
+    alternate.push(copy);
+  }
+  return alternate;
+}
