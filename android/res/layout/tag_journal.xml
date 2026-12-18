@@ -1,0 +1,27 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/tag_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/widget_bg" android:padding="14dp">
+    <TextView android:id="@+id/tag_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:drawableStart="@drawable/widget_square_pen" android:drawableTint="@color/widget_action"
+        android:drawablePadding="7dp" android:gravity="center_vertical" android:text="@string/tag_widget_title"
+        android:fontFamily="@font/ubuntu_sans" android:textSize="16sp" android:textStyle="bold"
+        android:textColor="@color/widget_ink" android:maxLines="1" android:ellipsize="end"/>
+    <TextView android:id="@+id/tag_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:fontFamily="@font/ubuntu_sans" android:textSize="14sp" android:text="@string/tag_widget_description"
+        android:textColor="@color/widget_ink" android:layout_marginTop="6dp"/>
+    <LinearLayout android:id="@+id/tag_entry1" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="6dp" android:visibility="gone">
+        <TextView android:id="@+id/tag_title1" android:fontFamily="@font/ubuntu_sans" style="@style/TagTitle"/>
+        <TextView android:id="@+id/tag_day1" android:fontFamily="@font/ubuntu_sans" style="@style/TagDay"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/tag_entry2" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="6dp" android:visibility="gone">
+        <TextView android:id="@+id/tag_title2" android:fontFamily="@font/ubuntu_sans" style="@style/TagTitle"/>
+        <TextView android:id="@+id/tag_day2" android:fontFamily="@font/ubuntu_sans" style="@style/TagDay"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/tag_entry3" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="6dp" android:visibility="gone">
+        <TextView android:id="@+id/tag_title3" android:fontFamily="@font/ubuntu_sans" style="@style/TagTitle"/>
+        <TextView android:id="@+id/tag_day3" android:fontFamily="@font/ubuntu_sans" style="@style/TagDay"/>
+    </LinearLayout>
+</LinearLayout>

@@ -41,7 +41,10 @@ public final class StickyNoteConfigActivity extends Activity {
         TextView title=new TextView(this);title.setText(R.string.sticky_choose);title.setTextSize(24);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         form.addView(title);
-        TextView hint=new TextView(this);hint.setText("Tap an entry to show its title and text on your home screen.");
+        TextView hint=new TextView(this);
+        hint.setText(getSharedPreferences("sticky_style",MODE_PRIVATE).getBoolean("titleOnly",false)
+            ?"Select an entry to show its title on your home screen."
+            :"Select an entry to show its title and text on your home screen.");
         form.addView(hint);
         SearchView search=new SearchView(this);search.setIconifiedByDefault(false);search.setQueryHint("Find an entry");
         form.addView(search);

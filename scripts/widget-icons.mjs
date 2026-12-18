@@ -20,7 +20,7 @@ export function installAndroidWidgetIcons(root,res){
   const source=readFileSync(join(root,'app','ui-icons.svg'),'utf8');
   const dir=join(res,'drawable');
   mkdirSync(dir,{recursive:true});
-  for(const name of ['plus','square-pen','settings','circle','circle-check','arrow-up-right']){
+  for(const name of ['plus','square-pen','settings','circle','circle-check','arrow-up-right','sun']){
     const paths=widgetPaths(source,name).map(d=>'  <path android:pathData="'+d+'" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"/>');
     const xml='<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="20dp" android:height="20dp" android:viewportWidth="24" android:viewportHeight="24">\n'+paths.join('\n')+'\n</vector>\n';
     writeFileSync(join(dir,'widget_'+name.replaceAll('-','_')+'.xml'),xml);

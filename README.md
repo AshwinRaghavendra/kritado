@@ -46,6 +46,8 @@ Update Kritado on every device before connecting to a new workspace. If an older
 
 ## Run from source
 
+[Assistant access](docs/assistants.md) is off by default. It uses the task lists and journal books you choose. We verified Codex CLI on a Windows development build. The [Mac Catalyst bridge](docs/mac-bridge.md) awaits testing on a signed Mac build. Other clients are untested. See the [desktop helper guide](assistant/README.md) to try it with a disposable workspace or contribute a compatibility report.
+
 Install Git and Node.js 24 with npm. Clone the repository and run the shared tests.
 
 ```sh
@@ -63,6 +65,7 @@ From the repository root, choose your platform.
 | Windows x64 | Windows 10 or 11, Windows SDK with Windows Runtime contracts, .NET Framework 4.6.2 or later and Edge WebView2 Runtime | `npm run windows` |
 | Android | JDK 17, Android SDK Platform 36, Build-Tools 36.0.0, Platform-Tools and a running emulator or connected device | `npm run android` |
 | iOS simulator | macOS, Xcode and a booted iPhone simulator running iOS 17 or later | `npm run ios` |
+| Mac Catalyst developer build | macOS 14 or later, Xcode, .NET 10 SDK and [Mac development setup](docs/mac-bridge.md) | `npm run build:mac` |
 
 For Android, set `ANDROID_HOME` and `JAVA_HOME` to your SDK and JDK installations. With multiple Android devices connected, run `npm run android -- <device-id>`. To build without launching, use `npm run build:windows`, `npm run build:android` or `npm run build:ios`.
 

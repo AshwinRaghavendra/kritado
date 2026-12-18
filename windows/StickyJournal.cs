@@ -33,6 +33,16 @@ namespace Kritado {
         internal void UnpinJournal(string id){
             lock(mutex)Execute("DELETE FROM journal_pins WHERE id=?",id);
         }
+        internal string StickyStyle(string value=null){
+            lock(mutex){
+                if(value!=null){
+                    Execute("INSERT OR REPLACE INTO local_state(name,value) VALUES('stickyStyle',?)",value);
+                    return value;
+                }
+                var rows=Query("SELECT value FROM local_state WHERE name='stickyStyle'");
+                return rows.Count==0?"butter":rows[0][0];
+            }
+        }
         internal string JournalWidgetTag(){
             lock(mutex){
                 var rows=Query("SELECT value FROM local_state WHERE name='journalWidgetTag'");
@@ -85,7 +95,31 @@ namespace Kritado {
         private string tag="";
         private readonly Dictionary<string,TagJournalRow> tagRows=new Dictionary<string,TagJournalRow>();
 
-        internal StickyJournalWindows(Store store,Form host,Action<string> open){this.store=store;this.host=host;this.open=open;}
+        private string paper;
+        private bool titleOnly;
+        internal StickyJournalWindows(Store store,Form host,Action<string> open){
+            this.store=store;this.host=host;this.open=open;
+            string style=store.StickyStyle();
+            titleOnly=style.EndsWith(":title",StringComparison.Ordinal);
+            paper=style.Split(':')[0];
+        }
+        internal object Style(Dictionary<string,object> options){
+            if(options.ContainsKey("paper")||options.ContainsKey("titleOnly")){
+                string choice=Store.Read(options,"paper");
+                if(!options.ContainsKey("titleOnly")||!(options["titleOnly"] is bool))throw new ArgumentException("Choose a preview.");
+                if(choice!="butter"&&choice!="sky"&&choice!="peach"&&choice!="linen")throw new ArgumentException("Choose a paper.");
+                bool hide=Store.Flag(options,"titleOnly");
+                if(choice!=paper||hide!=titleOnly){
+                    store.StickyStyle(choice+(hide?":title":""));
+                    paper=choice;titleOnly=hide;
+                    if(windows.Count>0)foreach(var entry in store.PinnedJournals()){
+                        StickyJournalWindow window;
+                        if(windows.TryGetValue(Store.Read(entry,"id"),out window))window.Display(entry,paper,titleOnly);
+                    }
+                }
+            }
+            return new{paper,titleOnly};
+        }
 
         internal void ShowTag(string selection,List<TagJournalRow> rows){
             tag=selection;tagRows.Clear();
@@ -126,7 +160,7 @@ namespace Kritado {
                 window.FormClosed+=(s,e)=>windows.Remove(id);
                 windows.Add(id,window);
             }
-            window.Display(entry);
+            window.Display(entry,paper,titleOnly);
             if(!window.Visible)window.Show();
             if(activate)window.Activate();
         }
@@ -150,7 +184,7 @@ namespace Kritado {
                 StickyJournalWindow window;
                 if(!windows.TryGetValue(id,out window))continue;
                 if(Store.HideFromWidgets(entry))Remove(id);
-                else window.Display(entry);
+                else window.Display(entry,paper,titleOnly);
             }
             if(tagWindow!=null)RefreshTag();
         }
@@ -205,12 +239,19 @@ namespace Kritado {
             Text="Kritado · Journal tag";heading.Text=tag;excerpt.Text=rows.Length==0?"No matching entries yet.":rows;
             edit.Text="Open collection";edit.AccessibleName="Open tagged entries in Kritado";
         }
-        internal void Display(Dictionary<string,object> entry){
+        internal void Display(Dictionary<string,object> entry,string paper,bool titleOnly){
+            if(!SystemInformation.HighContrast){
+                BackColor=ColorTranslator.FromHtml(paper=="sky"?"#dceaff":paper=="peach"?"#ffdcca":paper=="linen"?"#faf5e7":"#fff0ad");
+                ForeColor=ColorTranslator.FromHtml(paper=="sky"?"#1e385c":paper=="peach"?"#592f20":paper=="linen"?"#3d3932":"#483515");
+                edit.ForeColor=ForeColor;
+            }
             string title=Store.Read(entry,"title").Trim();
             DateTime day;
             if(title.Length==0&&DateTime.TryParseExact(Store.Read(entry,"day"),"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out day))
                 title=day.ToLongDateString();
             heading.Text=title.Length==0?"Journal entry":title;
+            excerpt.Visible=!titleOnly;
+            if(titleOnly){excerpt.Text="";return;}
             string body=Store.Read(entry,"body").Trim();
             if(body.Length>600){
                 int end=Char.IsHighSurrogate(body[599])?599:600;

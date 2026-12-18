@@ -36,5 +36,8 @@ Third-party material retains its original notices and licenses:
   - Android screenshot recognition: Tesseract4Android, Tesseract,
     tessdata_fast, Leptonica, libpng and the Independent JPEG Group's
     software. See android/OCR-NOTICES.txt (OCR-NOTICES.txt in Android assets).
+  - Optional Windows assistant helper: ModelContextProtocol.Core
+    (Apache License 2.0), .NET and Microsoft libraries (MIT).
+    See assistant/NOTICE.txt and the runtime notices next to the helper.
   - Dependencies obtained during a build remain under their respective
     terms. Preserve their applicable license and distribution notices.

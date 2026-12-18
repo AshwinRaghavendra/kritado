@@ -1,5 +1,14 @@
 export const platformLessons = [
   {
+    id:'assistant-access', title:'Share a list or project book with an assistant', requires:['assistant'],
+    steps:[
+      'Open Settings → Help & privacy → Assistant access. Choose access on this device. A client may send shared content to its provider.',
+      'For a project handoff, choose a book and allow updates. Only book-only chapters are shared. Optionally choose a list for questions that need your attention.',
+      'Choose Connect. On Windows or Mac, choose Set up client and copy the configuration. Close Settings, keep Kritado visible and confirm the expected program on the first request. On mobile, access applies to the system integration.',
+      'Open Project updates in Daily brief to catch up. In Assistant access, review recent changes, undo a recent action or disconnect.'
+    ]
+  },
+  {
     id: 'settings-workspace', title: 'Choose what opens when you start Kritado',
     steps: [
       'In Settings, open Home workspace. Choose Tasks to start in Today, Journal to start in the writing timeline, or Tasks + Journal to use both.',
@@ -165,7 +174,7 @@ export const platformLessons = [
     id: 'ios-task-widget', title: 'Show a task list on the iPhone or iPad Home Screen', requires: ['tasks', 'ios'],
     steps: [
       'Open a named list → List actions → Task list widget → Allow this list.',
-      'Add Kritado’s Task list widget to the Home Screen. Touch and hold it, choose Edit Widget and select the list. Tap the widget to open the list in Kritado.',
+      'Add Task list or Next up from the widget gallery. Choose Edit Widget and select the allowed list. Next up shows just the first open task.',
       'To stop sharing titles, reopen Task list widget in the list and choose Remove from widget choices.'
     ]
   },
@@ -179,28 +188,28 @@ export const platformLessons = [
   {
     id: 'android-task-widget', title: 'Keep a live list on the Android Home Screen', requires: ['tasks', 'android'],
     steps: [
-      'Open Settings → Widgets → Task list widget, or add the Kritado checklist from your launcher’s widget picker.',
+      'Open Settings → Widgets. Choose Task list for a checklist or Next up for just the first open task.',
       'In the widget configuration, choose Today, a list or a saved filter. Complete an item from the widget or open it in Kritado.'
     ]
   },
   {
     id: 'ios-journal-shortcut', title: 'Start writing from the iPhone Home Screen', requires: ['journal', 'ios'],
     steps: [
-      'Open Settings → Widgets → Write journal widget. Follow the device instructions.',
+      'Open Settings → Widgets → Write journal widget. For both a task and a writing button, choose Quick capture instead.',
       'Tap the widget, write an entry and choose Save. You can reopen it from the journal timeline.'
     ]
   },
   {
     id: 'android-journal-shortcut', title: 'Start writing from the Android Home Screen', requires: ['journal', 'android'],
     steps: [
-      'Long-press Kritado and choose Write in journal. To keep a writing button on the Home Screen, add Kritado’s Write journal widget from the widget picker.',
+      'Long-press Kritado and choose Write in journal. Add Write journal to your Home Screen, or use Quick capture for both a task and a writing button.',
       'Write and save the entry, then open the timeline to find it again.'
     ]
   },
   {
     id: 'windows-journal-sticky', title: 'Display an entry as a desktop sticky note', requires: ['journal', 'windows'],
     steps: [
-      'Open a saved entry and choose Entry options → Sticky note → Show on desktop. Its title and an excerpt will be visible on your desktop.',
+      'Open a saved entry and choose Entry options → Sticky note. Choose a paper color or Show title only, then Show on desktop. These choices apply to all your desktop notes.',
       'Open the note to return to its saved entry.'
     ]
   },
@@ -208,18 +217,19 @@ export const platformLessons = [
     id: 'android-journal-sticky', title: 'Pin an entry as a Home Screen sticky note', requires: ['journal', 'android'],
     steps: [
       'Open a saved entry and choose Entry options → Sticky note → Add to Home Screen. Review the launcher’s widget prompt.',
-      'The note shows its title and an excerpt. Tap the widget to reopen the saved entry.'
+      'Tap the widget to reopen the entry. In Settings → Widgets → Sticky note appearance, choose a paper color or Show title only for all your notes.'
     ]
   },
   {
     id: 'ios-sticky-choice', title: 'Choose the entry shown on an iPhone sticky note', requires: ['journal', 'ios'],
     steps: [
       'Open the entry in Journal and choose Entry options → Sticky note → Make available to widgets.',
+      'In Settings → Widgets → Sticky note appearance, choose a paper color or Show title only for all sticky notes on this device.',
       'In the iPhone widget gallery, add Kritado’s Sticky note. Edit the widget to choose your entry. To withdraw an entry, reopen its Sticky note options and choose Remove from widget choices.'
     ]
   },
   {
-    id: 'journal-tag-widget', title: 'Show recent entries with a shared tag', requires: ['journal', 'native'],
+    id: 'journal-tag-widget', title: 'Show recent entries with a shared tag', requires: ['journal', 'widgets'],
     steps: [
       'Tag one or more entries, then choose Settings → Widgets → Tag widget. Select a tag and check the preview before allowing access.',
       'Use the desktop widget or add Journal tag from your phone’s widget gallery. Up to three recent dates and titles appear. Return to Tag widget to change the shared tag or remove access.'

@@ -15,6 +15,7 @@
     "windows": "node scripts/run.mjs windows",
     "android": "node scripts/run.mjs android",
     "build:ios": "node scripts/ios.mjs",
+    "build:mac": "node scripts/mac.mjs",
     "archive:ios": "node scripts/ios.mjs --archive",
     "ios": "node scripts/ios.mjs --run"
   },

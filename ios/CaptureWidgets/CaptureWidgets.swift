@@ -54,6 +54,34 @@ private func captureConfiguration(_ kind: String, title: String, symbol: String,
     .supportedFamilies([.systemSmall, .accessoryRectangular])
 }
 
+private struct QuickCaptureWidget: Widget {
+    private func shortcut(_ title: LocalizedStringKey, icon: String, action: String) -> some View {
+        Link(destination: URL(string: "kritado-capture://" + action)!) {
+            VStack(spacing: 10) {
+                Image(decorative: icon).resizable().scaledToFit()
+                    .frame(width: 24, height: 24).foregroundStyle(.tint).widgetAccentable()
+                Text(title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+    }
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "KritadoQuickCapture", provider: CaptureProvider()) { _ in
+            HStack(spacing: 0) {
+                shortcut("Add task", icon: "plus", action: "task")
+                Divider().padding(.vertical, 12)
+                shortcut("Write entry", icon: "square-pen", action: "journal")
+            }
+            .containerBackground(for: .widget) { Color(uiColor: .systemBackground) }
+        }
+        .configurationDisplayName("Quick capture")
+        .description("Start a task or a journal entry without sharing any content.")
+        .supportedFamilies([.systemMedium])
+    }
+}
+
 private struct AddTaskWidget: Widget {
     var body: some WidgetConfiguration {
         captureConfiguration("KritadoAddTask", title: "Add task", symbol: "plus", action: "task",
@@ -68,12 +96,20 @@ private struct WriteJournalWidget: Widget {
     }
 }
 
+private struct CaptureActions: WidgetBundle {
+    var body: some Widget {
+        AddTaskWidget()
+        WriteJournalWidget()
+        QuickCaptureWidget()
+    }
+}
+
 @main
 struct CaptureWidgets: WidgetBundle {
     var body: some Widget {
-        AddTaskWidget()
+        CaptureActions().body
         TaskListWidget()
-        WriteJournalWidget()
+        NextUpWidget()
         StickyNoteWidget()
         JournalTagWidget()
     }

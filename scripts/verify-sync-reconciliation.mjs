@@ -228,6 +228,53 @@ function client(cloud,values=new Map()){
   assert.equal(fresh.values.get(key).body,personal.body);
 }
 
+// Hand off project content as ordinary records. Local rights, receipts and ownership
+// stay behind. The receiving client may edit the chapter before the next update.
+{
+  const {readFileSync}=await import('node:fs');
+  const {createAssistants}=await import('../app/assistant.js');
+  const schema=JSON.parse(readFileSync(new URL('../assistant/tools.json',import.meta.url)));
+  const cloud=await workspace(),desktop=client(cloud),phone=client(cloud);
+  const projectId='b:'+crypto.randomUUID(),connectionId=crypto.randomUUID();
+  desktop.edit('book/'+projectId,{id:projectId,name:'Workshop',entries:{}});
+  let state=JSON.stringify({enabled:true,connections:[{id:connectionId,label:'Editor',bookId:projectId,log:true,requestsListId:'inbox'}]});
+  async function run(tool,fields){
+    const data={book:new Map(),journal:new Map(),task:new Map()};
+    for(const {kind,value} of desktop.records())data[kind].set(value.id,value);
+    const service=createAssistants({data,schema,native:async()=>({available:true,state}),
+      commit:async(rows,drop,extra)=>{
+        assert(!drop.length);
+        for(const {kind,value} of rows)desktop.edit(kind+'/'+value.id,value);
+        state=extra.assistantState;
+      }});
+    const result=await service.run({connectionId,ticket:crypto.randomUUID(),
+      request:{tool,args:{projectId,requestId:crypto.randomUUID(),...fields}}});
+    assert(result.ok,result.error);
+    return result.id;
+  }
+  const first=await run('log_update',{status:'progress',summary:'Ready for review 🌲'});
+  const issue={issueKey:'cover',title:'Choose a cover'};
+  const task=await run('raise_for_human',issue);
+  await desktop.sync();await phone.sync();
+  const restored=readBackup(writeBackup(phone.records()));
+  assert.deepEqual(restored.map(r=>r.kind).sort(),['book','journal','task']);
+  assert(!JSON.stringify(restored).includes(connectionId));
+  const chapter=phone.values.get('journal/'+first);
+  assert(chapter.bookOnly&&chapter.body.includes('🌲'));
+  assert(Object.hasOwn(phone.values.get('book/'+projectId).entries,first));
+  phone.edit('journal/'+first,withJournalBody(chapter,'Edited on the phone'));
+  phone.edit('task/'+task,{...phone.values.get('task/'+task),completed:Date.now()});
+  await phone.sync();await desktop.sync();
+  assert.equal(await run('raise_for_human',issue),task);
+  const second=await run('log_update',{status:'done',summary:'Approved'});
+  assert.notEqual(first,second);
+  await desktop.sync();await phone.sync();
+  assert.equal(phone.values.get('journal/'+first).body,'Edited on the phone');
+  assert(phone.values.get('journal/'+second).bookOnly);
+  assert(phone.values.get('task/'+task).completed);
+  assert.equal(phone.records().filter(r=>r.kind==='task').length,1);
+}
+
 // Omitted media must never invalidate a backup or erase the original revision.
 {
   const cloud=await workspace(true),writer=client(cloud),reader=client(cloud),key='journal/j:entry';

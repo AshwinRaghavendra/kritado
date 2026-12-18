@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProviderInfo;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.view.View;
@@ -20,6 +21,30 @@ public final class StickyNoteWidget extends AppWidgetProvider {
     static final String OPEN="app.kritado.SHOW_JOURNAL_ENTRY";
     private static final String PINNED="app.kritado.STICKY_PINNED";
     private static final Pattern ID=Pattern.compile("j:[A-Za-z0-9_-]{1,98}");
+    private static SharedPreferences preferences(Context context){
+        return context.getSharedPreferences("sticky_style",Context.MODE_PRIVATE);
+    }
+    private static int paper(String key){
+        switch(key){
+            case "sky":return R.drawable.sticky_sky;
+            case "peach":return R.drawable.sticky_peach;
+            case "linen":return R.drawable.sticky_linen;
+            case "butter":return R.drawable.sticky_background;
+            default:throw new IllegalArgumentException("Choose a paper color.");
+        }
+    }
+    static synchronized JSONObject style(Context context,JSONObject change) throws JSONException {
+        SharedPreferences prefs=preferences(context);
+        if(change.has("paper")||change.has("titleOnly")){
+            String shade=change.getString("paper");
+            paper(shade); // validate before changing anything
+            if(!(change.get("titleOnly") instanceof Boolean))throw new JSONException("Choose a preview.");
+            if(!prefs.edit().putString("paper",shade).putBoolean("titleOnly",change.getBoolean("titleOnly")).commit())
+                throw new IllegalStateException("Could not save sticky note settings.");
+            refreshAll(context);
+        }
+        return new JSONObject().put("paper",prefs.getString("paper","butter")).put("titleOnly",prefs.getBoolean("titleOnly",false));
+    }
 
     static boolean validId(String id){return id!=null&&ID.matcher(id).matches();}
 
@@ -105,13 +130,19 @@ public final class StickyNoteWidget extends AppWidgetProvider {
                 case "atkinson":layout=R.layout.sticky_journal_atkinson;break;
             }
         }catch(JSONException|RuntimeException ignored){}
+        SharedPreferences prefs=preferences(context);
+        int background=paper(prefs.getString("paper","butter"));
+        boolean titleOnly=prefs.getBoolean("titleOnly",false);
         for(int id:ids){
             Note note=null;
             boolean unavailable=false;
             try{note=store.selectedStickyNote(id);}catch(JSONException|RuntimeException ignored){unavailable=true;}
             RemoteViews views=new RemoteViews(context.getPackageName(),layout);
             String title=note!=null?note.title:context.getString(unavailable?R.string.sticky_unavailable:R.string.sticky_choose);
-            String excerpt=note!=null?note.excerpt:context.getString(R.string.sticky_choose_hint);
+            // Do not send private text to the launcher in title-only mode, even in a hidden view.
+            String excerpt=note==null?context.getString(R.string.sticky_choose_hint):titleOnly?"":note.excerpt;
+            views.setInt(R.id.sticky_root,"setBackgroundResource",background);
+            views.setInt(R.id.sticky_heading,"setMaxLines",titleOnly?3:2);
             views.setTextViewText(R.id.sticky_heading,title);
             views.setTextViewText(R.id.sticky_excerpt,excerpt);
             views.setViewVisibility(R.id.sticky_excerpt,excerpt.isEmpty()?View.GONE:View.VISIBLE);

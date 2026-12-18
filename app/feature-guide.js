@@ -14,7 +14,9 @@ export function guideSections(home,platform,services={}){
   if(home!=='journal')enabled.add('tasks');
   if(home!=='tasks')enabled.add('journal');
   if(platform==='android'||platform==='ios')enabled.add('mobile');
+  if(['android','ios','windows'].includes(platform))enabled.add('widgets');
   if(services.sync)enabled.add('sync');
+  if(services.assistant)enabled.add('assistant');
   if(services.todoImport)enabled.add('todoImport');
   return sections.filter(section=>section.id==='platform'||enabled.has(section.id))
     .map(section=>({...section,lessons:section.lessons.filter(lesson=>lesson.requires?.every(key=>enabled.has(key))??true)}))

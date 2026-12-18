@@ -42,8 +42,9 @@ export function installAndroidBrand(source, resources) {
   const values = join(resources, 'values');
   for (const directory of [drawable, adaptive, values]) mkdirSync(directory, {recursive: true});
 
-  writeFileSync(join(values, 'kritado_brand.xml'), `<resources><color name="kritado_icon_background">${background}</color></resources>\n`);
-  writeFileSync(join(drawable, 'app_icon.xml'), vector(
+  // The print mark keeps its rounded square on devices with circular launcher masks.
+  writeFileSync(join(values, 'kritado_brand.xml'), `<resources><color name="kritado_icon_background">${background}</color><item type="drawable" name="app_icon">@drawable/app_mark</item></resources>\n`);
+  writeFileSync(join(drawable, 'app_mark.xml'), vector(
     `  <path android:fillColor="${background}" android:pathData="${rounded}"/>\n${artwork()}`));
 
   // Android masks the inner 72dp of each 108dp adaptive layer. Keep the same proportions as the legacy icon.

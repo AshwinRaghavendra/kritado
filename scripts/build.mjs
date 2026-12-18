@@ -138,6 +138,12 @@ function windows(stage) {
     '/reference:'+join(bin,'Microsoft.Web.WebView2.Core.dll'),'/reference:'+join(bin,'Microsoft.Web.WebView2.WinForms.dll'),
     versionInfo,...sources(join(root,'windows'),'.cs')
   ]);
+  if(layout||(testing&&flags.includes('--assistant'))){
+    const project=join(root,'assistant','Kritado.Assistant.csproj');
+    const options=testing?['-p:KritadoTesting=true']:[];
+    run('dotnet',['restore',project,'--locked-mode',...options]);
+    run('dotnet',['publish',project,'--no-restore','-c','Release','-o',join(bin,'assistant'),...options]);
+  }
   if(layout){
     cpSync(bin,join(output,folder),{recursive:true});
     console.log('Windows package layout: '+join(output,folder));
@@ -176,9 +182,25 @@ function androidOcr(destination) {
   copyFileSync(join(root,'android','OCR-NOTICES.txt'),join(destination,'assets','OCR-NOTICES.txt'));
 }
 
-function androidInputs(destination) {
+function androidInputs(destination,packageName='com.ashwinraghavendra.kritado') {
   androidOcr(destination);
   installAppAssets(root,join(destination,'assets','app'));
+  // Android 16's AppSearch indexer uses a fixed filename. Newer releases
+  // discover the same identifiers through the service's manifest property.
+  const functions=JSON.parse(readFileSync(join(root,'assistant','tools.json'),'utf8'));
+  const xml=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  const type=kind=>`<id>unused</id><isNullable>false</isNullable><type>${kind==='integer'?6:8}</type>`;
+  const index=(file,render)=>writeFileSync(join(destination,'assets',file),
+    '<appfunctions>'+functions.map(f=>'<appfunction>'+render(f)+'</appfunction>').join('')+'</appfunctions>');
+  index('app_functions.xml',({name})=>`<function_id>${xml(name)}</function_id><enabled_by_default>true</enabled_by_default>`);
+  index('app_functions_v2.xml',({name,inputSchema,description})=>{
+    const parameters=Object.entries(inputSchema.properties).map(([key,field])=>
+      `<parameters><dataTypeMetadata>${type(field.type)}</dataTypeMetadata><id>unused</id>`+
+      `<isRequired>${inputSchema.required.includes(key)}</isRequired><name>${xml(key)}</name></parameters>`).join('');
+    return `<function_id>${xml(name)}</function_id><enabled_by_default>true</enabled_by_default>`+
+      `<id>${xml(name)}</id><enabledByDefault>true</enabledByDefault><description>${xml(description)}</description>`+
+      parameters+`<response><id>unused</id><valueType>${type('string')}</valueType></response><functionId>${xml(name)}</functionId>`;
+  });
   const res=join(destination,'res');
   cpSync(join(root,'android','res'),res,{recursive:true});
   installAndroidBrand(brand,res);
@@ -188,7 +210,7 @@ function androidInputs(destination) {
   // RemoteViews fontFamily is resolved at inflation; derive layout variants from one source.
   for(const [key,filename] of [['atkinson','Atkinson.ttf'],['noto','NotoSerif.ttf'],['tiro','TiroSanskrit.ttf']]){
     copyFileSync(join(root,'app','fonts',filename),join(res,'font',key+'.ttf'));
-    for(const layout of ['agenda_widget','agenda_widget_row','sticky_journal']){
+    for(const layout of ['agenda_widget','agenda_widget_row','sticky_journal','next_widget','tag_journal']){
       const source=readFileSync(join(res,'layout',layout+'.xml'),'utf8');
       writeFileSync(join(res,'layout',layout+'_'+key+'.xml'),source.replaceAll('@font/ubuntu_sans','@font/'+key));
     }
@@ -227,10 +249,10 @@ function android(stage) {
   const android=join(root,'android');
   const gen=join(build,'gen'), classes=join(build,'classes'), dex=join(build,'dex'), assets=join(build,'assets');
   ensure(build,gen,classes,dex,assets,output);
-  androidInputs(build);
+  const appId='app.kritado.planner';
+  androidInputs(build,testing?appId+'.test':appId);
   let manifest=join(android,'AndroidManifest.xml');
   if(testing){
-    const appId='app.kritado.planner';
     const xml=readFileSync(manifest,'utf8')
       .replace('package="'+appId+'"','package="'+appId+'.test"')
       .replace(/android:name="\.(\w+)"/g,'android:name="'+appId+'.$1"')

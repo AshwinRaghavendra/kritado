@@ -223,6 +223,9 @@ final class Store extends SQLiteOpenHelper {
                 }
             }
             if(txn!=null)SyncStore.update(db,txn);
+            if(replacing)AssistantAccess.save(db,null);
+            else if(input.has("assistantState"))AssistantAccess.save(db,input.getString("assistantState"));
+            if(input.has("assistantTicket"))MainActivity.requireAssistantTicket(input.getString("assistantTicket"));
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         for(String token:retiredParts){

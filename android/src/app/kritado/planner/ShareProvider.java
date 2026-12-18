@@ -75,7 +75,7 @@ public final class ShareProvider extends ContentProvider {
         if(file.endsWith(".kritadobook"))return "Book.kritadobook";
         if(file.endsWith(".kritadoentry"))return "Entry.kritadoentry";
         if(file.endsWith(".kritadolist"))return "List.kritadolist";
-        return file.endsWith(".pdf")?"Kritado checklist.pdf":"Kritado.png";
+        return file.endsWith(".pdf")?"Kritado.pdf":"Kritado.png";
     }
     @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}
     @Override public int delete(Uri uri,String selection,String[] args){throw new UnsupportedOperationException();}

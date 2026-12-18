@@ -8,9 +8,10 @@ const catalog=[...taskLessons,...journalLessons,...platformLessons];
 const ids=items=>items.flatMap(section=>section.lessons.map(lesson=>lesson.id));
 assert.equal(new Set(catalog.map(lesson=>lesson.id)).size,catalog.length,'Lesson links must be unambiguous');
 const reached=new Set();
-for(const platform of ['trial','windows','android','ios']){
+for(const platform of ['trial','windows','android','ios','mac']){
   const modes=platform==='ios'?[{}, {sync:true}, {todoImport:true}, {sync:true,todoImport:true}]:
     [{sync:platform!=='trial',todoImport:platform!=='trial'}];
+  if(platform!=='trial')modes.push({assistant:true});
   for(const services of modes){
     for(const home of ['tasks','journal','both']){
       const groups=guideSections(home,platform,services);
@@ -19,6 +20,8 @@ for(const platform of ['trial','windows','android','ios']){
       assert.equal(visible.has('task-repeat'),home!=='journal');
       assert.equal(visible.has('journal-task-links'),home==='both');
       assert.equal(visible.has('workspace-sync'),Boolean(services.sync));
+      assert.equal(visible.has('assistant-access'),Boolean(services.assistant));
+      assert.equal(visible.has('journal-tag-widget'),home!=='tasks'&&['ios','android','windows'].includes(platform));
       assert.equal(visible.has('todo-account-import'),home!=='journal'&&Boolean(services.todoImport));
       for(const [host,id] of [['ios','ios-sticky-choice'],['windows','windows-journal-sticky'],['android','android-journal-sticky']]){
         assert.equal(visible.has(id),home!=='tasks'&&platform===host,id);

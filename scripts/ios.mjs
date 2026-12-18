@@ -1,4 +1,4 @@
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
@@ -24,6 +24,17 @@ if (process.platform !== 'darwin') throw new Error('Build iOS on macOS with Xcod
 if (args.includes('--provision')) throw new Error('The source build produces unsigned archives.');
 installAppAssets(root, join(root, '.build/ios-assets/app'));
 installIOSWidgetIcons(root, join(root, '.build/ios-assets/WidgetIcons.xcassets'));
+// Use the same vector mark in the native PDF renderer and the app.
+const catalog = join(root, '.build/ios-assets/PdfMark.xcassets');
+const image = join(catalog, 'KritadoPdfMark.imageset');
+const info = {author: 'xcode', version: 1};
+mkdirSync(image, {recursive: true});
+writeFileSync(join(catalog, 'Contents.json'), JSON.stringify({info}));
+writeFileSync(join(image, 'Contents.json'), JSON.stringify({
+  images: [{idiom: 'universal', filename: 'mark.svg'}], info, properties: {'preserves-vector-representation': true}
+}));
+writeFileSync(join(image, 'mark.svg'), readFileSync(join(root, 'app/kritado-mark.svg'), 'utf8')
+  .replace('<svg ', '<svg width="256" height="256" '));
 writeFileSync(join(root, '.build/ios-assets/KritadoVersion.xcconfig'),
   `MARKETING_VERSION = ${version}\nCURRENT_PROJECT_VERSION = ${buildNumber}\n`);
 if (args.includes('--prepare')) process.exit(0);

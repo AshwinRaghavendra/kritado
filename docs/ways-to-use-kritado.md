@@ -2,6 +2,12 @@
 
 Start with **Settings → Home workspace**. Choose **Tasks**, **Journal** or **Tasks + Journal**, then **Save settings**. Switching changes what you see and keeps your saved work. For step-by-step instructions in the app, open **Settings → Help & privacy → Browse feature guide**.
 
+## Finish tasks and pin a note
+
+The ring on Today and in lists counts completed tasks. In **Settings → Planning**, choose **Completion sound** to try a soft tap or chime. Sound starts off. On phones, **Light haptic** adds a gentle tap.
+
+Choose **Settings → Widgets** for **Next up** or **Quick capture** on mobile. To pin a saved journal entry, choose **Entry options → Sticky note**. Anyone who sees your desktop or Home Screen can see the preview. **Show title only** hides the body on all sticky notes on that device. [See widget choices and PDF sharing](feedback-and-widgets.md).
+
 ## Get your daily brief
 
 Open **Today → Daily brief** for a live summary. In the Journal workspace, open **Daily brief** from the journal timeline. You only see the parts that belong to your workspace. Open a task or entry to read more, then go back to the brief.

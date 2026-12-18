@@ -44,7 +44,18 @@ public final class MainActivity extends Activity {
     private int notificationTicket;
     private boolean notificationFocus;
     private android.speech.SpeechRecognizer speech;
-    private static java.lang.ref.WeakReference<MainActivity> active=new java.lang.ref.WeakReference<>(null);
+    private static volatile java.lang.ref.WeakReference<MainActivity> active=new java.lang.ref.WeakReference<>(null);
+    private final AssistantAccess assistant=new AssistantAccess(this);
+    static Runnable assistantRequest(JSONObject request,java.util.function.Consumer<JSONObject> callback)throws JSONException{
+        MainActivity app=active.get();
+        if(app==null||!app.ready||app.isFinishing()||app.isDestroyed())throw new SecurityException();
+        return app.assistant.start(request,callback,app::emit);
+    }
+    static void requireAssistantTicket(String ticket){
+        MainActivity app=active.get();
+        if(app==null)throw new SecurityException();
+        app.assistant.require(ticket);
+    }
     static void workspaceChanged(){
         MainActivity app=active.get();
         if(app!=null){
@@ -105,7 +116,12 @@ public final class MainActivity extends Activity {
             shareReceipt=state.getString("shareReceipt");
             shareHandled=state.getBoolean("shareHandled");
         }
-        if(!restoring||!isIncomingShare(getIntent())||shareReceipt!=null&&!shareHandled)acceptLaunch(getIntent());
+        // A theme change recreates this activity with its original intent. Only
+        // retry a pending share or a shortcut the previous WebView never took.
+        if(!restoring || (isIncomingShare(getIntent())
+                ? shareReceipt!=null&&!shareHandled : state.getBoolean("launchPending"))){
+            acceptLaunch(getIntent());
+        }
         web = new WebView(this);
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
@@ -234,12 +250,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause(){
+        assistant.foreground(false);
         if(backEnabled)appEvent("flushJournal");
         super.onPause();
     }
 
     @Override protected void onResume(){
         super.onResume();
+        assistant.foreground(true);
         if(ready){try{emit(new JSONObject().put("event","resumed"));}catch(JSONException ignored){}}
         if(!worker.isShutdown())worker.execute(() -> {ReminderReceiver.refresh(this);StickyNoteWidget.refreshAll(this);});
     }
@@ -252,6 +270,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putString("shareReceipt",shareReceipt);
         state.putBoolean("shareHandled",shareHandled);
+        state.putBoolean("launchPending",launchEvent!=null);
     }
     private static boolean isIncomingShare(Intent intent){
         return intent!=null&&(Intent.ACTION_SEND.equals(intent.getAction())||Intent.ACTION_VIEW.equals(intent.getAction())
@@ -434,6 +453,8 @@ public final class MainActivity extends Activity {
             case "task": provider=CaptureWidget.Task.class;break;
             case "journal": provider=CaptureWidget.Journal.class;break;
             case "agenda": provider=AgendaWidget.class;break;
+            case "next": provider=AgendaWidget.Next.class;break;
+            case "capture": provider=CaptureWidget.Both.class;break;
             case "sticky": provider=StickyNoteWidget.class;break;
             case "tag": provider=TagJournalWidget.class;break;
             default: return "Choose a Kritado widget.";
@@ -461,6 +482,23 @@ public final class MainActivity extends Activity {
                     JSONObject d=req.getJSONObject("data");
                     Store store=Store.get(MainActivity.this);
                     switch(req.getString("command")) {
+                        case "assistantInfo":reply(id,assistant.info(store.getWritableDatabase()));break;
+                        case "assistantConfigure":{
+                            if(Build.VERSION.SDK_INT<36||!assistant.unlocked())throw new SecurityException();
+                            String state=d.getString("state");
+                            runOnUiThread(assistant::cancel);
+                            AssistantAccess.save(store.getWritableDatabase(),state);
+                            assistant.activate(state);
+                            reply(id,true);
+                            break;
+                        }
+                        case "assistantReply":{
+                            String ticket=d.getString("ticket");
+                            JSONObject result=d.getJSONObject("result");
+                            runOnUiThread(()->assistant.finish(ticket,result));
+                            reply(id,true);
+                            break;
+                        }
                         case "googleDriveCapability":reply(id,googleGrant.available());break;
                         case "googleDriveAuthorize":{
                             final int ticket=id;runOnUiThread(()->googleGrant.authorize(ticket,d.optBoolean("interactive")));break;
@@ -610,13 +648,17 @@ public final class MainActivity extends Activity {
                                 if(d.optBoolean("replace")||changed.contains("alarms")||changed.contains("settings"))
                                     ReminderReceiver.refresh(this,d.optBoolean("replace"));
                             }
+                            if(d.optBoolean("replace")){
+                                runOnUiThread(assistant::cancel);
+                                assistant.activate(null);
+                            }
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
-                            if(changed.contains("journal")||changed.contains("settings")){
+                            if(d.optBoolean("replace")||changed.contains("journal")||changed.contains("settings")){
                                 StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
                             }
                             reply(id,true);
                             if(d.optBoolean("replace"))AgendaWidget.workspaceReplaced(this);
-                            if(changed.contains("task")||changed.contains("settings")||changed.contains("list"))AgendaWidget.requestRefresh(this);
+                            if(d.optBoolean("replace")||changed.contains("task")||changed.contains("settings")||changed.contains("list"))AgendaWidget.requestRefresh(this);
                             break;
                         case "showKeyboard":{
                             final int ticket=id;
@@ -632,6 +674,16 @@ public final class MainActivity extends Activity {
                             runOnUiThread(()->{updateBackNavigation(enabled);reply(ticket,true);});
                             break;
                         }
+                        case "completionHaptic":{
+                            final int ticket=id;
+                            runOnUiThread(()->{
+                                int effect=Build.VERSION.SDK_INT>=30?android.view.HapticFeedbackConstants.CONFIRM:
+                                    android.view.HapticFeedbackConstants.VIRTUAL_KEY;
+                                reply(ticket,web.hasWindowFocus()&&web.performHapticFeedback(effect));
+                            });
+                            break;
+                        }
+                        case "stickyStyle":reply(id,StickyNoteWidget.style(this,d));break;
                         case "journalWidgetTag":reply(id,Store.tag(store.getReadableDatabase()));break;
                         case "setJournalWidgetTag":
                             store.setWidgetTag(d.getString("tag"));TagJournalWidget.refreshAll(this);reply(id,true);break;
@@ -645,6 +697,8 @@ public final class MainActivity extends Activity {
                             break;
                         }
                         case "ready": {
+                            if(Build.VERSION.SDK_INT>=36)try{assistant.info(store.getWritableDatabase());}
+                            catch(Exception unavailable){android.util.Log.w("Kritado","Assistant access unavailable.");}
                             final int ticket=id;
                             runOnUiThread(() -> {
                                 ready=true;reply(ticket,takeLaunch());
@@ -790,7 +844,7 @@ public final class MainActivity extends Activity {
                                     Intent share=new Intent(Intent.ACTION_SEND).setType(getContentResolver().getType(uri)).putExtra(Intent.EXTRA_STREAM,uri)
                                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                                     share.setClipData(android.content.ClipData.newRawUri("Kritado",uri));
-                                    startActivity(Intent.createChooser(share,copy?"Share a copy":"Share tasks"));reply(ticket,null);
+                                    startActivity(Intent.createChooser(share,copy?"Share a copy":pdf?"Share PDF":"Share tasks"));reply(ticket,null);
                                 } catch(Exception e){fail(ticket,"No sharing app is available.");}
                             });break;
                         }

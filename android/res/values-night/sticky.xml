@@ -1,5 +1,8 @@
 <resources>
-    <color name="sticky_surface">#20354E</color>
+    <color name="sticky_surface">#493919</color>
+    <color name="sticky_sky">#20354E</color>
+    <color name="sticky_peach">#4E3029</color>
+    <color name="sticky_linen">#35312C</color>
     <color name="sticky_heading">#F0F6FF</color>
     <color name="sticky_ink">#CFDEEF</color>
     <color name="widget_surface">#182332</color>

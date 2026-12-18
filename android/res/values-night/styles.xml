@@ -1,0 +1,12 @@
+<resources>
+    <!-- WebView derives prefers-color-scheme from the host Activity's theme. -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">@color/widget_surface</item>
+        <item name="android:statusBarColor">@color/widget_surface</item>
+        <item name="android:navigationBarColor">@color/widget_surface</item>
+        <item name="android:colorAccent">@color/widget_action</item>
+        <item name="android:fontFamily">@font/ubuntu_sans</item>
+    </style>
+</resources>

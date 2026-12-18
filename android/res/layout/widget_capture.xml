@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:orientation="horizontal"
+    android:baselineAligned="false" android:paddingHorizontal="6dp" android:gravity="center_vertical">
+    <TextView android:id="@+id/capture_task" style="@style/DualCaptureLabel"
+        android:drawableStart="@drawable/widget_plus" android:text="@string/widget_add_task"/>
+    <TextView android:layout_width="1dp" android:layout_height="24dp" android:background="@color/widget_ink" android:alpha="0.16"/>
+    <TextView android:id="@+id/capture_journal" style="@style/DualCaptureLabel"
+        android:drawableStart="@drawable/widget_square_pen" android:text="Write entry"/>
+</LinearLayout>
