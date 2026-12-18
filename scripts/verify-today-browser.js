@@ -78,7 +78,8 @@ export default async page=>{
     check(checkmark&&Math.abs(checkmark.y+checkmark.height/2-button.y-button.height/2)<2,'Group by list checkmark missing or on a separate line at '+width+'px');
     await page.keyboard.press('Escape');
   }
-  await panel.getByRole('button',{name:'Plan today'}).click();
+  await panel.getByRole('button',{name:'Daily brief'}).click();
+  await page.locator('#planning-tools > summary').click();
   const progress=page.locator('#planning-progress');
   check((await progress.innerText()).includes('15m estimated'),'Planner lost remaining estimates');
   await page.locator('#planning-minutes').fill('10');
@@ -125,12 +126,15 @@ export default async page=>{
   check(await review.locator('[data-action=plan-task]').isVisible()&&!await review.locator('[data-action=journal-review-write],[data-action=journal-review-follow-up]').count(),'Tasks-only review exposed writing or lost planning');
   home='journal';await page.goto(sample);
   await page.locator('#rail [data-action=open-calendar]').click();
-  check(!await page.locator('#period-review').isVisible(),'Journal-only Calendar exposed task review');
+  await page.locator('#period-review').click();
+  check(await review.locator('[data-action=journal-review-write]').isVisible()&&
+    !await review.locator('[data-action=task],[data-action=plan-task],[data-id=weekly],.planning-summary').count(),
+    'Journal-only Calendar exposed task review or lost reflection');
   home='';await page.goto(sample);
   await page.locator('#welcome-flow [data-action=welcome-finish]').click();
   await counts([0,0,0]);await filter('picks').click();
   check((await rowIds()).length===0,'Empty Today showed tasks');
   await filter('all').click();
-  check(await panel.getByRole('button',{name:'Plan today'}).isVisible(),'Empty Today lost its picker');
+  check(await panel.getByRole('button',{name:'Daily brief'}).isVisible(),'Empty Today lost its picker');
   return 'Verified first-viewport counts, overlapping deadlines and picks, grouping, completion, keyboard filters, direct picking and scope changes.';
 }

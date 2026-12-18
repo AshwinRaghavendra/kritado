@@ -12,7 +12,7 @@ import {syncDigest} from './sync-crypto.js';
 import {activeWelcomeSteps,welcomeExample} from './welcome.js';
 import {recordClock,recordedAt,completionDay,completionFields} from './record-time.js';
 import {calendarStream,activityDays,creationDay} from './activity.js';
-import {$,escape,fmt,longDate,now,formatClock,formError,icon} from './ui.js';
+import {$,escape,fmt,longDate,now,formatClock,formError,icon,previewSlice} from './ui.js';
 import {calendarGrid,weekLabel} from './calendar-view.js';
 import {openMicrosoftImport} from './ms-todo-panel.js';
 import {setupSettingsHelp,explainSettingsChoice,fillSettingsHints} from './settings-help.js';
@@ -49,13 +49,17 @@ const calendarWeekStart = date => {
   return weekStart(date,setting==='sun'?0:setting==='mon'?1:localFirstDay);
 };
 const state = { date:now(), day:now(), followToday:true, mode:'day', scope:'all', rail:false, calendarLayer:'tasks', calendarDetail:false, inlineDraft:'', inlineDue:'', inlineList:null, inlineLiteral:false, inlineFields:[], limit:50, busy:false, ready:false };
-const journal=new Journal(data.journal,(entry,staged=[])=>{
+const journal=new Journal(data.journal,async(entry,staged=[],targetBookId='')=>{
   const linked=new Set(mediaFileIds(entry));
   const upsert=staged.filter(file=>linked.has(file.id)&&!data.attachment.has(file.id))
     .map(file=>put('attachment',{...file,draftFile:file.id}));
   const removed=mediaFileIds(data.journal.get(entry.id))
     .filter(id=>!linked.has(id)&&!assetUsed(id,'',entry.id)).map(id=>remove('attachment',id));
-  return commit([...upsert,put('journal',entry)],removed);
+  const book=targetBookId&&books.appendChapter(targetBookId,entry.id);
+  if(book)upsert.push(put('book',book));
+  const result=await commit([...upsert,put('journal',entry)],removed);
+  if(targetBookId&&!book)notify('The book is full or unavailable. Find this entry in Books → Unfiled.');
+  return result;
 },id=>{journalDraftChanged(id);paintJournalStatus(id);},data.attachment);
 let journalReturn=null, journalRollover=false, journalShowAdded=false;
 let reviewMode='', reviewLimit=15;
@@ -100,7 +104,7 @@ const preferences = () => {
 };
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
-const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,daySelection});
+const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal});
 const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
   afterImport(format,id){
     state.mode='day';state.rail=false;
@@ -109,6 +113,10 @@ const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHead
     else openJournal(data.journal.get(id).day,id);
   }});
 const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,sharing,
+  writeInBook:bookId=>{
+    const day=now();
+    openJournal(day,journal.start(day,{bookOnly:true},bookId).id,true);
+  },
   openChapter:entry=>openJournal(entry.day,entry.id),
   exportBook:async(book,text)=>{
     const name=book.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,100).trim();
@@ -586,12 +594,12 @@ function currentSheet(element){return element.isConnected&&$('sheet').open;}
 // Keep just the result page that opened the item. Reuse the live controls so
 // that unsaved filters, expanded groups and the scroll position all survive.
 function keepResults(trigger){
-  if(!trigger?.closest('#search-in-tasks,#search-in-journal,#planning-facts,#activity-details'))return null;
+  if(!trigger?.closest('#search-in-tasks,#search-in-journal,#planning-facts,#activity-details,#sheet .planning-panel'))return null;
   const activity=$('activity-details')?.activitySource;
   clearTimeout(searchTimer);
   clearTimeout(relatedSearchTimer);
   return {...keepSheetPage(trigger),origin:sheetReturn,filter:activeFilter,limit:searchLimit,
-    activity,settings:activity?settingsOrigin:null};
+    brief:Boolean(trigger.closest('.planning-panel')),activity,settings:activity?settingsOrigin:null};
 }
 function restoreResults(page){
   const {trigger,origin,content,limit,filter,scroll}=page;
@@ -1157,7 +1165,7 @@ function todayAttention(groups){
     '<button type="button" data-action="today-filter" data-id="'+key+'" aria-label="'+label+' · '+groups[key].length+'" aria-pressed="'+(todayFilter===key)+'" aria-controls="agenda-content">'+
     '<strong>'+groups[key].length+'</strong><span>'+label+'</span></button>').join('');
   return '<div class="today-counts" role="group" aria-label="Today task filters">'+filters+'</div><div class="today-choices">'+
-    (todayFilter==='all'?'<button class="quiet" data-action="suggest-today">Plan today</button>':
+    (todayFilter==='all'?'<button class="quiet" data-action="suggest-today">Daily brief</button>':
       '<button class="quiet" data-action="today-filter" data-id="all">Show all</button>')+'</div>';
 }
 function renderAgenda(visible,forecast,summaryIndex) {
@@ -1347,7 +1355,7 @@ function render() {
   document.documentElement.classList.toggle('focused-list',data.list.has(state.scope)||state.scope==='inbox');
   const dayAgenda=state.scope==='all'&&!calendar;
   if(!dayAgenda||state.date!==now())todayFilter='all';
-  if(reviewMode&&(!calendar||journalLayer))resetJournalReview();
+  if(reviewMode&&(!calendar||(journalLayer&&reviewMode==='weekly')))resetJournalReview();
   $('calendar-switch').hidden=!calendar||Boolean(reviewMode);
   if(calendar||inJournal){
     $('day-actions').open=false;
@@ -1364,7 +1372,7 @@ function render() {
   $('calendar-import').hidden=!installedApp;
   $('calendar-write').hidden=!combined;
   $('desktop-write').hidden=!combined;
-  $('period-review').hidden=!calendar||journalLayer;
+  $('period-review').hidden=!calendar;
   const mobileCapture=document.querySelector('.mobile-dock .nav-add');
   const combinedHome=preferences().home==='both';
   const captureAction=!state.rail&&(journalLayer||inJournal)?'start-writing':'add';
@@ -1375,7 +1383,7 @@ function render() {
   document.documentElement.classList.toggle('journal-surface',inJournal||journalLayer);
   const activeRange=calendar&&state.calendarDetail?'day':state.mode;
   for(const button of $('calendar-range').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.id===activeRange));
-  $('calendar-journal').hidden=!(journalLayer&&state.calendarDetail);
+  $('calendar-journal').hidden=!(journalLayer&&state.calendarDetail&&!reviewMode);
   $('calendar-day-stream').hidden=!(combined&&state.calendarDetail);
   document.documentElement.dataset.home=preferences().home;
   document.documentElement.classList.toggle('journal-home',journalHome);
@@ -1418,7 +1426,7 @@ function render() {
   }
   const inlineVisible=!state.rail&&!$('agenda').hidden&&!!$('mobile-inline').firstElementChild;
   $('mobile-inline').hidden=!inlineVisible;
-  $('capture-bar').hidden=inlineVisible||(!state.rail&&['completed','trash'].includes(state.scope));
+  $('capture-bar').hidden=inlineVisible||(!state.rail&&(['completed','trash'].includes(state.scope)||(inJournal&&journalView==='books')));
   if(state.rail)$('calendar-write').hidden=true;
   if (!state.rail&&inputFocused&&!$('agenda').hidden) $('inline-title')?.focus({preventScroll:true});
   if (anchor?.action) {
@@ -1789,11 +1797,11 @@ function renderJournal(all) {
       card.querySelector('textarea').value=journal.text(id);
       card.querySelector('.journal-page-scroll').addEventListener('scroll',positionJournalSelection);
     }
-    const shared=journalEditingId===id&&[...data.book.values()].some(book=>Object.hasOwn(book.entries||{},id));
+    const shared=journalEditingId===id&&inBook(id);
     card.querySelector('.journal-book-notice').hidden=!shared;
     card.querySelector('.journal-card-footer').hidden=journalEditingId!==id;
     refreshJournalMarkup(card.querySelector('.journal-label'),escape(longDate(entry.day)+(entry.type==='entry'?'':' · '+journalKind(entry)))+
-      ' · <time>'+escape(recordClock(entry))+'</time>');
+      ' · <time>'+escape(recordClock(entry))+'</time>'+(entry.bookOnly?' · Book only':''));
     card.querySelector('[data-action=journal-history]').textContent='Version history'+(entry.history?.length?' ('+entry.history.length+')':'');
     const title=card.querySelector('.journal-title-field');
     if(title.value!==journal.title(id))title.value=journal.title(id);
@@ -2111,6 +2119,7 @@ function renderJournalView(all) {
   const inBooks=journalView==='books';
   if(journalView==='day'||inBooks)$('journal-filters').hidden=true;
   $('journal-pane').querySelector('.journal-toolbar').hidden=inBooks;
+  $('journal-brief').hidden=preferences().home!=='journal'||journalView!=='timeline';
   $('journal-pane').setAttribute('aria-labelledby',inBooks?'journal-books-heading':'journal-heading');
   $('journal-books').hidden=!inBooks;
   $('journal-day').hidden=journalView!=='day';
@@ -2133,7 +2142,7 @@ function renderJournalView(all) {
   const back=$('journal-back');
   back.hidden=inBooks?Boolean(books.bookId):writing||(!entryOpen&&(journalView!=='day'||!journalReturn));
   const backLabel=inBooks?'Back to Journal':entryOpen&&(journalEntrySource||journalReturn)?.taskOrigin?'Back to task':entryOpen&&(journalEntrySource||journalReturn)?.resultsPage?
-    ((journalEntrySource||journalReturn).resultsPage.activity?'Back to activity':'Back to search'):entryOpen&&journalEntrySource?'Back to '+({day:'day',timeline:'timeline',books:'contents'}[journalEntrySource.view]):
+    ((journalEntrySource||journalReturn).resultsPage.activity?'Back to activity':(journalEntrySource||journalReturn).resultsPage.brief?'Back to brief':'Back to search'):entryOpen&&journalEntrySource?'Back to '+({day:'day',timeline:'timeline',books:books.bookId?'contents':'Books'}[journalEntrySource.view]):
     journalReturn?.review?'Back to review':journalReturn&&journalReturn.scope==='all'&&journalReturn.mode!=='day'?'Back to calendar':'Back';
   if(!back.hidden&&back.textContent!==backLabel)back.innerHTML=icon('chevron-left')+escape(backLabel);
   syncBackNavigation();
@@ -2187,7 +2196,7 @@ function renderJournalLibrary() {
       rows.push('<article class="journal-timeline-row">'+
         '<button type="button" class="journal-timeline-entry" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
         '<span class="journal-row-heading"><strong dir="auto">'+escape(entry.title||journalKind(entry))+'</strong><time>'+escape(recordClock(entry))+'</time></span>'+
-        (excerpt?'<span class="journal-preview" dir="auto">'+escape(excerpt.slice(0,240)+(excerpt.length>240?'…':''))+'</span>':'')+
+        (excerpt?'<span class="journal-preview" dir="auto">'+escape(previewSlice(excerpt,0,240)+(excerpt.length>240?'…':''))+'</span>':'')+
         (entry.attachments?.length?'<span class="journal-timeline-meta">'+entry.attachments.length+' attached</span>':'')+
         '</button></article>');
     }
@@ -2436,7 +2445,7 @@ function journalSource(id) {
 function showJournalTagWidget(active,choice=active) {
   const tags=new Map();
   for(const entry of data.journal.values()){
-    if(!entry.deleted)for(const label of entry.tags||[])tags.set(journalKey(label),label);
+    if(!entry.deleted&&!entry.bookOnly)for(const label of entry.tags||[])tags.set(journalKey(label),label);
   }
   if(active)tags.set(journalKey(active),active);
   const options=[...tags.values()].sort((a,b)=>a.localeCompare(b));
@@ -2533,7 +2542,7 @@ function renderJournalSearch(showMore=false) {
 function journalExcerpt(value,query) {
   const body=value.trim().replace(/\s+/g,' ');
   const start=Math.max(0,body.toLowerCase().indexOf(query.trim().toLowerCase())-24);
-  return (start?'…':'')+body.slice(start,start+120)+(body.length>start+120?'…':'');
+  return (start?'…':'')+previewSlice(body,start,start+120)+(body.length>start+120?'…':'');
 }
 
 function openJournalExport() {
@@ -2588,12 +2597,18 @@ function recordStamp(label,record){
   const display=fmt(date,{month:'short',day:'numeric',year:'numeric'})+' · '+recordClock(record,true);
   return '<p class="hint record-stamp">'+label+' <time datetime="'+new Date(record.created).toISOString()+'" title="'+escape(original)+'">'+escape(display)+'</time></p>';
 }
+function inBook(id) {
+  return [...data.book.values()].some(book=>Object.hasOwn(book.entries||{},id));
+}
 async function openJournalEntryMenu(id,selection) {
   await journal.queue;
   const entry=journalSource(id);
   dialog(sheetHeader('Entry options',journalKind(entry))+'<form id="journal-date-form" data-id="'+escape(id)+'">'+
     '<div class="entry-date-controls"><label>Entry date<input type="date" name="day" required value="'+escape(entry.day)+'"></label>'+
     '<button type="submit" class="outline">Change date</button></div>'+recordStamp('Recorded',entry)+
+    (entry.bookOnly||inBook(id)?'<div class="book-visibility"><button type="button" class="quiet" data-action="journal-visibility" data-id="'+escape(id)+
+      '" data-visibility="'+(entry.bookOnly?'journal':'books')+'">'+(entry.bookOnly?'Show in journal':'Keep in books only')+'</button>'+
+      '<p class="hint">'+(entry.bookOnly?'Only in Books. Show it in your diary on its original date.':'Remove from your diary, search and widgets. Keep it in all its books.')+'</p></div>':'')+
     '<div class="journal-actions">'+
     '<button type="button" class="quiet" data-action="journal-history" data-id="'+escape(id)+'">'+icon('calendar-clock')+'Version history'+(entry.history?.length?' ('+entry.history.length+')':'')+'</button>'+
     '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">'+icon('book-open')+'Add to book</button>'+
@@ -2601,7 +2616,7 @@ async function openJournalEntryMenu(id,selection) {
     (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">'+icon('list-checks')+'Create tasks from lines</button>':'')+
     '<button type="button" class="quiet" data-action="share-entry-copy" data-id="'+escape(id)+'" data-selection="'+escape(journalEditingId===id?'':selection)+'">'+icon('arrow-up-right')+'Share a copy</button>'+
     '<button type="button" class="quiet" data-action="journal-print" data-id="'+escape(id)+'">'+icon('file')+'Print / PDF</button>'+
-    (installedApp?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">'+icon('sticky-note')+'Sticky note</button>':'')+
+    (installedApp&&!entry.bookOnly?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">'+icon('sticky-note')+'Sticky note</button>':'')+
     '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">'+icon('templates')+'Save as template</button>'+
     '<button type="button" class="quiet danger" data-action="journal-delete" data-id="'+escape(id)+'">'+icon('trash-2')+'Move to Trash</button></div>'+
     formError()+'</form>','sheet-title');
@@ -2810,37 +2825,41 @@ function renderJournalReview(all=tasks().map(localPlan)) {
   toggle.setAttribute('aria-expanded',String(Boolean(reviewMode)));
   if(!reviewMode){if(panel.childElementCount)panel.replaceChildren();return;}
   const {first,last}=reviewPeriod();
-  const writing=preferences().home==='both';
-  const planned=all.filter(t=>scopedActive(t)&&t.planned>=first&&t.planned<=last&&!reviewDismissed.has(t.id))
+  const layer=state.calendarLayer, journalOnly=layer==='journal', weekly=reviewMode==='weekly';
+  const writing=layer!=='tasks'&&preferences().home!=='tasks';
+  const planned=journalOnly?[]:all.filter(t=>scopedActive(t)&&t.planned>=first&&t.planned<=last&&!reviewDismissed.has(t.id))
     .sort((a,b)=>a.planned.localeCompare(b.planned)||planSort(a,b));
-  const completed=all.filter(t=>{
+  const completed=weekly?all.filter(t=>{
     if(t.deleted||t.skipped||!t.completed)return false;
     const day=completionDay(t);
     return day>=first&&day<=last;
-  }).sort((a,b)=>b.completed-a.completed);
+  }).sort((a,b)=>b.completed-a.completed):[];
   const minutes=completed.reduce((sum,t)=>sum+(t.focusMinutes||0),0);
   panel.innerHTML='<button type="button" class="quiet calendar-back" data-action="journal-close-review">Back to calendar</button>'+
     '<div class="journal-review-head"><div><h2 id="journal-review-title" tabindex="-1">'+
-    (reviewMode==='daily'?'Daily review':'Weekly review')+'</h2><p class="hint">'+escape(first===last?longDate(first):showDate(first)+' – '+showDate(last))+
-    '</p></div><div class="journal-period" role="group" aria-label="Review period">'+[['daily','Day'],['weekly','Week']].map(([mode,label])=>
+    (weekly?'Weekly review':'Daily brief')+'</h2><p class="hint">'+escape(first===last?longDate(first):showDate(first)+' – '+showDate(last))+
+    '</p></div>'+(journalOnly?'':'<div class="journal-period" role="group" aria-label="Review period">'+[['daily','Day'],['weekly','Week']].map(([mode,label])=>
       '<button type="button" data-action="journal-review-mode" data-id="'+mode+'" aria-pressed="'+(reviewMode===mode)+'">'+label+'</button>').join('')+
-    '</div></div>'+
-    (writing?'<div class="journal-actions"><button type="button" class="quiet journal-write-action" data-action="journal-review-write">'+
-      (reviewEntry(first,reviewMode)?'Open reflection':'Write a reflection')+'</button></div>':'')+
+    '</div>')+'</div>'+
+    (weekly?'':planner.briefHtml(first,'all',layer))+
     (minutes?'<p class="hint">'+minutes+(minutes===1?' focus minute':' focus minutes')+' on completed tasks</p>':'')+
-    (reviewMode==='weekly'?weeklyHabits(all,first,last):'')+
-    '<div class="journal-review-content"><section><h3>Completed · '+completed.length+'</h3>'+
+    (weekly?weeklyHabits(all,first,last):'')+
+    (weekly||planned.length?'<div class="journal-review-content">'+
+    (weekly?'<section><h3>Completed · '+completed.length+'</h3>'+
     (completed.length?completed.slice(0,reviewLimit).map(t=>'<button type="button" class="quiet journal-review-task" data-action="task" data-id="'+
       escape(t.id)+'">'+escape(t.title)+'</button>').join(''):'<p class="hint">Nothing completed in this period.</p>')+
-    '</section><section><h3>Open plans · '+planned.length+'</h3>'+
+    '</section>':'')+'<section><h3>Open plans · '+planned.length+'</h3>'+
     (planned.length?planned.slice(0,reviewLimit).map(t=>'<div class="journal-review-row"><button type="button" class="quiet journal-review-task" data-action="task" data-id="'+
-      escape(t.id)+'">'+escape(t.title)+'</button>'+(reviewMode==='weekly'?'<small class="hint">'+escape(showDate(t.planned))+'</small>':'')+
+      escape(t.id)+'">'+escape(t.title)+'</button>'+(weekly?'<small class="hint">'+escape(showDate(t.planned))+'</small>':
+        t.due?'<small class="hint">Due '+escape(showDate(t.due)+(t.dueTime?' · '+formatClock(t.due,t.dueTime):''))+'</small>':'')+
       '<div class="journal-actions">'+
       '<button type="button" class="quiet" data-action="plan-task" data-id="'+escape(t.id)+'">Move plan</button>'+
       '<button type="button" class="quiet" data-action="journal-review-leave" data-id="'+escape(t.id)+'">Leave scheduled</button>'+
       (writing?'<button type="button" class="quiet" data-action="journal-review-follow-up" data-id="'+escape(t.id)+'">Create follow-up</button>':'')+
-      '</div></div>').join(''):'<p class="hint">No open plans to review.</p>')+'</section></div>'+
-    (Math.max(completed.length,planned.length)>reviewLimit?'<button type="button" class="quiet" data-action="journal-review-more">Show more</button>':'');
+      '</div></div>').join(''):'<p class="hint">No open plans to review.</p>')+'</section></div>':'')+
+    (Math.max(completed.length,planned.length)>reviewLimit?'<button type="button" class="quiet" data-action="journal-review-more">Show more</button>':'')+
+    (writing?'<div class="journal-actions"><button type="button" class="quiet journal-write-action" data-action="journal-review-write">'+
+      (reviewEntry(first,reviewMode)?'Open reflection':'Write a reflection')+'</button></div>':'');
 }
 
 const builtInJournalTemplates={
@@ -4483,7 +4502,7 @@ function openSettings() {
     '<label>Unfinished plans<select name="carry">'+[['show','Show in Missed plans'],['hide','Hide on Today'],['move','Move to today automatically']].map(([k,v])=>
       '<option value="'+k+'"'+selected(pref.carry,k)+'>'+v+'</option>').join('')+'</select></label>'+
     '</div></div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
-    '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews in Calendar and search</label>'+
+    '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews</label>'+
     '</div></details><h3 class="settings-group" id="device-group">This device</h3>'+widgetSettings()+
     settingsSection('reminders','Reminders')+'<div class="settings-fields">'+
     (!installedApp?'<p class="hint">Preview reminder settings here. Notifications need the installed app.</p>':'')+
@@ -5235,7 +5254,7 @@ function onAction(e){
     }
     case 'journal-view-entry':{
       const entry=data.journal.get(id)||journal.blank.get(id);
-      if(entry&&!entry.deleted){
+      if(entry&&!entry.deleted&&!entry.bookOnly){
         openJournal(entry.day,id,false,b);
         if(b.dataset.links&&journalEntryId===id)document.querySelector('.journal-linked')?.scrollIntoView({block:'nearest'});
       }
@@ -5337,8 +5356,8 @@ function onAction(e){
       else openJournalTaskComposer(id,title.slice(0,500));return;
     }
     case 'period-review':
-      if(!inCalendar()||state.calendarLayer==='journal')return;
-      reviewMode=state.mode==='week'&&!state.calendarDetail?'weekly':'daily';
+      if(!inCalendar())return;
+      reviewMode=state.calendarLayer!=='journal'&&state.mode==='week'&&!state.calendarDetail?'weekly':'daily';
       render();
       window.scrollTo(0,0);
       $('journal-review-title').focus({preventScroll:true});
@@ -5350,7 +5369,7 @@ function onAction(e){
     case 'journal-close-review':closePeriodReview();return;
     case 'journal-review-leave':reviewDismissed.add(id);renderJournalReview();$('journal-review-title').focus();return;
     case 'journal-review-write':{
-      if(!reviewMode||preferences().home!=='both')return;
+      if(!reviewMode||preferences().home==='tasks'||state.calendarLayer==='tasks')return;
       const day=reviewPeriod().first;
       const existing=reviewEntry(day,reviewMode);
       openJournal(day,(existing||journal.start(day,{type:reviewMode})).id,true);
@@ -5414,7 +5433,28 @@ function onAction(e){
       b.closest('details').open=false;
       (searchBoth()?$('search-field'):query).focus();return;
     }
-    case 'suggest-today':planner.open(state.scope);return;
+    case 'suggest-today':planner.open('all');return;
+    case 'brief-more':planner.more(id,b);return;
+    case 'brief-entry':{
+      const entry=data.journal.get(id);
+      if(entry&&!entry.deleted&&!entry.bookOnly)openJournal(entry.day,id,false,b);
+      else notify('This entry is no longer in the journal.');
+      return;
+    }
+    case 'brief-reflect':{
+      if(preferences().home==='tasks'||!validDay(id))return;
+      const entry=reviewEntry(id,'daily')||journal.start(id,{type:'daily'});
+      openJournal(id,entry.id,true,b);return;
+    }
+    case 'brief-save':{
+      if(preferences().home==='tasks'||!validDay(id))return;
+      const scope=$('planning-scope')?planner.filters().listId||'all':'all';
+      const body=planner.briefText(id,scope,b.dataset.layer);
+      if(!body)return;
+      const entry=journal.start(id);
+      journal.input(entry.id,body,'Daily brief · '+showDate(id));
+      openJournal(id,entry.id,true,b);return;
+    }
     case 'today-filter':{
       const previous=todayFilter;
       todayFilter=id===previous?'all':id;
@@ -5788,6 +5828,15 @@ function onAction(e){
         break;
       }
       case 'journal-tag-add':notify(await native('widget',{kind:'tag'}));break;
+      case 'journal-visibility':{
+        const hide=b.dataset.visibility==='books';
+        if(hide&&!inBook(id))throw Error('Add this entry to a book first.');
+        const updated=journal.setBookOnly(id,hide);
+        await commit([put('journal',updated)]);
+        if(currentSheet(b))closeSheet();
+        notify(hide?'Kept in Books only.':'Shown in your journal.');
+        break;
+      }
       case 'journal-sticky':{
         await journal.queue;
         const enabled=isIOS&&await native('stickyNoteStatus',{id});
@@ -6177,7 +6226,7 @@ document.addEventListener('keydown',e=>{
   if(e.key.toLowerCase()==='n'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!$('sheet').open&&!e.target.matches('textarea,input,[contenteditable]')&&state.ready){
     e.preventDefault();
     if(state.scope==='journal'&&journalView==='books'){
-      $('journal-books').querySelector('[data-book-action="'+(books.bookId?'add-entries':'create')+'"]')?.click();return;
+      $('journal-books').querySelector('[data-book-action="'+(books.bookId?'write':'create')+'"]')?.click();return;
     }
     if(guardJournalEdits(()=>startWriting()))return;
     if(inCalendar()&&state.calendarLayer==='journal')startWriting();
@@ -6445,7 +6494,7 @@ function handleLaunch(event){
     }
     if(event.event==='showJournalEntry'){
       const entry=data.journal.get(event.id);
-      if(entry&&!entry.deleted)openJournal(entry.day,entry.id);
+      if(entry&&!entry.deleted&&!entry.bookOnly)openJournal(entry.day,entry.id);
       else notify('This journal entry is unavailable on this device');
       return;
     }

@@ -39,7 +39,8 @@ export default async page=>{
   await page.locator('#review-list').selectOption('home');await button('File task').click();
   await button('Leave for later').click();await button('Stop review').click();
   await page.getByRole('button',{name:'Today',exact:true}).first().click();
-  await button('Plan today').click();
+  await button('Daily brief').click();
+  await page.locator('#planning-tools > summary').click();
   await page.locator('#planning-minutes').fill('20');
   check(await page.locator('#planning-facts .planning-title').count()===1,'Time filter included long or unknown estimates');
   await page.locator('#planning-unknown').check();

@@ -1,11 +1,14 @@
 import {backupKey,base64Bytes} from './backup.js';
 import {bytesOf,partBytes,originals,isStream,partWriter,readPart,packPart,unpackPart} from './file-parts.js';
-import {validateStagedBackup} from './model.js';
+import {hasBookOnlyEntries,validateStagedBackup} from './model.js';
 import {checkedAttachment,checkStaged} from './sync-files.js';
 
 // Readable v3 is JSON with one record (or Base64 file part) per line. Protected
 // copies enclose that same stream in independently authenticated binary frames.
 const first='{"v":3,"format":"kritado","records":[';
+// Native pickers recognize the first eight bytes. Keep that prefix, while
+// making older stream readers stop before they can expose a hidden chapter.
+const withBooks='{"v":3,"format":"kritado","bookOnly":true,"records":[';
 const magic=Uint8Array.of(75,82,73,84,65,68,79,3);
 const encode=text=>new TextEncoder().encode(text);
 const invalid=()=>Error('Incomplete or invalid Kritado backup.');
@@ -67,7 +70,7 @@ export async function stageBackup(call,password,records,active=()=>true){
       const frames=partWriter(call,undefined,async bytes=>seal(await packPart(bytes)));
       sink={write:frames.write,finish:async()=>{await frames.finish();await seal(new Uint8Array());}};
     }
-    await sink.write(encode(first+'\n'));
+    await sink.write(encode((hasBookOnlyEntries(records)?withBooks:first)+'\n'));
     let comma='',done=0;
     const total=records.reduce((n,r)=>n+1+(r.kind==='attachment'?Math.ceil((r.value.byteLength||0)/partBytes):0),0);
     async function row(value,weight=1){
@@ -157,7 +160,7 @@ export async function readFileBackup(call,file,password='',active=()=>true){
       line=lines.pop();
       if(line.length>5*1024*1024)throw invalid();
       for(const raw of lines){
-        if(!started){if(raw!==first)throw invalid();started=true;continue;}
+        if(!started){if(raw!==first&&raw!==withBooks)throw invalid();started=true;continue;}
         if(ended)throw invalid();
         if(raw===']}'){if(current)throw invalid();ended=true;continue;}
         if((raw[0]===',')!==hasRows)throw invalid();

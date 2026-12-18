@@ -8,9 +8,9 @@ The browser demo starts with fictional data and resets when you refresh or leave
 
 ![Today in the browser demo with overdue work, deadlines and personal picks](docs/screenshots/today.png)
 
-In Journal, you can arrange saved entries into a book with its own table of contents. For example, put your daily stotras in recitation order. Editing a verse updates it everywhere you read it. [Books in Journal](docs/journal-books.md)
+In **Journal → Books**, write a book-only chapter to keep reference material out of your diary. You can also arrange existing entries in a book without duplicating them. [Books in Journal](docs/journal-books.md)
 
-To try the daily workflow, open **Today** in the demo. Select **Overdue**, **Due today** or **My picks** to narrow the list. Choose **Show all → Plan today** to find work that fits your time. **Pick for Today** leaves a task’s deadline and planned date in place.
+To try the daily workflow, open **Today** in the demo. Select **Overdue**, **Due today** or **My picks** to narrow the list. Choose **Show all → Daily brief** to see deadlines, progress and journal highlights. Expand **Plan the rest of your day** to find work that fits your time. **Pick for Today** leaves a task’s deadline and planned date in place.
 
 To try sections, open [Weekend project](https://ashwinraghavendra.github.io/kritado/sample.html#weekend-project) in the demo. Choose **+ Add section**, name it *Finishing touches* and choose **Create section**. Add *Hang the string lights* in the new section. [Organize a list](docs/ways-to-use-kritado.md#add-a-section-to-a-list)
 

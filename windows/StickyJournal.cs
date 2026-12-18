@@ -9,13 +9,13 @@ using System.Windows.Forms;
 
 namespace Kritado {
     internal sealed partial class Store {
-        internal static bool JournalTrashed(Dictionary<string,object> entry){return Number(entry,"deleted")!=0;}
+        internal static bool HideFromWidgets(Dictionary<string,object> entry){return Number(entry,"deleted")!=0||Flag(entry,"bookOnly");}
 
         internal Dictionary<string,object> PinJournal(string id){
             lock(mutex){
                 var rows=Query("SELECT payload FROM records WHERE kind='journal' AND id=?",Id(id));
                 var entry=rows.Count==0?null:DecodeRecord(rows[0][0]);
-                if(entry==null||JournalTrashed(entry))throw new ArgumentException("Choose a saved journal entry to pin.");
+                if(entry==null||HideFromWidgets(entry))throw new ArgumentException("Choose a saved journal entry to pin.");
                 Execute("INSERT OR IGNORE INTO journal_pins(id) VALUES(?)",id);
                 return entry;
             }
@@ -24,7 +24,8 @@ namespace Kritado {
             lock(mutex){
                 var entries=new List<Dictionary<string,object>>();
                 foreach(var row in Query("SELECT r.payload FROM journal_pins p JOIN records r ON r.kind='journal' AND r.id=p.id ORDER BY p.rowid")){
-                    entries.Add(DecodeRecord(row[0]));
+                    var entry=DecodeRecord(row[0]);
+                    if(!HideFromWidgets(entry))entries.Add(entry);
                 }
                 return entries;
             }
@@ -66,7 +67,7 @@ namespace Kritado {
         private static string Key(string value){return value.Normalize(NormalizationForm.FormKC).ToLowerInvariant();}
         internal static TagJournalRow From(Dictionary<string,object> entry,string tag){
             object labels,created;
-            if(Store.JournalTrashed(entry)||!entry.TryGetValue("tags",out labels)||!(labels is IList)||
+            if(Store.HideFromWidgets(entry)||!entry.TryGetValue("tags",out labels)||!(labels is IList)||
                 !((IList)labels).OfType<string>().Any(label=>Key(label)==Key(tag)))return null;
             string title=Store.Read(entry,"title").Trim();
             if(title.Length>64)title=title.Substring(0,Char.IsHighSurrogate(title[63])?63:64);
@@ -148,7 +149,7 @@ namespace Kritado {
                 }
                 StickyJournalWindow window;
                 if(!windows.TryGetValue(id,out window))continue;
-                if(Store.JournalTrashed(entry))Remove(id);
+                if(Store.HideFromWidgets(entry))Remove(id);
                 else window.Display(entry);
             }
             if(tagWindow!=null)RefreshTag();

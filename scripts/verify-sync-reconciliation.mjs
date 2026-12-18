@@ -205,6 +205,29 @@ function client(cloud,values=new Map()){
   assert.equal(reads,3);assert.equal(attempts,2);
 }
 
+// A visibility change and an independent edit merge without touching membership.
+{
+  const cloud=await workspace(),writer=client(cloud),reader=client(cloud);
+  const entry=makeJournal('2026-12-12',{body:'First chapter'}),key='journal/'+entry.id;
+  const book={id:'b:'+crypto.randomUUID(),name:'Book',entries:{[entry.id]:1024}};
+  writer.edit('book/'+book.id,book);writer.edit(key,entry);
+  await writer.sync();await reader.sync();
+  writer.edit(key,{...entry,bookOnly:true});
+  reader.edit(key,withJournalBody(reader.values.get(key),'Edited offline'));
+  await writer.sync();await reader.sync();await writer.sync();
+  for(const replica of [reader,writer]){
+    assert.equal(replica.values.get(key).bookOnly,true);
+    assert.equal(replica.values.get(key).body,'Edited offline');
+    assert.deepEqual(replica.values.get('book/'+book.id).entries,book.entries);
+  }
+  const personal={...reader.values.get(key)};delete personal.bookOnly;
+  reader.edit(key,personal);await reader.sync();await writer.sync();
+  assert(!Object.hasOwn(writer.values.get(key),'bookOnly'));
+  const fresh=client(cloud);await fresh.sync();
+  assert(!Object.hasOwn(fresh.values.get(key),'bookOnly'));
+  assert.equal(fresh.values.get(key).body,personal.body);
+}
+
 // Omitted media must never invalidate a backup or erase the original revision.
 {
   const cloud=await workspace(true),writer=client(cloud),reader=client(cloud),key='journal/j:entry';

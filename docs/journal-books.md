@@ -1,6 +1,16 @@
 # Books in Journal
 
-A book is a table of contents for saved journal entries. Use it when reading order matters. Your timeline still shows each entry on the date you wrote it. A single entry can appear in several books, each with its own order.
+A book is a table of contents for saved journal entries. A single entry can appear in several books, each with its own order.
+
+## Keep a chapter out of your diary
+
+Open a book and choose **Write entry** to write directly in it. The chapter starts as **Book only**. Imported books also start this way. Adding an existing journal entry to a book keeps it in your timeline unless you choose otherwise.
+
+- A book-only entry stays out of your timeline, Calendar, Daily brief, memories, general journal search, activity counts, journal exports and widgets. You can still open it in Books and include it in a book export or full backup. Anyone who can open the book can read it.
+- In **Entry options**, choose **Show in journal** to include it again on its original day, or **Keep in books only** to take it out of your diary. The choice applies to the entry everywhere, even when several books share it.
+- Remove the last book link and the chapter stays under **Books → Unfiled**. Open it there to file it again or show it in Journal.
+
+Update Kritado on all devices before syncing or restoring book-only entries. An older app may stop syncing and will reject new backups containing these entries. This keeps chapters from appearing in the diary by mistake. Backups without book-only entries still use the previous format.
 
 ## Arrange a recitation
 
@@ -10,14 +20,14 @@ A book is a table of contents for saved journal entries. Use it when reading ord
 4. Choose **Reorder**. Use the up or down arrow beside each title to set the recitation order, then choose **Done**. Select any title to read it. Use **Previous** and **Next** to read in order. **Contents** returns to the book. When you reopen it, **Continue reading** takes you to the last chapter you opened on this device.
 5. Choose **Export book as Markdown** below the contents to save the chapters together. The file includes the entry text with its original line breaks. Use a workspace backup to transfer attachments and version history.
 
-To use a stotra in a second collection, open the saved entry and choose **Entry options → Add to book**. To correct a verse, choose **Edit**, make the change and choose **Save**. The correction appears in both books and on the original journal date. Choose **Entry options (···) → Version history** to review earlier saves. The save check mark confirms the local copy. Check workspace sync separately if you need the correction on another device.
+To use a stotra in a second collection, open the saved entry and choose **Entry options → Add to book**. To correct a verse, choose **Edit**, make the change and choose **Save**. The correction appears in both books. Only entries shown in your diary appear on the original journal date. Choose **Entry options (···) → Version history** to review earlier saves. The save check mark confirms the local copy. Check workspace sync separately if you need the correction on another device.
 
 ## Removing an entry
 
 | Action | Result |
 | --- | --- |
 | **Reorder** (or **Manage entry**) → **Remove from book** | Removes the title from this table of contents. The journal entry and its places in other books stay available. |
-| **Delete book** | Removes this table of contents. Its entries and their files stay in Journal and any other books. |
+| **Delete book** | Removes this table of contents. Its entries and files remain available. Book-only entries without another book move to **Unfiled**. |
 | **Entry options → Move to Trash** | Hides the entry from the timeline and all its books. Restore it from **Journal → More → Trash** to recover it in its previous positions. |
 | Permanently delete the entry from Trash | Deletes the journal entry and removes its references from every book. |
 

@@ -34,6 +34,7 @@
   <array><dict>
     <key>CFBundleTypeName</key><string>Kritado shared copy</string>
     <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Owner</string>
     <key>LSItemContentTypes</key><array><string>app.kritado.copy</string></array>
   </dict></array>
   <key>CFBundleURLTypes</key>

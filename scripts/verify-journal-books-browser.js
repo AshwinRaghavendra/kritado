@@ -18,13 +18,14 @@ export default async page=>{
   const openBook=async name=>{
     await action('shelf').click();await action('open').filter({hasText:name}).click();
   };
-  const addEntries=async selected=>{
+  const addEntries=async (selected,bookOnly=false)=>{
     await action('add-entries').click();
     const picker=page.locator('#book-entry-picker');
     for(const entry of selected){
       await page.locator('#book-entry-search').fill(entry.title);
       await picker.locator('input[name=entry][value="'+entry.id+'"]').check();
     }
+    if(bookOnly)await picker.locator('input[name=bookOnly]').check();
     await picker.locator('button[type=submit]').click();
     await page.locator('#book-entry-picker').waitFor({state:'hidden'});
   };
@@ -127,6 +128,63 @@ export default async page=>{
     await page.locator('#calendar-range [data-id=day]').click();
     for(const entry of all)await dated(entry.id).waitFor();
     if(JSON.stringify(edited)!==JSON.stringify(await saved()))throw Error('Re-adding an entry through its own menu changed its source record.');
-    return 'Verified ordinary entries in Timeline and Calendar, multi-select across searches, two independent book orders, shared Unicode edits, and removal and re-addition without changing any source record.';
+    await page.getByRole('button',{name:'Journal',exact:true}).click();await shortcut.click();
+    await createBook('Reading notes');
+    await addEntries([saraswati],true);
+    const hidden=(await saved()).find(entry=>entry.id===saraswati.id);
+    const prior=edited.find(entry=>entry.id===saraswati.id);
+    if(!hidden.bookOnly||hidden.body!==edit||JSON.stringify(hidden.history)!==JSON.stringify(prior.history))
+      throw Error('Changing visibility lost the original chapter or its revisions.');
+    if(!await chapter('Saraswati').filter({hasText:'Book only'}).count())throw Error('Hidden chapter missing label.');
+    if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Book actions overflowed at 320 px.');
+    await action('write').click();
+    names.push('Quiet chapter');
+    await page.locator('.journal-title-field:visible').fill('Quiet chapter');
+    await page.locator('.journal-text:visible').fill('Keep this entry in Books.');
+    await page.locator('[data-action=journal-save]:visible').click();await page.locator('[data-action=journal-edit]:visible').waitFor();
+    const quiet=(await saved()).find(entry=>entry.title==='Quiet chapter');
+    if(!quiet?.bookOnly||quiet.targetBookId)throw Error('New chapter visibility or persisted destination was incorrect.');
+    await back();await checkIds([saraswati.id,quiet.id]);
+    await action('shelf').click();await back();
+    await dated(ganapati.id).waitFor();
+    if(await dated(quiet.id).count()||await dated(saraswati.id).count())throw Error('Timeline listed a book-only entry.');
+    await page.evaluate(id=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'showJournalEntry',id}})),quiet.id);
+    await page.locator('#toast-text').filter({hasText:'unavailable'}).waitFor();
+    await dated(ganapati.id).waitFor();
+    await page.getByRole('button',{name:'Calendar',exact:true}).click();
+    await page.locator('#calendar-layer').selectOption('journal');await page.locator('#calendar-range [data-id=day]').click();
+    await dated(ganapati.id).waitFor();
+    if(await dated(quiet.id).count()||await dated(saraswati.id).count())throw Error('Calendar listed a book-only entry.');
+    await page.getByRole('button',{name:'Journal',exact:true}).click();await shortcut.click();
+    await action('open').filter({hasText:'Reading notes'}).click();
+    await action('delete').click();await page.locator('#delete-book').click();
+    await chapter('Quiet chapter').waitFor();
+    if(await chapter('Saraswati').count())throw Error('Unfiled listed a chapter that still belongs to other books.');
+    await chapter('Quiet chapter').click();
+    await page.locator('[data-action=journal-entry-menu]:visible').click();
+    await page.getByRole('button',{name:'Add to book',exact:true}).click();
+    await form.locator('select[name=book]').selectOption({label:first});
+    await form.locator('button[type=submit]').click();await form.waitFor({state:'hidden'});
+    await back();await action('open').filter({hasText:first}).click();
+    await chapter('Quiet chapter').waitFor();
+    await action('arrange').click();await action('remove').and(page.locator('[data-id="'+quiet.id+'"]')).click();
+    await action('shelf').click();await chapter('Quiet chapter').waitFor();
+    if(!(await saved()).find(entry=>entry.id===quiet.id)?.bookOnly)throw Error('Last removal exposed the entry.');
+    await chapter('Quiet chapter').click();
+    await page.locator('[data-action=journal-entry-menu]:visible').click();
+    await page.locator('[data-action=journal-visibility][data-visibility=journal]:visible').click();
+    await back();await back();await dated(quiet.id).waitFor();
+    await dated(quiet.id).click();await page.locator('[data-action=journal-entry-menu]:visible').click();
+    await page.getByRole('button',{name:'Add to book',exact:true}).click();
+    await form.locator('select[name=book]').selectOption({value:''});
+    await form.locator('input[name=bookOnly]').check();await form.locator('button[type=submit]').click();
+    const create=page.locator('#book-name-form');
+    if(!await create.locator('input[name=bookOnly]').isChecked())throw Error('New book lost the requested visibility.');
+    await create.locator('#book-name').fill('Essays');await create.locator('button[type=submit]').click();
+    await create.waitFor({state:'hidden'});await back();
+    if(await dated(quiet.id).count())throw Error('Adding to a new book ignored the visibility choice.');
+    await shortcut.click();await action('open').filter({hasText:'Essays'}).click();
+    await chapter('Quiet chapter').waitFor();
+    return 'Verified shared and book-only entries, ordered Unicode chapters, Calendar and Timeline visibility, atomic save, deletion, removal and refiling from Unfiled.';
   }finally{if(startViewport)await page.setViewportSize(startViewport);}
 }

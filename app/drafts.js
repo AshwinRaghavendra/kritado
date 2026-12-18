@@ -1,5 +1,5 @@
 import {makeJournal,validDay} from './model.js';
-import {journalHistory,MAX_JOURNAL_BODY} from './phase1.js';
+import {journalHistory,MAX_JOURNAL_BODY,validBookId} from './phase1.js';
 
 // Older builds kept drafts in the WebView. It is only read for one-time migration.
 const key='kritado.drafts.v1', limit=900000;
@@ -48,9 +48,9 @@ export function clearLocalDrafts() {
 // Keep only the fields needed to recover an edit and detect conflicting changes.
 // File payloads remain in the platform's protected staging store until Save.
 export function journalDraftSnapshot(pending) {
-  const {id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments}=pending.entry;
+  const {id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments,bookOnly,targetBookId}=pending.entry;
   return {
-    entry:{id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments},
+    entry:{id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments,bookOnly,targetBookId},
     wasSaved:pending.wasSaved,body:pending.body,title:pending.title,formatted:pending.formatted,
     metadata:pending.metadata,stagedFiles:pending.stagedFiles,
     // Only a pending remote deletion needs its own bounded copy of history.
@@ -76,6 +76,10 @@ export function readJournalDraft(key,draft) {
         file.mime.length>255||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(file.id))))return null;
     const snapshot=journalDraftSnapshot(value);
     snapshot.entry=makeJournal(entry.day,{...snapshot.entry,createdZone:entry.createdZone??null});
+    if(entry.targetBookId!==undefined){
+      if(value.wasSaved||!snapshot.entry.bookOnly||!validBookId(entry.targetBookId))return null;
+      snapshot.entry.targetBookId=entry.targetBookId;
+    }
     return snapshot;
   } catch {return null;}
 }

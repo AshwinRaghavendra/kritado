@@ -82,7 +82,9 @@ export const journalDetails = value => ({
 export const MAX_JOURNAL_TASKS = 50;
 
 export function journalMetadata(value) {
+  if(value.bookOnly!=null&&typeof value.bookOnly!=='boolean')throw Error('Invalid journal visibility.');
   return {
+    ...(value.bookOnly?{bookOnly:true}:{}),
     ...(typeof value.title==='string'?{title:text(value.title,160)}:{}),
     ...(Array.isArray(value.tags)?{tags:journalTags(value.tags)}:{}),
     ...(typeof value.formatted==='boolean'?{formatted:value.formatted}:{}),

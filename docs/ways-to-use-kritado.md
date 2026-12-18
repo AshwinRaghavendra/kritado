@@ -2,6 +2,14 @@
 
 Start with **Settings → Home workspace**. Choose **Tasks**, **Journal** or **Tasks + Journal**, then **Save settings**. Switching changes what you see and keeps your saved work. For step-by-step instructions in the app, open **Settings → Help & privacy → Browse feature guide**.
 
+## Get your daily brief
+
+Open **Today → Daily brief** for a live summary. In the Journal workspace, open **Daily brief** from the journal timeline. You only see the parts that belong to your workspace. Open a task or entry to read more, then go back to the brief.
+
+Expand **Plan the rest of your day** for suggestions by list and time. In Calendar, choose a date and **Review** to look back at completed work, decide what to do with open plans or write a reflection. Weekly review stays available.
+
+Opening a brief never creates a journal entry. Choose **Save to journal** to start an editable draft, then **Save** to keep it. [Book-only entries](journal-books.md) stay out of the brief.
+
 ## Organize your lists
 
 On a phone, open **Tasks**. On desktop, use the sidebar. **Inbox** and **All tasks** stay above **My lists**. **More views** includes **Unscheduled**, **Completed** and **Trash**.
@@ -51,7 +59,7 @@ In a journal entry, choose **Edit → Insert** to add a photo or PDF where you a
 | --- | --- |
 | Capture something before you forget it | Add “Call tomorrow at 9am #errands” to Inbox. Review the date and tag Kritado recognizes. On a phone, you can also share text from an email into a task and keep the details in its notes. |
 | Put a booking on your calendar | Share the message or a screenshot to Kritado, or choose **New task → Scan screenshot**. Check the suggested date, local time and reminder. Choose **Review in Calendar after saving** for a separate calendar copy. [Smart Capture](smart-capture.md) |
-| Decide what deserves today’s attention | In **Today**, select **Overdue**, **Due today** or **My picks**. Choose **Plan today** for suggestions. If a filter is active, choose **Show all** first. **Pick for Today** adds a task to your day without moving its plan or deadline. |
+| Decide what deserves today’s attention | In **Today**, select **Overdue**, **Due today** or **My picks**. Choose **Daily brief → Plan the rest of your day** for suggestions. If a filter is active, choose **Show all** first. **Pick for Today** adds a task to your day without moving its plan or deadline. |
 | Follow through on a meeting | In **Tasks + Journal**, save the meeting entry. Select “Send the revised estimate” and choose **Create task** beside the selection. Review the title, list and date, then choose **Create task**. The entry stays linked. |
 | Record progress on a task | Use **Notes** for instructions you’ll need again. For a dated update in **Tasks + Journal**, open the saved task, choose **Write update**, check **Journal date** and choose **Save update**. Open the linked entry from the task, then choose **Back to task** to continue. |
 | Keep a book you can edit | Save each stotra, recipe or essay as a journal entry. Add the entries to a book and arrange them in your own reading order. A correction to an entry appears in every book that includes it. [Books in Journal](journal-books.md) |
@@ -80,7 +88,7 @@ These workflows work offline. Use an installed app for backup and recovery. In t
 | --- | --- |
 | **Review the Inbox one task at a time** | In **Inbox → List actions → Review Inbox**, file a task, pick it for Today or leave it for later. You can undo the last decision or stop. Picking a task keeps its original plan and deadline. |
 | **Create several follow-ups from one entry** | In a saved entry choose **Entry options → Create tasks from lines**. Paste or keep the action lines, review each title and list, then choose **Create linked tasks**. Selecting lines in the entry first prefills the form. |
-| **Find work that fits the time available** | In **Today → Plan today**, enter 20 in **Minutes available**. Include tasks without estimates if you wish. Choose **Open in Search → Save this search** to reuse the filter. |
+| **Find work that fits the time available** | In **Today → Daily brief → Plan the rest of your day**, enter 20 in **Minutes available**. Include tasks without estimates if you wish. Choose **Open in Search → Save this search** to reuse the filter. |
 | **Follow up while waiting for a reply** | Open the task’s **Schedule**, set **Waiting for a reply · Check back on** to Friday and save. It surfaces in Today from Friday. Find all waiting tasks under **Search → Filters → Status**. Clear the check-back date when the reply arrives. |
 | **Read a book straight through** | Choose **Previous** or **Next** while reading. Reopen the same book and choose **Continue reading**. Each book remembers its place on this device. |
 | **Export a whole book in reading order** | Choose **Export book as Markdown** under the contents. The file contains the book title, chapter headings and entry text in reading order, including original verse breaks. |

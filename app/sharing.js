@@ -270,6 +270,7 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
       const suffix=' ('+n+')';name=doc.title.slice(0,(doc.tasks?70:160)-suffix.length)+suffix;
     }
     const root=panel('Review import',input('Name for your copy','name',name,doc.tasks?70:160)+
+      (doc.format==='kritado-book'?'<p class="hint">Chapters will appear in Books only. To include one in your diary, open its entry options and choose Show in journal.</p>':'')+
       (markdown?'<label>Start chapters at<select data-level>'+[['auto','Suggested headings'],['1','Heading 1'],['2','Heading 2'],['3','Heading 3'],['4','Heading 4'],['5','Heading 5'],['6','Heading 6'],['7','Keep as one chapter']].map(([v,t])=>'<option value="'+v+'"'+(markdown.level===v?' selected':'')+'>'+t+'</option>').join('')+'</select></label>':'')+
       (!single&&!doc.tasks&&rows.some(ch=>!ch.day)?'<label>Date for undated entries<input type="date" data-day value="'+escape(markdown?.defaultDay||dayKey())+'"></label>':'')+
       '<div class="copy-items">'+rows.map((row,i)=>'<section data-row="'+i+'">'+(single?'<div class="copy-fields">'+

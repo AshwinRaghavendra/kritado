@@ -1,6 +1,10 @@
 import {dateOf,dayKey} from './model.js';
 
 export const $ = id => document.getElementById(id);
+// Keep the preview within its UTF-16 budget without splitting a surrogate pair.
+export function previewSlice(text,start,end) {
+  return text.slice(start,end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g,'');
+}
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 // Names are selected by the UI. All symbols are bundled in the local document.
 export function icon(name) {

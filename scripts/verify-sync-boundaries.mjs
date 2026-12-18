@@ -60,6 +60,7 @@ for(const change of [
   {key:'task/constructor',fields:null},
   {key:'list/deadlines',fields:{name:'Reserved'}},
   {key:'journal/j:one',fields:{body:'notes'},bodyAt:0},
+  {key:'journal/j:one',fields:{bookOnly:'true'}},
   {key:'task/one',fields:null,revive:true},
   {key:'attachment/one',fields:{file:{chars:4,parts:['misc.txt']}}}
 ])assert.throws(()=>decodeBatch(name,[change]));

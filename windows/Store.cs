@@ -230,7 +230,7 @@ namespace Kritado {
                                 throw new ArgumentException("This task changed outside the reminder. Review the current task.");
                             changed.Add(kind);
                             if(kind=="task")val.Remove("location");
-                            if(kind=="journal"&&JournalTrashed(val))UnpinJournal(id);
+                            if(kind=="journal"&&HideFromWidgets(val))UnpinJournal(id);
                             string content=null,reminder=null;
                             long contentSize=0;
                             if(kind=="attachment")contentSize=InstallAttachment(id,val,out content);
