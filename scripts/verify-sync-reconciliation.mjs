@@ -112,6 +112,81 @@ for(const reverse of [false,true]){
   }
 }
 
+// Independent offline edits are not ordinary undo history. Even when A fills
+// both history budgets, B must be recoverable on either peer and from backup.
+for(const reverse of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),task='task/packing';
+  const cases=[19999,20000,20001,6,7,8],expected=new Map();
+  const date='2026-12-18';
+  a.edit(task,makeTask('Pack',{id:'packing',notes:'Started',due:date,dueTime:'17:30',duration:20}));
+  for(const n of cases){
+    const id='j:cap'+n;
+    a.edit('journal/'+id,makeJournal(date,{id,title:'Harbor',bookOnly:true,body:'Original'}));
+  }
+  await a.sync();await b.sync();
+  a.edit('task/other',makeTask('Advance clock',{id:'other'}));await a.sync();
+  for(const n of cases){
+    const key='journal/j:cap'+n,large=n>8;
+    const body=large?'🌊'+'B'.repeat(n-2):'B';
+    expected.set(key,body);
+    b.edit(key,withJournalBody(b.values.get(key),body));
+    for(let i=1;i<=(large?3:n);i++){
+      const text=large&&i<3?('A'+i).padEnd(30000,'日'):'A'+i;
+      a.edit(key,withJournalBody(a.values.get(key),text));
+    }
+  }
+  const old=a.values.get(task);
+  a.edit(task,auditEdit(old,{...old,title:'New packing list',notes:'Offline A',due:'',dueTime:'',duration:0}));
+  b.edit(task,auditEdit(old,{...old,notes:'Offline B'}));
+  const [first,last]=reverse?[b,a]:[a,b];
+  await first.sync();await last.sync();await first.sync();
+  const cold=client(cloud);
+  await cold.sync({drive:{...cloud.drive,async *pages(){yield [...cloud.files.keys()].reverse();}}});
+  const password='Synthetic history check';
+  const backup=await protectBackup(writeBackup(cold.records()),password);
+  const restored=readBackup(await unlockBackup(backup,password));
+  for(const rows of [a.records(),b.records(),cold.records(),restored]){
+    const records=new Map(rows.map(({kind,value})=>[kind+'/'+value.id,value]));
+    for(const [key,body] of expected){
+      const entry=records.get(key);
+      assert(entry.bookOnly);
+      assert.match(entry.body,/^A[3678]$/);
+      assert.equal(entry.history.filter(h=>h.body===body&&h.title==='Harbor').length,1,key);
+      assert(entry.history.length<=6&&entry.history.reduce((n,h)=>n+h.body.length,0)<=80000);
+    }
+    const version=records.get(task).history.find(h=>h.notes==='Offline B');
+    assert.deepEqual([version.title,version.due,version.dueTime,version.duration],['Pack',date,'17:30',20]);
+    assert(!JSON.stringify(rows).includes('syncEdits'));
+  }
+}
+
+// Seven competing alternatives cannot all fit. Leave the offending batch
+// retryable while still allowing unrelated rows and later resolutions through.
+{
+  const cloud=await workspace(),key='journal/j:full',reader=client(cloud);
+  const source=crypto.randomUUID();
+  await cloud.send(1,[{key,fields:{day:'2026-12-18',type:'entry',created:1,deleted:0,updated:1,body:'Base'},bodyAt:1}],source);
+  const seen=[[1,source]],context={title:'',formatted:false,attachments:[]};
+  const change=(body,at,seen)=>({key,bodyAt:at,fields:{body,updated:at,
+    history:[{syncEdits:{body:{seen,at,context},unchanged:true}}]}});
+  let last;
+  for(let i=0;i<8;i++){
+    const actor=crypto.randomUUID(),version=[i+2,actor];
+    last=await cloud.send(version[0],[change('Edit '+i,i+2,[seen[0],version])],actor);
+    seen.push(version);
+  }
+  await cloud.send(10,[{key:'list/independent',fields:{name:'Other changes'}}]);
+  await assert.rejects(reader.sync(),/Competing edits/);
+  assert(!reader.seen.has(last));
+  assert.equal(reader.values.get(key).history.length,6);
+  assert.equal(reader.values.get('list/independent').name,'Other changes');
+  const resolver=crypto.randomUUID();
+  await cloud.send(11,[change('Resolved',11,[...seen,[11,resolver]])],resolver);
+  await reader.sync();
+  assert(reader.seen.has(last));
+  assert.equal(reader.values.get(key).body,'Resolved');
+}
+
 // A legacy snapshot can arrive before or after a current annotated edit.
 // Earlier unannotated predecessors must stay covered, even on reverse replay.
 for(const reverseTie of [false,true]){

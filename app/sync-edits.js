@@ -3,6 +3,15 @@
 // never on tasks, journal entries or in backups. Only edits after initial creation
 // need metadata. Each writer contributes one clock, independent of edit count.
 const metadata=new WeakMap();
+const journalText=['title','body'],taskText=['title','notes'];
+const textFields=key=>key.startsWith('journal/')?journalText:taskText;
+
+// Context is carried only inside the encrypted edit metadata. Sending an
+// unchanged title as an ordinary field would overwrite a concurrent rename.
+function taskContext(value,field){
+  const {title,notes,planned,due,plannedTime,dueTime,duration}=value;
+  return {...(field==='notes'?{title}:{notes}),planned,due,plannedTime,dueTime,duration};
+}
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const newer=([n,a],[m,b])=>n>m||n===m&&a>b;
 const covers=(seen,[n,a])=>seen.some(([m,b])=>a===b&&m>=n);
@@ -21,13 +30,14 @@ function union(a,b){
 const attach=(rows,edits)=>[{...rows[0],syncEdits:edits},...rows.slice(1)];
 export function encodeEdits(change,base,value,version){
   if(!value||change.revive||!/^(task|journal)\//.test(change.key))return change;
-  const {fields}=change,edits={};
+  const {fields}=change,edits={},keys=textFields(change.key);
   // A normal save explicitly archives the competing snapshots. Acknowledge
   // both halves of those snapshots, even when editing just one field, so an
   // old note never resurfaces later under a title it did not belong to.
-  if(fields.history&&(Object.hasOwn(fields,'title')||Object.hasOwn(fields,'notes')))for(const key of ['title','notes']){
+  if(fields.history&&keys.some(key=>Object.hasOwn(fields,key)))for(const key of keys){
     if(base.edits?.[key]?.others?.length)fields[key]=value[key]??null;
   }
+  if(typeof fields.body==='string')change.bodyAt??=value.updated||value.created||1;
   const wire={...fields};
   if(fields.steps&&base.stamps.steps){
     const old=base.values.steps||[],ordered=sameLayout(old,fields.steps);
@@ -38,9 +48,17 @@ export function encodeEdits(change,base,value,version){
     wire.steps=attach(fields.steps,edits.steps);
   }
   const text={};
-  for(const field of ['title','notes']){
+  for(const field of keys){
     if(!Object.hasOwn(fields,field)||!base.stamps[field]&&!base.stamps.body)continue;
-    text[field]={seen:union(prior(base,field),[version]),at:Date.now()};
+    text[field]={seen:union(prior(base,field),[version]),at:field==='body'?change.bodyAt:Date.now()};
+    if(change.key.startsWith('task/')&&(field==='notes'||!Object.hasOwn(fields,'notes'))){
+      text[field].context=taskContext(value,field);
+    }else if(field==='body'){
+      // Ordinary journal checkpoints can expire. A concurrent body must survive
+      // independently until a writer observes and supersedes both heads.
+      const {title='',formatted=false,attachments=[]}=value;
+      text.body.context={title,formatted,attachments};
+    }
     if(field==='title'&&base.stamps.body&&!Object.hasOwn(fields,'body'))text[field].basis=base.stamps.body;
     edits[field]=text[field];
   }
@@ -72,10 +90,27 @@ export function decodeEdits(change,version,steps,text){
     edits.steps={seen,checks,layout};
   }
   if(text){
-    for(const field of ['title','notes'])if(text[field]){
-      const {at,basis}=text[field];
+    for(const field of textFields(change.key))if(text[field]){
+      const {at,basis,context}=text[field];
       if(!Object.hasOwn(change.fields,field)||!Number.isSafeInteger(at)||at<=0||at>=253402300799000||basis&&!valid(basis))invalid();
       edits[field]={seen:vectors(text[field]),at,basis};
+      if(context!==undefined&&change.key.startsWith('task/')){
+        if(!context||typeof context!=='object')invalid();
+        const snapshot=taskContext(context,field);
+        if((field==='notes'?typeof snapshot.title!=='string'||!snapshot.title.trim()||snapshot.title.length>500:
+            typeof snapshot.notes!=='string'||snapshot.notes.length>40000)||
+          ![snapshot.planned,snapshot.due].every(s=>typeof s==='string'&&(!s||/^\d{4}-\d{2}-\d{2}$/.test(s)))||
+          ![snapshot.plannedTime,snapshot.dueTime].every(s=>typeof s==='string'&&(!s||/^([01]\d|2[0-3]):[0-5]\d$/.test(s)))||
+          !Number.isInteger(snapshot.duration)||snapshot.duration<0||snapshot.duration>1440)invalid();
+        edits[field].context=snapshot;
+      }
+      if(field==='body'){
+        if(at!==change.bodyAt||typeof context?.title!=='string'||context.title.length>160||
+          typeof context.formatted!=='boolean'||!Array.isArray(context.attachments)||
+          !context.attachments.every(id=>typeof id==='string'&&/^[a-zA-Z0-9:_-]{1,100}$/.test(id)))invalid();
+        const {title,formatted,attachments}=context;
+        edits.body.context={title,formatted,attachments};
+      }
     }
     if(text.unchanged===true)delete change.fields.history;
   }
@@ -143,13 +178,13 @@ export function mergeEdit(base,change,field,version){
     if(!stamp||newer(version,stamp))base.stamps.steps=version;
     return true;
   }
-  const contenders=[{version,at:edit.at,basis:edit.basis,value}];
-  if(stamp&&!covers(edit.seen,stamp))contenders.push({version:stamp,at:old?.at||0,basis:old?.basis,value:base.values[field]});
+  const contenders=[{version,at:edit.at,basis:edit.basis,context:edit.context,value}];
+  if(stamp&&!covers(edit.seen,stamp))contenders.push({version:stamp,at:old?.at||0,basis:old?.basis,context:old?.context,value:base.values[field]});
   for(const row of old?.others||[])if(!covers(edit.seen,row.version))contenders.push(row);
   contenders.sort((a,b)=>newer(a.version,b.version)?-1:1);
   const [winner,...others]=contenders;
   base.values[field]=winner.value;base.stamps[field]=winner.version;
-  base.edits[field]={seen,at:winner.at,basis:winner.basis,...(others.length?{others:others.slice(0,6)}:{})};
+  base.edits[field]={seen,at:winner.at,basis:winner.basis,context:winner.context,...(others.length?{others}:{})};
   return true;
 }
 
@@ -165,9 +200,10 @@ export function discardOldEdits(base,tombstone){
 // Keep one recoverable snapshot per competing edit, pairing title with body
 // when the writer changed both. A later normal edit carries history forward.
 export function recoverText(base,value,journal){
-  if(!base.edits?.notes?.others&&!base.edits?.title?.others)return [];
+  const text=journal?'body':'notes';
+  if(!base.edits?.[text]?.others&&!base.edits?.title?.others)return [];
   const copies=new Map();
-  for(const field of ['title','notes'])for(const row of base.edits[field]?.others||[]){
+  for(const field of ['title',text])for(const row of base.edits[field]?.others||[]){
     if(row.value===value[field])continue;
     const [clock,actor]=row.basis||row.version,key=row.version.join('/');
     if(!copies.has(key)){
@@ -177,13 +213,21 @@ export function recoverText(base,value,journal){
       copies.set(key,journal?{at,title,body,formatted:value.formatted,attachments:value.attachments}:
         {at,title,notes,notesComplete:true,planned,due,plannedTime,dueTime,duration});
     }
-    copies.get(key)[field]=row.value??'';
+    Object.assign(copies.get(key),row.context,{[field]:row.value??''});
   }
-  const text=journal?'body':'notes',history=[...(value.history||[])];
   const alternate=[];
   for(const copy of copies.values()){
-    if([...history,...alternate].some(h=>h.title===copy.title&&h[text]===copy[text]))continue;
+    if(alternate.some(h=>sameRevision(h,copy,journal)))continue;
     alternate.push(copy);
   }
   return alternate;
+}
+
+// Equal text can represent different restores (e.g. a date or formatting edit).
+export function sameRevision(a,b,journal){
+  if(a.title!==b.title)return false;
+  if(journal)return a.body===b.body&&!!a.formatted===!!b.formatted&&
+    JSON.stringify(a.attachments||[])===JSON.stringify(b.attachments||[]);
+  return a.notes===b.notes&&a.planned===b.planned&&a.due===b.due&&
+    a.plannedTime===b.plannedTime&&a.dueTime===b.dueTime&&a.duration===b.duration;
 }
