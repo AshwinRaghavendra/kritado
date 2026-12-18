@@ -297,7 +297,7 @@ struct NextUpWidget: Widget {
             .containerBackground(for: .widget) { Color(uiColor: .systemBackground) }
         }
         .configurationDisplayName("Next up")
-        .description("Open the first task in an approved list. Starred tasks come first.")
+        .description("Open the first task in manual order. Unranked tasks follow, oldest first.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

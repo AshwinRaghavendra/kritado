@@ -263,8 +263,22 @@ final class Store {
         AND coalesce(json_extract(payload,'$.deleted'),0)=0 AND coalesce(json_extract(payload,'$.skipped'),0)=0
         """
     private static let widgetOrder = "coalesce(nullif(json_extract(payload,'$.rank'),0),2147483647),coalesce(json_extract(payload,'$.created'),0),id"
-    private func ensureWidgetIndex() throws {
+    private func prepareListWidgets(touched: Set<String> = []) throws -> (permitted: Set<String>, touched: Set<String>) {
+        var permitted = Set<String>()
+        var refresh = touched
+        // An older grant could create the index without updating existing previews.
+        // Empty lists intentionally have no token.
+        for row in try syncRows("SELECT id,first_token='' AND lines<>'' FROM sticky.task_lists") {
+            permitted.insert(row[0])
+            if row[1] == "1" { refresh.insert(row[0]) }
+        }
+        guard !permitted.isEmpty, try syncRows("SELECT 1 FROM sqlite_master WHERE name='widget_order'").isEmpty else {
+            return (permitted, refresh)
+        }
+        // The first grant or task write after upgrade must migrate every legacy preview
+        // in the same transaction that creates the manual-order index.
         try execute("CREATE INDEX IF NOT EXISTS widget_order ON records(json_extract(payload,'$.listId'),\(Self.widgetOrder)) WHERE \(Self.widgetOpen)")
+        return (permitted, permitted)
     }
     private func retireWidgetIndexIfUnused() throws {
         if try syncRows("SELECT 1 FROM sticky.task_lists LIMIT 1").isEmpty {
@@ -331,8 +345,8 @@ final class Store {
                     throw HostError(message: "Choose an existing list.")
                 }
                 try execute("INSERT OR IGNORE INTO sticky.task_lists(id,title,lines) VALUES(?,'','')", [id])
-                try ensureWidgetIndex()
-                _ = try refreshListWidgets([id])
+                let changes = try prepareListWidgets(touched: [id])
+                _ = try refreshListWidgets(changes.touched)
             } else {
                 try execute("DELETE FROM sticky.task_lists WHERE id=?", [id])
                 try retireWidgetIndexIfUnused()
@@ -505,12 +519,7 @@ final class Store {
             var permitted = Set<String>()
             var touched = Set<String>()
             if hasSticky && listsChanged && !replace {
-                permitted = Set(try syncRows("SELECT id FROM sticky.task_lists").map { $0[0] })
-                if !permitted.isEmpty, try syncRows("SELECT 1 FROM sqlite_master WHERE name='widget_order'").isEmpty {
-                    // First task write after upgrading a previously authorized workspace.
-                    try ensureWidgetIndex()
-                    touched = permitted
-                }
+                (permitted, touched) = try prepareListWidgets()
             }
             func trackWidgetChange(_ kind: String, _ id: String, to newList: String? = nil) throws {
                 guard touched.count < permitted.count else { return }

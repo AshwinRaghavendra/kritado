@@ -1,5 +1,5 @@
 import {retiredFields,journalHistory,limitTaskHistory,MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES,validBookId,bookEntryRanks} from './phase1.js';
-import {encodeEdits,decodeEdits,checklistConflict,chooseChecklist,mergeEdit,discardOldEdits,recoverText} from './sync-edits.js';
+import {encodeEdits,decodeEdits,checklistConflict,chooseChecklist,mergeEdit,discardOldEdits,recoverText,sameRevision} from './sync-edits.js';
 import {uploadFile,downloadFile,manifestFor,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
 import {readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
 import {native} from './native.js';
@@ -94,6 +94,9 @@ function validateFields(key,fields){
     if(fields[field]!==null)fields[field]=clean[field];
   }
 }
+function historyFull(){
+  return Object.assign(Error('Sync paused. Competing edits do not fit in version history. Back up both devices before resolving the edits.'),{historyFull:true});
+}
 function shown(key,base){
   const value={...base.values};
   if(key.startsWith('book/')){
@@ -106,18 +109,21 @@ function shown(key,base){
   });
   const journal=key.startsWith('journal/');
   const competing=recoverText(base,value,journal);
+  // A checkpoint that is also an unresolved edit belongs at the front, even
+  // when an ordinary history cap would have dropped it at its old position.
+  const history=(value.history||[]).filter(row=>!competing.some(copy=>sameRevision(row,copy,journal)));
   if(competing.length&&!journal){
-    value.history=limitTaskHistory(value,[...competing,...(value.history||[])]).history;
-    if(competing.some(c=>!value.history.includes(c)))throw Error('Sync paused. The competing notes need more space in Recent edits. Back up both devices and shorten the task.');
+    value.history=limitTaskHistory(value,[...competing,...history]).history;
+    if(competing.some(c=>!value.history.includes(c)))throw historyFull();
   }
   if(journal&&(base.versions||competing.length)){
     // Explicit checkpoints can legitimately share a body after a title or formatting edit.
     // Add distinct bodies retained by sync for concurrent edits and older clients.
-    const history=[...(Array.isArray(value.history)?value.history:[])];
     const savedBodies=new Set([value.body,...history.map(row=>row.body),...competing.map(row=>row.body)]);
     for(const version of base.versions||[])if(!savedBodies.has(version.body))history.push(version);
     history.sort((a,b)=>b.at-a.at);
     value.history=journalHistory([...competing,...history]);
+    if(value.history.length<competing.length)throw historyFull();
   }
   return value;
 }
@@ -188,7 +194,11 @@ function withDeviceMedia(normalized,row){
     if(index===-1)history.push(version);
     else history[index]=version;
   }
-  if(history.length)normalized.history=journalHistory(history.sort((a,b)=>b.at-a.at));
+  if(history.length){
+    // Preserve conflict priority when merging local-only media back in.
+    normalized.history=journalHistory(history);
+    if(normalized.history.length!==history.length)throw historyFull();
+  }
   return normalized;
 }
 // The shadow keeps *all* memberships. The user can remove an entry from the
@@ -295,7 +305,7 @@ function applyFields(base,change,clock,actor,skipSteps=false){
   for(const [field,value] of Object.entries(fields)){
     if(!/^[a-zA-Z][a-zA-Z0-9]{0,48}$/.test(field)||['id','constructor','prototype','attachments','location'].includes(field))throw Error('Unsupported sync field.');
     if(field==='steps'&&skipSteps)continue;
-    if(['steps','title','notes'].includes(field)&&mergeEdit(base,change,field,version))continue;
+    if(['steps','title','notes','body'].includes(field)&&mergeEdit(base,change,field,version))continue;
     const stamp=base.stamps[field];
     if(later(version,stamp)){
       base.values[field]=value;base.stamps[field]=[clock,actor];
@@ -646,6 +656,11 @@ async function repairHistory(state,call,read,save){
     const base=shadow(row);
     base.values=withoutMedia(base.values,missing);
     if(base.versions)base.versions=base.versions.map(v=>withoutMedia(v,missing));
+    const body=base.edits?.body;
+    if(body)for(const edit of [body,...(body.others||[])]){
+      if(edit.context)edit.context=withoutMedia(edit.context,missing);
+      if(typeof edit.value==='string')edit.value=withoutMedia({body:edit.value},missing).body;
+    }
     const shadows=[{key,shadow:JSON.stringify(base)}];
     await save(current,{shadows},[{kind,value:withoutMedia(value,missing)}]);
   }
@@ -809,7 +824,14 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
             kind==='book'&&!row.value&&change.fields?.name)pendingBookMigrations.add(workspace);
           const oldManifest=base.values.file;
           applyFields(base,change,clock,actor);
-          let value=shown(key,base);
+          let value;
+          try{value=shown(key,base);}
+          catch(error){
+            if(!error.historyFull)throw error;
+            // Leave this batch unseen. Later pages may contain a resolving edit.
+            incomplete=true;retryable??=error;
+            continue;
+          }
           if(kind==='book'&&!base.gone){
             const visible=visibleBook(value);
             delete base.hidden;
