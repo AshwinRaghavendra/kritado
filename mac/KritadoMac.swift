@@ -49,7 +49,8 @@ private func copyPath(_ path: String, to output: UnsafeMutablePointer<UInt8>) {
 }
 
 // ABI shared with the .NET helper. Output buffers are 104, 4096 and 32 bytes.
-// 0 success, 1 disabled, 2 denied, 3 unavailable. Never log paths or secrets.
+// 0 success, 1 disabled, 2 denied, 3 unavailable, 4 path too long.
+// Never log paths or secrets.
 @_cdecl("kritado_mac_identity")
 public func kritadoMacIdentity(_ socket: UnsafeMutablePointer<UInt8>,
                                _ client: UnsafeMutablePointer<UInt8>,
@@ -79,7 +80,8 @@ public func kritadoMacIdentity(_ socket: UnsafeMutablePointer<UInt8>,
         guard status == errSecSuccess, let bytes = item as? Data, bytes.count == 32,
               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
         else { return 3 }
-        let path = directory.appendingPathComponent("k.sock").path
+        let path = directory.appendingPathComponent("k").path
+        guard path.utf8.count < 104 else { return 4 }
         guard cleanPath(path, capacity: 104) else { return 3 }
         guard getppid() == pid else { return 2 }
         copyPath(path, to: socket)

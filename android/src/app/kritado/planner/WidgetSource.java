@@ -99,6 +99,13 @@ final class WidgetSource {
     }
     int compare(JSONObject a,JSONObject b,String today){
         int result=Boolean.compare(a.optLong("completed")!=0,b.optLong("completed")!=0);
+        // Both mobile widgets follow the list's manual order, regardless of
+        // temporary sorting in the app. Unranked tasks follow in creation order.
+        if(key.startsWith("list/")){
+            if(result==0)result=Long.compare(rank(a),rank(b));
+            if(result==0)result=Long.compare(a.optLong("created"),b.optLong("created"));
+            return result!=0?result:a.optString("id").compareTo(b.optString("id"));
+        }
         if(result==0&&"today".equals(key))
             result=Boolean.compare(today.equals(b.optString("dailySelection")),today.equals(a.optString("dailySelection")));
         if(result==0)result=Boolean.compare(b.optBoolean("priority"),a.optBoolean("priority"));
@@ -107,6 +114,10 @@ final class WidgetSource {
             result=(da.isEmpty()?"z":da).compareTo(db.isEmpty()?"z":db);
         }
         return result!=0?result:Long.compare(a.optLong("created"),b.optLong("created"));
+    }
+    private static long rank(JSONObject task){
+        long value=task.optLong("rank");
+        return value>0?value:Long.MAX_VALUE;
     }
     private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
     private static final java.util.regex.Pattern NUMBER=java.util.regex.Pattern.compile("\\p{N}");

@@ -44,7 +44,10 @@ internal sealed partial class AssistantClient
             var path = new byte[104];
             var caller = new byte[4096];
             var status = Identity.Read(path, caller, key);
-            if (status != 0) return Error(status switch { 1 => "disabled", 2 => "denied", _ => "unavailable" });
+            if (status != 0) return Error(status switch
+            {
+                1 => "disabled", 2 => "denied", 4 => "socket_path_too_long", _ => "unavailable"
+            });
             var endpoint = new UnixDomainSocketEndPoint(AbsolutePath(path));
             var client = AbsolutePath(caller);
             using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);

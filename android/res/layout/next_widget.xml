@@ -9,8 +9,8 @@
     <TextView android:id="@+id/next_title" android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:gravity="center_vertical" android:textColor="@color/widget_ink"
         android:fontFamily="@font/ubuntu_sans" android:textSize="17sp" android:maxLines="3" android:ellipsize="end"
-        android:text="First open task"/>
+        android:text="Choose a list"/>
     <TextView android:id="@+id/next_context" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:textColor="@color/widget_ink" android:alpha="0.8" android:fontFamily="@font/ubuntu_sans"
-        android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:text="Today"/>
+        android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:text="Tap to configure"/>
 </LinearLayout>

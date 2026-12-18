@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -10,6 +11,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 namespace Kritado {
     // One request at a time. All state transitions run on the UI thread. The
@@ -29,6 +31,9 @@ namespace Kritado {
         bool started,disposed;
         const int RequestLimit=64*1024,ResponseLimit=256*1024;
         static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        [DllImport("kernel32.dll")]
+        static extern bool PeekNamedPipe(SafePipeHandle handle,IntPtr buffer,uint size,
+            IntPtr bytesRead,out uint available,IntPtr bytesLeft);
 
         internal AssistantBridge(Form owner,Store store,string profile,Action<object> emit,Func<bool> busy){
             this.owner=owner;this.store=store;this.profile=profile;this.emit=emit;this.busy=busy;
@@ -113,7 +118,7 @@ namespace Kritado {
             }
             if(!data.ContainsKey("assistantTicket"))return;
             if(String.IsNullOrEmpty(ticket)||ticket!=Store.Read(data,"assistantTicket")||
-                DateTime.UtcNow>=deadline||!AssistantIdentity.Unlocked()||!data.ContainsKey("assistantState")||Store.Flag(data,"replace"))
+                !Waiting(listener)||!AssistantIdentity.Unlocked()||!data.ContainsKey("assistantState")||Store.Flag(data,"replace"))
                 throw new ArgumentException("Assistant access expired.");
         }
         internal bool Reply(Dictionary<string,object> data){
@@ -181,6 +186,51 @@ namespace Kritado {
             throw new InvalidDataException();
         }
         static object Error(string code){return new{ok=false,error=code};}
+
+        // After the single request frame the client only waits for its reply.
+        // IsConnected alone stays true after a peer leaves until the next I/O.
+        bool Waiting(NamedPipeServerStream pipe){
+            uint available;
+            return pipe!=null&&pipe==listener&&DateTime.UtcNow<deadline&&
+                PeekNamedPipe(pipe.SafePipeHandle,IntPtr.Zero,0,IntPtr.Zero,out available,IntPtr.Zero)&&available==0;
+        }
+        bool CanPair(NamedPipeServerStream pipe){
+            return Waiting(pipe)&&owner.Visible&&owner.WindowState!=FormWindowState.Minimized&&AssistantIdentity.Unlocked();
+        }
+        async Task<bool> Confirm(NamedPipeServerStream pipe,string label,string client){
+            if(!CanPair(pipe))return false;
+            // Modeless so closing the app or disconnecting in Settings still
+            // works. Never wait on a native message box after the peer exits.
+            using(var prompt=new Form{Text="Kritado assistant access",Font=owner.Font,ShowInTaskbar=false,
+                StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
+                MaximizeBox=false,MinimizeBox=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink}){
+                var width=Math.Min(Screen.FromControl(owner).WorkingArea.Width-96,Math.Max(380,owner.Font.Height*26));
+                var content=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+                    Padding=new Padding(16),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink};
+                content.Controls.Add(new Label{AutoSize=true,UseMnemonic=false,MaximumSize=new System.Drawing.Size(width,0),
+                    Text="Connect “"+label+"” to this program?"});
+                content.Controls.Add(new TextBox{Width=width,Height=owner.Font.Height*4,
+                    ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Text=client,TabStop=false});
+                content.Controls.Add(new Label{AutoSize=true,UseMnemonic=false,MaximumSize=new System.Drawing.Size(width,0),
+                    Text="Allow only if you started this connection. Any assistant using this program can use the permissions you chose and send data to its provider."});
+                var buttons=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Anchor=AnchorStyles.Right};
+                var cancel=new Button{AutoSize=true,Text="Cancel"};
+                var allow=new Button{AutoSize=true,Text="Allow"};
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(allow);
+                content.Controls.Add(buttons);
+                prompt.Controls.Add(content);
+                prompt.AcceptButton=cancel;
+                prompt.CancelButton=cancel;
+                var answer=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                cancel.Click+=(s,e)=>answer.TrySetResult(false);
+                allow.Click+=(s,e)=>answer.TrySetResult(true);
+                prompt.FormClosed+=(s,e)=>answer.TrySetResult(false);
+                prompt.Show(owner);
+                while(!answer.Task.IsCompleted&&CanPair(pipe))await Task.WhenAny(answer.Task,Task.Delay(150));
+                return answer.Task.IsCompleted&&answer.Task.Result&&CanPair(pipe);
+            }
+        }
         async Task<object> Handle(NamedPipeServerStream pipe,string client,Dictionary<string,object> frame){
             string id=Store.Read(frame,"connectionId"),label;
             if(!grants.TryGetValue(id,out label)||client!=Store.Read(frame,"client"))return Error("denied");
@@ -192,28 +242,29 @@ namespace Kritado {
             string key=Store.Read(frame,"credential"),binding=store.AssistantState(id);
             if(binding==null){
                 if(key!=""||!owner.Visible||owner.WindowState==FormWindowState.Minimized)return Error("pair_in_app");
-                var answer=MessageBox.Show(owner,
-                    "Connect this program to “"+label+"”?\n\n"+client+
-                    "\n\nOnly approve if you just started this connection. Any assistant using this program may use its permissions and send data to its provider.",
-                    "Kritado assistant access",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2);
-                if(answer!=DialogResult.Yes||pipe!=listener||!AssistantIdentity.Unlocked()||DateTime.UtcNow>=deadline||
+                var approved=await Confirm(pipe,label,client);
+                if(DateTime.UtcNow>=deadline)return Error("timeout");
+                if(!approved||!CanPair(pipe)||busy()||
                     client!=AssistantIdentity.VerifiedClient(pipe.SafePipeHandle))return Error("denied");
                 var bytes=new byte[32];
                 using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);
                 key=Convert.ToBase64String(bytes);
                 var file=AssistantIdentity.KeyPath(profile,id);
                 File.WriteAllBytes(file,ProtectedData.Protect(bytes,AssistantIdentity.Digest(id+"\n"+client),DataProtectionScope.CurrentUser));
-                try{store.BindAssistant(id,Binding(id,client,key));}
+                try{
+                    if(!CanPair(pipe)){File.Delete(file);return Error("denied");}
+                    store.BindAssistant(id,Binding(id,client,key));
+                }
                 catch{File.Delete(file);throw;}
             }else if(key.Length!=44||!Equal(binding,Binding(id,client,key)))return Error("denied");
 
             if(busy()||listener!=pipe)return Error("busy");
-            if(DateTime.UtcNow>=deadline)return Error("timeout");
+            if(!Waiting(pipe))return Error("timeout");
             var completion=new TaskCompletionSource<object>();
             pending=completion;ticket=Guid.NewGuid().ToString("D");
             emit(new{@event="assistant",ticket=ticket,connectionId=id,request=request});
-            var wait=deadline-DateTime.UtcNow;
-            if(wait<=TimeSpan.Zero||await Task.WhenAny(completion.Task,Task.Delay(wait))!=completion.Task)return Error("timeout");
+            while(!completion.Task.IsCompleted&&Waiting(pipe))await Task.WhenAny(completion.Task,Task.Delay(150));
+            if(!completion.Task.IsCompleted)return Error("timeout");
             return await completion.Task;
         }
         static string Binding(string id,string client,string key){

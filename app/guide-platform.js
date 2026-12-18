@@ -174,7 +174,7 @@ export const platformLessons = [
     id: 'ios-task-widget', title: 'Show a task list on the iPhone or iPad Home Screen', requires: ['tasks', 'ios'],
     steps: [
       'Open a named list → List actions → Task list widget → Allow this list.',
-      'Add Task list or Next up from the widget gallery. Choose Edit Widget and select the allowed list. Next up shows just the first open task.',
+      'Add Task list or Next up from the widget gallery. Choose Edit Widget and select the allowed list. Next up follows manual order, then oldest first.',
       'To stop sharing titles, reopen Task list widget in the list and choose Remove from widget choices.'
     ]
   },
@@ -189,7 +189,8 @@ export const platformLessons = [
     id: 'android-task-widget', title: 'Keep a live list on the Android Home Screen', requires: ['tasks', 'android'],
     steps: [
       'Open Settings → Widgets. Choose Task list for a checklist or Next up for just the first open task.',
-      'In the widget configuration, choose Today, a list or a saved filter. Complete an item from the widget or open it in Kritado.'
+      'Tap Choose a list on the widget and save Today, a named list or a saved filter. Named lists follow manual order, then oldest first.',
+      'For a specific list, open it and choose List actions → Task list widget. Complete an item from the widget or open it in Kritado.'
     ]
   },
   {

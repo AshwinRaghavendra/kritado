@@ -27,7 +27,7 @@ import {showJournalViewer} from './journal-viewer.js';
 import {mediaParts,mediaToken,mediaFileIds,insertMedia,mediaText} from './journal-media.js';
 import {journalArticle, journalBodyHtml, journalDetailsText, journalHtml, sharedJournalArticle} from './journal-format.js';
 import {createSharing} from './sharing.js';
-import {createJournalBooks,chapterTitle} from './books.js';
+import {createJournalBooks,chapterTitle,newlyReadableChapters} from './books.js';
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
@@ -105,7 +105,7 @@ const preferences = () => {
 };
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
-let assistantAvailable=false,projectBookIds=[],assistantModule;
+let assistantAvailable=false,projectBookIds=[],bookGrants=[],assistantModule;
 let isMac=false;
 const mobileHaptics=()=>isAndroid||(isIOS&&!isMac);
 const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
@@ -371,7 +371,7 @@ function mountEditor(form, key, label, incoming=false) {
   editor={form,key,label,baseline:JSON.stringify(initial),last:null};
   if(form.id==='task-form'){
     editor.source=data.task.get(form.dataset.id);
-    editor.original=structuredClone(initial);
+    if(!form.recovery)editor.original=structuredClone(initial);
   }
   const saved=drafts.get(key)?.snapshot;
   if(saved?.values) {
@@ -379,7 +379,7 @@ function mountEditor(form, key, label, incoming=false) {
     if(form.id==='task-form') {
       if(saved.changes)form.taskChanges=structuredClone(saved.changes);
       if(Array.isArray(saved.steps))$('step-rows').innerHTML=saved.steps.filter(step=>typeof step?.text==='string').slice(0,200).map(stepRow).join('');
-      reviewTaskDraft(form,initial,saved);
+      if(!form.recovery)reviewTaskDraft(form,initial,saved);
     }
     editor.last=JSON.stringify(readEditor(form));
   } else if(incoming)stashEditor();
@@ -452,7 +452,7 @@ function openDraft(key) {
   } else if(key.startsWith('task:')) {
     const id=key.slice(5);
     if(data.task.has(id))openTask(id);
-    else notify('This task is no longer in the workspace.');
+    else openTask(id,false,null,null,makeTask(drafts.get(key).label||'Recovered task'));
   } else if(key.startsWith('share:'))openSharedContent(key);
   else if(key==='capture'||key.startsWith('capture:'))openCapture(false,null,key);
 }
@@ -491,13 +491,14 @@ function applyTheme() {
 }
 systemDark.addEventListener('change',applyTheme);
 
-function notify(message, callback) {
+function notify(message, callback, actionLabel='Undo') {
   clearTimeout(toastTimer);
   // A modal makes the rest of the document inert, including its Undo button.
   const toast=$('toast'), host=$('sheet').open?$('sheet'):document.body;
   if(toast.parentElement!==host)host.append(toast);
   undo = callback || null;
   $('toast-text').textContent = message;
+  $('toast-undo').textContent = actionLabel;
   $('toast-undo').hidden = !undo;
   $('toast').hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; undo = null; }, callback ? 10000 : 4200);
@@ -716,6 +717,16 @@ async function work(fn, form) {
 }
 
 async function persist(upsert = [], drop = [], assistant) {
+  if(!assistant&&bookGrants.length){
+    const changes=newlyReadableChapters(data,upsert,bookGrants);
+    if(changes.length){
+      const detail=changes.map(b=>'“'+b.name+'” · '+b.count+(b.count===1?' entry':' entries')+' → '+[...b.clients].join(', '));
+      if(!confirm('Allow these assistants to read the full text and future edits?\n\n'+detail.join('\n')+
+        '\n\nConnected tools may send this text to their provider.')){
+        throw new DOMException('Cancelled. Book access is unchanged.','AbortError');
+      }
+    }
+  }
   try {
     await commitWorkspace(upsert, drop, (previous,next)=>journal.recordChanged(previous,next),assistant);
     cloudSync.schedule();
@@ -1171,7 +1182,7 @@ function openSelection(rows,scope) {
 function todayAttention(groups){
   const filters=Object.entries(attentionLabels).map(([key,label])=>
     '<button type="button" data-action="today-filter" data-id="'+key+'" aria-label="'+label+' · '+groups[key].length+'" aria-pressed="'+(todayFilter===key)+'" aria-controls="agenda-content">'+
-    '<strong>'+groups[key].length+'</strong><span>'+label+'</span></button>').join('');
+    '<span>'+label+'</span><strong>'+groups[key].length+'</strong></button>').join('');
   return '<div class="today-counts" role="group" aria-label="Today task filters">'+filters+'</div><div class="today-choices">'+
     (todayFilter==='all'?'<button class="quiet" data-action="suggest-today">Daily brief</button>':
       '<button class="quiet" data-action="today-filter" data-id="all">Show all</button>')+'</div>';
@@ -1236,7 +1247,7 @@ function renderAgenda(visible,forecast,summaryIndex) {
     state.scope==='inbox'?'<button data-action="review-inbox">Review Inbox</button>':'',
     state.scope==='completed' ? '<button data-action="repeat-cleanup">Clean up completed repeats</button>' : '',
     todayMenu ? '<button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list'+(groupToday()?icon('check'):'')+'</button>' : '',
-    isList&&installedApp&&!isMac?'<button data-action="widget">Task list widget</button>':'',
+    isList&&installedApp&&!isMac?'<button data-action="widget" data-id="'+escape(state.scope)+'">Task list widget</button>':'',
     selectedSection()?'<button data-action="section-new">Add section to list</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
@@ -1316,11 +1327,11 @@ function renderAgenda(visible,forecast,summaryIndex) {
         (matching.length>state.limit?'<button class="quiet more" data-action="more">Show more</button>':'');
     } else if(todayMenu&&todayFilter!=='all'){
       const empty={overdue:'No overdue tasks.',due:'No tasks due today.',picks:'You haven’t picked any tasks for today.'};
-      groups=section(attentionLabels[todayFilter],matching,empty[todayFilter],'','agenda');
+      groups=section(attentionLabels[todayFilter],matching,empty[todayFilter],'','agenda','',0);
     } else {
-      groups=(late.length?section('Overdue',late,'','urgent','agenda'):'')+
-        (todayMenu&&due.length?section(dueHeading,due,'','urgent','agenda'):'')+
-        (picks.length?section(picksHeading,picks,'','','agenda'):'')+
+      groups=(late.length?section('Overdue',late,'','urgent','agenda','',todayMenu?0:late.length):'')+
+        (todayMenu&&due.length?section(dueHeading,due,'','urgent','agenda','',dueHeading==='Due today'?0:due.length):'')+
+        (picks.length?section(picksHeading,picks,'','','agenda','',picksHeading==='My picks'?0:picks.length):'')+
         (!todayMenu&&due.length?section(date===now()?'Due today':'Due this day',due,'','urgent','agenda'):'')+
         (planned.length||(!todayMenu&&!total)?section('Planned',planned,'No tasks planned for this day.','','agenda'):'')+
         (reminders.length?section('Reminders',reminders,'','','agenda'):'')+
@@ -2491,8 +2502,10 @@ async function showStickyNote(id,enabled) {
   dialog(sheetHeader('Sticky note')+
     '<p class="plan-title">'+escape(entry.title||longDate(entry.day))+'</p>'+
     '<p>'+(enabled?'Add Kritado’s Sticky note from the widget gallery. Edit the widget to choose this entry.':
+      isAndroid?'Your Home Screen will show '+(style.titleOnly?'only the title or date.':'the title or date and a short excerpt.')+
+        ' Change this in Settings → Widgets → Sticky note appearance.':
       'Your '+surface+' will show the title and, unless hidden, an excerpt.')+'</p>'+
-    (enabled?'':feedback.stickyControls(style))+
+    (enabled||isAndroid?'':feedback.stickyControls(style))+
     '<div class="journal-actions"><button type="button" class="'+(enabled?'quiet':'primary')+'" data-action="journal-pin" data-id="'+
     escape(id)+'" data-enable="'+String(!enabled)+'">'+label+'</button></div>'+formError(),'sheet-title');
 }
@@ -2627,21 +2640,26 @@ function inBook(id) {
 async function openJournalEntryMenu(id,selection) {
   await journal.queue;
   const entry=journalSource(id);
+  const sharing=entry.bookOnly?[]:newlyReadableChapters(data,[put('journal',{...entry,bookOnly:true})],bookGrants);
   dialog(sheetHeader('Entry options',journalKind(entry))+'<form id="journal-date-form" data-id="'+escape(id)+'">'+
+    '<div class="journal-actions"><details class="entry-date"><summary>'+icon('calendar-days')+'Change date</summary>'+
     '<div class="entry-date-controls"><label>Entry date<input type="date" name="day" required value="'+escape(entry.day)+'"></label>'+
-    '<button type="submit" class="outline">Change date</button></div>'+recordStamp('Recorded',entry)+
-    (entry.bookOnly||inBook(id)?'<div class="book-visibility"><button type="button" class="quiet" data-action="journal-visibility" data-id="'+escape(id)+
-      '" data-visibility="'+(entry.bookOnly?'journal':'books')+'">'+(entry.bookOnly?'Show in journal':'Keep in books only')+'</button>'+
-      '<p class="hint">'+(entry.bookOnly?'Only in Books. Show it in your diary on its original date.':'Remove from your diary, search and widgets. Keep it in all its books.')+'</p></div>':'')+
-    '<div class="journal-actions">'+
+    '<button type="submit" class="outline">Apply date</button></div>'+recordStamp('Recorded',entry)+'</details>'+
     '<button type="button" class="quiet" data-action="journal-history" data-id="'+escape(id)+'">'+icon('calendar-clock')+'Version history'+(entry.history?.length?' ('+entry.history.length+')':'')+'</button>'+
+    '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">'+icon('templates')+'Save as template</button></div>'+
+    '<h3>Organize</h3><div class="journal-actions">'+
     '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">'+icon('book-open')+'Add to book</button>'+
+    (entry.bookOnly||inBook(id)?'<div class="book-visibility"><button type="button" class="quiet" data-action="journal-visibility" data-id="'+escape(id)+
+      '" data-visibility="'+(entry.bookOnly?'journal':'books')+'">'+icon('notebook-pen')+(entry.bookOnly?'Show in journal':'Keep in books only')+'</button>'+
+      '<p class="hint">'+(entry.bookOnly?'Return to the timeline on its original date.':'Hide from your timeline, search and widgets.')+
+      (sharing.length?' This would let '+escape([...new Set(sharing.flatMap(b=>[...b.clients]))].join(', '))+' read this entry.':'')+'</p></div>':'')+
     (preferences().home==='both'?'<button type="button" class="quiet" data-action="journal-create-task" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">'+icon('plus')+'Create follow-up task</button>':'')+
     (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">'+icon('list-checks')+'Create tasks from lines</button>':'')+
+    '</div><h3>Share</h3><div class="journal-actions">'+
     '<button type="button" class="quiet" data-action="share-entry-copy" data-id="'+escape(id)+'" data-selection="'+escape(journalEditingId===id?'':selection)+'">'+icon('arrow-up-right')+'Share a copy</button>'+
     '<button type="button" class="quiet" data-action="'+(installedApp?'journal-pdf-options':'journal-print')+'" data-id="'+escape(id)+'">'+icon('file')+'Print / PDF</button>'+
     (installedApp&&!isMac&&!entry.bookOnly?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">'+icon('sticky-note')+'Sticky note</button>':'')+
-    '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">'+icon('templates')+'Save as template</button>'+
+    '</div><div class="journal-actions entry-trash">'+
     '<button type="button" class="quiet danger" data-action="journal-delete" data-id="'+escape(id)+'">'+icon('trash-2')+'Move to Trash</button></div>'+
     formError()+'</form>','sheet-title');
 }
@@ -3612,17 +3630,18 @@ async function movePlannedTask(id,date,scope='plan',shiftAlerts=false){
     await commit([put('task',auditEdit(current,restored))]);notify('Reschedule undone');
   });
 }
-function openTask(id, showJournal=false,trigger,returnPage) {
-  const saved=data.task.get(id); if(!saved)return;
+function openTask(id, showJournal=false,trigger,returnPage,recovery) {
+  const saved=recovery||data.task.get(id); if(!saved)return;
   const resultsPage=returnPage||keepResults(trigger)||($('sheet').open&&$('task-form')?.dataset.id===id?$('task-form').resultsPage:null);
   const t=localPlan(saved);
   const d=taskDetails(t);
   const repeatLabels={none:'Never',daily:'Daily',weekdays:'Weekdays',weekly:'Weekly',monthly:'Monthly',yearly:'Yearly'};
   const steps=t.steps.map((s,i)=>stepRow(s,i)).join('');
-  dialog(sheetHeader(t.deleted?'Task in Trash':t.completed?'Completed task':'Edit task')+
+  dialog(sheetHeader(recovery?'Recover task':t.deleted?'Task in Trash':t.completed?'Completed task':'Edit task')+
     '<form id="task-form" class="task-fields" data-id="'+escape(t.id)+'"><label class="sr-only" for="task-title">Task title</label>'+
+    (recovery?'<p class="hint">The original task is gone. Review the edits in this draft and save them as a new task.</p>':'')+
     '<textarea name="title" id="task-title" rows="1" required maxlength="500">'+escape(t.title)+'</textarea>'+
-    taskJournal(t)+
+    (recovery?'':taskJournal(t))+
     '<label>Notes<textarea name="notes" rows="2" maxlength="40000" placeholder="Instructions or details">'+escape(t.notes)+'</textarea></label>'+noteLinks(t.notes)+
     '<details id="task-note-format"><summary>Format notes</summary><div class="settings-controls">'+journalFormatButtons(id,'note-format')+'</div><div class="journal-reading" id="note-preview"></div></details>'+
     '<details id="task-checklist" class="task-disclosure"><summary>'+icon('list-checks')+'Checklist</summary><div id="step-rows">'+steps+'</div>'+
@@ -3676,8 +3695,12 @@ function openTask(id, showJournal=false,trigger,returnPage) {
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
       (isWindows?'<button type="button" class="quiet" data-action="enable-task-links">Enable task links on Windows</button>':'')+
       (!isIOS?'<button type="button" class="quiet" data-action="copy-task-link" data-id="'+escape(id)+'">Copy task link</button>':'')+'<button type="button" class="quiet" data-action="template-save">Save as template</button><button type="button" class="quiet" data-action="duplicate">Duplicate</button><button type="button" class="quiet danger" data-action="trash" data-id="'+escape(t.id)+'">Move to Trash</button>')+'</div>'+
-    recordStamp('Created',t)+'</div></details>'+formError()+formActions('Save changes')+'</form>','sheet-title');
+    recordStamp('Created',t)+'</div></details>'+formError()+formActions(recovery?'Save as new task':'Save changes')+'</form>','sheet-title');
   const form=$('task-form');
+  if(recovery){
+    form.recovery=recovery;
+    form.querySelectorAll('.task-secondary,.notes-export,[data-action=toggle-today],[data-action=plan-task],[data-action=calendar-handoff],[data-action=skip-occurrence],[data-action=subtask-add],[data-action=capture-photo],[data-action=capture-voice]').forEach(el=>el.remove());
+  }
   if(resultsPage){
     form.resultsPage=resultsPage;
     const title=$('sheet-title');
@@ -3696,7 +3719,7 @@ function openTask(id, showJournal=false,trigger,returnPage) {
   const inherited=parent&&scopedActive(parent)&&!t.deleted&&!t.skipped
     ?listSummary(tasks(),data.list).membership.get(parent.id):undefined;
   updateSections(form,d.section);
-  mountEditor(form,'task:'+t.id,t.title);
+  mountEditor(form,'task:'+id,t.title);
   const titleField=form.elements.title;
   if(!CSS.supports('field-sizing','content')){
     const fit=()=>{titleField.style.height='auto';titleField.style.height=titleField.scrollHeight+'px';};
@@ -3803,7 +3826,7 @@ function repeatPreview(){
     field.hidden=frequency==='none'||(field.classList.contains('repeat-days')&&frequency!=='weekly');
     for(const input of field.querySelectorAll('input,select'))input.disabled=field.hidden;
   }
-  const temp=fieldsFromForm(form,data.task.get(form.dataset.id)),next=nextOccurrence(temp);
+  const temp=fieldsFromForm(form,form.recovery||data.task.get(form.dataset.id)),next=nextOccurrence(temp);
   $('repeat-preview').textContent=temp.repeatPaused?'Repeat paused.':next?'Next after completion · '+showDate(next.due||next.planned||next.seed):'No further occurrences.';
 }
 function showTaskScope(id,section,focusHeading){
@@ -4277,6 +4300,7 @@ function settingsDialog(route){
 function refreshAssistantBooks(access){
   // Grants are local. Membership can change independently on another device.
   const grants=access?.enabled?access.connections:[];
+  bookGrants=grants.filter(g=>g.bookId);
   const muted=new Set(grants.filter(g=>g.muted).map(g=>g.bookId));
   projectBookIds=[...new Set(grants.map(g=>g.bookId).filter(id=>id&&!muted.has(id)))];
   return projectBookIds;
@@ -4288,13 +4312,13 @@ async function assistantAvailability(){
     isMac=info?.mac===true;
     assistantAvailable=!!info?.available;
     refreshAssistantBooks(assistantAvailable&&info.state?JSON.parse(info.state):null);
-  }catch{assistantAvailable=false;projectBookIds=[];}
+  }catch{assistantAvailable=false;refreshAssistantBooks(null);}
 }
 function assistants(){
   return assistantModule??=import('./assistant-ui.js').then(({assistantPanel})=>assistantPanel({
     data,native,commit,notify,work,refresh:refreshAssistantBooks,carry:()=>preferences().carry!=='hide',
-    busy:(undoing,rows)=>!!(journalEditingId||editor||!state.ready||
-      rows.some(r=>r.kind==='journal'&&journal.pending.has(r.value.id))||
+    busy:(undoing,rows)=>!!(journalEditingId||editor||!state.ready||!draftsReady||
+      rows.some(r=>r.kind==='journal'?journal.pending.has(r.value.id):r.kind==='task'&&taskInUse(r.value.id,undoing))||
       $('sheet').open&&(!undoing||!$('assistant-panel'))),
     draw:html=>settingsDialog('assistant-access')(sheetHeader('Assistant access')+html,'sheet-title')
   }));
@@ -4556,7 +4580,9 @@ function widgetSettings(){
 function openSettings() {
   const pref=preferences();
   dialog(settingsTrail+sheetHeader('Settings')+'<form id="settings-form"><h3 class="settings-group">Preferences</h3><div class="settings-home">'+homeField(pref.home)+'</div>'+
-    settingsSection('appearance','Appearance')+'<div class="settings-fields"><div class="appearance-preview"><strong>Water the balcony herbs</strong><small>Due today · 5 PM</small><p>The first two leaves opened this morning.</p></div><fieldset class="color-field"><legend>Color theme <span id="settings-palette-name"></span></legend><div class="palettes">'+
+    settingsSection('appearance','Appearance')+'<div class="settings-fields"><div class="appearance-preview" role="img" aria-label="Preview of selected and completed tasks and a journal entry">'+
+    '<strong>'+icon('circle')+'Water the herbs</strong><s>'+icon('circle-check')+'Plant the basil</s><p>'+icon('book-open')+'Two new leaves this morning.</p></div>'+
+    '<fieldset class="color-field"><legend>Color theme <span id="settings-palette-name"></span></legend><div class="palettes">'+
     Object.entries(APP_PALETTES).map(([key,name])=>'<label class="palette-choice" data-palette="'+key+'" title="'+escape(name)+'">'+
       '<input type="radio" name="palette" value="'+key+'"'+checked(key===pref.palette)+'>'+
       '<span class="palette-swatch" aria-hidden="true"></span><span class="sr-only">'+escape(name)+'</span></label>').join('')+'</div></fieldset>'+
@@ -4615,7 +4641,7 @@ function openSettings() {
   const form=$('settings-form');
   form.elements.completionSound.value=feedback.sound();
   form.elements.completionSound.addEventListener('change',event=>{
-    feedback.prepareSound(event.target.value);feedback.playSound(event.target.value);
+    void feedback.playSound(feedback.prepareSound(event.target.value)).catch(()=>{});
   });
   for(const detail of form.querySelectorAll('.notes-export'))detail.querySelector('summary').dataset.action='settings-detail';
   setupSettingsChoices(form);
@@ -4999,6 +5025,42 @@ async function reload(fromHome=false){
   if(fromHome)applyHome();
   state.ready=true;render();
 }
+function taskInUse(id,removing){
+  if(!draftsReady||drafts.has('task:'+id)||editor?.source?.id===id)return true;
+  if(!removing)return false;
+  if(preferences().focus?.taskId===id)return true;
+  for(const {entry,metadata} of journal.pending.values()){
+    if((metadata?.taskIds||entry.taskIds)?.includes(id))return true;
+  }
+  return false;
+}
+function safeOccurrence(next){
+  return !taskInUse(next.id,true)&&disposableOccurrence(next,data.task,data.journal);
+}
+function undoCapture(created,fileId){
+  // Take a snapshot of the committed values, including normalized metadata.
+  const tasks=created.map(t=>structuredClone(data.task.get(t.id)));
+  const file=fileId&&structuredClone(data.attachment.get(fileId));
+  return async()=>{
+    const ids=new Set(tasks.map(t=>t.id)),linked=new Set();
+    for(const {parentId,nextId} of data.task.values()){
+      if(ids.has(parentId))linked.add(parentId);
+      if(ids.has(nextId))linked.add(nextId);
+    }
+    for(const entry of data.journal.values())for(const id of entry.taskIds||[])if(ids.has(id))linked.add(id);
+    const blocked=tasks.find(t=>linked.has(t.id)||taskInUse(t.id,true)||!sameValue(data.task.get(t.id),t));
+    if(blocked){
+      const current=data.task.get(blocked.id);
+      notify('This capture changed or is in use. Nothing was removed.',current?()=>openTask(current.id):null,'Open task');
+      return;
+    }
+    if(fileId&&(!file||!sameValue(file,data.attachment.get(fileId))||assetUsed(fileId,tasks[0].id))){
+      notify('The file changed or is in use. Nothing was removed.');return;
+    }
+    await commit([], [...tasks.map(t=>remove('task',t.id)),...(fileId?[remove('attachment',fileId)]:[])]);
+    notify('Capture undone');
+  };
+}
 async function toggleComplete(id,button){
   const t=data.task.get(id);if(!t||t.deleted||t.skipped)return;
   if(t.completed){
@@ -5010,26 +5072,26 @@ async function toggleComplete(id,button){
       original.created=t.completed;
       if(next.createdZone)original.createdZone=next.createdZone;
       else delete original.createdZone;
-      safe=disposableOccurrence(original,data.task,data.journal);
+      safe=safeOccurrence(original);
     }
     const updated={...t,...completionFields(0),nextId:''};
     await commit([put('task',updated)],safe?[remove('task',next.id)]:[]);
     notify('Task reopened');return;
   }
-  if(button)feedback.prepareSound();
   await advanceTask(t,false,false,button);
 }
 async function advanceTask(t,skip,fromReminder=false,button){
+  const cue=button&&feedback.prepareSound();
   const {after,next}=advanceOccurrence(t,data.task,skip);
   const update=put('task',after);
   if(fromReminder)update.fromReminder=true;
   await persist([update,...(next?[put('task',next)]:[])]);
-  if(button)feedback.finishCompletion(button,render,mobileHaptics());
+  if(button)feedback.finishCompletion(button,render,mobileHaptics(),cue);
   else render();
   notify(skip?'Occurrence skipped':next?'Done · next occurrence scheduled':'Task completed',async ()=>{
     const restored=undoTaskChange(t,after,data.task.get(t.id));
     if(!restored){notify('Task changed since completion');return;}
-    await commit([put('task',restored)],next&&disposableOccurrence(next,data.task,data.journal)?[remove('task',next.id)]:[]);
+    await commit([put('task',restored)],next&&safeOccurrence(next)?[remove('task',next.id)]:[]);
     notify('Completion undone');
   });
 }
@@ -5091,7 +5153,7 @@ async function applyRepeatCleanup(exportOnly){
   });
 }
 function paintTaskChanges(form){
-  const changes=taskChanges(form),task=data.task.get(form.dataset.id);
+  const changes=taskChanges(form),task=form.recovery||data.task.get(form.dataset.id);
   $('task-files').innerHTML=taskFileIds(task,changes).map(id=>{
     const staged=changes.files.find(file=>file.id===id), name=staged?.name||data.attachment.get(id)?.name||'Attachment';
     return '<div class="file-row">'+(staged?'<span>'+escape(name)+' · Added to draft</span>':'<button type="button" class="quiet" data-action="attachment-open" data-id="'+escape(id)+'">'+escape(name)+'</button>')+
@@ -5101,7 +5163,7 @@ function paintTaskChanges(form){
 }
 function taskChangesChanged(form){paintTaskChanges(form);stashEditor();}
 async function stageEditorFile(form,file,photo=false){
-  await stageTaskFile(form,data.task.get(form.dataset.id),file,{native,photo,current:currentSheet,changed:()=>taskChangesChanged(form)});
+  await stageTaskFile(form,form.recovery||data.task.get(form.dataset.id),file,{native,photo,current:currentSheet,changed:()=>taskChangesChanged(form)});
 }
 async function addAttachment(purpose='attachment') {
   const form=$('task-form'), file=await native('pick',{purpose});
@@ -5207,7 +5269,7 @@ async function editBatch(form){
       if(!previous)continue;
       restored.push(put('task',previous));
       const next=nextItems.get(after.nextId);
-      if(next&&disposableOccurrence(next,data.task,data.journal))unused.push(remove('task',next.id));
+      if(next&&safeOccurrence(next))unused.push(remove('task',next.id));
     }
     if(restored.length)await commit(restored,unused);
     notify(restored.length===selectedTasks.length?'Bulk change undone':restored.length+' of '+selectedTasks.length+' changes undone');
@@ -5279,7 +5341,14 @@ function onAction(e){
     case 'activity':openActivity();return;
     case 'assistant-access':if(assistantAvailable)void work(async()=>{await (await assistants()).show();});return;
     case 'brief-projects':void work(()=>projectBrief(b));return;
-    case 'brief-book':if(data.book.has(id)){openJournal();showBook(id);}return;
+    case 'brief-book':{
+      const book=data.book.get(id),entry=data.journal.get(b.dataset.entry);
+      if(book){
+        openJournal();showBook(id);
+        if(entry?.bookOnly&&!entry.deleted&&Object.hasOwn(book.entries,entry.id))openJournal(entry.day,entry.id);
+      }
+      return;
+    }
     case 'cancel':if(b.closest('#backup-password')?.closest('details')){
       const details=b.closest('details');b.form.reset();details.open=false;details.querySelector('summary').focus();return;
     }if(settingsOrigin){settingsBack();return;}discardCaptureDraft();closeSheet();return;
@@ -5582,7 +5651,7 @@ function onAction(e){
     case 'brief-save':{
       if(preferences().home==='tasks'||!validDay(id))return;
       const scope=$('planning-scope')?planner.filters().listId||'all':'all';
-      const body=planner.briefText(id,scope,b.dataset.layer);
+      const body=planner.briefText(id,scope,b.dataset.layer,!b.closest('#brief-content'));
       if(!body)return;
       const entry=journal.start(id);
       journal.input(entry.id,body,'Daily brief · '+showDate(id));
@@ -5876,7 +5945,8 @@ function onAction(e){
           dialog(sheetHeader('Add a widget')+'<p>Press and hold the Home Screen, open the widget gallery and choose Kritado. Add the '+title+' widget.</p>'+
             (id==='next'?'<p>Allow a list in List actions → Task list widget, then choose it in Edit Widget.</p>':''),'sheet-title','pin-capture-widget');break;
         }
-        const message=await native('widget',action==='pin-capture-widget'?{kind:id}:{});
+        const message=await native('widget',action==='pin-capture-widget'?{kind:id}:
+          isAndroid&&id?{kind:'agenda',source:'list/'+id}:{});
         if(message)notify(message);
         break;
       }
@@ -5991,7 +6061,7 @@ function onAction(e){
       }
       case 'journal-pin':{
         journalSource(id);
-        if(b.dataset.enable==='true')await feedback.saveStickyStyle();
+        if(!isAndroid&&b.dataset.enable==='true')await feedback.saveStickyStyle();
         if(isIOS){
           const enabled=b.dataset.enable==='true';
           await native('setStickyNote',{id,enabled});
@@ -6408,10 +6478,7 @@ document.addEventListener('submit',e=>{
       }else if(snapshot===JSON.stringify(drafts.get(submittedKey)?.inline))storeDraft(submittedKey,null);
       if(!isIOS)$('inline-title')?.focus({preventScroll:true});
       else $('inline-title')?.blur();
-      notify(planned ? 'Task added for ' + (planned === now() ? 'today' : showDate(planned)) : 'Task added to ' + (sectionName(task)||listName(listId)), async () => {
-        await commit([], [remove('task', task.id)]);
-        notify('Capture undone');
-      });
+      notify(planned ? 'Task added for ' + (planned === now() ? 'today' : showDate(planned)) : 'Task added to ' + (sectionName(task)||listName(listId)), undoCapture([task]));
       await requestTaskAlerts([task]);
       return;
     }
@@ -6420,7 +6487,7 @@ document.addEventListener('submit',e=>{
       if(!url)throw new Error('Paste an HTTPS link without embedded credentials.');
       const task=makeTask(formData.get('title').trim()||url.hostname,{notes:url.href,listId:formData.get('list'),section:sectionFor(formData.get('list'),formData.get('section')),planned:formData.get('plan')});
       await commit([put('task',task)]);closeSheet();
-      notify('Link saved as a task',async()=>{await commit([], [remove('task',task.id)]);notify('Link capture undone');});return;
+      notify('Link saved as a task',undoCapture([task]));return;
     }
     if(form.id==='plan-form'){
       const values=new FormData(form);
@@ -6533,12 +6600,12 @@ document.addEventListener('submit',e=>{
       await commit([...created.map(t=>put('task',t)),...(incoming?[put('attachment',await sharedAttachment(incoming))]:[])]);
       const stillEditing=editor?.form===form;
       finishEditor(editorKey);if(stillEditing)closeSheet();
-      notify(created.length===1?'Added to '+(sectionName(created[0])||listName(created[0].listId)):created.length+' tasks added',async()=>{
-        await commit([], [...created.map(t=>remove('task',t.id)),...(incoming?[remove('attachment',incoming.id)]:[])]);notify('Capture undone');
-      });
+      notify(created.length===1?'Added to '+(sectionName(created[0])||listName(created[0].listId)):created.length+' tasks added',undoCapture(created,incoming?.id));
       await requestTaskAlerts(created);
     }else if(form.id==='task-form'){
-      const previous=data.task.get(form.dataset.id);
+      const draftKey=editor?.key;
+      if(form.recovery&&data.task.has(draftKey.slice(5)))throw Error('The original task is back. Reopen your draft to review it.');
+      const previous=form.recovery||data.task.get(form.dataset.id);
       if(!previous)throw Error('This task was removed. Your draft is still here.');
       if(editor?.source&&editor.source!==previous&&!sameValue({...editor.source,dailySelection:previous.dailySelection},previous)){
         stashEditor();openTask(previous.id);notify('Task changed. Review your draft before saving.');return;
@@ -6550,7 +6617,7 @@ document.addEventListener('submit',e=>{
       const saved=taskEditTransaction(previous,t.listId===previous.listId&&t.section===previous.section?t:{...t,rank:0},taskChanges(form),id=>assetUsed(id,t.id));
       await commit(saved.upsert,saved.drop);
       const stillEditing=editor?.form===form;
-      finishEditor('task:'+t.id);if(stillEditing)closeSheet();notify('Task saved');
+      finishEditor(draftKey);if(stillEditing)closeSheet();notify('Task saved');
       if(t.reminder!==previous.reminder||!sameValue(t.extraReminders,previous.extraReminders))await requestTaskAlerts([t]);
     }else if(form.id==='list-order'){
       const changes=form.listUpdates();

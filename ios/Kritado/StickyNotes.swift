@@ -73,6 +73,7 @@ struct StickyPreview {
         let id: String
         let title: String
         let lines: String
+        let token: String
         var firstTitle: String? { lines.split(separator: "\n").first.map(String.init) }
     }
 
@@ -83,14 +84,16 @@ struct StickyPreview {
         guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
         sqlite3_busy_timeout(db, 500)
         var stmt: OpaquePointer?
-        let sql = "SELECT id,title,lines FROM task_lists" + (id == nil ? " ORDER BY title COLLATE NOCASE,id" : " WHERE id=?")
+        // The first three columns predate Next up links. Old previews can still open the list.
+        let sql = "SELECT * FROM task_lists" + (id == nil ? " ORDER BY title COLLATE NOCASE,id" : " WHERE id=?")
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         if let id { sqlite3_bind_text(stmt, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
         var result: [TaskList] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             func column(_ index: Int32) -> String { String(cString: sqlite3_column_text(stmt, index)) }
-            result.append(TaskList(id: column(0), title: column(1), lines: column(2)))
+            result.append(TaskList(id: column(0), title: column(1), lines: column(2),
+                                   token: sqlite3_column_count(stmt) > 3 ? column(3) : ""))
         }
         return result
     }

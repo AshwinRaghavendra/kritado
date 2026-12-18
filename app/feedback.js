@@ -19,21 +19,27 @@ export function saveFeedback(form){
 }
 
 // Unlock audio in the gesture. No oscillators run until the write succeeds.
-let audio,idle;
+let audio,idle,gesture=0;
 function suspendLater(){
   clearTimeout(idle);
   idle=setTimeout(()=>{if(audio.state==='running')void audio.suspend().catch(()=>{});},1200);
 }
 export function prepareSound(choice=sound()){
+  const ticket=++gesture;
   if(choice!=='tap'&&choice!=='chime')return;
   try{
     if(!audio||audio.state==='closed')audio=new AudioContext();
-    if(audio.state!=='running')void audio.resume().catch(()=>{});
+    const ready=audio.state==='running'?null:audio.resume().catch(()=>{});
     suspendLater();
+    return {ticket,ready,choice,until:performance.now()+1000};
   }catch{} // Audio availability never affects a write.
 }
-export function playSound(choice){
-  if(!audio||audio.state==='closed'||choice==='silent')return;
+export async function playSound(cue){
+  if(!cue)return;
+  const {ticket,ready,choice,until}=cue;
+  if(ready)await ready;
+  if(ticket!==gesture||performance.now()>until||document.hidden||audio.state!=='running')return;
+  gesture++;
   suspendLater();
   function tone(frequency,volume,decay,offset=0){
     const wave=audio.createOscillator(), envelope=audio.createGain(), at=audio.currentTime+offset;
@@ -65,9 +71,9 @@ export function saved(card){
   if(glyph&&!motion.matches)glyph.outerHTML=check;
 }
 
-export function finishCompletion(button,render,mobileHaptics){
+export function finishCompletion(button,render,mobileHaptics,cue){
   try{
-    playSound(sound());
+    void playSound(cue).catch(()=>{});
     if(mobileHaptics&&haptic())void native('completionHaptic').catch(()=>{});
   }catch{} // Feedback is best effort, even when storage or audio is unavailable.
   const row=button.closest('.task-row'), mark=button.querySelector('span');

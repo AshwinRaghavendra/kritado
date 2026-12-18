@@ -244,7 +244,10 @@ final class Store {
             }
             try execute("CREATE TABLE IF NOT EXISTS sticky.notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,excerpt TEXT NOT NULL,day TEXT NOT NULL)")
             try execute("CREATE TABLE IF NOT EXISTS sticky.style(id INTEGER PRIMARY KEY CHECK(id=1),paper TEXT NOT NULL,title_only INTEGER NOT NULL CHECK(title_only IN (0,1)))")
-            try execute("CREATE TABLE IF NOT EXISTS sticky.task_lists(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,lines TEXT NOT NULL)")
+            try execute("CREATE TABLE IF NOT EXISTS sticky.task_lists(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,lines TEXT NOT NULL,first_token TEXT NOT NULL DEFAULT '')")
+            if try !syncRows("PRAGMA sticky.table_info(task_lists)").contains(where: { $0[1] == "first_token" }) {
+                try execute("ALTER TABLE sticky.task_lists ADD COLUMN first_token TEXT NOT NULL DEFAULT ''")
+            }
             try execute("CREATE TABLE IF NOT EXISTS sticky.tag(id INTEGER PRIMARY KEY CHECK(id=1),label TEXT NOT NULL,lines TEXT NOT NULL)")
         } catch {
             try? execute("DETACH DATABASE sticky")
@@ -253,21 +256,40 @@ final class Store {
         return true
     }
 
-    // Next up uses the same order and approval as the list. Task identifiers
-    // remain in the app and never appear in the widget snapshot or deep link.
+    // Android and iOS both use manual list order, then oldest first. Keep the
+    // index private to the app, and only while list previews are enabled.
+    private static let widgetOpen = """
+        kind='task' AND coalesce(json_extract(payload,'$.completed'),0)=0
+        AND coalesce(json_extract(payload,'$.deleted'),0)=0 AND coalesce(json_extract(payload,'$.skipped'),0)=0
+        """
+    private static let widgetOrder = "coalesce(nullif(json_extract(payload,'$.rank'),0),2147483647),coalesce(json_extract(payload,'$.created'),0),id"
+    private func ensureWidgetIndex() throws {
+        try execute("CREATE INDEX IF NOT EXISTS widget_order ON records(json_extract(payload,'$.listId'),\(Self.widgetOrder)) WHERE \(Self.widgetOpen)")
+    }
+    private func retireWidgetIndexIfUnused() throws {
+        if try syncRows("SELECT 1 FROM sticky.task_lists LIMIT 1").isEmpty {
+            try execute("DROP INDEX IF EXISTS widget_order")
+        }
+    }
     private func widgetTasks(_ listID: String) throws -> [[String]] {
         try syncRows("""
-            SELECT id, substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120)
-            FROM records WHERE kind='task' AND json_extract(payload,'$.listId')=?
-            AND coalesce(json_extract(payload,'$.completed'),0)=0 AND coalesce(json_extract(payload,'$.deleted'),0)=0
-            AND coalesce(json_extract(payload,'$.skipped'),0)=0
-            ORDER BY json_extract(payload,'$.priority') DESC,json_extract(payload,'$.created'),id LIMIT 5
+            SELECT id, substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120),
+                   coalesce(json_extract(payload,'$.created'),0)
+            FROM records WHERE \(Self.widgetOpen) AND json_extract(payload,'$.listId')=?
+            ORDER BY \(Self.widgetOrder) LIMIT 5
             """, [listID])
     }
 
-    func nextWidgetTask(_ listID: String) throws -> String? {
-        guard let title = StickyPreview.taskLists(id: listID).first?.firstTitle,
-              let task = try widgetTasks(listID).first, task[1] == title else { return nil }
+    // The token identifies the pictured row even when two titles are identical.
+    // It is not a grant. Neither the snapshot nor the URL needs a task id.
+    private func widgetToken(_ listID: String, _ task: [String]) -> String {
+        let identity = [listID, task[0], task[2]].joined(separator: "|")
+        return SHA256.hash(data: Data(identity.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+    func nextWidgetTask(_ listID: String, token: String) throws -> String? {
+        guard !token.isEmpty, let list = StickyPreview.taskLists(id: listID).first, list.token == token,
+              let task = try widgetTasks(listID).first, task[1] == list.firstTitle,
+              widgetToken(listID, task) == token else { return nil }
         return task[0]
     }
 
@@ -277,18 +299,22 @@ final class Store {
     }
 
     // Only lists explicitly selected in Kritado can expose task titles to WidgetKit.
-    private func refreshListWidgets() throws -> Bool {
+    private func refreshListWidgets(_ touched: Set<String>) throws -> Bool {
+        guard !touched.isEmpty else { return false }
         var changed = false
-        for row in try syncRows("SELECT id,title,lines FROM sticky.task_lists") {
+        for row in try syncRows("SELECT id,title,lines,first_token FROM sticky.task_lists") where touched.contains(row[0]) {
             let id = row[0]
             guard let title = try syncRows("SELECT json_extract(payload,'$.name') FROM records WHERE kind='list' AND id=?", [id]).first?.first else {
                 try execute("DELETE FROM sticky.task_lists WHERE id=?", [id])
+                try retireWidgetIndexIfUnused()
                 changed = true
                 continue
             }
-            let titles = try widgetTasks(id).map { $0[1] }.joined(separator: "\n")
-            if row[1] != title || row[2] != titles {
-                try execute("UPDATE sticky.task_lists SET title=?,lines=? WHERE id=?", [title, titles, id])
+            let tasks = try widgetTasks(id)
+            let titles = tasks.map { $0[1] }.joined(separator: "\n")
+            let token = tasks.first.map { widgetToken(id, $0) } ?? ""
+            if row[1] != title || row[2] != titles || row[3] != token {
+                try execute("UPDATE sticky.task_lists SET title=?,lines=?,first_token=? WHERE id=?", [title, titles, token, id])
                 changed = true
             }
         }
@@ -304,10 +330,12 @@ final class Store {
                 guard try !syncRows("SELECT 1 FROM records WHERE kind='list' AND id=?", [id]).isEmpty else {
                     throw HostError(message: "Choose an existing list.")
                 }
-                try execute("INSERT OR IGNORE INTO sticky.task_lists VALUES(?,'','')", [id])
-                _ = try refreshListWidgets()
+                try execute("INSERT OR IGNORE INTO sticky.task_lists(id,title,lines) VALUES(?,'','')", [id])
+                try ensureWidgetIndex()
+                _ = try refreshListWidgets([id])
             } else {
                 try execute("DELETE FROM sticky.task_lists WHERE id=?", [id])
+                try retireWidgetIndexIfUnused()
             }
             try execute("COMMIT")
         } catch {
@@ -474,7 +502,30 @@ final class Store {
             if replace, try !syncRows("SELECT 1 FROM sync_control").isEmpty {
                 throw HostError(message: "Disconnect cloud sync before replacing this workspace.")
             }
+            var permitted = Set<String>()
+            var touched = Set<String>()
+            if hasSticky && listsChanged && !replace {
+                permitted = Set(try syncRows("SELECT id FROM sticky.task_lists").map { $0[0] })
+                if !permitted.isEmpty, try syncRows("SELECT 1 FROM sqlite_master WHERE name='widget_order'").isEmpty {
+                    // First task write after upgrading a previously authorized workspace.
+                    try ensureWidgetIndex()
+                    touched = permitted
+                }
+            }
+            func trackWidgetChange(_ kind: String, _ id: String, to newList: String? = nil) throws {
+                guard touched.count < permitted.count else { return }
+                if kind == "list" {
+                    if permitted.contains(id) { touched.insert(id) }
+                } else if kind == "task" {
+                    if let newList, permitted.contains(newList) { touched.insert(newList) }
+                    // Read the previous membership before replacement or deletion.
+                    if touched.count < permitted.count,
+                       let old = try self.syncRows("SELECT json_extract(payload,'$.listId') FROM records WHERE kind='task' AND id=?", [id]).first?.first,
+                       permitted.contains(old) { touched.insert(old) }
+                }
+            }
             if replace {
+                try execute("DROP INDEX IF EXISTS widget_order")
                 try execute("DELETE FROM file_streams WHERE asset IS NOT NULL")
                 try execute("DELETE FROM records")
                 if hasSticky {
@@ -489,6 +540,7 @@ final class Store {
             }
             for row in drop {
                 let (kind, id) = try identity(row, row)
+                try trackWidgetChange(kind, id)
                 try execute("DELETE FROM records WHERE kind=? AND id=?", [kind, id])
                 if kind == "attachment" { try execute("DELETE FROM file_streams WHERE asset=?", [id]) }
                 if hasSticky && kind == "journal" {
@@ -500,6 +552,7 @@ final class Store {
             for row in upsert {
                 guard var value = row["value"] as? [String: Any] else { throw HostError(message: "Invalid record.") }
                 let (kind, id) = try identity(row, value)
+                try trackWidgetChange(kind, id, to: value["listId"] as? String)
                 if kind == "attachment" {
                     try publishAttachment(id, value: &value)
                 }
@@ -526,7 +579,7 @@ final class Store {
                 try replaceDrafts(drafts)
             }
             if !tag.isEmpty && !replace { reloadTag = try refreshTagPreview() }
-            if listsChanged && hasSticky && !replace { reloadLists = try refreshListWidgets() }
+            if !touched.isEmpty { reloadLists = try refreshListWidgets(touched) }
             if let sync { try updateSync(sync) }
             if replace { try saveAssistantState(nil) }
             else if let state = data["assistantState"] as? String { try saveAssistantState(state) }

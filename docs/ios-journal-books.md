@@ -30,7 +30,7 @@ Use two fictional entries. A new installation has its own local workspace.
 Update every device before syncing book-only entries. Use fictional data for these checks.
 
 1. In **Tasks + Journal**, give a task a deadline today and pick it for Today. Add a second task and complete it. Write a regular journal entry. Open **Today → Daily brief**. Check the first task appears once in the summary, the second appears under **Completed** and the entry opens and returns to the brief.
-2. Choose **Save to journal**, edit the draft and discard it. The timeline should be unchanged. Repeat and choose **Save**. Reopen the saved text, then check **Calendar → Review** for that date.
+2. Expand a group with **Show more**. Choose **Draft journal entry**, verify the expanded titles are present, edit the draft and discard it. The timeline should be unchanged. Repeat and choose **Save**. Reopen the saved text, then check **Calendar → Review** for that date.
 3. Open a book and choose **Write entry**. Save a chapter with a distinctive title. Relaunch the app. The chapter should appear in the book and stay out of the timeline, Calendar, journal search, widgets and Daily brief.
 4. Pin an ordinary journal entry to a widget. Add it to the book and choose **Entry options → Keep in books only**. After the widget refreshes, check it no longer shows the entry. Try opening a stale widget shortcut.
 5. Remove the chapter from its last book. Open it in **Books → Unfiled**. Choose **Entry options → Show in journal** and verify its original date and text. Check that a second book-only chapter retains its visibility after a full backup and restore.

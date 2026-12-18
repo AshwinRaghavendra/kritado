@@ -42,6 +42,7 @@ The script prepares the shared interface and builds the self-contained .NET help
 
 ## Native acceptance checks
 
+- Pair from a standard home folder and from a longer or multibyte account name. The dedicated App Group socket uses the one-character filename `k`. Its absolute path must fit 103 UTF-8 bytes. A longer path must produce a distinct path-length message before a grant is saved. Use a shorter home path for development. Existing grants must still be removable when the helper cannot start.
 - Decline the first prompt. No content should appear. Retry, approve and verify that only Workshop is visible. A task search and personal journal search must be denied. Try the same connection ID from another executable and expect rejection.
 - Disconnect. Create a new connection with a disposable task list, permission to add tasks and permission to save updates to Workshop. Replace the old config block. Add a task, retry with the identical UUID and inputs and verify one task. Log a project update. Check the book, Daily brief, personal timeline and **Recent changes → Undo**.
 - Close and reopen Kritado. Confirm that the paired client still works. Verify rejection with the window hidden, the Mac locked, the app quit and after turning off all access. Cancel an outstanding prompt by terminating the client or waiting for timeout. Verify there is no late write. For a lost reply, check the request ID before retrying.

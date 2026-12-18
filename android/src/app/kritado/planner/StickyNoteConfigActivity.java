@@ -18,6 +18,7 @@ import java.util.Locale;
 
 public final class StickyNoteConfigActivity extends Activity {
     private int widgetId;
+    private String scope;
     private List<StickyNoteWidget.Note> all=new ArrayList<>();
     private ArrayAdapter<StickyNoteWidget.Note> adapter;
     private TextView status;
@@ -70,6 +71,7 @@ public final class StickyNoteConfigActivity extends Activity {
         });
         new Thread(()->{
             try{
+                scope=Store.get(this).widgetScope();
                 List<StickyNoteWidget.Note> notes=Store.get(this).stickyNoteChoices();
                 runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){all=notes;filter(search.getQuery().toString());}});
             }catch(Exception error){runOnUiThread(()->status.setText("Could not load journal entries."));}
@@ -89,7 +91,7 @@ public final class StickyNoteConfigActivity extends Activity {
         list.setEnabled(false);
         new Thread(()->{
             boolean saved=false;
-            try{saved=StickyNoteWidget.select(this,widgetId,note.id,false);}catch(Exception ignored){}
+            try{saved=StickyNoteWidget.select(this,widgetId,note.id,scope,false);}catch(Exception ignored){}
             final boolean ok=saved;
             runOnUiThread(()->{
                 if(isFinishing()||isDestroyed())return;

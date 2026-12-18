@@ -2,6 +2,22 @@ import assert from 'node:assert/strict';
 
 export default async function run(page){
   await page.goto(new URL('./sample.html',page.url()).href);
+  await page.setViewportSize({width:1100,height:780});
+  await page.locator('#inline-title').fill('Undo guard');
+  await page.locator('#inline-title').press('Enter');
+  await page.locator('#toast-undo').waitFor();
+  const added=await page.evaluate(async()=>{
+    const {data,commitWorkspace}=await import('./workspace.js');
+    const task=[...data.task.values()].find(t=>t.title==='Undo guard');
+    await commitWorkspace([{kind:'task',value:{...task,planned:'2030-09-21'}}],[],()=>{});
+    return task.id;
+  });
+  await page.locator('#toast-undo').click();
+  await page.getByRole('button',{name:'Open task',exact:true}).click();
+  assert.equal(await page.locator('#task-form').getAttribute('data-id'),added);
+  assert.equal(await page.locator('#task-form [name=planned]').inputValue(),'2030-09-21');
+  await page.locator('#sheet [data-action=close]').first().click();
+  await page.reload();
   await page.locator('#agenda-content [data-action=task]').first().click();
   const form=page.locator('#task-form'),id=await form.getAttribute('data-id');
   const open=()=>page.locator('#agenda-content [data-action=task][data-id="'+id+'"]').first().click();
@@ -43,6 +59,22 @@ export default async function run(page){
   await form.getByRole('button',{name:'Use saved values for these fields'}).click();
   assert.equal(await notes.inputValue(),'Edited elsewhere');
   await close();
+
+  // Another device can remove a task while this editor has a local draft.
+  await open();await notes.fill('Keep these unsaved instructions');await close();
+  await page.evaluate(async id=>{
+    const {commitWorkspace}=await import('./workspace.js');
+    await commitWorkspace([],[{kind:'task',id}],()=>{});
+  },id);
+  await page.locator('[data-action=drafts]:visible').first().click();
+  await page.locator('[data-action=open-draft][data-id="task:'+id+'"]').click();
+  assert.equal(await notes.inputValue(),'Keep these unsaved instructions');
+  await form.getByRole('button',{name:'Save as new task'}).click();
+  await form.waitFor({state:'hidden'});
+  const recovered=await page.evaluate(async()=>
+    [...(await import('./workspace.js')).data.task.values()].filter(t=>t.notes==='Keep these unsaved instructions'));
+  assert.equal(recovered.length,1);
+  assert.notEqual(recovered[0].id,id);
 
   await page.locator('[data-action=search]:visible').first().click();
   const filters=page.locator('#search-filters');

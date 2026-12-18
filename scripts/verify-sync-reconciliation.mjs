@@ -1,10 +1,10 @@
 // Offline protocol fixture. No platform bridge, accounts, disk writes or real content.
 import assert from 'node:assert/strict';
 globalThis.chrome??={webview:{addEventListener(){}}};
-const {batchCipher,syncTasks,compactSync,pruneDeletedShadows}=await import('../app/sync.js');
+const {batchCipher,syncTasks,compactSync,pruneDeletedShadows,decodeBatch}=await import('../app/sync.js');
 const {makeJournal,makeTask,readBackup,writeBackup}=await import('../app/model.js');
 const {auditEdit}=await import('../app/phase1.js');
-const {withJournalBody}=await import('../app/journal.js');
+const {withJournalBody,withJournalRevision}=await import('../app/journal.js');
 const {protectBackup,unlockBackup}=await import('../app/backup.js');
 
 async function workspace(textOnly=false){
@@ -57,6 +57,185 @@ function client(cloud,values=new Map()){
     sync:(opts={})=>syncTasks({...cloud,call,...opts}),
     edit(key,value){rev++;dirty.add(key);if(value)values.set(key,value);else values.delete(key);}
   };
+}
+
+// Independent checks, including duplicate labels and unchecking, must survive
+// either reconnect order. Competing text remains usable without sync metadata.
+for(const reverse of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),t='task/bag',j='journal/j:hike';
+  const steps=['Map','Lunch','Map'].map((text,i)=>({text,done:i===2}));
+  a.edit(t,makeTask('Pack',{id:'bag',notes:'Original',steps}));
+  a.edit(j,makeJournal('2026-12-12',{id:'j:hike',title:'Plan',body:'Start'}));
+  await a.sync();await b.sync();
+  // The two devices need not have the same latest clock.
+  a.edit('task/other',makeTask('Other',{id:'other'}));await a.sync();
+  for(const [i,device] of [a,b].entries()){
+    const before=device.values.get(t);
+    device.edit(t,auditEdit(before,{...before,notes:'Note '+i,title:'Trip '+i,
+      steps:steps.map((s,index)=>index%2===i?{...s,done:!s.done}:s)}));
+    const prior=device.values.get(j);
+    device.edit(j,withJournalRevision(prior,{title:'Title '+i,body:reverse?'Story '+i:prior.body}));
+  }
+  const [first,last]=reverse?[b,a]:[a,b];
+  await first.sync();await last.sync();await first.sync();
+  for(const device of [a,b])await compactSync({...cloud,call:device.call},Infinity,true);
+  const cold=client(cloud);
+  await cold.sync({drive:{...cloud.drive,async *pages(){yield [...cloud.files.keys()].reverse();}}});
+  const password='Offline sync fixture';
+  const protectedCopy=await protectBackup(writeBackup(cold.records()),password);
+  const restoredRows=readBackup(await unlockBackup(protectedCopy,password));
+  const rebound=client(cloud,new Map(restoredRows.map(({kind,value})=>[kind+'/'+value.id,value])));
+  await rebound.sync({resolveConflicts:()=>assert.fail('An identical restored copy should rejoin without a prompt')});
+  for(const device of [a,b,cold,rebound]){
+    const raw=writeBackup(device.records());
+    assert(!raw.includes('syncEdits'));
+    const restored=readBackup(raw);
+    const task=restored.find(row=>row.value.id==='bag').value;
+    assert.deepEqual(task.steps.map(step=>step.done),[true,true,false]);
+    const entry=restored.find(row=>row.value.id==='j:hike').value;
+    for(const i of [0,1]){
+      assert([task,...task.history].some(v=>v.notes==='Note '+i&&v.title==='Trip '+i&&v.notesComplete!==false));
+      assert([entry,...entry.history].some(v=>v.title==='Title '+i&&v.body===(reverse?'Story '+i:'Start')));
+    }
+    assert.deepEqual(device.values.get(t),a.values.get(t));
+    assert.deepEqual(device.values.get(j),a.values.get(j));
+  }
+  // A normal save after convergence must resolve the branches, preserving
+  // the explicit checkpoints and propagating an ordinary new layout.
+  const before=a.values.get(t);
+  a.edit(t,auditEdit(before,{...before,notes:'Final',steps:before.steps.slice(1)}));
+  await a.sync();await b.sync();await cold.sync();
+  for(const device of [a,b,cold]){
+    const task=device.values.get(t);
+    assert.equal(task.notes,'Final');assert.equal(task.steps.length,2);
+    for(const i of [0,1])assert.equal(task.history.filter(v=>v.notes==='Note '+i).length,1);
+  }
+}
+
+// A legacy snapshot can arrive before or after a current annotated edit.
+// Earlier unannotated predecessors must stay covered, even on reverse replay.
+for(const reverseTie of [false,true]){
+  const cloud=await workspace(),actor=n=>'00000000-0000-4000-a000-00000000000'+n;
+  const steps=(x,y)=>[{text:'Map',done:x},{text:'Lunch',done:y}],key='task/bag';
+  const a=actor(reverseTie?2:3),b=actor(reverseTie?3:2),source=actor(1),seen=[[1,source],[2,a]];
+  const original=await cloud.send(1,[{key,fields:{title:'Pack',notes:'Original',steps:steps(false,false)}}],source);
+  const modern=await cloud.send(2,[{key,fields:{notes:'Modern',
+    history:[{syncEdits:{notes:{seen,at:3},unchanged:true}}],
+    steps:[{...steps(true,false)[0],syncEdits:{seen,checks:[[2,a],[1,source]]}},steps(true,false)[1]]}}],a);
+  const old=await cloud.send(2,[{key,fields:{notes:'Legacy',steps:steps(false,true)}}],b);
+  let expected;
+  for(const order of [[original,old,modern],[original,modern,old],[modern,old,original],[old,modern,original]]){
+    const reader=client(cloud);
+    await reader.sync({drive:{...cloud.drive,async *pages(){yield order;}}});
+    const task=reader.values.get(key);
+    assert.deepEqual(task.steps,steps(true,true));
+    assert.deepEqual([task,...task.history].map(t=>t.notes).sort(),['Legacy','Modern']);
+    expected??=task;assert.deepEqual(task,expected);
+  }
+  const renamed=await cloud.send(3,[{key,fields:{steps:[{text:'Compass',done:true}]}}],b);
+  for(const order of [[original,modern,renamed],[original,renamed,modern]]){
+    const reader=client(cloud);
+    await assert.rejects(reader.sync({drive:{...cloud.drive,async *pages(){yield order;}}}),e=>e.needsDecision);
+  }
+}
+
+// A matching final label alone cannot establish identity when two devices
+// changed the layout independently. Never silently drop a check.
+{
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='task/pack';
+  const original=['Map','Lunch'].map(text=>({text,done:false}));
+  a.edit(key,makeTask('Pack',{id:'pack',steps:original}));await a.sync();await b.sync();
+  for(const [i,device] of [a,b].entries()){
+    const steps=['Tickets','Lunch'].map((text,k)=>({text,done:k===i}));
+    device.edit(key,{...device.values.get(key),steps});
+  }
+  await a.sync();
+  await assert.rejects(b.sync(),e=>e.needsDecision&&/checklist/.test(e.message));
+}
+
+// After a conflict, a title-only save must not invent a title/notes pair.
+// A concurrently renamed journal keeps the body the writer actually saw.
+{
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='task/pack',journal='journal/j:week';
+  a.edit(key,makeTask('Pack',{id:'pack',notes:'Start'}));
+  a.edit(journal,makeJournal('2026-12-12',{id:'j:week',title:'Start',body:'Initial body'}));
+  await a.sync();await b.sync();
+  a.edit('task/extra',makeTask('Extra',{id:'extra'}));await a.sync();
+  for(const [i,device] of [a,b].entries()){
+    const task=device.values.get(key),entry=device.values.get(journal);
+    device.edit(key,auditEdit(task,{...task,title:'Title '+i,notes:'Text '+i}));
+    device.edit(journal,withJournalRevision(entry,{title:'Heading '+i,body:i?entry.body:'Edited body'}));
+  }
+  await a.sync();await b.sync();await a.sync();
+  const task=a.values.get(key);
+  a.edit(key,auditEdit(task,{...task,title:'Later'}));await a.sync();await b.sync();
+  const fresh=client(cloud);await fresh.sync();
+  for(const reader of [a,b,fresh]){
+    const saved=reader.values.get(key);
+    assert.deepEqual(saved,a.values.get(key));
+    assert.deepEqual(saved.history.filter(v=>v.notes==='Text 1').map(v=>v.title),['Title 1']);
+    assert.equal(reader.values.get(journal).history.find(v=>v.title==='Heading 1').body,'Initial body');
+  }
+}
+
+// A structural conflict must never attach an offline check to the wrong
+// item. One decision covers all previously seen versions, even on cold replay.
+for(const names of [['Rename','Lunch'],['Lunch','Map'],[],['Map']]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='task/pack';
+  const list=labels=>labels.map(text=>({text,done:false}));
+  const original=list(['Map','Lunch']);
+  a.edit(key,makeTask('Pack',{id:'pack',steps:original}));await a.sync();await b.sync();
+  const changed=list(names),checked=[{...original[0],done:true},original[1]];
+  a.edit(key,{...a.values.get(key),steps:changed});
+  b.edit(key,{...b.values.get(key),steps:checked});
+  await a.sync();
+  await assert.rejects(b.sync(),e=>e.needsDecision&&/checklist/.test(e.message));
+  const count=cloud.files.size;
+  await assert.rejects(b.sync({resolveConflicts:()=>null}),e=>e.needsDecision);
+  assert.equal(cloud.files.size,count);assert.deepEqual(b.values.get(key).steps,checked);
+  const keepLocal=names[0]==='Lunch';
+  let decisions=0;
+  await b.sync({resolveConflicts:({checklist})=>{
+    decisions++;
+    assert.deepEqual(checklist,{title:'Pack',local:checked,cloud:changed});
+    return keepLocal?'local':'cloud';
+  }});
+  assert.equal(decisions,1);
+  const fresh=client(cloud);await a.sync();await fresh.sync();
+  // CloudKit's first incomplete page can precede the decision on another page.
+  const paged=client(cloud);
+  await paged.sync({drive:{...cloud.drive,service:'iCloud',async *pages(){for(const n of cloud.files.keys())yield [n];}}});
+  for(const reader of [a,b,fresh,paged])assert.deepEqual(reader.values.get(key).steps,keepLocal?checked:changed);
+}
+
+// Immutable batches are fetched once on a normal first link, whether the
+// joining device is empty, contains unrelated work, overlaps or needs review.
+{
+  const cloud=await workspace(),writer=client(cloud);
+  for(let n=0;n<100;n++){
+    const id='item'+n;
+    writer.edit('task/'+id,makeTask(id,{id}));await writer.sync();
+  }
+  let reads=0;
+  const get=cloud.drive.get;cloud.drive.get=name=>{reads++;return get(name);};
+  for(const mode of ['blank','unrelated','matching','conflicting']){
+    const joining=client(cloud);
+    if(mode==='unrelated')joining.edit('task/other',makeTask('Other',{id:'other'}));
+    if(mode==='matching'||mode==='conflicting'){
+      const key='task/item1',row=writer.values.get(key);
+      joining.edit(key,mode==='matching'?row:{...row,title:'Changed'});
+    }
+    if(mode==='conflicting')await assert.rejects(joining.sync(),e=>e.needsDecision);
+    reads=0;await joining.sync({resolveConflicts:()=>{assert.equal(mode,'conflicting');return 'cloud';}});
+    assert.equal(reads,100,mode);assert.equal(joining.values.get('task/item1').title,'item1');
+    reads=0;await joining.sync();assert.equal(reads,0);
+    for(const name of cloud.files.keys())if(name.startsWith('k3-'+joining.actor+'-'))cloud.files.delete(name);
+  }
+  const actor=crypto.randomUUID(),name='k3-'+actor+'-2.bin';
+  for(const checks of [[],[[3,actor]],[[1,'unknown']]]){
+    const syncEdits={seen:[[2,actor]],checks};
+    assert.throws(()=>decodeBatch(name,[{key:'task/a',fields:{steps:[{text:'A',done:true,syncEdits}]}}]),/Invalid edit revision/);
+  }
 }
 
 // Reordering is independent of task sorting, concurrent list renames and backup restore.
@@ -353,4 +532,4 @@ function client(cloud,values=new Map()){
   assert.equal(device.values.get('task/full').notes,'Corrected');
   assert(device.seen.has(batch));
 }
-console.log('Verified relink decisions, deletion ordering, text-only journal history and recoverable book overflow.');
+console.log('Verified offline checklists, text recovery, first-link reads, relink decisions, deletion ordering, journal history and book overflow.');

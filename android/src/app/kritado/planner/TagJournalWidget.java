@@ -23,7 +23,10 @@ public final class TagJournalWidget extends AppWidgetProvider {
         PendingResult pending=goAsync();
         new Thread(()->{try{refreshAll(context);}finally{pending.finish();}},"Kritado journal tag").start();
     }
-    static synchronized void refreshAll(Context context){
+    static void refreshAll(Context context){
+        AgendaWidget.deliver(()->render(context));
+    }
+    private static synchronized void render(Context context){
         AppWidgetManager manager=AppWidgetManager.getInstance(context);
         if(manager==null)return;
         int[] ids=manager.getAppWidgetIds(new ComponentName(context,TagJournalWidget.class));

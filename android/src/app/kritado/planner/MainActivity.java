@@ -447,7 +447,7 @@ public final class MainActivity extends Activity {
     private static WebResourceResponse blocked() {
         return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
     }
-    private String requestWidget(String kind,String entryId){
+    private String requestWidget(String kind,String entryId,String source,String scope){
         Class<?> provider;
         switch(kind){
             case "task": provider=CaptureWidget.Task.class;break;
@@ -462,7 +462,8 @@ public final class MainActivity extends Activity {
         android.appwidget.AppWidgetManager manager=android.appwidget.AppWidgetManager.getInstance(this);
         if(manager!=null&&manager.isRequestPinAppWidgetSupported()){
             try{
-                PendingIntent callback=provider==StickyNoteWidget.class?StickyNoteWidget.pinCallback(this,entryId):null;
+                PendingIntent callback=provider==StickyNoteWidget.class?StickyNoteWidget.pinCallback(this,entryId,scope):
+                    provider==AgendaWidget.class?AgendaWidget.pinCallback(this,source,scope):null;
                 if(manager.requestPinAppWidget(new ComponentName(this,provider),null,callback))
                     return "Confirm Add when your launcher asks to pin the widget.";
             }catch(IllegalStateException|SecurityException unavailable){}
@@ -653,12 +654,14 @@ public final class MainActivity extends Activity {
                                 assistant.activate(null);
                             }
                             for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
-                            if(d.optBoolean("replace")||changed.contains("journal")||changed.contains("settings")){
+                            // Authorization changes commit with the data. Launcher delivery
+                            // is best effort and must never cause a second, failed reply.
+                            reply(id,true);
+                            if(changed.contains("journal")||changed.contains("settings")){
                                 StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
                             }
-                            reply(id,true);
-                            if(d.optBoolean("replace"))AgendaWidget.workspaceReplaced(this);
-                            if(d.optBoolean("replace")||changed.contains("task")||changed.contains("settings")||changed.contains("list"))AgendaWidget.requestRefresh(this);
+                            if(d.optBoolean("replace"))AgendaWidget.refreshAll(this);
+                            else if(changed.contains("task")||changed.contains("settings")||changed.contains("list"))AgendaWidget.requestRefresh(this);
                             break;
                         case "showKeyboard":{
                             final int ticket=id;
@@ -691,9 +694,14 @@ public final class MainActivity extends Activity {
                             final int ticket=id;
                             String kind=d.optString("kind","agenda");
                             String entryId=d.optString("id","");
+                            String pinSource=d.optString("source","");
+                            String scope=store.widgetScope();
+                            if(!pinSource.isEmpty()&&(!"agenda".equals(kind)||!pinSource.startsWith("list/")||
+                                store.widgetCatalog().source(pinSource)==WidgetSource.MISSING))
+                                throw new IllegalArgumentException("Choose an existing list.");
                             if("sticky".equals(kind)&&!entryId.isEmpty()&&store.stickyNote(entryId)==null)
                                 throw new IllegalArgumentException("Choose a saved journal entry first.");
-                            runOnUiThread(()->reply(ticket,requestWidget(kind,entryId)));
+                            runOnUiThread(()->reply(ticket,requestWidget(kind,entryId,pinSource,scope)));
                             break;
                         }
                         case "ready": {

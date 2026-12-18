@@ -81,7 +81,7 @@ export const journalLessons = [
     id: 'journal-brief', title: 'Save a daily brief or write a reflection',
     steps: [
       'Choose Daily brief on Today. In the Journal workspace, choose it beside Books. Book-only entries stay out of the brief.',
-      'Choose Save to journal to edit a short summary before saving. For your own words, choose Write a reflection. Calendar → Review opens a brief for the selected date.'
+      'Show more to include extra rows. Choose Draft journal entry, edit the text, then Save. For a blank page, choose Write a reflection. Calendar → Review opens a brief for the selected date.'
     ]
   },
   {
