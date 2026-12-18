@@ -66,22 +66,33 @@ final class AssistantTicket: @unchecked Sendable {
     private var pending: CheckedContinuation<String, Error>?
     private var enabled = false
 
-    private var host: HostController? {
+    var host: HostController? {
         guard UIApplication.shared.isProtectedDataAvailable else { return nil }
         return UIApplication.shared.connectedScenes.compactMap { scene -> HostController? in
-            guard scene.activationState == .foregroundActive,
-                  let host = (scene.delegate as? SceneDelegate)?.window?.rootViewController as? HostController,
+            #if targetEnvironment(macCatalyst)
+            // Codex can have keyboard focus while the Mac window is visible.
+            guard scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive else { return nil }
+            #else
+            guard scene.activationState == .foregroundActive else { return nil }
+            #endif
+            guard let window = (scene.delegate as? SceneDelegate)?.window, !window.isHidden,
+                  let host = window.rootViewController as? HostController,
                   host.webReady else { return nil }
             return host
         }.first
     }
 
     func activate(_ state: String?) {
+        #if targetEnvironment(macCatalyst)
+        enabled = MacBridge.shared.activate(state)
+        if !enabled { cancel() }
+        #else
         enabled = false
         defer { if !enabled { cancel() } }
         guard let state, let config = try? JSONSerialization.jsonObject(with: Data(state.utf8)) as? [String: Any],
               config["enabled"] as? Bool == true, let connections = config["connections"] as? [[String: Any]] else { return }
         enabled = connections.contains { $0["id"] as? String == "ios-system" }
+        #endif
     }
 
     func cancel() {
@@ -107,20 +118,20 @@ final class AssistantTicket: @unchecked Sendable {
         pending = nil
     }
 
-    func run(_ tool: String, _ args: [String: Any] = [:]) async throws -> String {
+    func run(_ tool: String, _ args: [String: Any] = [:], connection: String = "ios-system") async throws -> String {
         for _ in 0..<80 {
             if self.host != nil { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         try Task.checkCancellation()
-        guard let host, enabled else { throw HostError(message: "Open Kritado and enable Siri and Shortcuts in Settings.") }
+        guard let host, enabled else { throw HostError(message: "Open Kritado and enable Assistant access in Settings.") }
         guard pending == nil else { throw HostError(message: "Finish the current Kritado request first.") }
         let token = AssistantTicket()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 ticket = token
                 pending = continuation
-                host.deliverLaunch(["event": "assistant", "connectionId": "ios-system", "ticket": token.id,
+                host.deliverLaunch(["event": "assistant", "connectionId": connection, "ticket": token.id,
                                     "request": ["tool": tool, "args": args] as [String: Any]])
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 30_000_000_000)
@@ -134,6 +145,7 @@ final class AssistantTicket: @unchecked Sendable {
     }
 }
 
+#if !targetEnvironment(macCatalyst)
 struct KritadoTodayIntent: AppIntent {
     static var title: LocalizedStringResource = "Show today’s tasks"
     static var openAppWhenRun: Bool { true }
@@ -204,3 +216,4 @@ struct KritadoShortcuts: AppShortcutsProvider {
                     shortTitle: "Write an entry", systemImageName: "book.closed")
     }
 }
+#endif

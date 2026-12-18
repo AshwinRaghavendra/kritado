@@ -13,6 +13,7 @@
     <DefineConstants Condition="'$(KritadoTesting)' == 'true'">$(DefineConstants);TESTING</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="mac/**/*.cs" />
     <Compile Include="../windows/AssistantIdentity.cs" Link="AssistantIdentity.cs" />
     <None Update="NOTICE.txt" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="tools.json" LogicalName="Kritado.Tools" />

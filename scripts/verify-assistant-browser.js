@@ -49,7 +49,31 @@ export default async page=>{
   await click('[data-assistant=config]');
   assert.match(await page.locator('#assistant-config').inputValue(),/mcp_servers/);
   await page.locator('#assistant-format').selectOption('CLI');
-  assert.match(await page.locator('#assistant-config').inputValue(),/projects list/);
+  assert.match(await page.locator('#assistant-config').inputValue(),/^& 'C:.*projects list/);
+  await click('#sheet [data-action=close]');
+
+  // Simulate the Catalyst host identity. An executable path is configuration,
+  // never shell source or an extra argument, even with spaces or apostrophes.
+  const mac="/Users/Alex's Projects/Kritado.app/Contents/Helpers/KritadoBridge.app/Contents/MacOS/kritado";
+  await page.evaluate(command=>window.assistantHost={mac:true,command},mac);
+  await support();
+  await click('[data-action=assistant-access]');
+  await click('[data-assistant=add]');
+  await form.locator('[name=label]').fill('Dev\u200dTeam');
+  await form.locator('[name=bookId]').selectOption(id);
+  await click('[data-assistant=connect]');
+  await page.getByText(/Use a name without hidden characters/).first().waitFor();
+  assert.equal(await page.evaluate(()=>JSON.parse(window.grants).connections.length),1);
+  await click('[data-assistant=cancel]');
+  await click('[data-assistant=config]');
+  const macId=await page.evaluate(()=>JSON.parse(window.grants).connections[0].id);
+  assert.equal(await page.locator('#assistant-config').inputValue(),
+    '[mcp_servers.kritado-'+macId.slice(0,8)+']\ncommand = '+JSON.stringify(mac)+'\nargs = '+JSON.stringify(['mcp','--connection',macId]));
+  assert.match(await page.locator('#mac-client-hint').innerText(),/~\/\.codex\/config\.toml/);
+  await page.locator('#assistant-format').selectOption('CLI');
+  assert.equal(await page.locator('#assistant-config').inputValue(),
+    "'"+mac.replaceAll("'","'\\''")+"' projects list --connection "+macId+' --json');
+  assert.doesNotMatch(await page.locator('#assistant-detail').innerText(),/PowerShell/);
   await click('#sheet [data-action=close]');
   const invoke=async(tool,args={})=>{
     await page.evaluate(({tool,args})=>{

@@ -105,6 +105,7 @@ const preferences = () => {
 const tasks = () => [...data.task.values()];
 const installedApp=isAndroid||isWindows||isIOS;
 let assistantAvailable=false,projectBookIds=[],assistantModule;
+let isMac=false;
 const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
   projects:()=>projectBookIds.some(id=>data.book.has(id))});
 const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
@@ -1230,7 +1231,7 @@ function renderAgenda(visible,forecast,summaryIndex) {
     state.scope==='inbox'?'<button data-action="review-inbox">Review Inbox</button>':'',
     state.scope==='completed' ? '<button data-action="repeat-cleanup">Clean up completed repeats</button>' : '',
     todayMenu ? '<button data-action="group-today" aria-pressed="'+groupToday()+'">Group by list'+(groupToday()?icon('check'):'')+'</button>' : '',
-    isList&&installedApp?'<button data-action="widget">Task list widget</button>':'',
+    isList&&installedApp&&!isMac?'<button data-action="widget">Task list widget</button>':'',
     selectedSection()?'<button data-action="section-new">Add section to list</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
@@ -2618,7 +2619,7 @@ async function openJournalEntryMenu(id,selection) {
     (preferences().home==='both'&&data.journal.has(id)?'<button type="button" class="quiet" data-action="journal-follow-ups" data-id="'+escape(id)+'" data-selection="'+escape(selection)+'">'+icon('list-checks')+'Create tasks from lines</button>':'')+
     '<button type="button" class="quiet" data-action="share-entry-copy" data-id="'+escape(id)+'" data-selection="'+escape(journalEditingId===id?'':selection)+'">'+icon('arrow-up-right')+'Share a copy</button>'+
     '<button type="button" class="quiet" data-action="journal-print" data-id="'+escape(id)+'">'+icon('file')+'Print / PDF</button>'+
-    (installedApp&&!entry.bookOnly?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">'+icon('sticky-note')+'Sticky note</button>':'')+
+    (installedApp&&!isMac&&!entry.bookOnly?'<button type="button" class="quiet" data-action="journal-sticky" data-id="'+escape(id)+'">'+icon('sticky-note')+'Sticky note</button>':'')+
     '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">'+icon('templates')+'Save as template</button>'+
     '<button type="button" class="quiet danger" data-action="journal-delete" data-id="'+escape(id)+'">'+icon('trash-2')+'Move to Trash</button></div>'+
     formError()+'</form>','sheet-title');
@@ -4173,7 +4174,7 @@ function finishWelcome(capture='') {
 
 async function browseFeatureGuide(trigger){
   const home=trigger.closest('#welcome-flow')?welcomeHome:($('settings-form')?.elements.home.value||preferences().home);
-  const platform=isIOS?'ios':isAndroid?'android':isWindows?'windows':'trial';
+  const platform=isMac?'mac':isIOS?'ios':isAndroid?'android':isWindows?'windows':'trial';
   const [{openFeatureGuide},sync,todoImport]=await Promise.all([
     import('./feature-guide.js'),
     isIOS?native('oneDriveCapability').catch(()=>false):isAndroid||isWindows,
@@ -4263,6 +4264,7 @@ async function assistantAvailability(){
   if(!installedApp)return;
   try{
     const info=await native('assistantInfo');
+    isMac=info?.mac===true;
     assistantAvailable=!!info?.available;
     refreshAssistantBooks(assistantAvailable&&info.state?JSON.parse(info.state):null);
   }catch{assistantAvailable=false;projectBookIds=[];}
@@ -4553,7 +4555,7 @@ function openSettings() {
       '<option value="'+k+'"'+selected(pref.carry,k)+'>'+v+'</option>').join('')+'</select></label>'+
     '</div></div></details>'+settingsSection('journal','Journal')+'<div class="settings-fields">'+
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews</label>'+
-    '</div></details><h3 class="settings-group" id="device-group">This device</h3>'+widgetSettings()+
+    '</div></details><h3 class="settings-group" id="device-group">This device</h3>'+(isMac?'':widgetSettings())+
     settingsSection('reminders','Reminders')+'<div class="settings-fields">'+
     (!installedApp?'<p class="hint">Preview reminder settings here. Notifications need the installed app.</p>':'')+
     '<label class="check-label"><input name="private" type="checkbox"'+checked(pref.reminderPrivacy)+'> Hide task titles in reminder notifications</label>'+

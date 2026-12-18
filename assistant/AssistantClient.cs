@@ -1,5 +1,3 @@
-using System.IO.Pipes;
-using System.Security.Principal;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -42,7 +40,7 @@ internal sealed record ToolSpec(string Name, string Cli, string Description, Jso
     }
 }
 
-internal sealed class AssistantClient(string connectionId)
+internal sealed partial class AssistantClient(string connectionId)
 {
     internal const int MaxRequest = 64 * 1024;
     private const int MaxReply = 256 * 1024;
@@ -66,26 +64,7 @@ internal sealed class AssistantClient(string connectionId)
         deadline.CancelAfter(TimeSpan.FromSeconds(35));
         try
         {
-            var profile = AssistantIdentity.Profile();
-            if (!AssistantIdentity.Enabled(profile)) return Error("disabled");
-            var client = AssistantIdentity.ClientPath();
-            if (client.Length == 0) return Error("denied");
-            var credential = AssistantIdentity.Credential(profile, connectionId, client);
-            using var pipe = new NamedPipeClientStream(".", AssistantIdentity.PipeName(profile),
-                PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
-                TokenImpersonationLevel.Identification);
-            try { await pipe.ConnectAsync(300, deadline.Token); }
-            catch (TimeoutException)
-            {
-                if (credential.Length == 0 || !AssistantIdentity.Launch(profile)) return Error("app_closed");
-                await pipe.ConnectAsync(7000, deadline.Token);
-            }
-            if (!AssistantIdentity.IsServer(pipe.SafePipeHandle) || !AssistantIdentity.Enabled(profile))
-                return Error("denied");
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { connectionId, client, credential, request }, Json);
-            await pipe.WriteAsync(bytes, deadline.Token);
-            await pipe.WriteAsync("\n"u8.ToArray(), deadline.Token);
-            return await ReadAsync(pipe, deadline.Token);
+            return await SendAsync(request, deadline.Token);
         }
         catch (OperationCanceledException) { return Error("timeout"); }
         catch (TimeoutException) { return Error("timeout"); }
@@ -93,24 +72,11 @@ internal sealed class AssistantClient(string connectionId)
         finally { pending.Release(); }
     }
 
-    private static async Task<JsonObject> ReadAsync(Stream input, CancellationToken token)
+    private static JsonObject ReadResult(ReadOnlySpan<byte> bytes)
     {
-        var bytes = new byte[MaxReply + 1];
-        int count = 0;
-        while (count < bytes.Length)
-        {
-            int n = await input.ReadAsync(bytes.AsMemory(count), token);
-            if (n == 0) break;
-            var end = Array.IndexOf(bytes, (byte)'\n', count, n);
-            if (end >= 0)
-            {
-                var result = JsonNode.Parse(bytes.AsSpan(0, end), documentOptions: new JsonDocumentOptions
-                    { MaxDepth = 16, AllowDuplicateProperties = false })?.AsObject();
-                if (result?["ok"]?.GetValue<bool>() == true) return result;
-                return Error(result?["error"]?.GetValue<string>() ?? "unavailable");
-            }
-            count += n;
-        }
-        return Error("unavailable");
+        var result = JsonNode.Parse(bytes, documentOptions: new JsonDocumentOptions
+            { MaxDepth = 16, AllowDuplicateProperties = false })?.AsObject();
+        if (result?["ok"]?.GetValue<bool>() == true) return result;
+        return Error(result?["error"]?.GetValue<string>() ?? "unavailable");
     }
 }

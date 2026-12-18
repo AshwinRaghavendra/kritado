@@ -8,15 +8,15 @@ const toggle=(name,label,hint)=>'<div><label class="check-label"><input type="ch
 const choose=(name,label,items,hint)=>'<div><label>'+label+'<select name="'+name+'"><option value="">No access</option>'+
   items.map(item=>'<option value="'+escape(item.id)+'">'+escape(item.name)+'</option>').join('')+'</select></label>'+note(hint)+'</div>';
 const formats=['Codex','Claude Code','Claude Desktop','VS Code','Cursor','Hermes','CLI'];
-function clientConfig(command,grant,format){
+function clientConfig({command,mac},grant,format){
   const {id}=grant;
   const args=['mcp','--connection',id], name='kritado-'+id.slice(0,8);
   const server={command,args}, quote=JSON.stringify;
   if(format==='Codex')return '[mcp_servers.'+name+']\ncommand = '+quote(command)+'\nargs = '+quote(args);
   if(format==='Claude Code'||format==='CLI'){
-    const exe="'"+command.replaceAll("'","''")+"'";
+    const exe="'"+command.replaceAll("'",mac?"'\\''":"''")+"'";
     const check=grant.listId?'tasks today':grant.bookId?'projects list':'books list';
-    return format==='CLI'?'& '+exe+' '+check+' --connection '+id+' --json':
+    return format==='CLI'?(mac?'':'& ')+exe+' '+check+' --connection '+id+' --json':
       'claude mcp add --transport stdio --scope user '+name+' -- '+exe+' '+args.join(' ');
   }
   if(format==='Hermes')return 'mcp_servers:\n  '+name+':\n    command: '+quote(command)+'\n    args: '+quote(args);
@@ -85,7 +85,8 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
     }).join('');
     draw('<div id="assistant-panel" class="assistant-panel">'+
       '<div>'+note('Only connected clients can use the lists and entries you select on this device. A client may send that content to its provider.')+
-      note((info.system?'Keep Kritado open and unlocked for '+info.system+'.':'Keep Kritado open. Confirm the first connection in the app.')+' Close settings before making changes.')+'</div>'+
+      note((info.system?'Keep Kritado open and unlocked for '+info.system+'.':'Keep Kritado open. Confirm the first connection in the app.')+' Close settings before making changes.')+
+      (info.offline?note('The Mac bridge is unavailable. Unlock your Mac and reopen Kritado. You can still disconnect here.'):'')+'</div>'+
       connections+(canAdd?action(connected?'add':'enable',connected?'Another connection':'Choose access','','primary'):'')+
       (changes?'<details><summary>Recent changes</summary>'+note('Up to 100 changes from the last seven days. Undo is available for recent changes in this session.')+
         '<ul>'+changes+'</ul></details>':'')+
@@ -111,7 +112,10 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
         form.onsubmit=event=>{
           event.preventDefault();
           const f=form.elements, label=info.system||f.label.value.trim();
-          if(!label||/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(label)||state.connections.some(g=>g.label===label)){
+          if(/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(label)){
+            notify('Use a name without hidden characters or line breaks.');return;
+          }
+          if(!label||state.connections.some(g=>g.label===label)){
             notify('Choose a unique connection name.');return;
           }
           const grant={id:info.systemId||crypto.randomUUID(),label,listId:f.listId.value,
@@ -131,11 +135,18 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
       }
       if(key==='config'){
         showDetail('<div class="assistant-panel"><label>Client<select id="assistant-format">'+formats.map(name=>'<option>'+name+'</option>').join('')+'</select></label>'+
-          note('Use your personal config. Run command examples in PowerShell. Never commit this to a shared project.')+
+          (info.mac?'<p id="mac-client-hint" class="hint"></p>':note('Use your personal config. Run command examples in PowerShell. Never commit this to a shared project.'))+
           '<textarea id="assistant-config" rows="7" readonly aria-label="Client configuration"></textarea>'+
           '<div class="form-actions">'+action('cancel','Back')+action('copy','Copy','','primary')+'</div></div>');
         const select=$('assistant-format');
-        select.onchange=()=>{$('assistant-config').value=clientConfig(info.command,state.connections.find(g=>g.id===id),select.value);};
+        select.onchange=()=>{
+          $('assistant-config').value=clientConfig(info,state.connections.find(g=>g.id===id),select.value);
+          if(info.mac)$('mac-client-hint').textContent=(select.value==='Codex'?
+            'Add this to your personal ~/.codex/config.toml. Start a new Codex session.':
+            select.value==='CLI'||select.value==='Claude Code'?'Run in Terminal. Use a separate connection for each program.':
+            'Add this to your private user configuration. This client is untested.')+
+            ' Close Settings and keep Kritado visible. Confirm the program path on the first request.';
+        };
         select.onchange();return;
       }
       void work(async()=>{

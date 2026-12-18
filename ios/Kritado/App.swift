@@ -26,6 +26,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) {
+        MacBridge.shared.cancel()
+    }
+    #endif
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
         for scene in application.connectedScenes {
             (scene.delegate as? SceneDelegate)?.openPendingSticky()
@@ -65,7 +70,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.deliverLaunch(["event": "showJournalEntry", "id": id])
         return true
     }
+    #if targetEnvironment(macCatalyst)
+    func sceneDidEnterBackground(_ scene: UIScene) { MacBridge.shared.cancel() }
+    func sceneDidDisconnect(_ scene: UIScene) { MacBridge.shared.cancel() }
+    #else
     func sceneWillResignActive(_ scene: UIScene) { AssistantBridge.shared.cancel() }
+    #endif
     func sceneDidBecomeActive(_ scene: UIScene) {
         (window?.rootViewController as? HostController)?.refreshReminders()
         if let host = window?.rootViewController as? HostController, host.webReady {
@@ -331,14 +341,24 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "assistantInfo":
                 let state = try await workspace.perform { try $0.readAssistantState() }
                 AssistantBridge.shared.activate(state)
+                #if targetEnvironment(macCatalyst)
+                value = MacBridge.shared.info(state)
+                #else
                 value = ["available": true, "state": state as Any? ?? NSNull(),
                          "system": "Siri and Shortcuts", "systemId": "ios-system"] as [String: Any]
+                #endif
             case "assistantConfigure":
                 guard UIApplication.shared.isProtectedDataAvailable, view.window?.windowScene?.activationState == .foregroundActive,
                       let state = data["state"] as? String else { throw HostError(message: "Unlock this device to change assistant access.") }
+                #if targetEnvironment(macCatalyst)
+                try await MacBridge.shared.configure(state) {
+                    try await self.workspace.perform { try $0.saveAssistantState(state) }
+                }
+                #else
                 AssistantBridge.shared.cancel()
                 try await workspace.perform { try $0.saveAssistantState(state) }
                 AssistantBridge.shared.activate(state)
+                #endif
                 value = true
             case "assistantReply":
                 try AssistantBridge.shared.reply(data)

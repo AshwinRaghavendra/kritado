@@ -4,7 +4,7 @@ export const platformLessons = [
     steps:[
       'Open Settings → Help & privacy → Assistant access. Choose access on this device. A client may send shared content to its provider.',
       'For a project handoff, choose a book and allow updates. Only book-only chapters are shared. Optionally choose a list for questions that need your attention.',
-      'Choose Connect. On Windows, use Set up client and confirm the expected program on the first request. On mobile, access applies to the system integration. Close Settings before asking for changes.',
+      'Choose Connect. On Windows or Mac, choose Set up client and copy the configuration. Close Settings, keep Kritado visible and confirm the expected program on the first request. On mobile, access applies to the system integration.',
       'Open Project updates in Daily brief to catch up. In Assistant access, review recent changes, undo a recent action or disconnect.'
     ]
   },
@@ -228,7 +228,7 @@ export const platformLessons = [
     ]
   },
   {
-    id: 'journal-tag-widget', title: 'Show recent entries with a shared tag', requires: ['journal', 'native'],
+    id: 'journal-tag-widget', title: 'Show recent entries with a shared tag', requires: ['journal', 'widgets'],
     steps: [
       'Tag one or more entries, then choose Settings → Widgets → Tag widget. Select a tag and check the preview before allowing access.',
       'Use the desktop widget or add Journal tag from your phone’s widget gallery. Up to three recent dates and titles appear. Return to Tag widget to change the shared tag or remove access.'

@@ -1,10 +1,14 @@
-# Kritado Windows helper
+# Kritado desktop helpers
 
-The Windows app owns the workspace. This helper carries one request at a time to that app over a local Windows named pipe. It has no workspace database connection or listening network socket. The same executable runs the terminal commands and an MCP server over standard input and output.
+The running Kritado app owns the workspace. The helper carries one request at a time over a Windows named pipe or Mac Unix socket. It has no workspace database connection or listening network socket. Both builds share terminal commands and an MCP server over standard input and output.
 
 **Before connecting a client**, read [Assistant access](../docs/assistants.md). Content passed to a client can leave the computer. A grant applies to the program that starts the helper. Tools launched through the same shell or runtime can share that identity. Connect only trusted programs and grant the smallest scope you need.
 
-## Development check
+## Mac development
+
+Follow [Codex on Mac](../docs/mac-bridge.md) to build the Catalyst app and its embedded helper. The Mac build needs native verification. The helper must stay in its signed bundle. Keep the app open during use.
+
+## Windows development check
 
 Use Windows x64, the .NET 10 SDK, Node.js and the [Windows app prerequisites](../README.md). These commands run from the repository root.
 
@@ -32,7 +36,7 @@ Report the client and OS versions, Kritado commit, steps and results in a [GitHu
 
 ## Using the helper
 
-Create a connection in the open, unlocked Windows app. Use the executable and connection ID from its settings. For MCP, launch the executable directly with the arguments `mcp`, `--connection`, and the ID as separate strings. Tool discovery reads only the embedded [catalog](tools.json). The first tool call triggers an in-app check of the calling program. If you do not recognize that program, decline and disconnect it. Never add a password, pairing key or provider token to client configuration.
+Create a connection in the open, unlocked desktop app. Use the executable and connection ID from its settings. For MCP, launch the executable directly with the arguments `mcp`, `--connection`, and the ID as separate strings. Tool discovery reads only the embedded [catalog](tools.json). The first tool call triggers an in-app check of the calling program. If you do not recognize that program, decline and disconnect it. Never add a password, pairing key or provider token to client configuration.
 
 The examples below use PowerShell. Replace the executable path and connection ID with the ones for your own test profile. The first operation reads tasks. The last one creates a task if the connection permits it.
 
@@ -48,4 +52,4 @@ $request = [guid]::NewGuid().ToString('D')
 - Send private or multiline content through `--stdin` as one UTF-8 JSON object and close stdin. Avoid placing sensitive text on a command line or typing it into shell history.
 - The CLI can generate a write ID automatically. For reliable retries, create and retain a lowercase UUID v4 **before** invoking a write. MCP callers always supply it. If the connection drops, use `requests status <requestId>` on that same connection. Reuse an ID only with exactly the same operation and arguments. An unknown or expired receipt does not prove the write failed.
 - Inputs follow the catalog. The request limit is 64 KiB. The raw MCP line limit is 128 KiB including protocol overhead. Replies from the app are limited to 256 KiB. Use cursors to read more data.
-- If access is disabled, the workspace is locked or another request is active, wait for the user to resolve that condition. Only a previously paired, enabled helper can ask the app to open. The helper never uses an alternate database or network endpoint.
+- If access is disabled, the workspace is locked or another request is active, wait for the user to resolve that condition. On Windows a previously paired, enabled helper can ask the app to open. On Mac you open the app yourself. Neither helper uses an alternate database or network endpoint.
