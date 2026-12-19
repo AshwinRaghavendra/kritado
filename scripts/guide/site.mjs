@@ -1,0 +1,138 @@
+import {readFileSync,copyFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {topics,tours,files} from '../../trial/tours.js';
+import {validateCopy,copyTypes} from '../../app/shared-copy.js';
+
+const repo='https://github.com/AshwinRaghavendra/kritado';
+const privacy='https://ashwinraghavendra.github.io/kritado-privacy/';
+const escape=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const slug=text=>text.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const subjects=['start',...Object.keys(topics)];
+const labelFor=key=>key==='start'?'Getting started':topics[key];
+
+function href(path){
+  const demo='https://ashwinraghavendra.github.io/kritado/';
+  if(path.startsWith(demo)){
+    const local=path.slice(demo.length);
+    if(local==='#downloads'||local==='#explore')return 'index.html'+local;
+    if(tours.some(t=>local==='sample.html#'+t.id))return local;
+    throw Error('Unknown demo link '+path);
+  }
+  const local=/^([a-z-]+)\.md(?:#([a-z0-9-]+))?$/.exec(path);
+  if(local&&subjects.includes(local[1]))return '#'+local[1]+(local[2]?'-'+local[2]:'');
+  if(/^\.\.\/[a-z0-9-]+\.md(#[\w-]+)?$/.test(path))return repo+'/blob/main/docs/'+path.slice(3);
+  if(/^https:\/\/[a-z0-9.-]+\//i.test(path))return escape(path);
+  throw Error('Unknown guide link '+path);
+}
+
+// A deliberately small subset of Markdown for our checked-in user guides.
+// Treat every line as text first. No raw HTML, dynamic scripts or remote images.
+function inline(line){
+  const parts=line.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^\s)]+\))/);
+  return parts.map((text,i)=>{
+    if(i%2===0)return escape(text);
+    if(text.startsWith('**'))return '<strong>'+escape(text.slice(2,-2))+'</strong>';
+    if(text.startsWith('`'))return '<code>'+escape(text.slice(1,-1))+'</code>';
+    const [,label,path]=/^\[(.+)\]\((.+)\)$/.exec(text);
+    return `<a href="${href(path)}">${escape(label)}</a>`;
+  }).join('');
+}
+
+function chapter(root,out,key,ids){
+  const lines=readFileSync(join(root,'docs/guide',key+'.md'),'utf8').trim().split(/\r?\n/);
+  const title=lines.shift().match(/^# (.+)$/)?.[1];
+  if(!title)throw Error('Missing chapter heading for '+key);
+  const sections=[];
+  let list='',content='',count=0;
+  function closeList(){if(list)content+='</'+list+'>';list='';}
+  for(const raw of lines){
+    const line=raw.trim();
+    const item=/^(-|\d+\.) (.+)/.exec(line);
+    if(item){
+      const type=item[1]==='-'?'ul':'ol';
+      if(list!==type){closeList();list=type;content+='<'+list+'>';}
+      content+='<li>'+inline(item[2])+'</li>';continue;
+    }
+    closeList();
+    if(!line)continue;
+    const heading=/^(##|###) (.+)$/.exec(line);
+    if(heading){
+      const level=heading[1].length;
+      const label=heading[2],id=key+'-'+slug(label);
+      if(ids.has(id))throw Error('Repeated guide heading '+id);
+      ids.add(id);sections.push({id,label,level});
+      content+=`<h${level} id="${id}"><a href="#${id}">${inline(label)}</a></h${level}>`;
+      continue;
+    }
+    const shot=/^!\[([^\]]+)\]\(\.\.\/(screenshots\/[a-z-]+\/[a-z0-9-]+\.png)\)$/.exec(line);
+    if(shot){
+      const [,description,path]=shot;
+      const source=join(root,'docs',path);
+      const image=readFileSync(source);
+      const w=image.readUInt32BE(16),h=image.readUInt32BE(20);
+      mkdirSync(join(out,path,'..'),{recursive:true});
+      copyFileSync(source,join(out,path));count++;
+      content+=`<figure class="${w<h?'phone':'desktop'}"><a class="zoom" href="${path}" aria-label="Enlarge screenshot. ${escape(description)}">
+        <img loading="lazy" decoding="async" width="${w}" height="${h}" src="${path}" alt="${escape(description)}"></a>
+        <figcaption>${escape(description)}</figcaption></figure>`;
+      continue;
+    }
+    if(/^(?:#|!\[|\||```)/.test(line))throw Error('Unsupported guide markup '+line);
+    content+='<p>'+inline(line)+'</p>';
+  }
+  closeList();
+  if(!count||!sections.length)throw Error('Missing screenshots or sections in '+key);
+  const next=subjects[subjects.indexOf(key)+1];
+  const nav=`<details data-topic="${key}" open><summary>${labelFor(key)}</summary>
+    <a href="#${key}">Overview</a>
+    ${sections.map(s=>`<a class="level-${s.level}" href="#${s.id}">${escape(s.label)}</a>`).join('')}</details>`;
+  const page=`<article id="${key}">
+    <p class="eyebrow">${labelFor(key)} <span>·</span> ${count} screenshots</p>
+    <h1>${escape(title)}</h1>
+    <a href="index.html#${key==='start'?'explore':'examples-'+key}" class="try">Try the examples →</a>
+    ${content}
+    <p class="next"><a href="${next?'#'+next:'index.html#explore'}">${next?'Next · '+topics[next]:'Back to the examples'} →</a></p></article>`;
+  return {nav,page,count};
+}
+
+function examples(){
+  const subjects=Object.keys(topics);
+  return `<nav class="jump" aria-label="Jump to examples">${subjects.map(key=>`<a href="#examples-${key}">${labelFor(key)}</a>`).join('')}</nav>`+
+    subjects.map(key=>`<section class="examples" id="examples-${key}">
+      <div><h3>${labelFor(key)}</h3><a href="guide.html#${key}">Read guide →</a></div>
+      <ul>${tours.filter(t=>t.topic===key).map(t=>`<li><a href="sample.html#${t.id}">
+        <strong>${escape(t.title)} <span aria-hidden="true">↗</span></strong>${escape(t.hint)}</a></li>`).join('')}</ul></section>`).join('');
+}
+
+export function buildSite(root,out){
+  const version=JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version;
+  const header=`<a class="skip" href="#main">Skip to content</a><header class="mast">
+    <a class="brand" href="index.html"><img src="kritado-mark.svg" width="34" height="34" alt="">Kritado</a>
+    <nav aria-label="Site"><a href="index.html#explore">Examples</a><a href="guide.html">Guide</a><a href="${repo}">GitHub</a></nav></header>`;
+  const footer=`<footer><span>Kritado ${escape(version)}</span>
+    <a href="guide.html">Illustrated guide</a><a href="${repo}-support">Support</a>
+    <a href="${repo}">Source and builds</a><a href="${privacy}">Privacy policy</a></footer>`;
+  const write=(file,content)=>writeFileSync(join(out,file),content.replace('<!-- masthead -->',header).replace('<!-- footer -->',footer));
+  mkdirSync(join(out,'examples'),{recursive:true});
+  for(const doc of Object.values(files)){
+    validateCopy(doc);
+    writeFileSync(join(out,'examples',copyTypes[doc.format].file),JSON.stringify(doc,null,2)+'\n');
+  }
+  for(const file of ['Herbs.md','Tasks.csv']){
+    copyFileSync(join(root,'docs/guide/examples',file),join(out,'examples',file));
+  }
+  const ics=readFileSync(join(root,'docs/guide/examples/Workshop.ics'),'utf8');
+  writeFileSync(join(out,'examples/Workshop.ics'),ics.trimEnd().replace(/\r?\n/g,'\r\n')+'\r\n');
+  for(const name of ['site.css','guide.js'])copyFileSync(join(root,'trial',name),join(out,name));
+  const template=name=>readFileSync(join(root,'trial',name),'utf8');
+  const ids=new Set(subjects);
+  const chapters=subjects.map(key=>chapter(root,out,key,ids));
+  const guide=template('guide.html').replace('<!-- contents -->',()=>chapters.map(c=>c.nav).join(''))
+    .replace('<!-- chapters -->',()=>chapters.map(c=>c.page).join(''));
+  for(const [,id] of guide.matchAll(/href="#([^"]+)"/g)){
+    if(!ids.has(id))throw Error('Unresolved chapter link #'+id);
+  }
+  write('guide.html',guide);
+  write('index.html',template('index.html').replace('<!-- examples -->',()=>examples()));
+  console.log(tours.length+' examples, '+chapters.length+' chapters, '+chapters.reduce((sum,c)=>sum+c.count,0)+' illustrated steps');
+}

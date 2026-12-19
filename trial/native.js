@@ -1,12 +1,14 @@
 // This file takes the place of the native bridge only in the static trial.
-import {trialRecords} from './trial-workspace.js';
+import * as sample from './trial-workspace.js';
+import {tourFor} from './tours.js';
+const tour=tourFor(location.hash);
 export const isAndroid=false,isWindows=false,isIOS=false;
 let store,drafts='[]';
 const staged=new Map();
 const key=(kind,id)=>kind+'/'+id;
 const unsupported=()=>{throw Error('This feature uses the installed app. The browser trial keeps its data in this tab.');};
 export async function native(command,data={}){
-  if(!store)store=new Map(trialRecords().map(row=>[key(row.kind,row.value.id),row]));
+  if(!store)store=new Map(sample.trialRecords(undefined,tour.id).map(row=>[key(row.kind,row.value.id),row]));
   switch(command){
     case 'load':case 'all':return structuredClone([...store.values()]);
     case 'draftFilePut':staged.set(data.id,data.content);return true;
@@ -32,7 +34,7 @@ export async function native(command,data={}){
     case 'writeDrafts':drafts=data.drafts;return true;
     case 'missedReminders':case 'sharedInbox':case 'dismissMissed':return [];
     case 'googleDriveCapability':return false;
-    case 'ready':return location.hash==='#weekend-project'?{event:'openWidget',source:'list/projects'}:null;
+    case 'ready':return sample.sampleLaunch?.(tour)??tour.launch??null;
     case 'appearance':case 'oneDriveRead':case 'syncLinkInfo':case 'readableBackupRead':return null;
     case 'handleBack':case 'showKeyboard':return false;
     case 'journalWidgetTag':return '';

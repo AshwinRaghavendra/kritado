@@ -87,10 +87,10 @@ export const journalLessons = [
   {
     id: 'journal-books', title: 'Arrange journal entries into a book',
     steps: [
-      'Open Journal → Books → New book. Enter a name, such as Nitya Stotra, and choose Create book.',
+      'Open Journal → Books → New book. Enter a name, such as Kitchen herbs, and choose Create book.',
       'If you sync, update Kritado on every device before using book-only entries.',
       'Choose Write entry in a book for a book-only chapter. For existing entries, choose Add entries. Select Keep in books only if you want them out of your diary.',
-      'Open Reorder. Move entries into your recitation order and choose Done. Tap a title to read it, then use Previous, Contents or Next. Choose Continue reading on the shelf or in the contents to return to your last chapter on this device.',
+      'Open Reorder. Move entries into reading order and choose Done. Tap a title to read it, then use Previous, Contents or Next. Choose Continue reading on the shelf or in the contents to return to your last chapter on this device.',
       'Choose Export book as Markdown to save the chapters in order with the original line breaks.'
     ]
   },

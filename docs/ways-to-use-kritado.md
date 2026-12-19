@@ -1,5 +1,7 @@
 # Ways to use Kritado
 
+[Illustrated guide](guide/README.md) · [Practice with the balcony garden](https://ashwinraghavendra.github.io/kritado/#explore) · [Sync and recovery](guide/data.md)
+
 Start with **Settings → Home workspace**. Choose **Tasks**, **Journal** or **Tasks + Journal**, then **Save settings**. Switching changes what you see and keeps your saved work. For step-by-step instructions in the app, open **Settings → Help & privacy → Browse feature guide**.
 
 ## Finish tasks and pin a note
@@ -45,7 +47,7 @@ In the Windows sidebar or **Tasks** on your phone, select the arrow beside a lis
 
 Leave sync connected. Keep working and reconnect to the internet when ready. If you chose manual sync, open **Settings → Workspace sync → Sync now**.
 
-If you disconnected a device and edited matching items, Kritado may ask which versions to keep when you reconnect. The choice applies to all the conflicts shown. **Pause sync** lets you save a protected backup and review both devices first. Choosing this device can restore items deleted elsewhere. Choosing the cloud applies those deletions here. When you're ready, choose **Sync now** to resume.
+If you disconnected a device and edited matching items, Kritado may ask which versions to keep when you reconnect. **Your choice applies to every conflict.** The preview lists up to five. Check the total and the number of deletions before deciding. **Pause sync** lets you save a protected backup and review both devices first. Choosing this device can restore items deleted elsewhere. Choosing the cloud applies those deletions here. When you're ready, choose **Sync now** to resume.
 
 After an interrupted sign-in, **Disconnect incomplete setup** releases the local connection so you can sign in again or restore a backup. If you disconnected during a Google Drive reset, some cloud files may remain. Use **Finish previous Google Drive cleanup** only if you still intend to erase that previous workspace.
 
@@ -68,7 +70,7 @@ In a journal entry, choose **Edit → Insert** to add a photo or PDF where you a
 | Decide what deserves today’s attention | In **Today**, select **Overdue**, **Due today** or **My picks**. Choose **Daily brief → Plan the rest of your day** for suggestions. If a filter is active, choose **Show all** first. **Pick for Today** adds a task to your day without moving its plan or deadline. |
 | Follow through on a meeting | In **Tasks + Journal**, save the meeting entry. Select “Send the revised estimate” and choose **Create task** beside the selection. Review the title, list and date, then choose **Create task**. The entry stays linked. |
 | Record progress on a task | Use **Notes** for instructions you’ll need again. For a dated update in **Tasks + Journal**, open the saved task, choose **Write update**, check **Journal date** and choose **Save update**. Open the linked entry from the task, then choose **Back to task** to continue. |
-| Keep a book you can edit | Save each stotra, recipe or essay as a journal entry. Add the entries to a book and arrange them in your own reading order. A correction to an entry appears in every book that includes it. [Books in Journal](journal-books.md) |
+| Keep a book you can edit | Save each recipe, poem or essay as a journal entry. Add the entries to a book and arrange them in your own reading order. A correction to an entry appears in every book that includes it. [Books in Journal](journal-books.md) |
 | Set aside time for a task | In a saved task, use **Schedule → Add to Calendar**. Review and save the event in your device calendar. The event and task can then be edited independently. |
 | Browse dates and plan ahead | In **Calendar → Week** or **Month**, select dates to change the preview without leaving the grid. Open a task directly or choose **Open day** for the full agenda. Back returns to the same date and view. |
 | Read or write on a specific date | In Calendar, choose **Tasks + Journal** and select a date. Choose **Add task** or **Write entry** for that date. Open the day to see tasks first and entries below. Select the completed count in the preview to go straight to finished work. |
@@ -82,7 +84,7 @@ Choose **Settings → Planning → Default list for Quick Add** for tasks you ca
 
 On a phone, use **List actions (···)** beside the heading. In Today, pick a count to narrow the list before selecting or sharing tasks. Choose **Show all** to bring the other tasks back.
 
-**Search** starts in the current section. In **Tasks + Journal**, choose **Both** and type a phrase to see tasks and journal entries in separate groups. Open a result, then save or cancel the task or choose **Back to search** from an entry. Your query and filters stay in place.
+When you open **Search** from a list or Inbox, it starts in that whole list, including other sections. Use **Filters** to change the list. In **Tasks + Journal**, choose **Both** and type a phrase to see tasks and journal entries in separate groups. Open a result, then save or cancel the task or choose **Back to search** from an entry. Your query and filters stay in place.
 
 For a readable checklist, open **List actions → Share tasks**. Preview **Text**, **PDF** or **Image**. An image holds up to 30 tasks per page. In the browser demo, print or save a text file.
 

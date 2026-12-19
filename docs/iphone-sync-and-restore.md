@@ -1,5 +1,9 @@
 # Move or restore an iPhone workspace
 
+[Illustrated recovery workflow](guide/data.md#preview-and-restore) · [Compare sync options](guide/data.md#sync-across-devices)
+
+The backup guide shows the shared controls in an Android layout. The file picker and account prompts on iPhone come from iOS.
+
 Choose the method that matches what you want to keep.
 
 | Goal | Method |

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import {tours} from '../trial/tours.js';
+
+export default async page=>{
+  const home=page.url(),guide=new URL('guide.html',home).href;
+  const fits=async label=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label);
+  const loc=selector=>page.locator(selector);
+  const examples=await loc('.trial-tour a[href^="sample.html#"]').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
+  assert.deepEqual(examples,tours.map(t=>t.id));
+  for(const path of await loc('a[download]').evaluateAll(a=>a.map(l=>l.href))){
+    const response=await page.request.get(path);
+    assert(response.ok()&&(await response.body()).length>0,path);
+  }
+  await page.goto(guide);
+  const assets=await loc('article figure img').evaluateAll(images=>images.map(i=>({src:i.src,alt:i.alt})));
+  assert(assets.length>0);
+  for(const {src,alt} of assets){
+    assert(alt.trim()&&src.startsWith(new URL('screenshots/',home).href));
+    assert((await page.request.get(src)).ok(),src);
+  }
+  for(const width of [320,768,1280]){
+    await page.setViewportSize({width,height:780});
+    await page.goto(guide+'#tasks');
+    await loc('#tasks').waitFor();
+    await fits('Guide '+width);
+    await loc('#lookup').fill('Restore');
+    await loc('#matches a[href^="#data-"]').first().click();
+    await loc('#data').waitFor();
+    await fits('Data '+width);
+    await loc('#data .zoom').first().click();
+    await loc('#viewer[open]').waitFor();
+    await page.keyboard.press('Escape');
+    await loc('#lookup').fill('absent-search-term-zzz');
+    assert.match(await loc('#matches p').innerText(),/No matches/);
+    await page.keyboard.press('Escape');
+    if(width<=840)await loc('#contents-toggle').click();
+    await loc('#contents [data-topic="journal"] summary').click();
+    await loc('#contents a[href="#journal"]').click();
+    await loc('#journal').waitFor();
+    await fits('Journal '+width);
+  }
+
+  // Check the destination itself. A click that only opens the parent menu is a failure.
+  const destinations={
+    today:'#today-attention',brief:'#planning-tools','weekend-project':'#add-section',
+    checklist:'#task-checklist[open] #step-rows input[type=text]',inbox:'#review-list',
+    schedule:'#task-schedule[open]',repeat:'#task-repeat[open]',bulk:'#bulk-form',
+    trash:'#agenda-content [data-id=tray]','quick-add':'#capture-title','smart-capture':'[data-choices] button',
+    templates:'.template-categories',search:'#search-field',focus:'#focus-form',lists:'#list-order',
+    timeline:'.journal-timeline-entry',write:'.journal-text',prompts:'#sheet-title:has-text("Journal templates")',
+    'follow-ups':'#follow-up-lines','linked-task':'.journal-reading:has-text("Find a clay pot")',
+    history:'.journal-history [data-version="1"]',book:'.book-chapter',
+    reorder:'[data-book-action=arrange][aria-pressed=true]',reference:'.journal-reading:has-text("runners")',
+    'share-book':'#copy-panel [data-row]',month:'#calendar-range [data-id=month][aria-pressed=true]',
+    week:'#calendar-range [data-id=week][aria-pressed=true]',day:'#calendar-range [data-id=day][aria-pressed=true]',
+    review:'#journal-review-title:has-text("Weekly review")',invitation:'#calendar-import-options',
+    appearance:'.palette-choice',planning:'#preference-carry',activity:'.activity-linked',
+    help:'#guide-search',welcome:'#sheet-title:has-text("Welcome")',import:'#ms-todo-lists',
+    'receive-list':'#sheet:has-text("Pack the seed envelopes")','receive-book':'#sheet:has-text("Mint tea")',
+    'receive-entry':'#sheet:has-text("bottom pair of leaves")','journal-export':'#journal-export-form',
+    'share-list':'#sheet-title:has-text("Share tasks")',export:'[data-action=backup]'
+  };
+  const failures=[];
+  await page.setViewportSize({width:390,height:844});
+  for(const id of examples){
+    await page.goto('about:blank'); // changing just the fragment would reuse the previous workspace
+    await page.goto(new URL('sample.html#'+id,home).href);
+    try{
+      await loc(destinations[id]).first().waitFor({timeout:4500});
+      assert.equal(await loc('#sample-help[open]').count(),0);
+      await fits(id);
+    }catch(error){failures.push(id+' '+error.message.slice(0,160));}
+  }
+  assert.deepEqual(failures,[]);
+  await page.goto('about:blank');
+  await page.goto(new URL('sample.html#unknown',home).href);
+  await loc('#today-attention').waitFor();
+  await loc('.trial-exit').click();
+  assert.equal(await loc('#sample-title').innerText(),tours[0].title);
+  await page.keyboard.press('Escape');
+  await loc('#inline-title').fill('A disposable example');
+  await loc('#inline-title').press('Enter');
+  await page.getByText('A disposable example',{exact:true}).first().waitFor();
+  await page.reload();
+  await loc('#today-attention').waitFor();
+  assert.equal(await page.getByText('A disposable example',{exact:true}).count(),0);
+};

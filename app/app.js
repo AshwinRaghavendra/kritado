@@ -573,7 +573,7 @@ function dialog(content, focus, settingsRoute, nested=false) {
     }
     const backup=sheet.querySelector('[data-action=backup]');
     if(backup)backup.parentElement.insertAdjacentHTML('beforebegin',
-      '<p class="hint">You can download a readable copy. Restore, sync and file imports need the installed app.</p>');
+      '<p class="hint">You can download a readable copy. Open editable lists in Tasks and books in Journal. Install the app for restore, sync and CSV imports.</p>');
   }
   fillSettingsHints($('sheet-content'));
   if(settingsOrigin){

@@ -1,5 +1,7 @@
 # Feedback, widgets and print
 
+[Widget setup and privacy](guide/settings.md#widgets-and-shortcuts) · [Share a task list](guide/tasks.md#print-share-or-export-tasks) · [Print journal entries](guide/journal.md#print-save-a-pdf-or-export-writing)
+
 ## Everyday use
 
 - Complete a task to see the check draw, the title cross out and the progress ring update. The final open item in a list, section or Today earns a small gold accent. The ring includes open subtasks and excludes skipped or deleted items. A repeating task that immediately leaves more work does not finish the list.
