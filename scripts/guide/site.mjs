@@ -102,8 +102,8 @@ function chapter(root,out,key,ids){
 
 // Each topic opens a working example. Keep every other example one click away.
 const highlights={
-  tasks:['smart-capture','tasks/smart-capture'],
-  journal:['reorder','journal/reorder'],
+  tasks:['list-notes','tasks/list-notes'],
+  journal:['book','journal/book-pages'],
   calendar:['week','journal/week'],
   settings:['welcome','start/welcome'],
   data:['receive-book','start/receive-book']

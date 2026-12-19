@@ -137,11 +137,15 @@ export default async page=>{
   await list('Manual');
   await title('parent').waitFor();
   await page.setViewportSize({width:320,height:850});
+  // The phone breakpoint replaces task rows. Wait for Quick Add to move
+  // into the phone dock before measuring the new controls or touching them.
+  await el('#mobile-inline #inline-title').waitFor({state:'attached'});
+  await page.evaluate(()=>document.fonts.ready);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const controls=[el('#agenda [data-action=complete][data-id=parent]'),title('parent'),toggle];
   for(const control of controls){
     const box=await control.boundingBox();
-    assert(box.width>=44&&box.height>=44);
+    assert(box&&box.width>=44&&box.height>=44,control+' needs a 44 by 44 touch target');
   }
   // Use Chromium's touch input path for the hold and the OS cancellation.
   await send('touchStart',await point(title('last')));

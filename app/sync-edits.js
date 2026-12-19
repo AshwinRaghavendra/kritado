@@ -1,7 +1,6 @@
 // A checklist and the text a user writes deserve finer-grained reconciliation
-// than ordinary scalar preferences. Keep version vectors in the encrypted shadow,
-// never on tasks, journal entries or in backups. Only edits after initial creation
-// need metadata. Each writer contributes one clock, independent of edit count.
+// than ordinary scalar preferences. Keep edit clocks in encrypted changes and
+// sync shadows, never on saved tasks, lists, journal entries or in backups.
 const metadata=new WeakMap();
 const journalText=['title','body'],taskText=['title','notes'];
 const textFields=key=>key.startsWith('journal/')?journalText:taskText;
@@ -28,7 +27,42 @@ function union(a,b){
 // optional wire data on the first row so they can still read the ordinary value.
 // With an empty array a metadata-only row projects to no steps or revisions.
 const attach=(rows,edits)=>[{...rows[0],syncEdits:edits},...rows.slice(1)];
+
+// Reusable checks have no step IDs. An edit to the ordered lists of routines
+// or labels starts a new layout, as does removing or editing a reminder.
+// Ordinary checks and appended reminders retain their layout's revision.
+const listFields=['routines','guidance'];
+function sameRoutines(a,b){
+  return a.length===b.length&&a.every((row,i)=>row.id===b[i].id&&row.title===b[i].title&&sameLayout(row.steps,b[i].steps));
+}
+function encodeList(change,base,version){
+  const fields={...change.fields},edits={};
+  for(const field of listFields){
+    const rows=fields[field],before=base.values[field]||[];
+    if(!rows?.length)continue;
+    const previous=base.edits?.[field],stamp=base.stamps[field];
+    const layout=previous?previous.layout:stamp??null;
+    const priorMark=i=>previous?.marks[i]??stamp;
+    let marks;
+    if(field==='routines'){
+      if(!sameRoutines(before,rows))continue;
+      let index=0;
+      marks=rows.flatMap((row,i)=>row.steps.map((step,j)=>{
+        const prior=priorMark(index++);
+        return before[i].steps[j].done===step.done?prior:version;
+      }));
+    }else{
+      if(!before.every((line,i)=>line.id===rows[i]?.id&&line.text===rows[i].text))continue;
+      marks=rows.map((_,i)=>i<before.length?priorMark(i):version);
+    }
+    edits[field]={layout,marks};
+    fields[field]=attach(rows,edits[field]);
+  }
+  metadata.set(change,edits);
+  return {...change,fields};
+}
 export function encodeEdits(change,base,value,version){
+  if(value&&!change.revive&&change.key.startsWith('list/'))return encodeList(change,base,version);
   if(!value||change.revive||!/^(task|journal)\//.test(change.key))return change;
   const {fields}=change,edits={},keys=textFields(change.key);
   // A normal save explicitly archives the competing snapshots. Acknowledge
@@ -72,8 +106,8 @@ export function encodeEdits(change,base,value,version){
   return {...change,fields:wire};
 }
 
-export function decodeEdits(change,version,steps,text){
-  if(!steps&&!text)return;
+export function decodeEdits(change,version,steps,text,list){
+  if(!steps&&!text&&!list)return;
   const edits={};
   function invalid(){throw Error('Invalid edit revision.');}
   const valid=stamp=>Array.isArray(stamp)&&stamp.length===2&&Number.isSafeInteger(stamp[0])&&stamp[0]>0&&
@@ -82,6 +116,14 @@ export function decodeEdits(change,version,steps,text){
     if(!Array.isArray(seen)||seen.length>256||!seen.every(valid)||!covers(seen,version)||
       new Set(seen.map(v=>v[1])).size!==seen.length)invalid();
     return seen;
+  }
+  if(list)for(const field of listFields){
+    if(list[field]===undefined)continue;
+    const {layout,marks}=list[field]||{},rows=change.fields[field];
+    const count=field==='routines'?rows.reduce((n,row)=>n+row.steps.length,0):rows.length;
+    if(!(layout===null&&field==='guidance')&&(!valid(layout)||!newer(version,layout))||
+      !Array.isArray(marks)||marks.length!==count||!marks.every(mark=>valid(mark)&&(!layout||!newer(layout,mark))))invalid();
+    edits[field]={layout,marks};
   }
   if(steps){
     const seen=vectors(steps),{checks,layout}=steps;
@@ -151,7 +193,51 @@ export function chooseChecklist(base,change,choice,version,incoming){
   return {key:change.key,fields:{steps:attach(steps,edit)}};
 }
 
+// Plain snapshots (including clears and old writers) replace a layout. Resolve
+// competing layouts by their revisions before comparing individual check marks,
+// so a late edit against a removed layout cannot reintroduce its contents.
+function mergeList(base,change,field,version){
+  const incoming=metadata.get(change)?.[field],old=base.edits?.[field];
+  if(!incoming&&!old)return false;
+  const stamp=base.stamps[field],rows=change.fields[field],before=base.values[field]||[];
+  const layout=incoming?incoming.layout:version,previous=old?old.layout:stamp;
+  if(previous&&(!layout||newer(previous,layout)))return true;
+  const replace=!stamp||layout&&(!previous||newer(layout,previous));
+  if(replace){
+    if(incoming)(base.edits??={})[field]=incoming;
+    else delete base.edits[field];
+    base.values[field]=rows;base.stamps[field]=version;
+    return true;
+  }
+  if(!incoming)return true; // Original layout replayed after one of its edits.
+  let marks=incoming.marks.slice();
+  if(field==='routines'){
+    if(!sameRoutines(before,rows))throw Error('Invalid checklist layout.');
+    let index=0;
+    base.values.routines=rows.map((row,i)=>({...row,steps:row.steps.map((step,j)=>{
+      const k=index++,prior=old?.marks[k]??stamp;
+      if(!newer(prior,marks[k]))return step;
+      marks[k]=prior;
+      return before[i].steps[j];
+    })}));
+  }else{
+    // Stable sorting keeps the writer's order for lines added in one save.
+    const lines=new Map(before.map((line,i)=>[line.id,{line,mark:old?.marks[i]??stamp}]));
+    rows.forEach((line,i)=>{
+      const known=lines.get(line.id);
+      if(!known||newer(marks[i],known.mark))lines.set(line.id,{line,mark:marks[i]});
+    });
+    const ordered=[...lines.values()].sort((a,b)=>newer(a.mark,b.mark)?1:newer(b.mark,a.mark)?-1:0);
+    base.values.guidance=ordered.map(({line})=>line);
+    marks=ordered.map(({mark})=>mark);
+  }
+  (base.edits??={})[field]={layout,marks};
+  if(newer(version,stamp))base.stamps[field]=version;
+  return true;
+}
+
 export function mergeEdit(base,change,field,version){
+  if(change.key.startsWith('list/'))return mergeList(base,change,field,version);
   const edit=revision(base,change,field,version),stamp=base.stamps[field];
   // Older clients sent a before-edit checkpoint plus only the changed fields.
   // Combine those two from the same writer, never the other device's rename.

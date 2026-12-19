@@ -26,7 +26,8 @@ export const files={
 };
 export const tours=[
   ['tasks','today','Plan your day','Open My picks to see the tasks you chose for today. Check one off, then select Undo.'],
-  ['tasks','brief','Read your daily brief','Open “Plan the rest of your day” and enter 10 under “Minutes available” to find a task you can finish in that time.',null,['#today-attention [data-action=suggest-today]']],
+  ['tasks','list-notes','Keep a plan beside your tasks','Open the pinned balcony plan to read the original journal entry. Below the tasks, try the “Pot a cutting” checklist and reset it for the next plant.',project],
+  ['tasks','brief','Read your daily brief','Select the mint reminder to open Weekend project. Back in the brief, try “Not today” to hide it for the day.',null,['#today-attention [data-action=suggest-today]']],
   ['tasks','weekend-project','Organize a project','Select “Add section” and name it “Finishing touches”. Add a task called “Hang the string lights” to that section.',project],
   ['tasks','checklist','Work through a checklist','Check off “Bring two reusable bags”, edit the notes and save the task.',{event:'showTask',id:'soil'}],
   ['tasks','inbox','Sort your inbox','Choose a list for each task. If you’re unsure where a task belongs, leave it in the Inbox.',null,['#rail [data-id=inbox]',...menu,'#day-actions [data-action=review-inbox]']],
@@ -46,7 +47,7 @@ export const tours=[
   ['journal','follow-ups','Create tasks from a journal entry','Put each action on a separate line. Review the suggested tasks and choose a list for each one.',garden,[...entry,'#sheet [data-action=journal-follow-ups]']],
   ['journal','linked-task','Turn a sentence into a task','Select “Find a clay pot for the mint” in the entry, then choose “Create task”.',garden],
   ['journal','history','Compare saved versions','Open an earlier version of the balcony plan. Compare it with the current entry before you restore it.',garden,['[data-action=journal-entry-menu]','#sheet [data-action=journal-history]']],
-  ['journal','book','Read a journal book','Open a chapter in Balcony garden. Return to the table of contents to choose another.',null,[...books,'.book-shelf-row']],
+  ['journal','book','Find a chapter by title','Search for “Maya” in Balcony garden. Open “Two cuttings from Maya”, then choose Next to read the balcony plan.',null,[...books,'.book-shelf-row']],
   ['journal','reorder','Reorder chapters','Move a chapter in Balcony garden. The order changes in the book, while your journal stays in date order.',null,[...books,'.book-shelf-row','[data-book-action=arrange]']],
   ['journal','reference','Keep an entry in a book only','Read the planting notes in Balcony garden. This chapter stays out of your journal timeline.',null,[...books,'.book-shelf-row','[data-id="j:trial-reference"].book-chapter']],
   ['journal','share-book','Share selected chapters','Choose which chapters and tags to include. Preview the book before saving a copy.',null,[...books,'.book-shelf-row','[data-book-action=share]']],

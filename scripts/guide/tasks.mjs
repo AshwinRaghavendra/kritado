@@ -22,6 +22,15 @@ export default async function({page,open,shot}){
   };
   const files=()=>click('#task-form .detail-extra > summary');
 
+  await open('phone','list-notes');
+  await el('.pin-open').waitFor();
+  await shot('list-notes');
+  await scrollTo('#list-checklists');
+  await shot('reusable-checklist');
+  await open('desktop','list-notes');
+  await el('.pin-open').waitFor();
+  await shot('project-plan');
+
   await open('desktop');
   await click('#agenda [data-action=star][data-id=drill]');
   await el('#agenda [data-id=drill].starred').waitFor();
@@ -31,10 +40,10 @@ export default async function({page,open,shot}){
   await click('[data-group=undated] summary');
   await shot('suggestions');
 
-  await open('phone');
-  await click('#today-attention [data-action=suggest-today]');
+  await open('phone','brief');
+  await el('.brief-note').waitFor();
   await shot('daily-brief');
-  await close();
+  await open('phone');
   await click('.nav-item[data-action=tasks-home]');
   await scope('home');
   await el('#inline-title').fill('Call tomorrow at 9am #ask');

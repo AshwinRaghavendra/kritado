@@ -96,14 +96,14 @@ export default async page=>{
 
   // Check the destination itself. A click that only opens the parent menu is a failure.
   const destinations={
-    today:'#today-attention',brief:'#planning-tools','weekend-project':'#add-section',
+    today:'#today-attention',brief:'.brief-note','list-notes':'.pin-open','weekend-project':'#add-section',
     checklist:'#task-checklist[open] #step-rows input[type=text]',inbox:'#review-list',
     schedule:'#task-schedule[open]',repeat:'#task-repeat[open]',bulk:'#bulk-form',
     trash:'#agenda-content [data-id=tray]','quick-add':'#capture-title','smart-capture':'[data-choices] button',
     templates:'.template-categories',search:'#search-field',focus:'#focus-form',lists:'#list-order',
     timeline:'.journal-timeline-entry',write:'.journal-text',prompts:'#sheet-title:has-text("Journal templates")',
     'follow-ups':'#follow-up-lines','linked-task':'.journal-reading:has-text("Find a clay pot")',
-    history:'.journal-history [data-version="1"]',book:'.book-chapter',
+    history:'.journal-history [data-version="1"]',book:'#book-search',
     reorder:'[data-book-action=arrange][aria-pressed=true]',reference:'.journal-reading:has-text("runners")',
     'share-book':'#copy-panel [data-row]',month:'#calendar-range [data-id=month][aria-pressed=true]',
     week:'#calendar-range [data-id=week][aria-pressed=true]',day:'#calendar-range [data-id=day][aria-pressed=true]',
@@ -123,6 +123,32 @@ export default async page=>{
       await loc(destinations[id]).first().waitFor({timeout:4500});
       assert.equal(await loc('#sample-help[open]').count(),0);
       await fits(id);
+      if(id==='brief'){
+        assert.match(await loc('.brief-note').innerText(),/Keep the mint in its own pot/);
+        await loc('.brief-note [data-action=list-note-visit]').click();
+        await loc('.pin-open:has-text("A plan for the balcony")').waitFor();
+      }
+      if(id==='list-notes'){
+        const checked=loc('.routine-step[aria-checked=true]');
+        assert.equal(await checked.count(),1);
+        await loc('.routine-step:has-text("Fill the pot with soil")').click();
+        await checked.nth(1).waitFor();
+        await loc('[data-action=list-note-reset]').click();
+        await checked.first().waitFor({state:'detached'});
+        await loc('#toast-undo').click();
+        await checked.nth(1).waitFor();
+        await loc('.pin-open').click();
+        await loc('.journal-reading:has-text("Find a clay pot")').waitFor();
+      }
+      if(id==='book'){
+        await loc('#book-search').fill('Maya');
+        const result=loc('.book-chapter:visible');
+        assert.equal(await result.count(),1);
+        assert.match(await result.innerText(),/Two cuttings from Maya/);
+        await result.click();
+        await loc('[aria-label="Next chapter"]').click();
+        await loc('.journal-read-title:has-text("A plan for the balcony")').waitFor();
+      }
     }catch(error){failures.push(id+' '+error.message.slice(0,160));}
   }
   assert.deepEqual(failures,[]);

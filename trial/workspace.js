@@ -1,5 +1,5 @@
 import {dayKey,shiftDay,makeTask,makeJournal} from './model.js';
-import {listDetails,bookRecord} from './phase1.js';
+import {listDetails,listExtras,bookRecord} from './phase1.js';
 import {files} from './tours.js';
 
 export function trialRecords(today=dayKey(),tour=''){
@@ -12,9 +12,23 @@ export function trialRecords(today=dayKey(),tour=''){
   }
   if(tour==='trash')add('task',makeTask('Return the spare tray',{id:'tray',deleted:Date.now()}));
   if(tour==='brief')add('task',makeTask('Check the nursery opening hours',{id:'hours',listId:'home',duration:10}));
+  // Show the linked example in both directions, from the project and from Today.
+  const showPlan=tour==='list-notes'||tour==='brief';
+  if(showPlan)add('settings',{id:'preferences',home:'both',welcomeSeen:true,journalPreviews:true,
+    briefPick:{listId:'projects',kind:'line',id:'mint'}});
   for(const [id,name,color] of [['routines','Daily routines','indigo'],['home','Home','ochre'],['projects','Weekend project','ocean']]){
     const sections=id==='projects'?[{id:'planting',name:'Planting'},{id:'supplies',name:'Supplies'}]:[];
-    add('list',{id,name,color,...listDetails({sections})});
+    const notes=showPlan&&id==='projects'?listExtras({
+      purpose:'Grow fresh herbs on the balcony.',
+      pinnedEntry:'j:trial-garden',
+      guidance:[{id:'mint',text:'Keep the mint in its own pot.'}],
+      routines:[{id:'potting',title:'Pot a cutting',steps:[
+        {text:'Check the drainage holes',done:true},
+        {text:'Fill the pot with soil',done:false},
+        {text:'Water the cutting',done:false}
+      ]}]
+    }):{};
+    add('list',{id,name,color,...listDetails({sections}),...notes});
   }
   const first=shiftDay(today,-1825);
   for(const [series,title,listId] of [['read','Read a chapter','routines'],['water','Water the herbs','home'],['walk','Take an evening walk','routines']]){

@@ -1,4 +1,4 @@
-import {retiredFields,journalHistory,limitTaskHistory,MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES,validBookId,bookEntryRanks} from './phase1.js';
+import {retiredFields,journalHistory,limitTaskHistory,MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES,validBookId,bookEntryRanks,listExtras} from './phase1.js';
 import {encodeEdits,decodeEdits,checklistConflict,chooseChecklist,mergeEdit,discardOldEdits,recoverText,sameRevision} from './sync-edits.js';
 import {uploadFile,downloadFile,manifestFor,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
 import {readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
@@ -222,6 +222,23 @@ function visibleBook(value){
   pairs.sort(([a,x],[b,y])=>x-y||(a<b?-1:a>b?1:0));
   return {...value,entries:Object.fromEntries(pairs.slice(0,MAX_BOOK_ENTRIES))};
 }
+// Concurrent appends can exceed the line count or the shared list byte budget.
+// Keep the complete merged order in the shadow and expose a restorable prefix.
+function visibleList(value,base){
+  delete base.hidden;
+  if(!value.guidance?.length)return value;
+  try{listExtras(value);return value;}catch{/* Find how many lines fit. */}
+  const prefix=n=>({...value,guidance:n?value.guidance.slice(0,n):null});
+  let low=0,high=value.guidance.length;
+  while(low+1<high){
+    const mid=Math.floor((low+high)/2);
+    try{listExtras(prefix(mid));low=mid;}catch{high=mid;}
+  }
+  base.hidden=value.guidance.slice(low).map(line=>line.id);
+  return prefix(low);
+}
+const listFull=(value,count)=>Error('Sync incomplete. “'+(value.name||'A list')+'” has '+count+
+  ' pending Keep in mind '+(count===1?'line':'lines')+'. Remove or shorten list items to make room, then sync again.');
 function shadow(row){
   const base=row.shadow?JSON.parse(row.shadow):{values:{},stamps:{}};
   if(base.gone&&!base.removed&&base.existence)forgetDeleted(base,base.existence);
@@ -318,7 +335,7 @@ function applyFields(base,change,clock,actor,skipSteps=false){
   for(const [field,value] of Object.entries(fields)){
     if(!/^[a-zA-Z][a-zA-Z0-9]{0,48}$/.test(field)||['id','constructor','prototype','attachments','location'].includes(field))throw Error('Unsupported sync field.');
     if(field==='steps'&&skipSteps)continue;
-    if(['steps','title','notes','body'].includes(field)&&mergeEdit(base,change,field,version))continue;
+    if(['steps','title','notes','body','routines','guidance'].includes(field)&&mergeEdit(base,change,field,version))continue;
     const stamp=base.stamps[field];
     if(later(version,stamp)){
       base.values[field]=value;base.stamps[field]=[clock,actor];
@@ -349,6 +366,17 @@ async function prepareLocal(s,transport){
     // Locally withheld links are not user removals.
     const before=withoutMedia(shown(row.key,base),new Set(base.unavailable));
     if(kind==='book')for(const id of base.hidden||[])delete before.entries[id];
+    if(kind==='list'&&value&&base.hidden?.length){
+      const hidden=new Set(base.hidden);
+      const pending=before.guidance.filter(line=>hidden.has(line.id));
+      before.guidance=before.guidance.filter(line=>!hidden.has(line.id));
+      if(!before.guidance.length)delete before.guidance;
+      if(!sameValue(value.guidance,before.guidance)){
+        const ids=new Set(value.guidance?.map(line=>line.id));
+        value.guidance=[...(value.guidance||[]),...pending.filter(line=>!ids.has(line.id))];
+        try{listExtras(value);}catch{throw listFull(value,pending.length);}
+      }
+    }
     const previous=kind==='settings'&&!Object.keys(base.values).length?project(row.key,{}):kind==='book'?visibleBook(before):before;
     let fields=null,links,members;
     if(value){
@@ -406,8 +434,11 @@ export function decodeBatch(name,changes){
     }else if(Object.hasOwn(item,'bodyAt'))throw Error('Invalid journal revision.');
     const steps=item.key.startsWith('task/')&&item.fields?.steps?.[0]?.syncEdits;
     const text=/^(task|journal)\//.test(item.key)&&item.fields?.history?.[0]?.syncEdits;
+    const list=item.key.startsWith('list/')&&{
+      routines:item.fields?.routines?.[0]?.syncEdits,guidance:item.fields?.guidance?.[0]?.syncEdits
+    };
     validateFields(item.key,item.fields);
-    decodeEdits(item,[Number(match[2]),match[1]],steps,text);
+    decodeEdits(item,[Number(match[2]),match[1]],steps,text,list);
     keys.add(item.key);
   }
   return {actor:match[1],clock:Number(match[2]),keys:[...keys]};
@@ -547,7 +578,7 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
     if(kind==='attachment'){
       if(!sameValue(await inspectFile(id),remote))conflicts.add(key);
     }else{
-      const normalized=project(key,kind==='book'?visibleBook(remote):remote);
+      const normalized=project(key,kind==='book'?visibleBook(remote):kind==='list'?visibleList(remote,base):remote);
       let current=project(key,local);
       if(textOnly&&(kind==='journal'||kind==='task')){
         const blocked=new Set();
@@ -855,6 +886,13 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
             // Leave this batch unseen. Later pages may contain a resolving edit.
             incomplete=true;retryable??=error;
             continue;
+          }
+          if(kind==='list'&&!base.gone){
+            value=visibleList(value,base);
+            if(base.hidden){
+              incomplete=true;
+              retryable??=listFull(value,base.hidden.length);
+            }
           }
           if(kind==='book'&&!base.gone){
             const visible=visibleBook(value);

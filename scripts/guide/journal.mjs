@@ -14,6 +14,15 @@ export default async function({page,open,shot}){
     await journal(size);await button('Books');await page.locator('.book-shelf-row').click();
   };
 
+  await open('desktop','book');
+  await page.locator('.book-chapter[data-id="j:trial-cuttings"]:visible').click();
+  await page.locator('.journal-read-title:visible').filter({hasText:'Two cuttings from Maya'}).waitFor();
+  await shot('book-panes');
+  await open('phone','book');
+  await page.locator('#book-search').fill('Maya');
+  await page.locator('.book-chapter:visible').waitFor();
+  await shot('book-pages');
+
   await journal();
   await shot('timeline');
   await action('start-writing');
