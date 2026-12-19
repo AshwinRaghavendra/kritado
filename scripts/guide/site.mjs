@@ -95,13 +95,36 @@ function chapter(root,out,key,ids){
   return {nav,page,count};
 }
 
+// Each topic opens a working example. Keep every other example one click away.
+const highlights={
+  tasks:['smart-capture','tasks/smart-capture','Try Smart Capture'],
+  journal:['reorder','journal/reorder','Arrange a journal book'],
+  calendar:['week','journal/week','Plan a week'],
+  settings:['welcome','start/welcome','Choose your workspace'],
+  data:['receive-book','start/receive-book','Import a shared book']
+};
+
 function examples(){
-  const subjects=Object.keys(topics);
-  return `<nav class="jump" aria-label="Jump to examples">${subjects.map(key=>`<a href="#examples-${key}">${labelFor(key)}</a>`).join('')}</nav>`+
-    subjects.map(key=>`<section class="examples" id="examples-${key}">
-      <div><h3>${labelFor(key)}</h3><a href="guide.html#${key}">Read guide →</a></div>
-      <ul>${tours.filter(t=>t.topic===key).map(t=>`<li><a href="sample.html#${t.id}">
-        <strong>${escape(t.title)} <span aria-hidden="true">↗</span></strong>${escape(t.hint)}</a></li>`).join('')}</ul></section>`).join('');
+  const keys=Object.keys(topics);
+  const nav=keys.map(key=>`<a href="#examples-${key}">${labelFor(key)}</a>`).join('');
+  const panels=keys.map(key=>{
+    const [id,image,title]=highlights[key];
+    const group=tours.filter(t=>t.topic===key);
+    const highlight=group.find(t=>t.id===id);
+    const links=group.filter(t=>t!==highlight).map(t=>`<li><a href="sample.html#${t.id}">${escape(t.title)}</a></li>`);
+    const more=links.length>5?`<details><summary>${links.length-5} more examples</summary><ul>${links.slice(5).join('')}</ul></details>`:'';
+    return `<section class="examples" id="examples-${key}" aria-label="${labelFor(key)}">
+      <a class="spotlight" href="sample.html#${id}">
+        <div><h3>${title}</h3><p>${escape(highlight.hint)}</p><span>Open example →</span></div>
+        <img src="screenshots/${image}.png" alt="" loading="lazy" width="390" height="844">
+      </a>
+      <div class="workflows">
+        <ul>${links.slice(0,5).join('')}</ul>${more}
+        <a href="guide.html#${key}">${labelFor(key)} guide →</a>
+      </div>
+    </section>`;
+  });
+  return `<nav class="topics" aria-label="Example topics">${nav}</nav>`+panels.join('');
 }
 
 export function buildSite(root,out){
@@ -123,7 +146,7 @@ export function buildSite(root,out){
   }
   const ics=readFileSync(join(root,'docs/guide/examples/Workshop.ics'),'utf8');
   writeFileSync(join(out,'examples/Workshop.ics'),ics.trimEnd().replace(/\r?\n/g,'\r\n')+'\r\n');
-  for(const name of ['site.css','guide.js'])copyFileSync(join(root,'trial',name),join(out,name));
+  for(const name of ['site.css','guide.js','home.js'])copyFileSync(join(root,'trial',name),join(out,name));
   copyFileSync(join(root,'ios/Kritado/Assets.xcassets/AppIcon.appiconset/AppIcon.png'),join(out,'kritado.png'));
   const template=name=>readFileSync(join(root,'trial',name),'utf8');
   const ids=new Set(subjects);
