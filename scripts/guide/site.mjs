@@ -112,14 +112,16 @@ function examples(){
     const group=tours.filter(t=>t.topic===key);
     const highlight=group.find(t=>t.id===id);
     const links=group.filter(t=>t!==highlight).map(t=>`<li><a href="sample.html#${t.id}">${escape(t.title)}</a></li>`);
-    const more=links.length>5?`<details><summary>${links.length-5} more examples</summary><ul>${links.slice(5).join('')}</ul></details>`:'';
+    // A sixth link takes the same space as a disclosure for just one example.
+    const extra=links.length>6?links.splice(5):[];
+    const more=extra.length?`<details><summary>${extra.length} more examples</summary><ul>${extra.join('')}</ul></details>`:'';
     return `<section class="examples" id="examples-${key}" aria-label="${labelFor(key)}">
       <a class="spotlight" href="sample.html#${id}">
         <div><h3>${title}</h3><p>${escape(highlight.hint)}</p><span>Open example →</span></div>
         <img src="screenshots/${image}.png" alt="" loading="lazy" width="390" height="844">
       </a>
       <div class="workflows">
-        <ul>${links.slice(0,5).join('')}</ul>${more}
+        <ul>${links.join('')}</ul>${more}
         <a href="guide.html#${key}">${labelFor(key)} guide →</a>
       </div>
     </section>`;
