@@ -3,8 +3,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="google-site-verification" content="Ceb3XABmauoqOi-ZlohGfGbdo7gzM0z5asp32BK3UDY">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Try Kritado · Tasks and journal</title>
-<meta name="description" content="Try Kritado in a sample workspace. Plan today, write a journal entry and turn a sentence into a task. Free and open source for Windows, Android and iOS.">
+<title>Kritado · Tasks and journal for iPhone, iPad, Windows and Android</title>
+<meta name="description" content="Get Kritado for iPhone, iPad or Windows, join the Android test, or try the browser demo. A free offline task planner and journal with no ads or tracking.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Kritado · Tasks and journal">
+<meta property="og:description" content="Get the free app for iPhone, iPad or Windows, join the Android test, or try it in your browser.">
+<meta property="og:url" content="https://ashwinraghavendra.github.io/kritado/">
+<meta property="og:image" content="https://ashwinraghavendra.github.io/kritado/kritado.png">
+<meta property="og:image:alt" content="Kritado’s blue and gold journal icon">
 <link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -15,13 +21,38 @@
       <p class="eyebrow">Kritado <span>·</span> Tasks &amp; journal</p>
       <h1>Plan your day.<br>Keep its story.</h1>
       <p>Put a task on your calendar. Write about how it went. Turn a line from your journal into a follow-up task.</p>
-      <a class="primary" href="sample.html">Open sample workspace <span aria-hidden="true">→</span></a>
-      <p class="fine">No sign-in. Use fictional details. Refreshing or leaving clears your changes.</p>
+      <div class="intro-actions">
+        <a class="primary" href="#install">Get the app <span aria-hidden="true">↓</span></a>
+        <a href="sample.html">Try in browser <span aria-hidden="true">→</span></a>
+      </div>
+      <p class="fine">The demo uses fictional data. Refreshing or leaving clears your changes.</p>
     </div>
     <picture>
       <source media="(max-width: 540px)" srcset="today-mobile.png" width="390" height="844">
       <img src="today.png" width="1220" height="850" alt="Today in the sample workspace, with overdue work, deadlines and personal picks.">
     </picture>
+  </section>
+  <section id="install" aria-labelledby="install-title">
+    <div>
+      <h2 id="install-title">Get Kritado</h2>
+      <p>Free, with no ads or tracking. Your tasks and journal work offline.</p>
+      <a class="store" href="https://apps.apple.com/app/id6837053131">
+        <strong>iPhone &amp; iPad</strong><span>App Store <span aria-hidden="true">↗</span></span>
+      </a>
+      <a class="store" href="https://apps.microsoft.com/detail/9NPT457PXFN4">
+        <strong>Windows</strong><span>Microsoft Store <span aria-hidden="true">↗</span></span>
+      </a>
+    </div>
+    <div id="android">
+      <h3>Android <span>Closed testing</span></h3>
+      <p>Use the same Google account in your browser and the Play Store. Return here after steps 1 and 2.</p>
+      <ol>
+        <li><a href="https://groups.google.com/g/kritadotester" target="_blank" rel="noopener noreferrer">Join the Google Group</a></li>
+        <li><a href="https://play.google.com/apps/testing/com.ashwinraghavendra.kritado" target="_blank" rel="noopener noreferrer">Become a tester</a></li>
+        <li><a href="https://play.google.com/store/apps/details?id=com.ashwinraghavendra.kritado" target="_blank" rel="noopener noreferrer">Install from Google Play</a></li>
+      </ol>
+      <p class="fine">If Google Play says “Not found”, check that you joined the test with the account selected in the Play Store.</p>
+    </div>
   </section>
   <section class="trial-tour" id="explore">
     <p class="eyebrow">Interactive examples</p>
@@ -44,7 +75,7 @@
     </section>
     <p class="fine">To keep a copy, use <strong>Settings → Backups and imports → Export readable backup</strong> before leaving. The download includes all sample records and is unencrypted.</p>
   </section>
-  <section class="device" id="install">
+  <section class="device">
     <div><p class="eyebrow">Windows · Android · iOS</p>
       <h2>On your own device</h2>
       <p>Kritado is free and open source, with no ads or tracking. The installed apps save your work locally and work offline.</p>

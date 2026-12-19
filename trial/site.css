@@ -34,12 +34,31 @@ main>section:last-child{border:0}
 .intro p.fine,.trial-tour>p.fine{font-size:.9rem;margin:15px 0 0}
 .intro p.fine{max-width:41ch}
 .intro p{text-wrap:pretty}
+.intro-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px clamp(14px,2vw,26px)}
+.intro-actions a{display:inline-flex;align-items:center;min-height:44px;font-weight:620;text-decoration:none}
+.intro-actions a:not(.primary){gap:8px}
+.intro-actions a:not(.primary):hover{text-decoration:underline}
 .primary{display:inline-flex;background:var(--blue);color:#fff;border-radius:10px;padding:14px 20px;gap:18px}
 .primary:hover{background:#1c3697;text-decoration:none}
 .primary span{color:#ffda7a;font-size:1.25rem;line-height:1}
 .intro picture{position:relative;display:block}
 .intro picture:before{content:"";position:absolute;inset:-5% -3%;border-radius:24px;background:radial-gradient(#bbc9ec 1px,transparent 1.25px) 0 0/14px 14px,var(--light);z-index:-1}
 .intro img,.zoom img{display:block;width:100%;height:auto;border-radius:12px;box-shadow:0 16px 42px #20336715,0 0 0 1px #1d2f511a}
+#install{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px 9%;padding-block:clamp(32px,4vw,58px)}
+#install p{color:var(--muted);margin:10px 0 14px;max-width:49ch}
+#install a{min-height:44px;display:flex;align-items:center;font-weight:590;text-decoration:none}
+#install a:hover{text-decoration:underline}
+.store{justify-content:space-between;flex-wrap:wrap;gap:0 12px;padding-block:13px;border-bottom:1px solid var(--line)}
+.store strong{color:var(--ink);font-size:1.08rem;font-weight:610}
+.store span{white-space:nowrap}
+#android{scroll-margin-top:24px}
+#android h3{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;font-size:1.65rem}
+#android h3 span{font-size:.9rem;font-weight:540;letter-spacing:0;color:var(--muted)}
+#android ol{padding:0;list-style:none;counter-reset:step}
+#android li{display:flex;gap:12px;align-items:center;counter-increment:step}
+#android li::before{content:counter(step);width:28px;flex:none;line-height:28px;text-align:center;background:var(--light);color:var(--blue);font-size:.88rem;border-radius:50%;font-weight:650}
+#android a::after{content:'↗';margin-inline-start:7px;font-size:.9em}
+#install p.fine{font-size:.9rem;margin-bottom:0}
 .jump{row-gap:0;margin-bottom:16px}
 .jump a{display:inline-flex;align-items:center;gap:6px}
 .jump a:after{content:'↓';font-size:.94em}
@@ -94,6 +113,7 @@ figcaption{font-size:.88rem;line-height:1.46;color:var(--muted);margin-top:14px;
 #viewer button{position:sticky;top:0;display:block;margin:4px 4px 4px auto}
 #viewer img{display:block;max-width:none}
 @media(max-width:840px){
+  #install{grid-template-columns:minmax(0,1fr)}
   .intro,.device{grid-template-columns:minmax(0,1fr);gap:34px}
   .intro p:not(.fine){max-width:48ch}
   .intro picture{width:94%;justify-self:center}
@@ -106,6 +126,8 @@ figcaption{font-size:.88rem;line-height:1.46;color:var(--muted);margin-top:14px;
   article,article :is(h2,h3){scroll-margin-top:86px}
 }
 @media(max-width:540px){
+  .store span{font-size:.93rem}
+  .intro-actions{font-size:.96rem}
   .mast{padding-block:10px;gap:0 6px}
   .mast nav{gap:12px}
   .mast a:not(.brand){font-size:.85rem}
@@ -119,6 +141,11 @@ figcaption{font-size:.88rem;line-height:1.46;color:var(--muted);margin-top:14px;
   .primary{padding-inline:14px;gap:10px;font-size:.96rem}
   .directory button{padding-inline:10px}
   #lookup{padding-inline:9px}
+}
+@media(max-width:360px){
+  .mast nav{gap:9px}
+  .mast a:not(.brand){font-size:.8rem}
+  .intro-actions .primary{padding-inline:11px}
 }
 @media(prefers-color-scheme:dark){
   :root{--paper:#141e2c;--ink:#f3f6ff;--muted:#b1bfd4;--line:#364258;--blue:#a7c3ff;--light:#22334c;color-scheme:dark}

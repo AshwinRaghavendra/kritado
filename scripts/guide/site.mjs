@@ -108,10 +108,10 @@ export function buildSite(root,out){
   const version=JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version;
   const header=`<a class="skip" href="#main">Skip to content</a><header class="mast">
     <a class="brand" href="index.html"><img src="kritado-mark.svg" width="34" height="34" alt="">Kritado</a>
-    <nav aria-label="Site"><a href="index.html#explore">Examples</a><a href="guide.html">Guide</a><a href="${repo}">GitHub</a></nav></header>`;
+    <nav aria-label="Site"><a href="index.html#install">Get the app</a><a href="index.html#explore">Examples</a><a href="guide.html">Guide</a></nav></header>`;
   const footer=`<footer><span>Kritado ${escape(version)}</span>
     <a href="guide.html">Illustrated guide</a><a href="${repo}-support">Support</a>
-    <a href="${repo}">Source and builds</a><a href="${privacy}">Privacy policy</a></footer>`;
+    <a href="${repo}">Source on GitHub</a><a href="${privacy}">Privacy policy</a></footer>`;
   const write=(file,content)=>writeFileSync(join(out,file),content.replace('<!-- masthead -->',header).replace('<!-- footer -->',footer));
   mkdirSync(join(out,'examples'),{recursive:true});
   for(const doc of Object.values(files)){
@@ -124,6 +124,7 @@ export function buildSite(root,out){
   const ics=readFileSync(join(root,'docs/guide/examples/Workshop.ics'),'utf8');
   writeFileSync(join(out,'examples/Workshop.ics'),ics.trimEnd().replace(/\r?\n/g,'\r\n')+'\r\n');
   for(const name of ['site.css','guide.js'])copyFileSync(join(root,'trial',name),join(out,name));
+  copyFileSync(join(root,'ios/Kritado/Assets.xcassets/AppIcon.appiconset/AppIcon.png'),join(out,'kritado.png'));
   const template=name=>readFileSync(join(root,'trial',name),'utf8');
   const ids=new Set(subjects);
   const chapters=subjects.map(key=>chapter(root,out,key,ids));

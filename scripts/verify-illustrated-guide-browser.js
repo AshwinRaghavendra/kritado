@@ -5,6 +5,22 @@ export default async page=>{
   const home=page.url(),guide=new URL('guide.html',home).href;
   const fits=async label=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label);
   const loc=selector=>page.locator(selector);
+  await page.setViewportSize({width:320,height:660});
+  await loc('.intro-actions a[href="#install"]').click();
+  assert.equal(new URL(page.url()).hash,'#install');
+  await loc('#install-title').waitFor();
+  await fits('Get Kritado');
+  const urls=selector=>loc(selector).evaluateAll(links=>links.map(a=>a.href));
+  assert.deepEqual(await urls('#install .store'),[
+    'https://apps.apple.com/app/id6837053131',
+    'https://apps.microsoft.com/detail/9NPT457PXFN4'
+  ]);
+  // The Play Store listing is gated until the tester joins the group and opts in.
+  assert.deepEqual(await urls('#install #android ol li a'),[
+    'https://groups.google.com/g/kritadotester',
+    'https://play.google.com/apps/testing/com.ashwinraghavendra.kritado',
+    'https://play.google.com/store/apps/details?id=com.ashwinraghavendra.kritado'
+  ]);
   const examples=await loc('.trial-tour a[href^="sample.html#"]').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
   assert.deepEqual(examples,tours.map(t=>t.id));
   for(const path of await loc('a[download]').evaluateAll(a=>a.map(l=>l.href))){
