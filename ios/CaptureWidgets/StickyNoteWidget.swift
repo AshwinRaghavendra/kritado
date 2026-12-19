@@ -233,12 +233,31 @@ private struct ListContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let list: StickyPreview.TaskList?
 
+    private var small: Bool { family == .systemSmall }
+
+    private func rows(_ tasks: ArraySlice<Substring>) -> some View {
+        VStack(alignment: .leading, spacing: small ? 4 : 7) {
+            ForEach(tasks.indices, id: \.self) { index in
+                HStack(alignment: .firstTextBaseline, spacing: small ? 4 : 7) {
+                    Circle().stroke(.secondary, lineWidth: 1.3)
+                        .frame(width: small ? 9 : 13, height: small ? 9 : 13)
+                    Text(verbatim: String(tasks[index])).font(small ? .footnote : .subheadline)
+                        .lineLimit(family == .systemMedium ? 1 : 2)
+                }
+            }
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: small ? 5 : 7) {
             HStack(spacing: 6) {
-                Image(decorative: "list-checks").resizable().frame(width: 17, height: 17)
-                    .foregroundStyle(.tint).widgetAccentable()
-                Text(verbatim: list?.title ?? "Task list").font(.headline).lineLimit(1)
+                if !small {
+                    Image(decorative: "list-checks").resizable().frame(width: 17, height: 17)
+                        .foregroundStyle(.tint).widgetAccentable()
+                }
+                Text(verbatim: list?.title ?? "Task list")
+                    .font(small ? .subheadline.weight(.semibold) : .headline)
+                    .lineLimit(small ? 2 : 1)
             }
             if let list {
                 if list.lines.isEmpty {
@@ -246,12 +265,10 @@ private struct ListContent: View {
                 } else {
                     let count = typeSize.isAccessibilitySize ? 1 : (family == .systemLarge ? 5 : 3)
                     let lines = list.lines.split(separator: "\n").prefix(count)
-                    ForEach(lines.indices, id: \.self) { index in
-                        HStack(spacing: 7) {
-                            Circle().stroke(.secondary, lineWidth: 1.3).frame(width: 13, height: 13)
-                            Text(verbatim: String(lines[index])).font(.subheadline)
-                                .lineLimit(family == .systemLarge ? 2 : 1)
-                        }
+                    ViewThatFits(in: .vertical) {
+                        if lines.count > 2 { rows(lines) }
+                        if lines.count > 1 { rows(lines.prefix(2)) }
+                        rows(lines.prefix(1))
                     }
                 }
             } else {
