@@ -85,6 +85,11 @@ export default async page=>{
   const editable=page.locator('#share-form [data-action=share-list-copy]');
   const selectList=page.locator('#share-form select[name=list]');
   const chosenList=await selectList.inputValue();
+  await page.evaluate(async id=>{
+    const {data}=await import('./workspace.js');
+    Object.assign(data.list.get(id),{purpose:'Private purpose',pinnedEntry:'j:private',
+      guidance:[{id:'g',text:'Private reminder'}],routines:[{id:'r',title:'Private routine',steps:[{text:'Private step',done:false}]}]});
+  },chosenList);
   await selectList.selectOption('deadlines');
   assert(!await editable.isVisible());
   await selectList.selectOption(chosenList);
@@ -92,5 +97,6 @@ export default async page=>{
   assert.equal(await panel.locator('[data-row]').count(),1);
   await action('all').click();await action('preview').click();await action('save').waitFor();
   const list=JSON.parse(await download('save'));
+  assert.deepEqual(Object.keys(list).sort(),['format','tasks','title','version']);
   assert.deepEqual(list.tasks,[{title:'Pack charger',section:'Luggage',steps:['Check cable']}]);
 };

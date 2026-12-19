@@ -223,6 +223,8 @@ Open **Organize → Track as a habit** on a repeating task and choose **Save cha
 
 A subtask belongs to the same section as its open parent in that list. The parent’s progress count includes both checklist steps and subtasks. List and section totals count all open tasks and subtasks, even when collapsed. Checklist steps don’t affect those totals.
 
+Select the title to open task details. Select the count and arrow beside it to expand steps and subtasks. The circle marks the task complete.
+
 ## Keep notes, files and a history of changes
 
 ### Format instructions, tag a task or write an update
@@ -266,6 +268,20 @@ A subtask belongs to the same section as its open parent in that list. The paren
 
 You can also drag a list onto a group heading to move it in, or onto **My lists** to move it out. To change a list's color or how it sorts tasks, open the list and choose **List actions → Edit list**.
 
+Choose the folders icon beside **My lists** to create an empty group. Use **…** beside a group to rename it, move a list into it or remove the group. Removing a group keeps its lists and tasks. Choose **Save changes** to apply the new arrangement.
+
+### Keep notes and routines beside your tasks
+
+Open **List actions → Edit list**. Add a short **Purpose** to show what belongs on the list. Try a color to preview the background tint. Choose **Save list** or **Cancel**.
+
+Open the full list and choose **List actions → List notes & checklists**.
+
+- **Pin journal entry** links to one saved entry. Choose an entry by title or date and confirm. Open the pin to edit the original, or use its pencil to replace or remove the link. Books-only entries stay in Books. With journal previews off, the pin hides the title and text.
+- **Add to Keep in mind** adds a line without a checkbox, deadline or alert. Select the line to edit it. Collapse the heading to hide the lines.
+- **New reusable checklist** takes one item per line. Check items off as you go. Choose **Reset** to reuse it or **Undo** to bring the checks back.
+
+You can select **Show in Daily brief** for one reminder or pin across all lists. Open **Today → Daily brief** to return to that list or choose **Not today** to skip it for the day. Reminders and checklist items never add to task totals. Personal notes, pins and reusable checklists stay out of shared task copies. Use a workspace backup to keep them.
+
 ### Add a section and file tasks in it
 
 [Open Weekend project in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#weekend-project)
@@ -286,7 +302,8 @@ Open **List actions → Edit list** to rename sections or move a section up. Cle
 ### Sort, copy or remove a list
 
 - Under **Edit list → Sort tasks**, choose **Importance, then deadline**, **Task title**, **Deadline**, **Newest first** or **Today’s picks first**, then **Save list**.
-- For a custom order, select **Manual** and save. Use the arrows beside a top-level task and choose **Move up** or **Move down**. You need at least two open top-level tasks in the same section. Subtasks stay with their parent.
+- Press and hold a top-level task title and drag it to a new position. Drop it on a section heading or empty section to move it there and keep the current sort order. For an exact position, Kritado asks before switching automatic sorting to **Manual**. Subtasks follow the parent. Choose **Undo** to reverse the move.
+- For keyboard navigation, open **…** beside the task and choose **Move up**, **Move down** or **Move to section**.
 - **Duplicate saved list** copies the saved list and its open tasks, including their planned dates and deadlines. The copy omits reminders. Save any list edits before duplicating.
 - **Remove list** moves the tasks to Inbox and deletes the list. Before confirming, check which list is open and make a note of any section names you want to keep.
 

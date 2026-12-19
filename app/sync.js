@@ -67,10 +67,10 @@ const skeletons={
   settings:{}, journal:{day:'2000-01-01',type:'entry',body:'',created:0,updated:0,deleted:0}
 };
 const optionalFields={
-  list:['railRank'],
+  list:['railRank','purpose','pinnedEntry','guidance','routines'],
   task:['createdZone','completedLocal','calendarStart','calendarAlarms','checkBack'],
   journal:['createdZone','taskIds','history','title','tags','formatted','bookOnly','bookId','chapterOrder'],
-  template:['list','items','prompt'],settings:['journalTemplates']
+  template:['list','items','prompt'],settings:['journalTemplates','listGroups','briefPick']
 };
 function validateFields(key,fields){
   const [kind,id]=key.split('/');

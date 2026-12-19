@@ -1,10 +1,13 @@
-import {$,escape,fmt,formError,icon,previewSlice} from './ui.js';
+import {$,escape,formError,icon,previewSlice} from './ui.js';
+import {dateOf} from './model.js';
 import {boundedText,MAX_BOOK_ENTRIES} from './phase1.js';
 
 import {mediaText} from './journal-media.js';
 import {chapterMarker,heading} from './shared-copy.js';
+import {createBookNavigation} from './book-navigation.js';
 
 const rankStep=1024;
+const chapterDate=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',year:'numeric'});
 const compareId=(a,b)=>a<b?-1:a>b?1:0;
 export function chapterTitle(entry){
   if(entry.title?.trim())return entry.title.trim();
@@ -85,11 +88,6 @@ function bookOnlyChoice(checked=false){
     '<span>Keep in books only<small>Hide from the timeline, calendar and journal search.</small></span></label>';
 }
 
-function chapterLabel(entry){
-  return '<span>'+escape(chapterTitle(entry))+'<span class="chapter-meta"><time datetime="'+escape(entry.day)+'">'+
-    escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+'</time>'+(entry.bookOnly?' · Book only':'')+'</span></span>';
-}
-
 export function appendedBook(book,additions){
   const entries={...book.entries},ids=orderedIds(entries);
   if(ids.length+additions.length>MAX_BOOK_ENTRIES)return null;
@@ -101,12 +99,18 @@ export function appendedBook(book,additions){
   return {...book,entries};
 }
 
-export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,writeInBook,exportBook,sharing,render,notify=()=>{}}){
+export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,writeInBook,exportBook,sharing,render,
+  enterBooks,guardJournalEdits,previews,notify=()=>{}}){
   let bookId='',arranging=false,lastMarkup='',unfiledLimit=40;
 
-  const bookmarkKey=(id=bookId)=> 'kritado.book.position.'+id;
+  const nav=createBookNavigation({render,selectChapter:id=>select('chapter',id)});
+  const displayTitle=entry=>entry.title?.trim()||(previews()?chapterTitle(entry):'Untitled entry');
+  function chapterLabel(entry){
+    return '<span><span class="chapter-text" dir="auto">'+escape(displayTitle(entry))+'</span><span class="chapter-meta"><time datetime="'+escape(entry.day)+'">'+
+      escape(chapterDate.format(dateOf(entry.day)))+'</time>'+(entry.bookOnly?' · Book only':'')+'</span></span>';
+  }
   function remember(id){
-    if(data.book.get(bookId)?.entries&&Object.hasOwn(data.book.get(bookId).entries,id))localStorage.setItem(bookmarkKey(),id);
+    if(Object.hasOwn(data.book.get(bookId)?.entries||{},id))nav.remember(id);
   }
   function navigation(id){
     const book=data.book.get(bookId);
@@ -115,15 +119,23 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(i<0)return '';
     const link=(entry,name)=>'<button type="button" class="quiet" aria-label="'+name+' chapter"'+
       (entry?' data-action="book-read" data-id="'+escape(entry.id)+'"':' disabled')+'>'+name+'</button>';
-    return '<span>'+escape(book.name)+' · '+(i+1)+' of '+chapters.length+'</span><div>'+link(chapters[i-1],'Previous')+
-      '<button type="button" class="quiet" data-action="journal-back">Contents</button>'+link(chapters[i+1],'Next')+'</div>';
+    const middle=nav.wide?'<button type="button" class="quiet" data-action="book-focus" aria-pressed="'+nav.focused+'">'+
+      (nav.focused?'Show navigation':'Focus mode')+'</button>':'<button type="button" class="quiet" data-action="journal-back">Contents</button>';
+    return '<span>'+escape(book.name)+' · '+(i+1)+' of '+chapters.length+'</span><div>'+link(chapters[i-1],'Previous')+middle+link(chapters[i+1],'Next')+'</div>';
   }
-  function open(id=''){
+  function open(id=nav.wide?nav.last:'',resume=false){
+    enterBooks();
     bookId=data.book.has(id)?id:'';
     arranging=false;unfiledLimit=40;
+    nav.open(bookId);
+    if(bookId&&(nav.wide||resume)){
+      const chapters=chaptersInBook(data.journal,data.book.get(bookId)),last=nav.position(bookId);
+      const selected=chapters.find(e=>e.id===last)||chapters[0];
+      if(selected){openChapter(selected);return;}
+    }
     render();
     $('journal-books-heading')?.focus({preventScroll:true});
-    window.scrollTo(0,0);
+    if(bookId&&!nav.wide)nav.restoreList();else window.scrollTo(0,0);
   }
   function back(){
     if(arranging){
@@ -133,11 +145,11 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     }
     if(!bookId)return false;
     const previous=bookId;
-    open();
+    open('');
     $('journal-books')?.querySelector('[data-book-action=open][data-id="'+CSS.escape(previous)+'"]')?.focus({preventScroll:true});
     return true;
   }
-  function shelf(){
+  function shelf(compact=false){
     // A book can disappear locally or on another device. Its chapters keep
     // their visibility and remain reachable even before membership syncs.
     const unfiled=new Map();
@@ -148,17 +160,17 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         unfiled.delete(id);
         if(available(id))count++;
       }
-      const last=localStorage.getItem(bookmarkKey(book.id));
+      const last=!compact&&nav.position(book.id);
       const resume=last&&Object.hasOwn(book.entries||{},last)&&available(last)?data.journal.get(last):null;
       return '<li>'+action('open','<span class="book-title">'+icon('book-open')+'<span>'+escape(book.name)+'</span></span><span class="book-count">'+count+
         (count===1?' entry':' entries')+'</span>'+icon('chevron-right'),'book-shelf-row',book.id)+
-        (resume?action('continue','Continue reading · '+escape(chapterTitle(resume)),'quiet book-continue',book.id):'')+'</li>';
+        (resume?action('continue','Continue reading · '+escape(displayTitle(resume)),'quiet book-continue',book.id):'')+'</li>';
     });
-    return '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">Books</h1>'+
+    return '<header class="books-heading">'+(compact?action('shelf',icon('chevron-left')+'All books','quiet book-back'):'<h1 id="journal-books-heading" tabindex="-1">Books</h1>')+
       '<div class="books-actions">'+action('import','Import book','quiet')+action('create',icon('plus')+'New book','quiet book-action')+'</div></header>'+
       (rows.length?'<ul class="book-shelf" aria-label="Your books">'+rows.join('')+'</ul>':
         '<p class="books-empty">Create a book to put journal entries in your own reading order.</p>')+
-      (unfiled.size?unfiledSection([...unfiled.values()]):'');
+      (unfiled.size?(compact?action('unfiled','Unfiled · '+unfiled.size,'quiet'):unfiledSection([...unfiled.values()])):'');
   }
   function unfiledSection(entries){
     entries.sort((a,b)=>b.day.localeCompare(a.day)||b.created-a.created||compareId(a.id,b.id));
@@ -168,28 +180,32 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       (entries.length>unfiledLimit?action('more-unfiled','Show more','quiet'):'')+'</section>';
   }
   function moveButton(entry,name,disabled){
-    const earlier=name==='earlier',label='Move '+chapterTitle(entry)+(earlier?' up':' down');
+    const earlier=name==='earlier',label='Move '+displayTitle(entry)+(earlier?' up':' down');
     return '<button type="button" class="icon book-move" data-book-action="'+name+'" data-id="'+escape(entry.id)+'"'+
       (disabled?' disabled':'')+' aria-label="'+escape(label)+'" title="'+(earlier?'Move up':'Move down')+'">'+icon(earlier?'chevron-up':'chevron-down')+'</button>';
   }
-  function contents(book){
+  function contents(book,compact){
     const chapters=chaptersInBook(data.journal,book);
     if(!chapters.length)arranging=false;
-    const resume=chapters.find(e=>e.id===localStorage.getItem(bookmarkKey()));
+    const last=!compact&&nav.position(bookId),resume=chapters.find(e=>e.id===last);
     const rows=chapters.map((entry,index)=>'<li>'+action('chapter','<span class="chapter-number" aria-hidden="true">'+(index+1)+
       '</span>'+chapterLabel(entry),'book-chapter',entry.id)+(arranging?'<div class="book-moves">'+
         (chapters.length>1?moveButton(entry,'earlier',index===0)+moveButton(entry,'later',index===chapters.length-1):'')+
         action('remove','Remove from book','quiet book-remove',entry.id)+'</div>':'')+'</li>');
-    return action('shelf',icon('chevron-left')+'Books','quiet book-back')+
+    const search=chapters.length&&!arranging?'<label class="book-search">'+icon('search')+
+      '<input id="book-search" type="search" placeholder="Search page titles" aria-label="Search page titles" autocomplete="off" aria-controls="book-pages"></label>'+
+      '<p id="book-results" class="hint" role="status" hidden></p>':'';
+    return (compact?'':action('shelf',icon('chevron-left')+'Books','quiet book-back'))+
       '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">'+escape(book.name)+'</h1>'+
         action('rename','Rename','quiet book-secondary')+'</header>'+
-      (resume&&!arranging?action('resume','Continue reading · '+escape(chapterTitle(resume)),'quiet book-back',resume.id):'')+
-      '<section aria-labelledby="book-contents-heading"><div class="books-contents-toolbar"><h2 id="book-contents-heading">Table of contents</h2>'+
+      (resume&&!arranging?action('resume','Continue reading · '+escape(displayTitle(resume)),'quiet book-back',resume.id):'')+
+      '<section aria-labelledby="book-contents-heading"><div class="books-contents-toolbar"><h2 id="book-contents-heading">'+
+        (compact?'Pages · '+chapters.length:'Table of contents')+'</h2>'+
         (chapters.length?'<button type="button" class="quiet book-arrange" data-book-action="arrange" aria-pressed="'+arranging+'">'+
           (arranging?'Done':chapters.length===1?'Manage entry':'Reorder')+'</button>':'')+
         (arranging?'':'<div class="books-actions">'+action('write',icon('pen-line')+'Write entry','quiet book-action')+
-          action('add-entries',icon('plus')+'Add entries','quiet')+'</div>')+'</div>'+
-        (rows.length?'<ol class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Write a book-only entry or add one from your journal.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('share','Share book','quiet')+action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
+          action('add-entries',icon('plus')+'Add entries','quiet')+'</div>')+'</div>'+search+
+        (rows.length?'<ol id="book-pages" class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Write a book-only entry or add one from your journal.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('share','Share book','quiet')+action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
   }
   function nameForm(book,withEntry='',bookOnly=false){
     const title=book?'Rename book':'New book';
@@ -257,10 +273,10 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       const linked=data.book.get(book.id)?.entries||{};
       const candidates=journal.search(date?'':query,'','',limit+1,entry=>available(entry.id)&&!Object.hasOwn(linked,entry.id)&&(!date||entry.day.startsWith(query)),{includeBookOnly:true});
       const rows=candidates.slice(0,limit).map(entry=>{
-        const snippet=entry.title&&entry.body?previewSlice(mediaText(entry,id=>data.attachment.get(id)?.name).trimStart(),0,100).replace(/\s+/g,' ').trim():'';
+        const snippet=previews()&&entry.title&&entry.body?previewSlice(mediaText(entry,id=>data.attachment.get(id)?.name).trimStart(),0,100).replace(/\s+/g,' ').trim():'';
         return '<label class="book-entry-option"><input type="checkbox" name="entry" value="'+escape(entry.id)+'"'+
-          (selected.has(entry.id)?' checked':'')+'><span><strong>'+escape(chapterTitle(entry))+'</strong><small>'+
-          escape(fmt(entry.day,{day:'numeric',month:'short',year:'numeric'}))+(entry.bookOnly?' · Book only':'')+(snippet?' · '+escape(snippet):'')+'</small></span></label>';
+          (selected.has(entry.id)?' checked':'')+'><span><strong>'+escape(displayTitle(entry))+'</strong><small>'+
+          escape(chapterDate.format(dateOf(entry.day)))+(entry.bookOnly?' · Book only':'')+(snippet?' · '+escape(snippet):'')+'</small></span></label>';
       });
       results.innerHTML=rows.join('')||'<p class="books-empty">'+(query?'No matching journal entries.':'No other saved entries to add.')+'</p>';
       more.hidden=candidates.length<=limit;
@@ -281,7 +297,8 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         if(!form.isConnected||!$('sheet').open)return;
         closeSheet();
         notify(count?'Added '+count+(count===1?' entry.':' entries.'):'No new entries to add.');
-        $('journal-books-heading')?.focus({preventScroll:true});
+        if(count&&nav.wide&&!Object.keys(book.entries||{}).length)open(book.id);
+        else $('journal-books-heading')?.focus({preventScroll:true});
       });
     };
     refreshResults();
@@ -309,13 +326,16 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       });
     };
   }
-  function select(event){
-    const button=event.target.closest('[data-book-action]');
-    if(!button)return;
-    const {bookAction,id}=button.dataset,book=data.book.get(bookId);
+  function select(bookAction,id){
+    if(guardJournalEdits(()=>select(bookAction,id)))return;
+    const book=data.book.get(bookId);
     if(bookAction==='import'){sharing.openImport('journal');return;}
     if(bookAction==='create'){nameForm(null);return;}
-    if(bookAction==='open'){open(id);return;}
+    if(bookAction==='open'){
+      if(id!==bookId)open(id);
+      else $('book-pages')?.querySelector('[aria-current]')?.focus();
+      return;
+    }
     if(bookAction==='more-unfiled'){
       const firstNew=unfiledLimit;
       unfiledLimit+=40;show();
@@ -323,14 +343,12 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       return;
     }
     if(!bookId&&bookAction==='chapter'&&available(id)&&data.journal.get(id).bookOnly){openChapter(data.journal.get(id));return;}
-    if(bookAction==='continue'){
-      const last=localStorage.getItem(bookmarkKey(id));
-      if(!last||!Object.hasOwn(data.book.get(id)?.entries||{},last)||!available(last)){open(id);return;}
-      bookId=id;arranging=false;
-      openChapter(data.journal.get(last));return;
+    if(bookAction==='continue'){open(id,true);return;}
+    if(!book||bookAction==='shelf'||bookAction==='unfiled'){
+      open('');
+      if(bookAction==='unfiled')$('journal-books').querySelector('.book-unfiled button')?.focus();
+      return;
     }
-    if(!book){open();return;}
-    if(bookAction==='shelf'){open();return;}
     if(bookAction==='write'){
       if(Object.keys(book.entries||{}).length>=MAX_BOOK_ENTRIES){notify('This book is full. Remove an entry or create another book.');return;}
       writeInBook(book.id);return;
@@ -346,7 +364,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       $('delete-book').onclick=()=>void work(async()=>{
         if(data.book.get(book.id)!==book)throw Error('This book changed. Reopen it before deleting it.');
         await commit([],[{kind:'book',id:book.id}]);
-        localStorage.removeItem(bookmarkKey());closeSheet();open();notify('Book deleted. Journal entries kept.');
+        nav.forget(book);closeSheet();open('');notify('Book deleted. Journal entries kept.');
       });
       return;
     }
@@ -357,7 +375,11 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     if(bookAction==='add-entries'){entryPicker(book);return;}
     const chapter=data.journal.get(id);
     if(!chapter||chapter.deleted||!Object.hasOwn(book.entries||{},id))return;
-    if(bookAction==='chapter'||bookAction==='resume'){openChapter(chapter);return;}
+    if(bookAction==='chapter'||bookAction==='resume'){
+      openChapter(chapter);
+      if(nav.wide)$('book-pages')?.querySelector('[aria-current]')?.focus({preventScroll:true});
+      return;
+    }
     if(!arranging||!['earlier','later','remove'].includes(bookAction))return;
     void work(async()=>{
       const current=data.book.get(book.id);
@@ -380,20 +402,36 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       const host=$('journal-books'),within='[data-id="'+CSS.escape(id)+'"]';
       const target=host.querySelector('[data-book-action='+bookAction+']'+within+':enabled')||host.querySelector('.book-move'+within+':enabled');
       target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});
-      host.querySelector('[role=status]').textContent=chapterTitle(chapter)+' moved to position '+(to+1)+' of '+chapters.length+'.';
+      host.lastElementChild.textContent=displayTitle(chapter)+' moved to position '+(to+1)+' of '+chapters.length+'.';
     });
   }
-  function show(){
+  function show(id='',editing=false){
     const host=$('journal-books');
     if(!host)return;
-    if(!data.book.has(bookId)){bookId='';arranging=false;}
-    const markup=bookId?contents(data.book.get(bookId)):shelf();
+    if(bookId&&!data.book.has(bookId)){bookId='';arranging=false;nav.open('');}
+    const compact=nav.wide&&!!id&&!!bookId;
+    const pages=bookId?contents(data.book.get(bookId),compact):shelf();
+    const markup=compact?'<nav id="book-shelf" aria-label="Books">'+shelf(true)+'</nav>'+nav.separator('shelf','Books width')+
+      '<div id="book-contents">'+pages+'</div>'+nav.separator('pages','Pages width'):pages;
     if(!host.firstElementChild){
       host.innerHTML='<div></div><span class="sr-only" role="status"></span>';
-      host.onclick=select;
+      host.onclick=event=>{
+        const button=event.target.closest('[data-book-action]');
+        if(button)select(button.dataset.bookAction,button.dataset.id);
+      };
       lastMarkup='';
     }
-    if(markup!==lastMarkup){host.firstElementChild.innerHTML=markup;lastMarkup=markup;}
+    const rebuilt=markup!==lastMarkup;
+    if(rebuilt){
+      const top=$('book-pages')?.scrollTop||0,library=$('book-shelf')?.scrollTop||0;
+      host.firstElementChild.innerHTML=markup;lastMarkup=markup;
+      if(compact){
+        $('book-shelf').querySelector('[data-id="'+CSS.escape(bookId)+'"]')?.setAttribute('aria-current','true');
+        $('book-shelf').scrollTop=library;
+        if($('book-pages'))$('book-pages').scrollTop=top;
+      }
+    }
+    nav.update(id,editing,rebuilt);
   }
-  return {render:show,open,back,addEntryToBook,appendChapter,navigation,remember,get bookId(){return bookId;}};
+  return {render:show,open,back,addEntryToBook,appendChapter,navigation,remember,nav,get bookId(){return bookId;}};
 }

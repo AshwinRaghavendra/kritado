@@ -93,7 +93,7 @@ function snapshot(brief,limits,calendar){
   return parts.filter(Boolean).join('\n\n');
 }
 
-export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,dialog,sheetHeader,journal,projects=()=>false}){
+export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,dialog,sheetHeader,journal,projects=()=>false,listReminder=()=>''}){
   let undo=null;
   const limits=new Map();
   const expanded=new Set();
@@ -103,7 +103,7 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
     const home=workspace==='both'&&['journal','tasks'].includes(layer)?layer:workspace;
     const rows=home==='journal'?[]:tasks().filter(t=>scope==='all'||(scope==='inbox'?!t.listId:t.listId===scope)).map(localPlan);
     const facts=overview(rows,day,calendarWeekStart(day));
-    return {...dailyBrief(facts,day,{today:now(),minute:new Date().toTimeString().slice(0,5),carry,home,journal}),facts,journalPreviews};
+    return {...dailyBrief(facts,day,{today:now(),minute:new Date().toTimeString().slice(0,5),carry,home,journal}),facts,journalPreviews,scope};
   }
   const briefText=(day,scope,layer,calendar=false)=>snapshot(brief(day,scope,layer),limits,calendar);
   function content(report,calendar){
@@ -112,6 +112,7 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
     const canSave=home!=='tasks'&&(sections.length||report.open.length);
     const reflect=entries.some(e=>e.type==='daily')?'Open reflection':'Write a reflection';
     return (calendar&&home!=='journal'?'<div class="planning-summary"><div>'+progress(report)+'</div></div>':'')+
+      listReminder(report)+
       '<div class="brief-sections" data-brief-home="'+escape(home)+'">'+sections.map(s=>sectionHtml(s,day,limits.get(day+s.key)||previewCount)).join('')+'</div>'+
       (home==='journal'&&!sections.length?'<p class="hint">No journal entries yet.</p>':'')+
       (!calendar&&home!=='tasks'&&projects()?'<button type="button" class="quiet" data-action="brief-projects" aria-expanded="false">Project updates</button><div class="brief-projects" hidden></div>':'')+

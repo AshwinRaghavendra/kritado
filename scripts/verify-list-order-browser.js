@@ -78,4 +78,13 @@ export default async page=>{
   await save();
   assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').count(),1);
   assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').getAttribute('title'),'Everyday');
+  await edit();
+  await drag('Everyday','[data-root]');
+  await save();
+  assert.equal(await page.locator('#rail-list-rows .list-group').count(),1);
+  assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').count(),0);
+  await edit();
+  await drag('Everyday','.order-group');
+  await save();
+  assert.equal(await page.locator('#rail-list-rows .list-group [data-action=scope]').getAttribute('title'),'Everyday');
 };

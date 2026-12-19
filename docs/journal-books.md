@@ -19,10 +19,20 @@ Update Kritado on all devices before syncing or restoring book-only entries. An 
 1. In **Journal**, choose **Write entry**. Type or paste a recipe, keeping the original language and paragraph breaks. Give it a title and choose **Save**. Repeat for each recipe you want to include. If the entries already exist, start with the next step.
 2. Open **Journal → Books → New book**. Enter *Kitchen herbs* and choose **Create book**.
 3. Choose **Add entries**. Search for the first recipe and select it. You can change the search to find the next one and keep both selections. Choose **Add to book**.
-4. Choose **Reorder**. Use the up or down arrow beside each title to set the reading order, then choose **Done**. Select any title to read it. Use **Previous** and **Next** to read in order. **Contents** returns to the book. When you reopen it, **Continue reading** takes you to the last chapter you opened on this device.
+4. Choose **Reorder**. Use the up or down arrow beside each title to set the reading order, then choose **Done**.
 5. Choose **Export book as Markdown** below the contents to save the chapters together. The file includes the entry text with its original line breaks. Use a workspace backup to transfer attachments and version history.
 
 To use a recipe in a second collection, open the saved entry and choose **Entry options → Add to book**. To correct a recipe, choose **Edit**, make the change and choose **Save**. The correction appears in both books. If the entry is also in your diary, you’ll see the correction on its original date. Choose **Entry options (···) → Version history** to review earlier saves. A check mark confirms that Kritado saved the change on this device. Check **Workspace sync** to see if it has reached your other devices.
+
+In **Tasks + Journal**, you can pin a recipe that appears in Timeline. Choose **Entry options → Pin to list**, select your shopping list and choose **Pin entry** or **Replace pin**. The pin opens the original recipe. Book-only chapters can’t be pinned.
+
+## Find a page and keep your place
+
+Open a book and use **Search page titles** to narrow the list without changing its order. Use **Previous** and **Next** to read in order.
+
+- In a wide Windows or Mac window, the books, pages and open entry appear side by side. Drag either divider to resize the panes. Select a title and use ↑ or ↓ to change pages. **Home** and **End** jump to the first and last matching titles.
+- Choose **Focus mode** to hide navigation. Choose **Show navigation** or press **Esc** to bring it back. Reopening a book restores your last page and reading position on this device.
+- On a phone, tap a title to open the entry. **Contents** returns to the same spot in your filtered list. Choose **Continue reading** to resume from the shelf.
 
 ## Removing an entry
 

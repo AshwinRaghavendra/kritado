@@ -106,14 +106,56 @@ export const taskLessons = [
   },
   {
     id: 'task-lists',
+    title: "Create a list or change its color",
+    requires: ['tasks'],
+    steps: [
+      "Open Tasks on your phone or use the desktop sidebar. Choose + beside My lists and enter a name. The optional Purpose appears above the tasks when you open the full list.",
+      "Choose a List color to preview the background tint. High contrast keeps the usual background. Choose Create list.",
+      "To change the color, purpose or sort order later, open the list and choose List actions → Edit list. Make your changes and choose Save list.",
+      "Choose Duplicate saved list to copy open tasks without reminders. If you choose Remove list and confirm, Kritado moves its tasks to Inbox."
+    ]
+  },
+  {
+    id: 'task-groups',
     title: "Organize lists and groups",
     requires: ['tasks'],
     steps: [
-      "Open Tasks on your phone or use the desktop sidebar. Under My lists, open a list or choose + to create one.",
-      "Choose Edit beside My lists. Drag a list or group to reorder it, or use the arrows. Drop a list on a group heading to add it to that group, or on My lists to take it out.",
-      "Select a name to change it. To move a list, open Move to and choose an existing group, New group or Pinned. Choose Done, then Save changes. Choose Cancel to keep the original order.",
-      "To change the sort order, choose List actions → Edit list. If you select Manual, use the arrows beside a task to move it up or down. Subtasks move with their parent.",
-      "Choose Duplicate saved list to copy open tasks without reminders. If you choose Remove list and confirm, Kritado moves its tasks to Inbox."
+      "Choose New group (the folders beside My lists), enter a name and choose Create group. You can leave a group empty or open it and choose New list.",
+      "To add an existing list, choose … beside the group, then Move a list here. Select a list, choose Done and save your changes.",
+      "Choose Edit beside My lists to reorder lists and groups by dragging or using the arrows. Drop a list on a group to move it in, or on My lists to take it out.",
+      "Select a list name to rename it or use Move to for another group or Pinned. Select a group name to rename it or choose Remove group. Removing a group keeps its lists and tasks. Choose Save changes."
+    ]
+  },
+  {
+    id: 'task-reorder',
+    title: "Drag tasks into order or move them between sections",
+    requires: ['tasks'],
+    steps: [
+      "Open a list under My lists. Press and hold a task title until it lifts. Drag up or down and release at the line. Subtasks move with their parent.",
+      "To move between sections, open the full list and drop the task on a section heading, an empty section or No section. This keeps the current sort order.",
+      "If the list sorts automatically, Kritado asks before switching to Manual for an exact position. Press Esc to cancel a drag or choose Undo after a move.",
+      "You can also choose … beside the task, then Move up, Move down or Move to section."
+    ]
+  },
+  {
+    id: 'task-list-notes',
+    title: "Keep list reminders and reuse a checklist",
+    requires: ['tasks'],
+    steps: [
+      "Open a list and choose List actions → List notes & checklists → Add to Keep in mind. Type a reminder and choose Add. It stays above the tasks without a deadline or alert.",
+      "To see the reminder in Today → Daily brief, open the reminder, select Show in Daily brief and save. You can pick one item across all lists. Choose Not today to hide it for the day.",
+      "For a routine like packing a gym bag, choose List notes & checklists → New reusable checklist. Name it, enter one item per line and choose Create checklist.",
+      "Check off items below the open tasks. Choose Reset to clear the checks and use the list again. These checks stay separate from task progress."
+    ]
+  },
+  {
+    id: 'task-list-pin',
+    title: "Pin a journal entry to a list",
+    requires: ['tasks','journal'],
+    steps: [
+      "Open a list and choose List actions → List notes & checklists → Pin journal entry. Search by title or date and select the entry. You can also choose Pin to list from a journal entry.",
+      "Select Show in Daily brief if you want to see the entry in Today → Daily brief. This replaces any previous pick from your lists. Choose Pin entry.",
+      "Open the pin above the tasks to read the original entry. To change or remove it, choose the pencil beside the pin. Unpin keeps the entry in Journal."
     ]
   },
   {
@@ -153,9 +195,10 @@ export const taskLessons = [
     title: "Break a task into steps or subtasks",
     requires: ['tasks'],
     steps: [
-      "Open Checklist → Add step. For a task like “Pack for the trip”, add steps such as “Pack charger” and “Pack passport”. Save changes, then select the progress count beside the task to check off each step.",
+      "Select the task title to open its details. The progress count with an arrow shows or hides steps and subtasks. The circle completes the task.",
+      "In the task details, choose Checklist → Add step. For “Pack for the trip”, add “Pack charger” and “Pack passport”. Choose Save changes, then select the progress count to check off each step.",
       "For an item that needs its own dates or notes, open Organize → Subtasks → Add subtask. Open the subtask to schedule or complete it independently.",
-      "Select the progress count beside a task to see its subtasks. To turn a subtask into a separate task, open it, choose Organize → Detach from parent and save."
+      "To turn a subtask into a separate task, open it, choose Organize → Detach from parent and save."
     ]
   },
   {

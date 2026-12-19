@@ -181,18 +181,24 @@ export async function openCloud(drive,bound,requestTextOnly=false){
 
 // Never rewrite a connected workspace marker or key. Until all devices are
 // updated, write ordinary files in the encoding the original reader expects.
-export function compatibleWriter({format,cipher},approve){
-  if(!format||format.endsWith('-5'))return cipher;
-  const legacy=!format.endsWith('-4');
+export function compatibleWriter({format,cipher},approve,previous){
+  if(previous==='6')return cipher;
+  const ordered=!format||format.endsWith('-5')||previous==='5';
+  const legacy=!ordered&&!format.endsWith('-4');
   let ready=false;
   function requireUpdate(){
     if(!ready)ready=approve();
-    if(!ready)throw Object.assign(Error('Sync paused. Update Kritado on every device, then choose Sync now to send list order and large files.'),{needsDecision:true});
+    if(!ready)throw Object.assign(Error('Sync paused. Update Kritado on every device, then choose Sync now to send the new list or file format.'),{needsDecision:true});
   }
   return {...cipher,
     beforeFile(asset){if(legacy&&!ready&&asset.byteLength>MAX_FILE)requireUpdate();},
     seal(name,value){
-      if(Array.isArray(value)&&value.some(change=>change.key.startsWith('list/')&&Object.hasOwn(change.fields||{},'railRank')))requireUpdate();
+      if(Array.isArray(value)&&value.some(({key,fields})=>{
+        if(!fields)return false;
+        if(key==='settings/preferences')return 'listGroups' in fields||'briefPick' in fields;
+        return key.startsWith('list/')&&(!ordered&&'railRank' in fields||
+          ['purpose','pinnedEntry','guidance','routines'].some(field=>Object.hasOwn(fields,field)));
+      }))requireUpdate();
       return cipher.seal(name,value);
     },
     sealPart(name,content,policy){

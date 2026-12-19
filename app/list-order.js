@@ -1,39 +1,72 @@
 import {escape,icon} from './ui.js';
+import {sameValue,undoTaskChange} from './model.js';
+import {listGroupDetails} from './phase1.js';
 
-// A group is a view of its members, never a second saved copy of a list.
-// Keep existing alphabetical workspaces stable until someone chooses an order.
-export function listLayout(lists) {
+// Older workspaces only have list.group. A pinned list retains its group but
+// appears just once, in Pinned. A saved group can also have no members.
+export function listLayout(lists,saved=[]) {
   const compare=(a,b)=>(a.railRank||Infinity)-(b.railRank||Infinity)||a.name.localeCompare(b.name)||a.id.localeCompare(b.id);
-  const pinned=[],root=[],groups=new Map();
+  const pinned=[],root=[],groups=new Map(saved.map(group=>[group.name,{...group,items:[]}]));
   for(const list of lists){
+    if(list.group&&!groups.has(list.group))groups.set(list.group,{name:list.group,items:[]});
     if(list.favorite)pinned.push(list);
     else if(!list.group)root.push(list);
-    else{
-      if(!groups.has(list.group)){
-        const group={name:list.group,items:[]};
-        groups.set(list.group,group);
-        root.push(group);
-      }
-      groups.get(list.group).items.push(list);
-    }
+    else groups.get(list.group).items.push(list);
   }
   pinned.sort(compare);
-  for(const group of groups.values())group.items.sort(compare);
+  for(const group of groups.values()){group.items.sort(compare);root.push(group);}
   // Loose lists precede alphabetized groups in the original layout.
-  const rank=row=>(row.items?.[0]||row).railRank||Infinity;
+  const rank=row=>row.railRank||row.items?.[0]?.railRank||Infinity;
   root.sort((a,b)=>rank(a)-rank(b)||Number(!!a.items)-Number(!!b.items)||a.name.localeCompare(b.name)||(a.id||'').localeCompare(b.id||''));
   return {pinned,root};
 }
 
 const flatten=({pinned,root})=>pinned.concat(root.flatMap(row=>row.items||row));
-export const orderedLists=lists=>flatten(listLayout(lists));
+export const orderedLists=(lists,groups)=>flatten(listLayout(lists,groups));
 
-export function organizeLists(form,lists,color) {
+export function keepGroups(pref,...names){
+  const groups=[...(pref.listGroups||[])];
+  for(const name of names)if(name&&!groups.some(group=>group.name===name))groups.push({name});
+  if(groups.length===(pref.listGroups?.length||0))return pref;
+  return {...pref,listGroups:listGroupDetails(groups)};
+}
+
+// Treat a change to the hierarchy as one operation. Keep unrelated edits
+// (e.g. a list's color or a different preference) when saving or undoing.
+function sameHierarchy(before,live){
+  return before.size===live.size&&[...before].every(([id,list])=>{
+    const current=live.get(id);
+    return current&&list.group===current.group&&!!list.favorite===!!current.favorite&&list.railRank===current.railRank;
+  });
+}
+
+export function organizationUndo(changes,lists,pref){
+  const expected=new Map(lists);
+  let groups=pref.listGroups;
+  const previous=changes.map(({kind,value})=>{
+    if(kind==='settings'){groups=value.listGroups;return pref;}
+    expected.set(value.id,value);
+    return lists.get(value.id);
+  });
+  return (live,settings)=>{
+    const error='Lists have changed. Reopen Edit to review them.';
+    if(!sameHierarchy(expected,live)||!sameValue(groups,settings.listGroups))throw Error(error);
+    return changes.map(({kind,value},index)=>{
+      const restored=undoTaskChange(previous[index],value,kind==='settings'?settings:live.get(value.id));
+      if(!restored)throw Error(error);
+      return {kind,value:restored};
+    });
+  };
+}
+
+export function organizeLists(form,lists,color,pref,selectedGroup) {
   const original=new Map(lists);
-  const layout=listLayout([...lists.values()].map(list=>({...list})));
+  const layout=listLayout([...lists.values()].map(list=>({...list})),pref.listGroups);
   const {root,pinned}=layout;
   const box=form.querySelector('.order-rows'),status=form.querySelector('[role=status]');
   let rows=[],editing=null,moved=false;
+  const groups=()=>root.filter(row=>row.items);
+  const originalGroups=new Map(groups().map(row=>[row,row.name]));
 
   function render(focus,action='edit'){
     rows=[];
@@ -49,7 +82,8 @@ export function organizeLists(form,lists,color) {
         (item.items?renderLevel(item.items,true):'');
     }).join('');
     box.innerHTML=(pinned.length?'<h3>Pinned</h3>'+renderLevel(pinned):'')+
-      (pinned.length||root.some(row=>row.items)?'<h3 data-root>My lists</h3>':'')+renderLevel(root);
+      (pinned.length||root.some(row=>row.items)?'<h3 data-root>My lists</h3>':'')+renderLevel(root)+
+      (!rows.length?'<p class="hint">No lists or groups left. Save to apply this change.</p>':'');
     if(focus){
       const row=box.querySelector('[data-row="'+rows.findIndex(row=>row.item===focus)+'"]');
       const target=row?.querySelector('[data-step="'+action+'"]:enabled')||row?.querySelector('[data-step=edit]');
@@ -66,21 +100,47 @@ export function organizeLists(form,lists,color) {
     status.textContent=item.name+' moved to position '+(to+1)+' of '+siblings.length;
   }
 
+  function relocate(row,dest,at=dest.length){
+    const {item,siblings,index}=row;
+    siblings.splice(index,1);
+    dest.splice(at,0,item);
+    item.favorite=dest===pinned;
+    if(!item.favorite)item.group=root.find(group=>group.items===dest)?.name||'';
+    moved=true;
+  }
+
+  function removeGroup({item,index}){
+    for(const list of flatten(layout))if(list.group===item.name)list.group='';
+    root.splice(index,1,...item.items);
+    editing=null;
+    if(item.items.length)moved=true;
+    const focus=root[index]||root.at(-1)||pinned.at(-1);
+    render(focus);
+    if(!focus)form.querySelector('[type=submit]').focus();
+    status.textContent='Group removed. All lists and tasks kept. Save changes to apply.';
+  }
+
   function edit(row,element){
     const {item}=row;
-    const groups=[...new Set(flatten(layout).map(list=>list.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-    const location=item.favorite?'pinned':item.group?'g'+groups.indexOf(item.group):'root';
+    const names=groups().map(group=>group.name).sort((a,b)=>a.localeCompare(b));
+    const location=item.favorite?'pinned':item.group?'g'+names.indexOf(item.group):'root';
     const choice=(value,label)=>'<option value="'+value+'"'+(location===value?' selected':'')+'>'+escape(label)+'</option>';
     const panel=document.createElement('div');
     panel.className='order-fields';
+    const available=item.items?flatten(layout).filter(list=>list.favorite||list.group!==item.name):[];
     panel.innerHTML='<label>'+(item.items?'Group':'List')+' name<input name="label" required maxlength="'+(item.items?50:70)+'" value="'+escape(item.name)+'"></label>'+
-      (item.items?'':'<label>Move to<select name="location">'+choice('root','My lists (ungrouped)')+choice('pinned','Pinned')+
-       groups.map((name,i)=>choice('g'+i,'Group · '+name)).join('')+choice('new','New group…')+'</select></label>'+
+      (item.items?
+       (available.length?'<label>Move a list here<select name="member"><option value="">Choose a list…</option>'+
+         available.map((list,i)=>choice(i,list.name+(list.favorite?' (unpin)':list.group?' · '+list.group:''))).join('')+'</select></label>':'')+
+       '<p class="hint">Removing this group keeps its lists and tasks. Pinned lists stay pinned.</p>'+
+       '<button type="button" class="quiet danger" data-step="remove-group">Remove group</button>':
+       '<label>Move to<select name="location">'+choice('root','My lists (ungrouped)')+choice('pinned','Pinned')+
+       names.map((name,i)=>choice('g'+i,'Group · '+name)).join('')+choice('new','New group…')+'</select></label>'+
        '<label hidden>New group name<input name="newGroup" maxlength="50"></label>')+
       '<button type="button" class="quiet" data-step="done">Done</button>';
     element.after(panel);
     element.querySelector('[data-step=edit]').setAttribute('aria-expanded','true');
-    const select=panel.querySelector('select'),group=panel.querySelector('[name=newGroup]');
+    const select=panel.querySelector('[name=location]'),group=panel.querySelector('[name=newGroup]');
     if(select)select.onchange=()=>{
       group.parentElement.hidden=select.value!=='new';
       group.required=select.value==='new';
@@ -89,36 +149,32 @@ export function organizeLists(form,lists,color) {
       if(group.required)group.focus();
     };
     const input=panel.querySelector('[name=label]');
-    editing={panel,row,input,group,groups,select,location};
+    editing={panel,row,input,group,names,select,location,available};
     input.focus();input.select();
   }
 
   function acceptEdit(){
     if(!editing)return true;
-    const {panel,row,input,group,groups,select,location}=editing;
-    const {item,siblings,index}=row;
+    const {panel,row,input,group,names,select,location,available}=editing;
+    const {item}=row;
     const name=input.value.trim(),destination=select?.value;
-    input.setCustomValidity(!name?'Enter a name.':item.items&&name!==item.name&&groups.includes(name)?'This group already exists.':'');
+    input.setCustomValidity(!name?'Enter a name.':item.items&&name!==item.name&&names.includes(name)?'This group already exists.':'');
     if(destination==='new'){
       const label=group.value.trim();
-      group.setCustomValidity(!label?'Enter a group name.':groups.includes(label)?'Choose this existing group from Move to.':'');
+      group.setCustomValidity(!label?'Enter a group name.':names.includes(label)?'Choose this existing group from Move to.':'');
     }
     if(!form.reportValidity())return false;
     if(item.items){
+      const member=available[panel.querySelector('[name=member]')?.value];
+      if(member)relocate(rows.find(r=>r.item===member),item.items);
       for(const list of flatten(layout))if(list.group===item.name)list.group=name;
     }else if(destination!==location){
-      const newGroup=destination==='new'?group.value.trim():destination.startsWith('g')?groups[Number(destination.slice(1))]:'';
-      item.favorite=destination==='pinned';
-      if(!item.favorite)item.group=newGroup;
-      siblings.splice(index,1);
-      const empty=root.findIndex(row=>row.items?.length===0);
-      if(empty>=0)root.splice(empty,1);
+      const newGroup=destination==='new'?group.value.trim():destination.startsWith('g')?names[Number(destination.slice(1))]:'';
       if(newGroup){
         let parent=root.find(row=>row.items&&row.name===newGroup);
         if(!parent){parent={name:newGroup,items:[]};root.push(parent);}
-        parent.items.push(item);
-      }else (item.favorite?pinned:root).push(item);
-      moved=true;
+        relocate(row,parent.items);
+      }else relocate(row,destination==='pinned'?pinned:root);
     }
     item.name=name;
     panel.remove();editing=null;
@@ -132,6 +188,7 @@ export function organizeLists(form,lists,color) {
     const action=button.dataset.step;
     const row=rows[button.closest('[data-row]')?.dataset.row];
     if(editing){
+      if(action==='remove-group'){removeGroup(editing.row);return;}
       const previous=editing.row.item;
       if(!acceptEdit())return;
       render(previous);
@@ -148,24 +205,35 @@ export function organizeLists(form,lists,color) {
     const dest=!target?root:into?target.item.items:target.siblings;
     let at=!target?0:into?dest.length:target.index+Number(where==='after');
     if(dest===siblings){move(row,at>index?at-1:at);return;}
-    const parent=root.find(group=>group.items===dest);
-    siblings.splice(index,1);
-    dest.splice(at,0,item);
-    const empty=root.findIndex(group=>group.items?.length===0);
-    if(empty>=0)root.splice(empty,1);
-    item.favorite=dest===pinned;
-    if(!item.favorite)item.group=parent?.name||'';
-    moved=true;
+    relocate(row,dest,at);
     render(item);
-    status.textContent=item.name+' moved to '+(parent?.name||(item.favorite?'Pinned':'My lists'));
+    status.textContent=item.name+' moved to '+(item.favorite?'Pinned':item.group||'My lists');
   });
-  form.listUpdates=()=>{
+  form.listUpdates=livePref=>{
     if(!acceptEdit())return null;
+    if(!sameHierarchy(original,lists)||!sameValue(pref.listGroups,livePref.listGroups))
+      throw Error('Lists changed on another device. Reopen Edit to review them.');
     const updates=[];
-    flatten(layout).forEach((item,index)=>{
+    if(moved){
+      let position=0;
+      for(const row of [...pinned,...root]){
+        row.railRank=++position;
+        for(const list of row.items||[])list.railRank=++position;
+      }
+    }
+    const saved=groups();
+    if(moved||originalGroups.size!==saved.length||saved.some(row=>originalGroups.get(row)!==row.name)){
+      form.groupOrigins=new Map(saved.map(row=>[row.name,originalGroups.get(row)]));
+      const next=listGroupDetails(saved);
+      if(!sameValue(livePref.listGroups||[],next)){
+        const value={...livePref,listGroups:next};
+        if(!next.length)delete value.listGroups;
+        updates.push({kind:'settings',value});
+      }
+    }
+    flatten(layout).forEach(item=>{
       const before=original.get(item.id),live=lists.get(item.id);
       const patch={};
-      if(moved)item.railRank=index+1;
       for(const key of ['name','favorite','group','railRank']){
         if(item[key]===before[key])continue;
         if(!live||live[key]!==before[key])throw Error('Lists changed on another device. Reopen Edit to review them.');
@@ -176,6 +244,10 @@ export function organizeLists(form,lists,color) {
     return updates;
   };
   render();
+  if(selectedGroup){
+    const index=rows.findIndex(({item})=>item.items&&item.name===selectedGroup);
+    if(index>=0)edit(rows[index],box.querySelector('[data-row="'+index+'"]'));
+  }
 }
 
 // Only the grip captures touch. Swiping a name still scrolls a long collection.
