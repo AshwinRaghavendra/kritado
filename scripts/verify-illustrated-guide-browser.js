@@ -48,7 +48,10 @@ export default async page=>{
       return img?.complete&&img.naturalWidth===390&&img.naturalHeight===844;
     },shot);
     await loc(shot).evaluate(img=>img.decode());
-    if(await loc(id+' summary').count())await loc(id+' summary').click();
+    if(await loc(id+' summary').count()){
+      assert(await loc(id+' details li').count()>1,'A single example should be visible directly');
+      await loc(id+' summary').click();
+    }
     const ids=await loc(id+' a[href^="sample.html#"]:visible').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
     assert.deepEqual([...ids].sort(),tours.filter(t=>t.topic===topic).map(t=>t.id).sort());
     examples.push(...ids);
