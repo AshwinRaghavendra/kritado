@@ -8,14 +8,14 @@ const root=fileURLToPath(new URL('../',import.meta.url)),out=join(root,'.build',
 installAppAssets(root,out);
 for(const image of ['today.png','today-mobile.png','calendar-mobile.png'])copyFileSync(join(root,'docs','screenshots',image),join(out,image));
 const page=readFileSync(join(out,'index.html'),'utf8')
-  .replace('<title>Kritado</title>','<title>Kritado sample workspace</title><link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="trial.css">')
+  .replace('<title>Kritado</title>','<title>Kritado demo</title><link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="trial.css">')
   .replace('<header class="topbar">','<header class="topbar"><button type="button" class="quiet trial-exit" aria-haspopup="dialog">Demo help</button>')
   .replace('</body>',`<dialog id="sample-help" aria-labelledby="sample-title">
     <button type="button" class="quiet" aria-label="Close demo help">Close</button>
     <h2 id="sample-title"></h2><p></p>
-    <a href="guide.html" target="_blank" rel="noopener">Open the illustrated guide in a new tab ↗</a>
-    <p>Refreshing or leaving clears your changes. Use only fictional details.</p>
-    <a href="index.html#explore">Exit sample and choose another example →</a>
+    <a href="guide.html" target="_blank" rel="noopener">Illustrated guide (opens in a new tab) ↗</a>
+    <p>Use sample data only. The demo resets when you refresh or leave this page.</p>
+    <a href="index.html#explore">Choose another example →</a>
   </dialog></body>`)
   .replace('type="module" src="app.js"','type="module" src="trial-start.js"');
 writeFileSync(join(out,'sample.html'),page);

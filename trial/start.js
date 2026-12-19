@@ -26,7 +26,7 @@ const ready=new MutationObserver(async()=>{
     await new Promise(resolve=>requestAnimationFrame(resolve));
     const control=document.querySelector(selector);
     if(!control||control.disabled){
-      dialog.querySelector('p').textContent='This shortcut is unavailable. Open the guide for the steps.';
+      dialog.querySelector('p').textContent='We couldn’t open this example. Follow the steps in the illustrated guide.';
       dialog.showModal();
       break;
     }

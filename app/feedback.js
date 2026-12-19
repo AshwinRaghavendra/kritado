@@ -57,7 +57,7 @@ export function progress(open=0,done=0){
   const total=open+done;
   ring.hidden=!total;
   if(!total)return;
-  const text=done+' of '+total+' tasks completed';
+  const text=total===1?(done?'1 task completed':'1 task remaining'):done+' of '+total+' tasks completed';
   ring.setAttribute('aria-label',text);
   ring.title=text;
   ring.dataset.open=String(open);

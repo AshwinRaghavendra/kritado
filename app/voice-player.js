@@ -21,7 +21,7 @@ export function attachVoicePlayer(audio,file,{draft=false,native}){
     const hint=document.createElement('p');
     hint.className='hint';
     hint.setAttribute('role','status');
-    hint.textContent='Playback unavailable here. '+(draft?'Save your changes, then save the original to listen in another app.':'Save the original to listen in another app.');
+    hint.textContent='Kritado can’t play this recording. '+(draft?'Save your changes first. ':'')+'Save the original file and open it in another app.';
     audio.replaceWith(hint);
   }
   async function pump(){

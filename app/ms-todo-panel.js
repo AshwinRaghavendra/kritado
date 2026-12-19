@@ -12,9 +12,9 @@ export async function openMicrosoftImport({dialog,sheetHeader,work,currentSheet,
   const trial=!isWindows&&!isAndroid&&!isIOS;
   if(!isCurrent())return;
   dialog(sheetHeader('Import Microsoft To Do')+
-    '<p>Copy personal lists and tasks into Kritado. You can review them before importing.</p>'+
+    '<p>Review your personal lists and tasks before copying them to Kritado.</p>'+
     (live?'<button class="primary" id="ms-todo-account">Read from Microsoft</button><p class="hint">Microsoft will ask for permission to read your tasks. OneDrive sync has its own sign-in.</p>':'')+
-    (trial?'<button class="primary" id="ms-todo-example">Preview a sample import</button><p class="hint">Try selecting and importing a sample list in this tab. Install Kritado to open your own JSON export or use Microsoft sign-in on supported devices.</p>':
+    (trial?'<button class="primary" id="ms-todo-example">Preview a sample import</button><p class="hint">The demo uses a sample list. Install Kritado to import your own JSON file or sign in to Microsoft on a supported device.</p>':
       '<button class="outline" id="ms-todo-file">Open To Do JSON</button><p class="hint">Choose a snapshot saved by Kritado or a JSON export from MS To Do Alternative.</p>')+
     '<p id="ms-todo-status" role="status"></p>'+formError(),'sheet-title');
   const status=$('ms-todo-status');

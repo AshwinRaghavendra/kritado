@@ -1,10 +1,12 @@
 # Kritado
 
-[**Try Kritado in your browser**](https://ashwinraghavendra.github.io/kritado/) · [Illustrated guide](https://ashwinraghavendra.github.io/kritado/guide.html) · [Guides on GitHub](docs/guide/README.md) · [Support](https://github.com/AshwinRaghavendra/kritado-support) · [Privacy policy](https://ashwinraghavendra.github.io/kritado-privacy/)
+[**Try Kritado in your browser**](https://ashwinraghavendra.github.io/kritado/) · [Get the app](https://ashwinraghavendra.github.io/kritado/#install) · [Illustrated guide](https://ashwinraghavendra.github.io/kritado/guide.html) · [Guides on GitHub](docs/guide/README.md) · [Support](https://github.com/AshwinRaghavendra/kritado-support) · [Privacy policy](https://ashwinraghavendra.github.io/kritado-privacy/)
 
-Kritado is an offline task planner and journal for Windows, Android and iOS. Organize tasks into lists, plan deadlines in Calendar, and turn a line from a journal entry into a linked task. The native apps store tasks and entries in a SQLite workspace on your device. You can export a password-protected backup from Settings.
+Kritado is an offline task planner and journal for Windows, Android and iOS. Organize tasks into lists, check deadlines in Calendar and turn a sentence from your journal into a linked task. The installed apps save your work on your device in a SQLite database. You can export a password-protected backup from Settings.
 
-The [interactive examples](https://ashwinraghavendra.github.io/kritado/#explore) open a fresh workspace with fictional data. Refreshing or leaving clears your changes. In **Journal → Books → Balcony garden**, open the last entry, select “Find a clay pot for the mint” and choose **Create task**. Use **Export readable backup** before leaving to keep a copy, including the sample records. The file is unencrypted.
+Each [interactive example](https://ashwinraghavendra.github.io/kritado/#explore) opens a fresh demo with fictional data. Try [turning a sentence into a task](https://ashwinraghavendra.github.io/kritado/sample.html#linked-task). Select “Find a clay pot for the mint” and choose **Create task**.
+
+The demo clears your changes when you refresh or leave. To keep a copy, choose **Settings → Backups and imports → Export readable backup** first. The file is unencrypted and includes the sample data.
 
 ## Start here
 
@@ -12,7 +14,7 @@ The [interactive examples](https://ashwinraghavendra.github.io/kritado/#explore)
 | --- | --- | --- |
 | Start with an empty workspace | [Choose a home screen](https://ashwinraghavendra.github.io/kritado/sample.html#welcome) | [Settings and widgets](docs/guide/settings.md) |
 | Review a message with two dates | [Smart Capture](https://ashwinraghavendra.github.io/kritado/sample.html#smart-capture) | [Tasks and planning](docs/guide/tasks.md) |
-| Keep reference writing out of my diary | [Book-only chapter](https://ashwinraghavendra.github.io/kritado/sample.html#reference) | [Journal and books](docs/guide/journal.md) |
+| Keep reference notes out of my diary | [Book-only chapter](https://ashwinraghavendra.github.io/kritado/sample.html#reference) | [Journal and books](docs/guide/journal.md) |
 | See how the week went | [Weekly review](https://ashwinraghavendra.github.io/kritado/sample.html#review) | [Calendar](docs/guide/calendar.md) |
 | Copy lists or move between devices | [Sample import](https://ashwinraghavendra.github.io/kritado/sample.html#import) | [Import, backup, sync and recovery](docs/guide/data.md) |
 
@@ -20,9 +22,9 @@ The [interactive examples](https://ashwinraghavendra.github.io/kritado/#explore)
 
 In **Journal → Books**, write a book-only chapter to keep reference material out of your diary. You can also arrange existing entries in a book without duplicating them. [Books in Journal](docs/journal-books.md)
 
-To try the daily workflow, open **Today** in the demo. Select **Overdue**, **Due today** or **My picks** to narrow the list. Choose **Show all → Daily brief** to see deadlines, progress and journal highlights. Expand **Plan the rest of your day** to find work that fits your time. **Pick for Today** leaves a task’s deadline and planned date in place.
+Open **Today** in the demo. Select **Overdue**, **Due today** or **My picks** to narrow the list. Choose **Show all**, then **Daily brief**, to see deadlines, progress and journal highlights. Expand **Plan the rest of your day** to find tasks that fit the time you have. Use **Pick for Today** to add a task to your day without changing its deadline or planned date.
 
-To try sections, open [Weekend project](https://ashwinraghavendra.github.io/kritado/sample.html#weekend-project) in the demo. Choose **+ Add section**, name it *Finishing touches* and choose **Create section**. Add *Hang the string lights* in the new section. [Organize a list](docs/ways-to-use-kritado.md#add-a-section-to-a-list)
+To organize a list into sections, open [Weekend project](https://ashwinraghavendra.github.io/kritado/sample.html#weekend-project) in the demo. Choose **+ Add section**, name it *Finishing touches* and choose **Create section**. Add *Hang the string lights* in the new section. [Organize a list](docs/ways-to-use-kritado.md#add-a-section-to-a-list)
 
 In the app, open **Settings → Help & privacy → Browse feature guide** and search for a word such as *section*, *template*, *waiting* or *restore*. The guide works offline and shows instructions for your device and workspace.
 
@@ -34,11 +36,11 @@ In the app, open **Settings → Help & privacy → Browse feature guide** and se
   <img src="docs/screenshots/calendar-mobile.png" alt="Month calendar with a preview of the selected day" width="30%">
 </p>
 
-On a phone, open **Tasks**. On desktop, use the sidebar. Choose **Edit** beside **My lists** to reorder lists and groups by dragging or using the arrows. Drop a list on a group heading to move it in, or on **My lists** to move it out. Choose **Save changes**.
+On a phone, open **Tasks**. On a computer, use the sidebar. Choose **Edit** beside **My lists** to reorder lists and groups by dragging or using the arrows. Drop a list on a group heading to add it to that group, or on **My lists** to remove it from the group. Choose **Save changes**.
 
-In **Calendar**, select dates in Week or Month to preview your plans and writing. Choose **Review → Week** to look back at completed work and open plans.
+In **Calendar**, choose **Week** or **Month** and select a date to preview your plans and journal entries. Choose **Review → Week** to look back at completed work and open plans.
 
-In **Tasks + Journal**, select a sentence in a saved entry and choose **Create task**. Keep instructions in the task’s **Notes**. To record what happened, choose **Write update → Save update**. The dated entry stays linked to the task. [Ways to use Kritado](docs/ways-to-use-kritado.md)
+In **Tasks + Journal**, select a sentence in a saved entry and choose **Create task**. Keep instructions in the task’s **Notes**. To record what happened, open the task, choose **Write update**, enter your notes and choose **Save update**. The dated entry stays linked to the task. [Ways to use Kritado](docs/ways-to-use-kritado.md)
 
 Attach an original photo or PDF to a task or journal entry. Large files transfer in parts. Leave free space on each device and in your cloud account. To turn a screenshot into a task, use [Smart Capture](docs/smart-capture.md) and choose whether to keep the image.
 
@@ -46,17 +48,17 @@ Attach an original photo or PDF to a task or journal entry. Large files transfer
 
 | Workspace sync | Availability |
 | --- | --- |
-| OneDrive | The public app source supports a personal Microsoft account on Windows, Android, iPhone and iPad. |
+| OneDrive | Use the same personal Microsoft account on Windows, Android, iPhone and iPad. |
 | Google Drive | Available in Windows builds configured for Google sign-in and Android builds with Google Play services. Connect the same Google account on both devices. Older store versions may offer only OneDrive. |
-| iCloud | Provisioned iOS builds offer optional workspace sync between iPhone and iPad using the same Apple Account. |
+| iCloud | On supported versions of Kritado, use the same Apple Account to sync between iPhone and iPad. |
 
-Update Kritado on every device before connecting to a new workspace. If an older workspace pauses after you reorder lists or add a large file, update all devices, then choose **Settings → Workspace sync → Sync now** and confirm. If you cancel, the changes stay on this device.
+Update Kritado on every device before connecting to a new workspace. If sync pauses after you reorder lists or add a large file in an older workspace, update Kritado on every device, then choose **Settings → Workspace sync → Sync now** and confirm. If you cancel, the changes stay on this device.
 
 **Recovery points** keep up to three distinct copies on this device, including attachments. Save a **protected backup** elsewhere in case you lose the device. To restore a single task or journal entry, preview a copy and choose **Recover one item**. On iPhone or iPad you can save backups in iCloud Drive using Files. [Transfer and recovery](docs/iphone-sync-and-restore.md)
 
 ## Run from source
 
-[Assistant access](docs/assistants.md) is off by default. It uses the task lists and journal books you choose. We verified Codex CLI on a Windows development build. The [Mac Catalyst bridge](docs/mac-bridge.md) awaits testing on a signed Mac build. Other clients are untested. See the [desktop helper guide](assistant/README.md) to try it with a disposable workspace or contribute a compatibility report.
+[Assistant access](docs/assistants.md) is off by default. It uses the task lists and journal books you choose. We verified Codex CLI on a Windows development build. We haven’t tested the [Mac Catalyst bridge](docs/mac-bridge.md) on a signed Mac build yet. Other clients are untested. See the [desktop helper guide](assistant/README.md) to try it with a disposable workspace or contribute a compatibility report.
 
 Install Git and Node.js 24 with npm. Clone the repository and run the shared tests.
 
@@ -66,7 +68,7 @@ cd kritado
 npm test
 ```
 
-To run the browser demo locally, use `npm run build:trial` and serve the generated folder on loopback. With Python 3 installed, run `python -m http.server 8080 --bind 127.0.0.1 --directory .build/trial` and open [the local demo](http://127.0.0.1:8080/). The demo replaces the native bridge with an in-memory workspace. It can open editable Kritado copies and Markdown books. Device sign-in, CSV and calendar file imports, restore, notifications and sync require a native build. See [how to rebuild the illustrated guide](docs/guide/maintaining.md).
+To run the browser demo on your computer, build it with `npm run build:trial` and serve the generated folder locally. With Python 3 installed, run `python -m http.server 8080 --bind 127.0.0.1 --directory .build/trial` and open [the local demo](http://127.0.0.1:8080/). The demo replaces the native bridge with an in-memory workspace. It can open editable Kritado copies and Markdown books. Install Kritado to sign in to a cloud service, import CSV or calendar files, restore a backup, receive notifications or sync your data. See [how to rebuild the illustrated guide](docs/guide/maintaining.md).
 
 From the repository root, choose your platform.
 

@@ -1,34 +1,34 @@
 # Calendar, daily briefs and weekly reviews
 
-Start in **Calendar** to work on a particular date. In the example, the potting soil is due on Friday, December 18. You can check the deadline, see the balcony plan you wrote that day and decide what to do next.
+Open **Calendar** to see your tasks and journal entries for any date. In the example, you’ll check when to collect the potting soil, read your balcony plan and decide what to do next.
 
 ## Find a date in Month
 
 [Explore the month in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#month)
 
-1. Choose **Calendar** in the sidebar or at the bottom of your phone. Choose **Month** if you are already looking at a day or week.
-2. Open the content selector near **Review**. Choose **Tasks + Journal** to see both kinds of activity, **Tasks only** to plan work or **Journal only** to browse your writing. The combined view may say **Both** on a phone.
-3. Select a date. The shaded square moves to it. The filled circle stays on today. The agenda beside or below the grid changes as you select dates.
-4. Read the selected date's agenda. Choose a task title to open it directly, or choose **Open day** for everything on that date.
+1. Choose **Calendar** in the sidebar or at the bottom of your phone screen. If you’re in Day or Week view, choose **Month**.
+2. Open the menu next to **Review**. Choose **Tasks + Journal** to see everything, **Tasks only** to plan work or **Journal only** to browse your writing. On a phone, the combined view may be labeled **Both**.
+3. Select a date to update the agenda beside or below the calendar. Shading marks your selection. The filled circle always marks today.
+4. Select a task title in the agenda to open it, or choose **Open day** to see everything for that date.
 
 ![Desktop Month view with December 18 selected and the potting soil deadline, other work and one journal entry in the agenda](../screenshots/journal/month.png)
 
-The small number under a date counts open tasks. A check mark means there are completed tasks and no open tasks for that date. The book marks a journal entry. The calendar with a clock marks a repeat preview on an otherwise empty task day.
+The number below a date shows how many tasks are open. A check mark means you finished all the tasks for that day. A book icon marks a journal entry. A calendar with a clock marks a day with a predicted repeat and no scheduled tasks.
 
-If the selector is missing, go to **Settings**, set **Home workspace** to **Tasks + Journal** and choose **Save settings**. A single workspace shows its own content automatically.
+If the menu is missing, open **Settings**, set **Home workspace** to **Tasks + Journal** and choose **Save settings**. When you use only Tasks or only Journal, Calendar shows that workspace automatically.
 
 ### Move through dates
 
 - Choose the arrows beside **Today** to move one month, week or day at a time. Choose **Today** between them to return to the current date.
-- With a date focused, use the left and right arrow keys to move one day. Up and down move seven days. **Home** and **End** select the first and last days of that week.
-- Switch between **Month**, **Week** and **Day** to keep the same date selected. Press **Esc** in a day opened from a grid to return to the grid.
+- With a date selected, use the left and right arrow keys to move one day at a time. The up and down arrows move a week at a time. **Home** and **End** select the first and last days of that week.
+- Switching between **Month**, **Week** and **Day** keeps the same date selected. If you opened a day from the calendar grid, press **Esc** to return to the grid.
 
 ## Compare days in Week
 
 [Compare this week’s plans in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#week)
 
-1. Choose **Week**. Tap a date in the strip. The selected day appears first, followed by **Other days this week** with work or writing.
-2. Select another day's summary to bring it to the top. Choose a completed count to jump to the finished tasks for that date.
+1. Choose **Week** and select a date at the top. The selected day appears first. **Other days this week** lists the remaining dates that have tasks or journal entries.
+2. Select another day’s summary to bring it to the top. Select the number of completed tasks to see what you finished that day.
 3. To see what might repeat, select a future date such as Saturday the 19th. Choose **3 repeat previews** in this example, or scroll to **Repeat previews** for the week.
 4. Select the repeating task's name to check its schedule. A preview is a prediction. **Estimated** means its date depends on when you finish the previous occurrence.
 
@@ -40,85 +40,85 @@ To change where a week starts, open **Settings → Planning → First day of the
 
 [See writing beside tasks in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#day)
 
-1. Select the 18th and choose **Day** or **Open day**. In **Tasks + Journal**, look for open tasks first, then any completions, repeat previews and journal entries.
+1. Choose today (December 18 in the screenshots), then **Day** or **Open day**. In **Tasks + Journal**, you’ll see open tasks first, followed by completed tasks, repeat previews and journal entries.
 2. Select **Choose plants for the window box** to edit the task. To read the original plan instead, choose **Linked entry** under the task. The entry also has a **Linked task** shortcut.
-3. Choose the circle beside a task to complete it. To reverse that action, find the task under **Completed** and choose its checked circle.
+3. Select the circle beside a task to mark it complete. To reopen the task, select the checked circle under **Completed**.
 4. Choose **New task** on desktop or **Add task** on a phone to schedule something for this date. Enter the title, check **Plan for** and choose **Add task**. You can give the task a separate due date.
 
 ![Day view showing the link from Choose plants for the window box to A plan for the balcony and the return link under Journal](../screenshots/journal/day.png)
 
 ### Move a plan or change its order
 
-1. Choose **Tasks only**, open the day and use the calendar and clock button beside the task to open **Plan task**. From an open task, use **Schedule → Move plan**.
+1. Choose **Tasks only** and open the day. Select the calendar and clock icon beside a task to open **Plan task**. If the task is already open, choose **Schedule → Move plan**.
 2. Change **Plan for** and choose **Save plan**. The deadline and reminders keep their dates. To change those too, edit **Schedule** on the task and choose **Save changes**.
-3. For two or more untimed plans on the selected date, open **Plan task** on one and choose **Move up** or **Move down**. If these controls are missing, check that the task has a plan on this date and no start time.
+3. If you have at least two tasks planned for the same day without a start time, open **Plan task** for one of them and choose **Move up** or **Move down**. If those controls are missing, check the planned date and start time.
 
-On Windows, you can also drag a planned task in the selected **Week** agenda to another visible date. In **Tasks only** on a day, drag the planning handle above or below another untimed plan to reorder it.
+On Windows, open **Week** and drag a planned task from the selected day’s agenda to another visible date. In **Day** view, choose **Tasks only** and drag a task’s handle to reorder tasks without start times.
 
 ### Write for the selected date
 
 1. Choose **Tasks + Journal** or **Journal only**, select the date and choose **Write entry**. Check the date at the top of the editor.
 2. Write the entry. If the day has completed tasks and both workspaces are enabled, choose **Writing tools → Insert completed tasks** to append their titles.
-3. Edit the copied text and choose **Save**. The copied list stays as written when tasks change later. To keep a route back to a task, [link it to the entry](journal.md).
+3. Edit the text and choose **Save**. Changing a task later won’t change the text you copied. To open the task from your journal, [link it to the entry](journal.md).
 
 You can also start in **Journal → Timeline**. Choose a date heading to open that date in Calendar, or choose the calendar icon beside **Books** to start with today. **Back to timeline** returns to your place.
 
 ## Save a daily brief
 
-1. Select a date in Calendar. Choose **Review**, then **Day** if you see **Weekly review**. For today's brief, you can also open **Today → Daily brief**. In a Journal workspace, **Daily brief** is beside **Books**.
+1. Select a date in **Calendar**. Choose **Review**, then **Day** if you see **Weekly review**. For today’s brief, you can also open **Today → Daily brief**. If you use only Journal, look for **Daily brief** beside **Books**.
 2. Check the date. Read the sections that apply, such as **Needs attention**, **Completed**, **Coming up**, **From your journal** and **On this day**. Open a title for details.
-3. Choose **Show more** in each section you want to expand. The draft uses the visible rows. In Calendar, review **Open plans** separately.
-4. With Journal visible, choose **Draft journal entry** when there is activity to copy. Remove details you want to leave out, add what happened and choose **Save**.
+3. Choose **Show more** to expand any section you want to include in the draft. Only visible items are copied. In Calendar, review **Open plans** separately.
+4. If Journal is enabled and there’s activity to include, choose **Draft journal entry**. Remove any details you want to leave out, add your thoughts and choose **Save**.
 5. To write in your own words, choose **Write a reflection**. Choose **Open reflection** to continue a saved one.
 
 ## Review the week and decide what carries over
 
-[Review five years of recurring tasks by week in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#review)
+[Try a weekly review in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#review)
 
-1. Select a date in **Week** with **Tasks + Journal** visible and choose **Review**. From a daily brief in Calendar you can also choose **Week**. **Journal only** offers the daily brief.
-2. Check the date range and **Completed** count. When available, review the focus minutes recorded on completed tasks and the days and streaks for tasks tracked as habits.
-3. Read **Open plans**. These are unfinished tasks planned for dates in this period. To see the example below, open **Collect potting soil → Schedule**, set **Plan for** to December 18 and choose **Save changes** before opening the review.
+1. In **Calendar**, choose **Tasks + Journal**, open **Week**, select a date and choose **Review**. You can also switch to **Week** from a daily brief in Calendar. In **Journal only**, you can view daily briefs but not weekly reviews.
+2. Check the date range and the **Completed** count. If you used the focus timer or tracked habits, review your focus time on completed tasks and your habit streaks.
+3. **Open plans** lists unfinished tasks you planned for that week. To match the screenshot, open **Collect potting soil → Schedule**, set **Plan for** to a day this week (December 18 in the example) and choose **Save changes** before opening the review.
 
 ![Weekly review for December 13 through 19 showing 15 completions and one open plan with three actions](../screenshots/journal/weekly-review.png)
 
 ### Decide what to do with an open plan
 
-- **Move plan** opens a new date choice. Set **Plan for** and choose **Save plan**.
-- **Leave scheduled** takes the task out of this review while keeping its original plan.
-- **Create follow-up** lets you name a new task, choose its list and optionally plan a day. Choose **Create task**. Both the original task and the follow-up link to the reflection for this period.
+- **Move plan** reschedules the task. Set **Plan for** and choose **Save plan**.
+- **Leave scheduled** removes the task from this review and keeps its original planned date.
+- **Create follow-up** lets you name a new task, choose a list and set an optional planned date. Choose **Create task**. Both tasks link to your reflection for the week.
 
-Scroll to **Write a reflection** or **Open reflection**, record what to carry into next week and choose **Save**. The weekly reflection is filed on the first day of that week. Choose **Back to review** when reading it and **Back to calendar** to return to your date.
+Choose **Write a reflection** or **Open reflection**, write down what you want to carry into next week and choose **Save**. Kritado saves the reflection under the first day of the week you reviewed. Choose **Back to review**, then **Back to calendar** to return to the selected date.
 
 ## Import calendar events as tasks
 
 [Review a sample invitation in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#invitation)
 
-The browser example **Import a calendar event** opens a sample invitation for review. The previews below show the installed app's controls with fictional data. Use the installed app to choose your own calendar file or open another calendar.
+The browser demo opens a fictional invitation. Install Kritado to import your own calendar file or send a task to another calendar. The screenshots show how the installed app handles sample events.
 
 1. Export an iCalendar file ending in `.ics` from your calendar app. For a large calendar, export a smaller date range. Keep the file under 2 MB with up to 2,000 calendar entries.
-2. In Kritado, open **Calendar** and show tasks. Choose the three dots for **Calendar actions → Import events**, then select the file. You can also use **Settings → Backups and imports → Import calendar file**.
-3. Check the file name, dates and counts in **Review calendar import**. In the Android preview below, two events can become tasks and a duplicate is excluded.
-4. All new events start selected. For a short list from a large file, choose **Clear selection**, then check just the events you want. Use **Show more events** to inspect additional rows.
-5. Choose the button with the selected count, such as **Import 2 tasks**. Find the tasks in **Inbox** or on their start dates in Calendar. Open **Schedule** to verify the local time, repeats and reminders.
+2. In Kritado, open **Calendar** and choose a view that includes tasks. Open **…** and choose **Calendar actions → Import events**, then select the file. You can also choose **Settings → Backups and imports → Import calendar file**.
+3. Check the file name, dates and event counts in **Review calendar import**. In the Android example, Kritado found two new events and skipped a duplicate.
+4. All new events are selected by default. To import only a few, choose **Clear selection** and check the events you want. Choose **Show more events** to see the rest.
+5. Choose the import button, which shows the number of tasks you selected, such as **Import 2 tasks**. Find the tasks in **Inbox** or on their start dates in Calendar. Open **Schedule** to check local times, repeats and reminders.
 
 ![Android import preview for garden-club.ics with Herb workshop and Seed exchange selected and one duplicate excluded](../screenshots/journal/import-events.png)
 
 ### If an event is missing or incomplete
 
-- Kritado checks the event identifier against earlier imports and the current file. Importing the same event again skips the duplicate. To change an existing task, open that task.
-- Canceled events, individual exceptions to a repeat, unsupported dates and records missing required details can be skipped. Check the source event before exporting again.
-- An event may import with fewer details. Check complex repeats, alerts and any location or attachment you rely on. Keep the original file.
+- Kritado skips events with an identifier it has already imported or seen in the same file. To change a task you already imported, edit it in Kritado.
+- Kritado may skip canceled events, individual exceptions to a recurring event, unsupported dates or events with missing details. Check the original event before exporting again.
+- Some event details may be missing after import. Check complex repeats, alerts, locations and attachments. Keep the original file.
 
 ## Send a task to another calendar
 
-1. Open a saved task and choose **Schedule → Add to Calendar**. Edit **Event title** for the people who can see that calendar.
+1. Open a saved task and choose **Schedule → Add to Calendar**. Anyone who can view that calendar may see **Event title**, so edit it before sharing if needed.
 2. Under **Start from**, select a planned date, deadline or reminder. For another day, select **Choose a date**. If the task has no dates, enter the date directly.
-3. Choose **All day** or set **Start time** and **Duration (minutes)**. In the Windows preview, collecting soil starts at the deadline and takes 30 minutes.
+3. Choose **All day** or set **Start time** and **Duration (minutes)**. In the Windows example, the event starts at the task’s deadline and lasts 30 minutes.
 4. Set **Calendar alert**. If the task has notes, select **Include task notes** only if you want those notes copied into the event.
 5. Choose **Open Calendar**. Check the destination calendar, date, time and alert there, then save the event. On Android, set the alert in the calendar's event editor. Windows opens the saved `.ics` file in your calendar app.
 
-![Windows Add to Calendar preview with a Friday deadline as the starting time, a 30 minute duration and a 15 minute alert](../screenshots/journal/add-event.png)
+![Windows Add to Calendar preview with a Friday deadline as the starting time, a 30-minute duration and a 15-minute alert](../screenshots/journal/add-event.png)
 
 Choose **Save calendar file** to keep a separate `.ics` file with the selected alert. Anyone who can read it can see the event details you included. Use **Back to task** to leave without making a copy.
 
-The event and task are independent. If a date changes, update both places. See [Tasks](tasks.md) for repeating tasks and reminders and [Settings](settings.md) for calendar colors and journal previews.
+The event and task are independent. If the date changes, update both places. See [Tasks](tasks.md) for repeats and reminders. For calendar colors and journal previews, see [Settings](settings.md).

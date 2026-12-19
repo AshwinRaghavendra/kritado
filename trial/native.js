@@ -6,7 +6,7 @@ export const isAndroid=false,isWindows=false,isIOS=false;
 let store,drafts='[]';
 const staged=new Map();
 const key=(kind,id)=>kind+'/'+id;
-const unsupported=()=>{throw Error('This feature uses the installed app. The browser trial keeps its data in this tab.');};
+const unsupported=()=>{throw Error('Install Kritado to use this feature. It isn’t available in the browser demo.');};
 export async function native(command,data={}){
   if(!store)store=new Map(sample.trialRecords(undefined,tour.id).map(row=>[key(row.kind,row.value.id),row]));
   switch(command){
@@ -21,7 +21,7 @@ export async function native(command,data={}){
         const row=structuredClone(record);
         if(row.kind==='attachment'&&row.value.draftFile){
           const content=staged.get(row.value.draftFile);
-          if(!content)throw Error('Draft attachment is unavailable.');
+          if(!content)throw Error('The attachment for this draft is no longer available.');
           row.value.content=content;delete row.value.draftFile;
         }
         next.set(key(row.kind,row.value.id),row);

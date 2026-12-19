@@ -10,8 +10,10 @@ export default async page=>{
   const sound=async value=>{
     await tap('[data-action=settings]:visible');
     await tap('#settings-form [data-panel=planning]>summary');
+    const explanation=await page.locator('#setting-note-completionSound').innerText();
+    assert.match(explanation,/check off a task/);
     await tap('#preference-completionSound');
-    assert.match(await page.locator('#settings-choices').innerText(),/Play a short sound/);
+    assert.equal(await page.locator('#settings-choices #setting-picker-note').innerText(),explanation);
     await tap('#settings-choices [value='+value+']');
     await tap('#settings-form [type=submit]');
     await page.locator('#sheet').waitFor({state:'hidden'});
@@ -39,7 +41,7 @@ export default async page=>{
   await page.setViewportSize({width:320,height:680});
   await page.goto(sample);
   await ring.waitFor();
-  assert.equal(await ring.getAttribute('aria-label'),'0 of 1 tasks completed');
+  assert.equal(await ring.getAttribute('aria-label'),'1 task remaining');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await tap(circle);await count(0);
   await page.waitForFunction(()=>window.effects.includes('draw-check')&&window.effects.includes('cross-out')&&window.effects.includes('launch'));
@@ -50,12 +52,12 @@ export default async page=>{
   await page.evaluate(()=>{window.failWrite=true;window.effects=[];});
   await tap(circle);
   await page.getByText('Write rejected').first().waitFor();
-  assert.equal(await ring.getAttribute('aria-label'),'0 of 1 tasks completed');
+  assert.equal(await ring.getAttribute('aria-label'),'1 task remaining');
   assert.equal(await page.evaluate(()=>window.effects.includes('draw-check')),false);
   assert.equal((await tones()).length,3);
   await page.evaluate(()=>{window.failWrite=false;});
   await tap(circle);await count(0);
-  assert.equal(await ring.getAttribute('aria-label'),'1 of 1 tasks completed');
+  assert.equal(await ring.getAttribute('aria-label'),'1 task completed');
   assert.equal((await tones()).length,6);
   await tap('#toast-undo');await count(1);
   assert.equal((await tones()).length,6);

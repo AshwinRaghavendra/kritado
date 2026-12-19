@@ -64,6 +64,8 @@ export default async page=>{
     assert(response.ok()&&(await response.body()).length>0,path);
   }
   await page.goto(guide);
+  // The first three steps precede the task screenshot. The next instruction is step four.
+  assert.equal(await loc('#start figure:has(img[src$="/create.png"]) + ol').evaluate(list=>list.start),4);
   const assets=await loc('article figure img').evaluateAll(images=>images.map(i=>({src:i.src,alt:i.alt})));
   assert(assets.length>0);
   for(const {src,alt} of assets){

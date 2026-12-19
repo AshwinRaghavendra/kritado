@@ -476,8 +476,8 @@ function applyTheme() {
     form.querySelector('#settings-palette-name').textContent=APP_PALETTES[appearance.palette];
     const paletteHelp=form.querySelector('#setting-note-palette');
     if(paletteHelp)paletteHelp.textContent=appearance.palette==='nakshatra'
-      ?'Nakshatra adds celestial borders and a reading font. Change the font below.'
-      :'Applies this color to highlights and actions throughout Kritado.';
+      ?'Nakshatra adds celestial borders and changes the font. You can choose another font below.'
+      :'Choose the color for highlights and buttons throughout Kritado.';
     form.querySelector('#settings-appearance-value').textContent=APP_PALETTES[appearance.palette]+' · '+UI_FONTS[appearance.font];
   }
   if(isIOS||isAndroid){
@@ -573,7 +573,7 @@ function dialog(content, focus, settingsRoute, nested=false) {
     }
     const backup=sheet.querySelector('[data-action=backup]');
     if(backup)backup.parentElement.insertAdjacentHTML('beforebegin',
-      '<p class="hint">You can download a readable copy. Open editable lists in Tasks and books in Journal. Install the app for restore, sync and CSV imports.</p>');
+      '<p class="hint">You can download a readable copy of your demo data. Install Kritado to restore a backup, sync across devices or import CSV files.</p>');
   }
   fillSettingsHints($('sheet-content'));
   if(settingsOrigin){
@@ -1005,7 +1005,7 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null, move
   if(t.dailySelection&&t.dailySelection===now()&&scopedActive(t)&&(context!=='agenda'||groupToday()||t.due&&t.due<=now()))
     meta.push('<span class="today-pick">In Today</span>');
   if(!inlineChild&&t.parentId&&data.task.has(t.parentId)) meta.push('<span>Subtask of '+escape(data.task.get(t.parentId).title)+'</span>');
-  if(t.steps.length&&!scopedActive(t)) meta.push('<span>'+t.steps.filter(s=>s.done).length+'/'+t.steps.length+' steps</span>');
+  if(t.steps.length&&!scopedActive(t)) meta.push('<span>'+t.steps.filter(s=>s.done).length+'/'+t.steps.length+(t.steps.length===1?' step':' steps')+'</span>');
   if(t.repeat!=='none'&&(!todayRow||t.repeatPaused)) meta.push('<span>'+(t.repeatPaused?'Repeat paused':'Repeats')+'</span>');
   if(t.skipped) meta.push('<span>Skipped</span>');
   if(t.completed) meta.push('<span>Done '+escape(showDate(completionDay(t)))+'</span>');
@@ -2012,8 +2012,10 @@ function stopOversizeInput(event, text) {
   if(length<=available)return;
   event.preventDefault();
   if(journalField)field.closest('.journal-card').querySelector('.journal-limit').hidden=false;
-  if(!journalField||length>1||event.type==='paste'||event.inputType==='insertFromDrop')
-    notify('This text exceeds the '+(journalField?'entry':'field')+' limit by '+(length-available).toLocaleString()+' characters. Your writing is still here.');
+  if(!journalField||length>1||event.type==='paste'||event.inputType==='insertFromDrop'){
+    const over=length-available;
+    notify('This text is '+over.toLocaleString()+(over===1?' character':' characters')+' too long. Your existing text is unchanged.');
+  }
 }
 
 function appendWriting(id,block){
@@ -3024,7 +3026,7 @@ function capturePreview() {
   $('capture-clear-template').hidden=!templateId;
   if(templateId&&!template)templateInfo.textContent='This template is no longer available.';
   if(template)templateInfo.textContent=title.trim().includes('\n')?'Templates apply to a single task.':
-    'Template · '+[template.name,template.steps?.length?template.steps.length+' checklist steps':'',template.notes?'includes notes':''].filter(Boolean).join(' · ');
+    'Template · '+[template.name,template.steps?.length?template.steps.length+(template.steps.length===1?' checklist step':' checklist steps'):'',template.notes?'includes notes':''].filter(Boolean).join(' · ');
   const planned=parsed.planned;
   if($('capture-plan-override').value!=='yes')$('capture-plan').value=planned;
   const picker=$('capture-list');
@@ -3329,7 +3331,7 @@ function openCapture(onDate=!state.rail&&inCalendar()&&state.calendarLayer!=='jo
     '<label class="check-label"><input type="checkbox" id="capture-smart"'+checked(preferences().smartCapture)+'> Recognize dates, repeats, lists, and tags</label>'+
     '<input type="hidden" id="capture-dismissed" value="[]"><input type="hidden" id="capture-list-override" value=""><input type="hidden" id="capture-plan-override" value="">'+
     '<p class="hint">Try “Call tomorrow at 9am @Work #errands” or add one task per line.</p>'+
-    (isIOS?'<p class="hint">Use the keyboard microphone to dictate.</p>':!installedApp?'<p class="hint">Dictation and files are available in the installed app.</p>':'')+
+    (isIOS?'<p class="hint">Use the keyboard microphone to dictate.</p>':!installedApp?'<p class="hint">Install Kritado to dictate a task or open an email or text file.</p>':'')+
     '<div class="capture-extras">'+(installedApp&&!isIOS?'<button type="button" data-action="dictate">'+icon('mic')+'Dictate offline</button>':'')+
     '<button type="button" data-action="capture-link">'+icon('paste')+'Paste link</button>'+(installedApp?'<button type="button" data-action="import-content-file">'+icon('file')+'Open email or text file</button>':'')+'</div></div></details>'+
     formError()+formActions('Add task')+'</form>','capture-title');
@@ -3690,7 +3692,7 @@ function openTask(id, showJournal=false,trigger,returnPage,recovery) {
     '<div class="settings-controls attachment-actions">'+(!isIOS?'<button type="button" class="quiet" data-action="capture-voice">'+icon('mic')+'Record voice note</button>'+
     '<button type="button" class="quiet" data-action="capture-photo">'+icon('camera')+'Take photo</button>':'')+
     '<button type="button" class="quiet" data-action="pick-photo">'+icon('photo')+'Choose photo</button></div><div id="task-files"></div></div>':
-    '<p class="hint">Use the installed app to attach files, record voice notes or add events to your calendar.</p><div id="task-files"></div>')+
+    '<p class="hint">Install Kritado to attach files, record voice notes or add events to your calendar.</p><div id="task-files"></div>')+
     notesExportOptions(id)+taskHistory(t)+
     '<div class="task-secondary">'+(t.deleted?'<button type="button" class="quiet" data-action="restore" data-id="'+escape(t.id)+'">Restore task</button><button type="button" class="quiet danger" data-action="purge" data-id="'+escape(t.id)+'">Delete permanently</button>':
       (isWindows?'<button type="button" class="quiet" data-action="enable-task-links">Enable task links on Windows</button>':'')+
@@ -4018,11 +4020,11 @@ async function startMedia(kind,entryId='') {
   if(task&&!task.title)throw new Error('Enter a task title first.');
   const cancelAction=entryId?'journal-add-file':'task', cancelId=entryId||task.id;
   const audio=kind==='audio';
-  if(!navigator.mediaDevices?.getUserMedia||(audio&&!globalThis.MediaRecorder?.isTypeSupported('audio/webm')))throw new Error('This device cannot capture that media here.');
+  if(!navigator.mediaDevices?.getUserMedia||(audio&&!globalThis.MediaRecorder?.isTypeSupported('audio/webm')))throw new Error(audio?'Voice recording isn’t available on this device.':'The camera isn’t available on this device.');
   let stream;
   try{
     stream=await navigator.mediaDevices.getUserMedia(audio?{audio:true}:{video:{width:{ideal:1280,max:1920},height:{ideal:720,max:1080},facingMode:{ideal:'environment'}}});
-  }catch{throw new Error('Allow access in system settings and connect a '+(audio?'microphone.':'camera.'));}
+  }catch{throw new Error('Check that your '+(audio?'microphone':'camera')+' is connected and that Kritado has permission to use it.');}
   if(!form.isConnected || !$('sheet').open){stream.getTracks().forEach(t=>t.stop());return;}
   dialog(sheetHeader(audio?'Record voice note':'Take a photo')+
     (audio?'<p class="hint" id="recording-status" role="timer">Recording · 0:00</p>':'<video class="capture-media" id="camera-preview" autoplay muted playsinline></video>')+
@@ -4172,7 +4174,7 @@ function showWelcome() {
   dialog(sheetHeader(step.title,'Step '+(welcomeStep+1)+' of '+steps.length)+
     '<div id="welcome-flow">'+(welcomeStep===0&&!replay?homeField(welcomeHome,true):'')+'<p class="welcome-instructions">'+escape(step.instructions)+'</p>'+
     '<section class="welcome-example" aria-label="Practice example"><div class="welcome-example-label">'+
-    icon(welcomeHome==='journal'||welcomeHome==='both'&&welcomeStep===0?'notebook-pen':'calendar-days')+'<span id="welcome-practice-note">Practice only. This example won’t change your workspace.</span></div>'+
+    icon(welcomeHome==='journal'||welcomeHome==='both'&&welcomeStep===0?'notebook-pen':'calendar-days')+'<span id="welcome-practice-note">This example won’t change your tasks or journal.</span></div>'+
     '<div id="welcome-result" aria-live="polite">'+welcomeExample(welcomeHome,welcomeStep,welcomeDate,welcomeTried)+'</div>'+
     '<button type="button" id="welcome-try" class="outline" data-action="welcome-try" aria-describedby="welcome-practice-note">'+
     (welcomeTried.has(welcomeStep)?step.returnAction||'Reset example':step.action)+'</button></section>'+
@@ -4241,7 +4243,7 @@ function applyHome(){
 function homeField(value,welcome=false){
   return '<label>Home workspace<select name="home"'+(welcome?' aria-describedby="home-explanation"':'')+'>'+(welcome?'<optgroup label="Choose what opens first">':'')+[['both','Tasks + Journal'],['tasks','Tasks'],['journal','Journal']].map(([key,label])=>
     '<option value="'+key+'"'+selected(value,key)+'>'+label+'</option>').join('')+(welcome?'</optgroup>':'')+'</select></label>'+
-    (welcome?'<p id="home-explanation" class="hint">Choose what opens first. Change it anytime in Settings.</p>':'');
+    (welcome?'<p id="home-explanation" class="hint">Choose what you see when you open Kritado. You can change this in Settings.</p>':'');
 }
 let syncRenderFrame=0;
 const backupSavedActions=new WeakMap();
@@ -4570,7 +4572,7 @@ function widgetSettings(){
   const pin=(kind,title)=>isAndroid||isIOS?'<button type="button" class="outline" data-action="pin-capture-widget" id="pin-'+kind+'-widget" data-id="'+kind+'">'+title+'</button>':'';
   return settingsSection('widgets','Widgets')+'<div class="settings-fields">'+
     '<div class="settings-controls" data-task-settings>'+
-    (isIOS?'<p>For a task list widget, open a named list and choose List actions → Task list widget to allow that list.</p>':
+    (isIOS?'<p>To show a list in a widget, open the list and choose List actions → Task list widget.</p>':
       '<button type="button" class="outline" data-action="widget">Task list widget</button>')+pin('next','Next up widget')+pin('task','Add task widget')+'</div>'+
     '<div class="settings-controls" data-both-settings>'+pin('capture','Quick capture widget')+'</div>'+
     '<div class="settings-controls" data-journal-settings>'+pin('journal','Write journal widget')+
@@ -4609,7 +4611,7 @@ function openSettings() {
     '<label class="check-label"><input name="journalPreviews" type="checkbox"'+checked(pref.journalPreviews)+'> Show journal previews</label>'+
     '</div></details><h3 class="settings-group" id="device-group">This device</h3>'+(isMac?'':widgetSettings())+
     settingsSection('reminders','Reminders')+'<div class="settings-fields">'+
-    (!installedApp?'<p class="hint">Preview reminder settings here. Notifications need the installed app.</p>':'')+
+    (!installedApp?'<p class="hint">Try the reminder settings here. Install Kritado to receive notifications.</p>':'')+
     '<label class="check-label"><input name="private" type="checkbox"'+checked(pref.reminderPrivacy)+'> Hide task titles in reminder notifications</label>'+
     '<div class="form-grid"><div><label>Quiet hours start<input type="time" name="quietStart" value="'+escape(pref.quietStart)+'"></label></div>'+
     '<div><label>Quiet hours end<input type="time" name="quietEnd" value="'+escape(pref.quietEnd)+'"></label></div></div>'+
@@ -4648,8 +4650,8 @@ function openSettings() {
   setupSettingsHelp(form);
   applyTheme();
   if(!installedApp){
-    $('setting-note-ms-todo').textContent='Try importing a sample list in this tab. Your accounts stay disconnected.';
-    $('setting-note-sync-open').textContent='Sync is available in the installed app.';
+    $('setting-note-ms-todo').textContent='Import a sample list without signing in to Microsoft.';
+    $('setting-note-sync-open').textContent='Install Kritado to sync across devices.';
   }
   function updateWorkspaceControls(){
     const home=form.elements.home.value;
