@@ -221,8 +221,16 @@ Use **Rename**, edit the name and choose **Save name** to change the book title.
 
 ### Read and resume a book
 
-1. Open a book. Use **Search page titles** to narrow the list and select a chapter. Use **Previous** and **Next** to read in order.
+[Find a chapter in Balcony garden](https://ashwinraghavendra.github.io/kritado/sample.html#book)
+
+1. Open a book. Under **Search page titles**, enter **Maya**. The search checks titles only. Open **Two cuttings from Maya**. Choose **Next** to read **A plan for the balcony**. Previous and Next follow the book’s full reading order.
+
+![Search page titles narrowed to Two cuttings from Maya, page two of Balcony garden](../screenshots/journal/book-pages.png)
+
 2. In a wide window, the books and page titles stay beside the open entry. Drag a divider to resize a pane. Select a title and press ↑ or ↓ to change pages. Choose **Focus mode** to hide the panes and **Show navigation** to bring them back.
+
+![Books, page titles and the selected chapter side by side with two adjustable dividers and Focus mode](../screenshots/journal/book-panes.png)
+
 3. On a phone, choose **Contents** to return to your place in the filtered list. Next time, choose **Continue reading** on the shelf. A wide window reopens the book at your last page on this device.
 
 ![Two cuttings from Maya open as chapter two of three, with Previous, Contents and Next along the bottom](../screenshots/journal/reading.png)

@@ -148,6 +148,12 @@ Offline changes stay on the device. Reopen Kritado online and choose **Sync now*
 
 If sync pauses after you move lists or attach a large file, the workspace may need an update. Update Kritado on every device, choose **Sync now** and confirm the update prompt. **Cancel** keeps those changes local for now.
 
+### Sync reusable checklists and reminders
+
+If you check different steps of the same reusable checklist on two devices offline, both checks survive when you reconnect. Each device can also add a separate **Keep in mind** line. Sync before rewriting the steps, changing their order or removing lines. Competing changes to the layout are saved as a unit.
+
+**A backup includes only the lines visible on that device.** If sync reports pending **Keep in mind** lines, the combined list exceeds its size limit. Copy any text you want to keep before shortening or removing items in the named list. Choose **Sync now**, check that the pending lines appear, then save a new backup.
+
 ### Resolve differences
 
 **Warning. Resolving a conflict may overwrite edits on other devices.** If either copy has work you need, choose **Pause sync** first. Save a separate protected backup on each affected device, then choose **Sync now** to review the conflict again.

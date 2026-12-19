@@ -34,8 +34,9 @@ Each task appears once in the full view, even if it contributes to several count
 
 Open **Today → Daily brief**. If you see **Show all**, choose that first. The progress bar shows how many of today’s tasks you’ve completed. The estimated time covers only open tasks with estimates. Check how many tasks still need estimates before planning the rest of your day.
 
-![Phone Daily brief showing progress, five tasks needing attention, one pick, an upcoming deadline and a journal entry](../screenshots/tasks/daily-brief.png)
+![Daily brief with the mint reminder from Weekend project, five tasks needing attention, an upcoming deadline and a journal entry](../screenshots/tasks/daily-brief.png)
 
+- Choose **Keep the mint in its own pot** to open **Weekend project**. Choose **Not today** beside the reminder to hide it for today and keep it in the list.
 - Select a task under **Needs attention** to review a deadline, follow-up or missed plan. Choose **Show more** to expand a long group.
 - Check **On your list** for planned work, picks and reminders. **Coming up** shows other deadlines in the next seven days.
 - With **Tasks + Journal**, open a related entry, choose **Write a reflection** or use **Draft journal entry** to start with the visible summary. Expand the groups you want first. Review and save the draft in [Journal](journal.md).
@@ -272,11 +273,19 @@ Choose the folders icon beside **My lists** to create an empty group. Use **…*
 
 ### Keep notes and routines beside your tasks
 
+[Try the pinned balcony plan in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#list-notes)
+
+Open **A plan for the balcony** to read the journal entry behind the project. Return to **Weekend project** and scroll below the tasks. Under **Pot a cutting**, check **Fill the pot with soil**. The checklist advances to 2 of 3 and the list still has four open tasks.
+
+![Weekend project with a pinned journal entry and a Keep in mind reminder selected for Daily brief](../screenshots/tasks/list-notes.png)
+
+![Pot a cutting with one of three steps complete, Reset and an edit button below the tasks](../screenshots/tasks/reusable-checklist.png)
+
 Open **List actions → Edit list**. Add a short **Purpose** to show what belongs on the list. Try a color to preview the background tint. Choose **Save list** or **Cancel**.
 
 Open the full list and choose **List actions → List notes & checklists**.
 
-- **Pin journal entry** links to one saved entry. Choose an entry by title or date and confirm. Open the pin to edit the original, or use its pencil to replace or remove the link. Books-only entries stay in Books. With journal previews off, the pin hides the title and text.
+- **Pin journal entry** links to one saved entry. Choose an entry by title or date and confirm. Open the pin to edit the original, or use its pencil to replace or remove the link. Book-only entries stay in Books. With journal previews off, the pin hides the title and text.
 - **Add to Keep in mind** adds a line without a checkbox, deadline or alert. Select the line to edit it. Collapse the heading to hide the lines.
 - **New reusable checklist** takes one item per line. Check items off as you go. Choose **Reset** to reuse it or **Undo** to bring the checks back.
 

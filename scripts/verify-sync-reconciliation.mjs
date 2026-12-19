@@ -355,6 +355,11 @@ for(const names of [['Rename','Lunch'],['Lunch','Map'],[],['Map']]){
   for(const checks of [[],[[3,actor]],[[1,'unknown']]]){
     const syncEdits={seen:[[2,actor]],checks};
     assert.throws(()=>decodeBatch(name,[{key:'task/a',fields:{steps:[{text:'A',done:true,syncEdits}]}}]),/Invalid edit revision/);
+    const metadata={layout:[1,actor],marks:checks};
+    const routines=[{id:'r',title:'Pack',steps:[{text:'Map',done:true}],syncEdits:metadata}];
+    const guidance=[{id:'g',text:'Travel',syncEdits:metadata}];
+    for(const fields of [{routines},{guidance}])
+      assert.throws(()=>decodeBatch(name,[{key:'list/a',fields}]),/Invalid edit revision/);
   }
 }
 
@@ -430,6 +435,106 @@ for(const names of [['Rename','Lunch'],['Lunch','Map'],[],['Map']]){
       assert(replica.values.get('list/a').routines[0].steps[0].done);
     }
   }
+
+// Reusable lists keep duplicate labels and per-step edits separate. Start with
+// both an empty reminder section and an existing, unannotated list snapshot.
+for(const reverse of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='list/trip';
+  const list={id:'trip',name:'Trip',routines:[
+    {id:'bag',title:'Pack',steps:[{text:'Map',done:false},{text:'Map',done:false}]},
+    {id:'house',title:'Leave',steps:[{text:'Lights',done:true}]}
+  ]};
+  const original=reverse?[{id:'z',text:'First'},{id:'a',text:'Second'}]:[];
+  if(reverse)list.guidance=original;
+  await cloud.send(1,[{key,fields:{name:list.name,routines:list.routines,...(reverse?{guidance:original}:{})}}]);
+  await a.sync();await b.sync();
+  a.edit('task/other',makeTask('Other',{id:'other'}));await a.sync();
+  const lines=[{id:'rain',text:'Umbrella'},{id:'sun',text:'Sun hat'}];
+  for(const [index,device] of [a,b].entries()){
+    const local=structuredClone(device.values.get(key));
+    local.routines[0].steps[index].done=true;
+    if(index===1)local.routines[1].steps[0].done=false;
+    local.guidance=[...original,lines[index]];
+    device.edit(key,local);
+  }
+  const [first,last]=reverse?[b,a]:[a,b];
+  await first.sync();await last.sync();await first.sync();
+  async function fresh(){
+    const reader=client(cloud);
+    await reader.sync({drive:{...cloud.drive,async *pages(){yield [...cloud.files.keys()].reverse();}}});
+    return reader;
+  }
+  const stale=await fresh();
+  for(const device of [a,b,stale]){
+    const current=device.values.get(key);
+    assert.deepEqual(current.routines.flatMap(row=>row.steps.map(s=>s.done)),[true,true,false]);
+    assert.deepEqual(current.guidance,[...original,lines[1],lines[0]]);
+    const raw=writeBackup(device.records());
+    assert(!raw.includes('syncEdits'));
+    const restored=readBackup(raw).find(row=>row.kind==='list').value;
+    assert.deepEqual(restored.routines,current.routines);
+    assert.deepEqual(restored.guidance,current.guidance);
+  }
+  const reset=structuredClone(a.values.get(key));
+  reset.routines[0].steps.forEach(s=>s.done=false);
+  reset.guidance=reset.guidance.filter(line=>line.id!=='rain');
+  a.edit(key,reset);await a.sync();await b.sync();
+  const again=await fresh();
+  for(const reader of [b,again]){
+    assert.deepEqual(reader.values.get(key).routines,reset.routines);
+    assert.deepEqual(reader.values.get(key).guidance,reset.guidance);
+  }
+  // A later clock on a stale client must not apply checks to a changed
+  // checklist or restore removed lines. Check compacted reverse replay too.
+  const changed=structuredClone(a.values.get(key));
+  changed.routines[0].steps=[{text:'Ticket',done:false}];
+  delete changed.guidance;
+  a.edit(key,changed);await a.sync();
+  for(let i=0;i<3;i++){
+    stale.edit('task/other',makeTask('Other '+i,{id:'other'}));await stale.sync({drive:{...cloud.drive,async *pages(){}}});
+  }
+  const late=structuredClone(stale.values.get(key));
+  late.routines[0].steps[1].done=false;
+  late.guidance.push({id:'late',text:'Old layout'});
+  stale.edit(key,late);await stale.sync();await a.sync();await b.sync();
+  await compactSync({...cloud,call:a.call},Infinity,true);
+  for(const device of [a,b,stale,await fresh()]){
+    assert.deepEqual(device.values.get(key).routines,changed.routines);
+    assert(!Object.hasOwn(device.values.get(key),'guidance'));
+  }
+}
+
+// Two individually valid lists may overflow after offline additions. Keep
+// pending reminders through a local edit, including at the UTF-8 byte limit.
+for(const bytes of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='list/camp';
+  const line=id=>({id,text:bytes?'अ'.repeat(300):'Line '+id});
+  const guidance=Array.from({length:bytes?2:99},(_,i)=>line('l'+i));
+  const list={id:'camp',name:'Camp',guidance};
+  if(bytes)list.routines=['r','s'].map(id=>({id,title:'Travel',
+    steps:Array.from({length:179},()=>({text:'x'.repeat(300),done:false}))}));
+  a.edit(key,list);await a.sync();await b.sync();
+  a.edit(key,{...list,guidance:[...guidance,line('first')]});
+  b.edit(key,{...list,guidance:[...guidance,line('second')]});
+  b.edit('task/unrelated',makeTask('Unaffected',{id:'unrelated'}));
+  await a.sync();
+  for(const device of [b,a,client(cloud)]){
+    await assert.rejects(device.sync(),/1 pending Keep in mind line/);
+    assert.equal(device.values.get('task/unrelated').title,'Unaffected');
+    const backup=readBackup(writeBackup(device.records())).find(r=>r.kind==='list').value;
+    assert.equal(backup.guidance.length,guidance.length+1);
+    assert.deepEqual(backup.guidance,b.values.get(key).guidance);
+  }
+  const current=a.values.get(key);
+  a.edit(key,{...current,guidance:current.guidance.slice(1)});
+  await a.sync();
+  const expected=new Set([...guidance.slice(1).map(row=>row.id),'first','second']);
+  for(const device of [a,b,client(cloud)]){
+    await device.sync();
+    const backup=readBackup(writeBackup(device.records())).find(r=>r.kind==='list').value;
+    assert.deepEqual(new Set(backup.guidance.map(row=>row.id)),expected);
+  }
+}
 
 // Both versions fit the shared text limit, yet the serialized record exceeds
 // 240,000 UTF-8 bytes. A fresh reader and backup must keep both complete.
@@ -704,4 +809,4 @@ for(const names of [['Rename','Lunch'],['Lunch','Map'],[],['Map']]){
   assert.equal(device.values.get('task/full').notes,'Corrected');
   assert(device.seen.has(batch));
 }
-console.log('Verified offline checklists, text recovery, first-link reads, relink decisions, deletion ordering, journal history and book overflow.');
+console.log('Verified offline task and reusable checklists, Keep in mind lines, text recovery, first-link reads, relink decisions, deletion ordering, journal history and book overflow.');
