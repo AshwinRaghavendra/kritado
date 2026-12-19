@@ -1,5 +1,5 @@
 import {captureZone,readZone,completionDay,completionFields} from './record-time.js';
-import { scheduleSnapshot, taskDetails, listDetails, settingsDetails, listTemplate, limitTaskHistory, journalDetails, currentRecord, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
+import { scheduleSnapshot, taskDetails, listDetails, listExtras, settingsDetails, listTemplate, limitTaskHistory, journalDetails, currentRecord, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
@@ -544,7 +544,7 @@ function validateBackup(data,individualSyncRecord,stages) {
       clean.color=normalizeListColor(value.color);
       clean.favorite=value.favorite===true;
       if(Number.isSafeInteger(value.railRank)&&value.railRank>0)clean.railRank=value.railRank;
-      Object.assign(clean,listDetails(value));
+      Object.assign(clean,listDetails(value),listExtras(value));
     } else if (kind === 'template') {
       clean.name=string(value.name,70).trim();
       if (!clean.name) throw new Error('The backup contains an unnamed template.');

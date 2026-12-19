@@ -1,10 +1,12 @@
 import {taskChanges,taskFileIds,stageTaskFile,taskEditTransaction,duplicateTask,alarmEdits} from './task-editor.js';
-import {listLayout,orderedLists,organizeLists} from './list-order.js';
+import {listLayout,orderedLists,organizeLists,keepGroups,organizationUndo} from './list-order.js';
+import {enableTaskDrag,planTaskMove} from './task-drag.js';
 import {reviewInbox} from './inbox-review.js';
 import {reviewFollowUps} from './follow-ups.js';
 import {openItemRestore} from './item-restore.js';
 import {tasksForDay,dayOrder,fitsTime,isOverdue,sortTasks,planSort,scopedActive,deadlineOrder,listHierarchy,listSummary,completedRepeats,repeatSeries} from './agenda.js';
 import {createPlanningPanel} from './planning-panel.js';
+import {createListNotes} from './list-notes.js';
 import {suggestedForToday} from './planning.js';
 import {relatedTasks} from './semantic.js';
 import {calendarForm,updateEventPreset,updateEventTime,handOffEvent} from './calendar-handoff.js';
@@ -33,7 +35,7 @@ import {
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, matches, readBackup, writeBackup, daysBetween,
   disposableOccurrence,undoTaskChange,hasTaskReference,sameValue,advanceOccurrence
 } from './model.js';
-import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, reorderTask, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
+import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor,taskDraft,taskDraftConflicts} from './drafts.js';
 import {stageBackup,readFileBackup,protectedStage,needsFileBackup} from './file-backup.js';
 import {partWriter,isStream} from './file-parts.js';
@@ -108,7 +110,11 @@ const installedApp=isAndroid||isWindows||isIOS;
 let assistantAvailable=false,projectBookIds=[],bookGrants=[],assistantModule;
 let isMac=false;
 const mobileHaptics=()=>isAndroid||(isIOS&&!isMac);
-const planner=createPlanningPanel({tasks,lists:()=>orderedLists(data.list.values()).filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
+const listsInOrder=()=>orderedLists(data.list.values(),preferences().listGroups);
+const listNotes=createListNotes({data,state,preferences,listsInOrder,put,commit,notify,dialog,sheetHeader,closeSheet,
+  formActions,showTaskScope,excerpt:entry=>journalExcerpt(mediaText(entry,()=>null),'')});
+const planner=createPlanningPanel({tasks,lists:()=>listsInOrder().filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
+  listReminder:listNotes.brief,
   projects:()=>projectBookIds.some(id=>data.book.has(id))});
 const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
   afterImport(format,id){
@@ -118,6 +124,7 @@ const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHead
     else openJournal(data.journal.get(id).day,id);
   }});
 const books=createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,render,notify,sharing,
+  enterBooks,guardJournalEdits,previews:()=>preferences().journalPreviews,
   writeInBook:bookId=>{
     const day=now();
     openJournal(day,journal.start(day,{bookOnly:true},bookId).id,true);
@@ -161,7 +168,6 @@ const checked = value => value ? ' checked' : '';
 const scopeTitle = () => ({
   all:'Today', deadlines:'All tasks', inbox:'Inbox', unscheduled:'Unscheduled', completed:'Completed', trash:'Trash', journal:'Journal'
 }[state.scope] || listName(state.scope));
-const groupOf = t => sectionFor(t.listId,t.section);
 function listOrder(sort,today){
   if(sort==='manual')return manualSort;
   if(sort==='title')return nameSort;
@@ -460,6 +466,7 @@ function openDraft(key) {
 const systemDark=matchMedia('(prefers-color-scheme: dark)');
 let nativeThemeKey="";
 function applyTheme() {
+  listNotes.tint();
   const saved=preferences();
   const form=$('sheet').open?($('settings-form')||settingsOrigin?.form):null;
   const fields=form?.elements;
@@ -691,7 +698,7 @@ function savingEditor(){
 async function work(fn, form) {
   if (state.busy || !state.ready) return;
   state.busy = true;
-  const lock=form?.matches('#task-form,#capture-form,#journal-note-form,#intake-form,#section-form');
+  const lock=form?.matches('#task-form,#capture-form,#journal-note-form,#intake-form,#section-form,#group-form,#list-order,#list-note-form');
   const focus=lock&&document.activeElement;
   const close=lock&&$('sheet-content').querySelector('[data-action=close]');
   if(lock){
@@ -767,6 +774,36 @@ const listsTab=document.querySelector('.mobile-nav [data-action=tasks-home]');
 const secondaryScopes=['deadlines','unscheduled','completed','trash'];
 let lastListMarkup='', lastFilterMarkup='';
 
+// Expansion is a navigation preference for this device, independent of sync.
+const groupExpansionKey='kritado.lists.expanded';
+function savedGroupExpansion(rows){
+  try{
+    const slots=new Set(JSON.parse(localStorage.getItem(groupExpansionKey)));
+    return new Set(rows.filter(row=>row.items).filter((_,i)=>slots.has(i)).map(row=>row.name));
+  }
+  catch{return new Set();}
+}
+const expandedGroups=()=>new Set([...$('rail-list-rows').querySelectorAll('.list-group[open]')].map(group=>group.dataset.listGroup));
+function rememberGroupExpansion(){
+  try{
+    // Never leave the user's group names in plain WebView storage.
+    const groups=$('rail-list-rows').querySelectorAll('.list-group');
+    localStorage.setItem(groupExpansionKey,JSON.stringify([...groups].flatMap((g,i)=>g.open?[i]:[])));
+  }
+  catch{/* Keep navigation working when device storage is unavailable. */}
+}
+$('rail-list-rows').addEventListener('toggle',event=>{
+  if(event.target.matches('.list-group'))rememberGroupExpansion();
+},true);
+
+function listGroupRow(group,listRow){
+  const name=escape(group.name);
+  return '<div class="rail-group"><details class="rail-library list-group" data-list-group="'+name+'"><summary>'+
+    icon('folder')+'<span>'+name+'</span>'+icon('chevron-down')+'</summary>'+group.items.map(listRow).join('')+
+    '<button class="quiet group-add" data-action="group-list-new" data-group="'+name+'" aria-label="New list in '+name+'">'+icon('plus')+'New list</button></details>'+
+    '<button class="mini-icon group-edit" data-action="group-edit" data-group="'+name+'" aria-label="Edit group '+name+'" title="Edit group">'+icon('ellipsis')+'</button></div>';
+}
+
 // On phones the sidebar's collections are a destination, with the other tabs still available.
 function setTaskHome(open) {
   state.rail=open&&phoneLayout.matches&&preferences().home!=='journal';
@@ -806,8 +843,8 @@ function renderRail(summary) {
     const {counts:tally,noDate,sections}=summary;
     $('inbox-count').textContent=tally.get('')||'';
     $('unscheduled-count').textContent=noDate||'';
-    const {pinned,root}=listLayout(data.list.values());
-    $('edit-lists').hidden=!data.list.size;
+    const {pinned,root}=listLayout(data.list.values(),preferences().listGroups);
+    $('edit-lists').hidden=!pinned.length&&!root.length;
     const listRow=list=>{
       const name=escape(list.name), count=tally.get(list.id);
       const button='<button class="scope" data-action="scope" data-id="'+escape(list.id)+'" title="'+name+(list.favorite?' (pinned)':'')+'">'+
@@ -825,12 +862,11 @@ function renderRail(summary) {
           '<span>'+escape(s.name)+'</span><small>'+(totals.get(s.id)||0)+'</small></button>').join('')+'</div>';
     };
     const markup=(pinned.length?'<div class="pinned-lists">'+pinned.map(listRow).join('')+'</div>':'')+
-      root.map(row=>row.items?'<details class="rail-library list-group" data-list-group="'+escape(row.name)+'"><summary>'+
-        icon('folder')+'<span>'+escape(row.name)+'</span>'+icon('chevron-down')+'</summary>'+row.items.map(listRow).join('')+'</details>':listRow(row)).join('');
+      root.map(row=>row.items?listGroupRow(row,listRow):listRow(row)).join('');
     if(markup!==lastListMarkup){
       const target=$('rail-list-rows');
       const expanded=new Set([...target.querySelectorAll('.section-toggle[aria-expanded=true]')].map(b=>b.dataset.id));
-      const open=new Set([...target.querySelectorAll('details[open]')].map(group=>group.dataset.listGroup));
+      const open=lastListMarkup?expandedGroups():savedGroupExpansion(root);
       const focusedSummary=document.activeElement.closest('#rail-list-rows summary')?.parentElement.dataset.listGroup;
       target.innerHTML=markup;
       for(const toggle of target.querySelectorAll('.section-toggle')){
@@ -857,7 +893,7 @@ function renderRail(summary) {
       markDestination(current,true);
       if(selected&&(prev?.dataset.id!==state.scope||prev?.dataset.section!==selected.id))expandSections(parent.nextElementSibling,true);
       const group=current.closest('details');
-      if(group)group.open=true;
+      if(group&&(!group.matches('.list-group')||prev?.dataset.id!==state.scope))group.open=true;
     }
   }
   syncBackNavigation();
@@ -925,7 +961,7 @@ function calendarPaging(unit) {
 }
 function renderHeading() {
   const today = state.date === now();
-  $('calendar-heading').hidden=state.scope==='journal'&&journalView==='books';
+  $('calendar-heading').hidden=state.scope==='journal'&&(journalView==='books'||bookReader()&&books.nav.wide);
   if(state.scope==='journal'){
     $('calendar-heading').innerHTML='<div class="heading-main"><h1 id="journal-heading" tabindex="-1">'+(journalEntryId?'Journal entry':'Journal')+'</h1><p class="heading-date">'+escape(longDate(state.date))+'</p></div>'+
       '<details class="action-disclosure date-picker"><summary>Change date</summary><div class="calendar-tools journal-date-tools"><div class="date-controls">'+
@@ -976,12 +1012,14 @@ function untimedPlans(t) {
     (!groupToday()||x.listId===t.listId)).sort(planSort);
 }
 function orderControl(t,index,count){
-  if(count<2)return '';
+  const sections=data.list.get(t.listId)?.sections?.length;
+  if(count<2&&!sections)return '';
   const id=escape(t.id);
   return '<details class="action-disclosure order" data-order="'+id+'"><summary aria-label="Move '+escape(t.title)+'" title="Move task">'+
-    icon('arrow-up')+icon('arrow-down')+'</summary><div class="action-items">'+
-    '<button data-action="order-up" data-id="'+id+'"'+(index===0?' disabled':'')+'>Move up</button>'+
-    '<button data-action="order-down" data-id="'+id+'"'+(index===count-1?' disabled':'')+'>Move down</button></div></details>';
+    icon('ellipsis')+'</summary><div class="action-items">'+
+    (count>1?'<button data-action="order-up" data-id="'+id+'"'+(index===0?' disabled':'')+'>Move up</button>'+
+      '<button data-action="order-down" data-id="'+id+'"'+(index===count-1?' disabled':'')+'>Move down</button>':'')+
+    (sections?'<button data-action="order-section" data-id="'+id+'">Move to section…</button>':'')+'</div></details>';
 }
 function row(t, context='', children=[], inTree=false, agendaChildren=null, move='') {
   const inlineChild=context==='subtask';
@@ -1018,16 +1056,18 @@ function row(t, context='', children=[], inTree=false, agendaChildren=null, move
     children.filter(child=>todayFilter==='all'&&!agendaChildren.has(child.id)):children;
   const detailCount=t.steps.length+children.length;
   const doneCount=t.steps.filter(step=>step.done).length+children.filter(child=>child.completed).length;
-  const detailKind=children.length?(t.steps.length?'checklist and subtasks':'subtasks'):'checklist';
+  const detailKind=children.length?(t.steps.length?'steps and subtasks':children.length===1?'subtask':'subtasks'):t.steps.length===1?'step':'steps';
   return '<article class="task-row '+(t.completed?'completed':'')+(context==='manual'?' manual':'')+(inlineChild?' inline-subtask':'')+'"'+
     (planning?' data-plan-row="'+escape(t.id)+'"':'')+'>'+
     '<button class="check" data-action="'+(t.deleted?'restore':t.skipped?'task':'complete')+'" data-id="'+escape(t.id)+'" aria-label="'+
     escape((t.deleted?'Restore ':t.skipped?'Open skipped task ':t.completed?'Reopen ':'Complete ')+t.title)+'"'+parentAttribute+'><span aria-hidden="true">'+
     (t.deleted?icon('undo-2'):t.completed?icon('check'):'')+'</span></button>'+
-    '<button class="task-body" data-action="task" data-id="'+escape(t.id)+'"'+parentAttribute+'><span class="task-title">'+escape(t.title)+'</span>'+
+    '<button class="task-body" data-action="task" data-id="'+escape(t.id)+'"'+parentAttribute+' title="Open task details'+(move?' · Hold to drag':'')+'">'+
+    '<span class="sr-only">Open task details for </span><span class="task-title">'+escape(t.title)+(showDetails?icon('chevron-right'):'')+'</span>'+
     (meta.length?'<span class="task-meta">'+meta.join('')+'</span>':'')+'</button>'+
     (showDetails?'<button class="quiet step-toggle" data-action="expand-steps" data-id="'+escape(t.id)+'" aria-expanded="'+Boolean(expanded)+
-      '" aria-label="'+escape((expanded?'Hide ':'Show ')+detailKind+' for '+t.title+', '+doneCount+' of '+detailCount+' done')+'">'+doneCount+'/'+detailCount+'</button>':'')+
+      '" aria-label="'+escape((expanded?'Hide ':'Show ')+detailKind+' for '+t.title+', '+doneCount+' of '+detailCount+' done')+'">'+
+      '<span>'+doneCount+'/'+detailCount+' '+detailKind+icon('chevron-down')+'</span></button>':'')+
     move+(planning?'<button class="icon plan-handle" data-action="plan-task" data-id="'+escape(t.id)+'"'+
       (isWindows?' draggable="true"':'')+' aria-label="Plan '+escape(t.title)+'" title="Plan task">'+icon('calendar-clock')+'</button>':'')+
     (!inlineChild&&!t.deleted?'<button class="icon star '+(t.priority?'starred':'')+'" data-action="star" data-id="'+escape(t.id)+'" aria-label="'+
@@ -1165,7 +1205,7 @@ function orderedList(rows,list) {
 }
 // Keep the grouped Today screen and its exported selection in the same order.
 function byListOrder(rows) {
-  const positions=new Map(orderedLists(data.list.values()).map((list,index)=>[list.id,index]));
+  const positions=new Map(listsInOrder().map((list,index)=>[list.id,index]));
   return rows.sort((a,b)=>(positions.get(a.listId)??-1)-(positions.get(b.listId)??-1));
 }
 function openSelection(rows,scope) {
@@ -1199,17 +1239,17 @@ function renderAgenda(visible,forecast,summaryIndex) {
   }
   function treeRows(root,context,index,count){
     const html=[], pending=[{task:root,depth:0}];
+    const move=context?orderControl(root,index,count):'';
     while(pending.length){
       const {task,depth}=pending.pop(), children=tree.children.get(task.id)||[];
-      const move=context==='manual'&&!depth?orderControl(task,index,count):'';
-      const item=row(task,depth?'subtask':context,children,true,null,move);
+      const item=row(task,depth?'subtask':context,children,true,null,depth?'':move);
       html.push(depth?'<div class="task-depth depth-'+Math.min(3,depth)+'">'+item+'</div>':item);
       if(!expandedSteps.has(task.id)||!children.length)continue;
       const limit=childLimits.get(task.id)||20;
       if(children.length>limit)html.push('<button class="quiet" data-action="more-subtasks" data-id="'+escape(task.id)+'">Show more subtasks ('+(children.length-limit)+')</button>');
       for(let i=Math.min(limit,children.length)-1;i>=0;i--)pending.push({task:children[i],depth:depth+1});
     }
-    return html.join('');
+    return move?'<div data-move-task="'+escape(root.id)+'">'+html.join('')+'</div>':html.join('');
   }
   function history(label,rows){
     if(!rows.length)return '';
@@ -1221,9 +1261,10 @@ function renderAgenda(visible,forecast,summaryIndex) {
       rows.slice(0,state.limit).map(t=>tree?treeRows(t,''):row(t)).join('')+
       (rows.length>state.limit?'<button class="quiet more" data-action="more">Show more</button>':'')+'</details>';
   }
-  function section(label,rows,empty,accent='',context='',color='',count=rows.length) {
+  function section(label,rows,empty,accent='',context='',color='',count=rows.length,sectionId) {
     const slice=rows.slice(0,state.limit);
-    return '<div class="agenda-group"><div class="group-head">'+listDot(color)+'<h3>'+escape(label)+'</h3>'+
+    const destination=sectionId===undefined?'':' data-task-section="'+escape(sectionId)+'"';
+    return '<div class="agenda-group"'+destination+'><div class="group-head">'+listDot(color)+'<h3>'+escape(label)+'</h3>'+
       (count?'<span class="group-count '+accent+'">'+count+'</span>':'')+'</div>'+
       (rows.length?slice.map((t,i)=>tree?treeRows(t,context,i,rows.length):row(t,context,childrenByParent.get(t.id),false,agendaChildren)).join(''):'<p class="group-empty">'+escape(empty)+'</p>')+
       (rows.length>slice.length?'<button class="quiet more" data-action="more">Show more</button>':'')+'</div>';
@@ -1250,6 +1291,7 @@ function renderAgenda(visible,forecast,summaryIndex) {
     isList&&installedApp&&!isMac?'<button data-action="widget" data-id="'+escape(state.scope)+'">Task list widget</button>':'',
     selectedSection()?'<button data-action="section-new">Add section to list</button>':'',
     isList ? '<button data-action="list-edit" data-id="'+escape(state.scope)+'">Edit list</button><button data-action="list-templates">List templates</button>' : '',
+    isList ? '<button data-action="list-note-manage">List notes &amp; checklists</button>' : '',
     activeView ? '<button data-action="bulk">Select tasks</button>' : '',
     state.scope!=='trash' ? '<button data-action="share">Share tasks</button>' : '',
   ].join('');
@@ -1290,12 +1332,17 @@ function renderAgenda(visible,forecast,summaryIndex) {
     const groups = new Map(focus?[[focus.id,[]]]:[['',[]],...(list?.sections || []).map(s => [s.id,[]])]);
     for(const children of tree.children.values())children.sort(order);
     for (const t of roots.filter(scopedActive).sort(order)) groups.get(summaryIndex.membership.get(t.id)??'').push(t);
-    content = [...groups].filter(([name,rows]) => name || rows.length || groups.size === 1)
+    // Only reveal an empty "No section" destination at the end during a drag.
+    // Revealing it above the named sections would shift every row on lift.
+    const unassigned=groups.size>1&&!groups.get('').length;
+    content = [...groups].filter(([id])=>id||!unassigned)
       .map(([id,rows]) => {
         const label=focus?'Open tasks':list?.sections?.find(s=>s.id===id)?.name||(totals?unfiledLabel(list.sections):'Tasks');
         const count=totals?totals.get(id):summaryIndex.counts.get(list?.id||'');
-        return section(label,rows,'No open tasks.','',sort==='manual'?'manual':'','',count);
+        return section(label,rows,'No open tasks.','',list?(sort==='manual'?'manual':'sorted'):'','',count,list?id:undefined);
       }).join('')+
+      (unassigned?'<div class="task-unassigned" data-task-section=""><div class="group-head"><h3>'+unfiledLabel(list.sections)+'</h3></div></div>':'')+
+      (!focus&&list?.routines?.length?'<div id="list-checklists">'+listNotes.checklists(list)+'</div>':'')+
       history('Completed',completed)+history('Skipped',visible.filter(t=>t.skipped&&!t.deleted));
   } else {
     const minute=localMinute();
@@ -1347,7 +1394,8 @@ function renderAgenda(visible,forecast,summaryIndex) {
     projected.slice(0,state.limit).map(task=>'<button type="button" class="quiet projection-row" data-action="task" data-id="'+escape(task.id)+'">'+
       '<span>'+escape(task.title)+'</span><small>'+(task.tentative?'Tentative · after completion':'Expected repeat')+'</small></button>').join('')+
     (projected.length>state.limit?'<button class="quiet" data-action="more">Show more repeat previews</button>':'')+'</section>';
-  if (!$('agenda-content')) $('agenda').innerHTML = '<div id="today-attention" hidden></div><div id="inline-slot"></div><div id="backup-slot"></div><div id="agenda-content"></div><div id="missed-slot"></div>';
+  if (!$('agenda-content')) $('agenda').innerHTML = '<div id="today-attention" hidden></div><div id="list-header"></div><div id="inline-slot"></div><div id="backup-slot"></div><div id="agenda-content"></div><div id="missed-slot"></div>';
+  $('list-header').innerHTML=isList&&!selectedSection()?listNotes.header(data.list.get(state.scope)):'';
   $('today-attention').hidden=!attention;
   $('today-attention').innerHTML=attention;
   const input=$('inline-title');
@@ -1365,6 +1413,7 @@ function renderAgenda(visible,forecast,summaryIndex) {
   renderMissed();syncInline();
 }
 function render() {
+  cancelTaskDrag();
   feedback.progress();
   if(!selectedSection())state.listSection=null;
   $('add-section').hidden=!data.list.has(state.scope)||!!state.listSection;
@@ -1612,6 +1661,7 @@ function openJournal(day,entryId='',edit=false,trigger) {
   }
   else if(entryId&&!journalEntryId){
     journalEntrySource={resultsPage,taskOrigin,view:journalView,day:state.date,scroll:window.scrollY,action:origin?.dataset.action,id:origin?.dataset.id};
+    if(journalView==='books')journalEntrySource.bookOrigin=books.nav.listOrigin(entryId);
   }
   else if(resultsPage||taskOrigin){
     // Search can also be opened while reading another entry.
@@ -1619,7 +1669,6 @@ function openJournal(day,entryId='',edit=false,trigger) {
   }
   if(!entryId)journalEntrySource=null;
   journalEntryId=entryId;
-  if(entryId&&journalEntrySource?.view==='books')books.remember(entryId);
   journalEditingId=entryId&&(edit||!data.journal.has(entryId))?entryId:'';
   journalView=day?'day':'timeline';
   if(!day){day=now();libraryMode='all';libraryTag='';libraryLimit=24;libraryGallery=false;}
@@ -1668,9 +1717,16 @@ function startWriting(day=writingDate()){
   openJournal(day,entry.id);
 }
 
-function showBook(bookId) {
+function bookReader(){
+  return journalView==='day'&&journalEntrySource?.view==='books'&&books.bookId&&journalEntryId;
+}
+function enterBooks(){
+  if(journalEntryId)journal.discardBlank(journalEntryId);
   journalEntryId='';journalEditingId='';journalEntrySource=null;
-  journalView='books';books.open(bookId);
+  journalView='books';
+}
+function showBook(bookId) {
+  if(!guardJournalEdits(()=>showBook(bookId)))books.open(bookId);
 }
 
 function captureJournalToday(){
@@ -1684,6 +1740,7 @@ function captureJournalToday(){
 }
 function journalBack(){
   if(journalEditingId){cancelJournalEdit(journalEditingId);return;}
+  if(bookReader()&&books.nav.focused){books.nav.toggleFocus();return;}
   if(journalView==='timeline'&&libraryGallery){
     libraryGallery=false;libraryLimit=24;renderJournalLibrary();syncBackNavigation();return;
   }
@@ -1721,8 +1778,7 @@ async function leaveJournal() {
         if(state.scope!=='journal'||journalEntryId)return;
         window.scrollTo(0,entrySource?.scroll||0);
         if(entrySource?.view==='books'){
-          const chapter=$('journal-books').querySelector('[data-book-action="chapter"][data-id="'+CSS.escape(previousId)+'"]');
-          (chapter||$('journal-books-heading'))?.focus({preventScroll:true});
+          books.nav.returnToList(previousId,entrySource.bookOrigin);
           return;
         }
         const origin=[...$('journal-pane').querySelectorAll('[data-action]')].find(node=>
@@ -2143,20 +2199,20 @@ window.visualViewport?.addEventListener('resize',alignJournalToolbar);
 window.visualViewport?.addEventListener('scroll',alignJournalToolbar);
 
 function renderJournalView(all) {
+  // A local removal or sync can detach the open page. Keep any active draft.
+  if(bookReader()&&!journalEditingId&&!Object.hasOwn(data.book.get(books.bookId)?.entries||{},journalEntryId))enterBooks();
   const inBooks=journalView==='books';
   if(journalView==='day'||inBooks)$('journal-filters').hidden=true;
   $('journal-pane').querySelector('.journal-toolbar').hidden=inBooks;
   $('journal-brief').hidden=preferences().home!=='journal'||journalView!=='timeline';
-  $('journal-pane').setAttribute('aria-labelledby',inBooks?'journal-books-heading':'journal-heading');
-  $('journal-books').hidden=!inBooks;
+  $('journal-pane').setAttribute('aria-labelledby',inBooks||bookReader()&&books.nav.wide?'journal-books-heading':'journal-heading');
   $('journal-day').hidden=journalView!=='day';
   $('journal-library').hidden=journalView==='day'||inBooks;
   for(const button of document.querySelectorAll('.journal-toolbar [data-action=journal-view]')){
     button.setAttribute('aria-pressed',String(button.dataset.id===journalView));
   }
-  if(inBooks)books.render();
-  else if(journalView==='day')renderJournal(all);
-  else renderJournalLibrary();
+  if(journalView==='day')renderJournal(all);
+  else if(!inBooks)renderJournalLibrary();
   const entryOpen=journalView==='day'&&Boolean(journalEntryId), writing=entryOpen&&journalEditingId===journalEntryId;
   for(const button of document.querySelectorAll('.journal-reader-actions [data-action]:not(#journal-back)')){
     button.hidden=!entryOpen||writing;
@@ -2166,6 +2222,10 @@ function renderJournalView(all) {
   $('journal-pane').classList.toggle('writing-entry',writing);
   if(writing)alignJournalToolbar();
   $('journal-pane').classList.toggle('browsing-library',journalView!=='day');
+  if(inBooks||bookReader()){
+    if(bookReader()&&!writing)books.remember(journalEntryId);
+    books.render(journalEntryId,writing);
+  }else books.nav.hide();
   const back=$('journal-back');
   back.hidden=inBooks?Boolean(books.bookId):writing||(!entryOpen&&(journalView!=='day'||!journalReturn));
   const backLabel=inBooks?'Back to Journal':entryOpen&&(journalEntrySource||journalReturn)?.taskOrigin?'Back to task':entryOpen&&(journalEntrySource||journalReturn)?.resultsPage?
@@ -2651,6 +2711,7 @@ async function openJournalEntryMenu(id,selection) {
     '<button type="button" class="quiet" data-action="journal-save-template" data-id="'+escape(id)+'">'+icon('templates')+'Save as template</button></div>'+
     '<h3>Organize</h3><div class="journal-actions">'+
     '<button type="button" class="quiet" data-action="journal-add-to-book" data-id="'+escape(id)+'">'+icon('book-open')+'Add to book</button>'+
+    (!entry.bookOnly&&preferences().home==='both'?'<button type="button" class="quiet" data-action="list-note-from-entry" data-id="'+escape(id)+'">'+icon('pin')+'Pin to list</button>':'')+
     (entry.bookOnly||inBook(id)?'<div class="book-visibility"><button type="button" class="quiet" data-action="journal-visibility" data-id="'+escape(id)+
       '" data-visibility="'+(entry.bookOnly?'journal':'books')+'">'+icon('notebook-pen')+(entry.bookOnly?'Show in journal':'Keep in books only')+'</button>'+
       '<p class="hint">'+(entry.bookOnly?'Return to the timeline on its original date.':'Hide from your timeline, search and widgets.')+
@@ -2987,7 +3048,7 @@ function editJournalTemplate(id,seed) {
 }
 
 function options(id='') {
-  return '<option value=""'+selected(id,'')+'>Inbox</option>'+orderedLists(data.list.values()).map(l=>'<option value="'+escape(l.id)+'"'+selected(id,l.id)+'>'+escape(l.name)+'</option>').join('');
+  return '<option value=""'+selected(id,'')+'>Inbox</option>'+listsInOrder().map(l=>'<option value="'+escape(l.id)+'"'+selected(id,l.id)+'>'+escape(l.name)+'</option>').join('');
 }
 function formActions(label){return '<footer class="form-actions"><button type="button" class="outline" data-action="cancel">Cancel</button><button class="primary" type="submit">'+label+'</button></footer>';}
 function inferredList(title) {
@@ -3391,13 +3452,51 @@ function taskHistory(t) {
       (h.notes?'<button type="button" class="quiet" data-action="copy-history" data-id="'+i+'">'+(complete?'Copy note':'Copy partial note')+'</button>':'')+'</div></li>';
   }).join('')+'</ul></details>';
 }
-function moveRank(t, direction) {
-  const list=data.list.get(t?.listId);
-  if (list?.sort !== 'manual') return [];
-  const rows=tasks().filter(other=>scopedActive(other)&&other.listId===t.listId);
-  const {parents}=listHierarchy(rows);
-  const items=rows.filter(other=>!parents.has(other.id)&&groupOf(other)===groupOf(t)).sort(manualSort);
-  return reorderTask(items,t.id,direction);
+function chooseTaskSection(id){
+  const task=data.task.get(id),list=data.list.get(task?.listId);
+  if(!list?.sections?.length)return;
+  const current=sectionFor(list.id,task.section);
+  const choices=[{id:'',name:unfiledLabel(list.sections)},...list.sections];
+  dialog(sheetHeader('Move to section',task.title)+'<div class="task-section-choices">'+
+    choices.map(s=>'<button type="button" class="quiet" data-action="order-to" data-id="'+escape(id)+'" data-section="'+escape(s.id)+'"'+
+      (s.id===current?' disabled aria-current="true"':'')+'>'+escape(s.name)+(s.id===current?icon('check'):'')+'</button>').join('')+'</div>');
+}
+async function moveListTask(id,destination,menu=false){
+  const list=data.list.get(state.scope);
+  if(!list||state.mode!=='day'||$('sheet').open)return;
+  const plan=planTaskMove(tasks(),list,id,destination,listOrder(list.sort,now()));
+  if(!plan)return;
+  const {changes,switchSort,section,position}=plan;
+  const moved=section!==sectionFor(list.id,data.task.get(id).section);
+  if(moved&&drafts.has('task:'+id))throw Error('Save or discard the task draft before moving it to another section.');
+  if(switchSort&&!confirm('Switch “'+list.name+'” to Manual order? This keeps your other tasks in their current order and lets you place this task here.'))return;
+  const before=changes.map(t=>data.task.get(t.id));
+  const updates=changes.map(t=>put('task',t));
+  if(switchSort)updates.push(put('list',{...list,sort:'manual'}));
+  if(position>state.limit&&(switchSort||list.sort==='manual'))state.limit=position;
+  await commit(updates);
+  if(state.scope===list.id&&!$('sheet').open){
+    const branch=$('agenda-content').querySelector('[data-move-task="'+CSS.escape(id)+'"]');
+    const focus=branch?.querySelector(menu?'[data-order] summary':'.task-body');
+    if(focus){focus.focus({preventScroll:true});focus.scrollIntoView({block:'nearest'});}
+    else if(menu)$('calendar-heading').querySelector('h1')?.focus();
+  }
+  const label=list.sections?.find(s=>s.id===section)?.name||unfiledLabel(list.sections);
+  const message=moved?'Moved to '+label:'Moved to position '+position;
+  notify(message+(switchSort?' · Manual order':''),async()=>{
+    const live=data.list.get(list.id);
+    if(!live||live.sort!==(switchSort?'manual':list.sort)||!sameValue(live.sections,list.sections))
+      throw Error('List changed since the move. Order left unchanged.');
+    const restored=changes.map((t,i)=>{
+      const current=data.task.get(t.id);
+      if(!current||['section','rank','parentId','listId','completed','skipped','deleted'].some(key=>current[key]!==t[key]))
+        throw Error('Tasks changed since the move. Order left unchanged.');
+      return put('task',{...current,rank:before[i].rank,section:before[i].section});
+    });
+    if(switchSort)restored.push(put('list',{...live,sort:list.sort}));
+    await commit(restored);
+    notify('Move undone');
+  });
 }
 function taskSearchFields(filter,status,listId) {
   const scopedList=filter?.listId??listId??(!state.rail&&(state.scope==='inbox'||data.list.has(state.scope))?state.scope:'');
@@ -3406,7 +3505,7 @@ function taskSearchFields(filter,status,listId) {
     '<h3 class="both-heading">Tasks</h3>'+
     '<details id="search-filters"'+(status!=='all'?' open':'')+'><summary>Filters<span id="search-filter-count"></span></summary><div class="search-filter-fields"><div class="form-grid"><label>List<select name="filterList"><option value="">All lists</option><option value="inbox"'+selected(scopedList,'inbox')+'>Inbox</option>'+
     (missing?'<option value="'+escape(scopedList)+'" selected>List unavailable</option>':'')+
-    orderedLists(data.list.values()).map(l=>'<option value="'+escape(l.id)+'"'+selected(scopedList,l.id)+'>'+escape(l.name)+'</option>').join('')+'</select></label>'+
+    listsInOrder().map(l=>'<option value="'+escape(l.id)+'"'+selected(scopedList,l.id)+'>'+escape(l.name)+'</option>').join('')+'</select></label>'+
     '<label>Status<select name="filterStatus">'+[['all','All tasks'],['open','Open'],['planned','Planned or due'],['suggested','Suggested for Today'],['waiting','Waiting for reply'],['done','Completed']].map(([id,name])=>'<option value="'+id+'"'+selected(filter?.status||status,id)+'>'+name+'</option>').join('')+
     '</select></label></div><label class="check-label"><input type="checkbox" name="important"'+checked(filter?.important)+'> Important only</label>'+
     '<label>Time available (minutes)<input type="number" id="search-minutes" name="minutes" min="1" max="1440" step="1" placeholder="Any duration" value="'+escape(filter?.minutes)+'"></label>'+
@@ -3849,20 +3948,49 @@ function sectionField(s={id:crypto.randomUUID(),name:''}){
   return '<div class="section-edit"><input name="sectionName" aria-label="Section name" data-id="'+escape(s.id)+'" maxlength="60" value="'+escape(s.name)+'">'+
     '<button type="button" class="quiet" data-action="section-up" aria-label="Move section up">'+icon('arrow-up')+'</button></div>';
 }
-function openList(id) {
+function listGroupNames(){
+  return listLayout(data.list.values(),preferences().listGroups).root.filter(row=>row.items).map(row=>row.name);
+}
+async function saveOrganization(form,changes,message){
+  if(!changes)return;
+  if(!changes.length){closeSheet();return;}
+  const restore=organizationUndo(changes,data.list,preferences());
+  const open=expandedGroups();
+  function restoreExpansion(origins){
+    for(const group of $('rail-list-rows').querySelectorAll('.list-group')){
+      const name=group.dataset.listGroup;
+      group.open=open.has(origins?origins.get(name):name);
+    }
+    rememberGroupExpansion();
+  }
+  await commit(changes);
+  if(form.groupOrigins)restoreExpansion(form.groupOrigins);
+  if(!currentSheet(form))return;
+  closeSheet();
+  notify(message,async()=>{
+    await commit(restore(data.list,preferences()));
+    restoreExpansion();
+    notify('List changes undone');
+  });
+}
+function openList(id,groupName='') {
   const l=data.list.get(id);
   dialog(sheetHeader(l?'Edit list':'New list')+'<form id="list-form" class="task-fields" data-id="'+escape(id||'')+'"><label>Name<input name="name" id="list-name" maxlength="70" required value="'+escape(l?.name||'')+'" placeholder="e.g. Groceries"></label>'+
     (!l?'<button type="button" class="quiet" data-action="list-templates">Browse list templates</button>':'')+
+    '<label>Purpose (optional)<input name="purpose" maxlength="160" value="'+escape(l?.purpose)+'" placeholder="What belongs on this list?"></label>'+
     '<fieldset class="color-field"><legend>List color</legend><div class="list-colors">'+Object.entries(COLORS).map(([color,label])=>
       '<label class="color-choice"><input type="radio" name="color" value="'+color+'"'+checked(color===normalizeListColor(l?.color))+'>'+
       listDot(color)+'<span>'+label+'</span></label>').join('')+'</div></fieldset>'+
-    '<label>Group<input name="group" maxlength="50" value="'+escape(l?.group)+'" placeholder="Work or Personal"></label>'+
+    '<label>Group<input name="group" maxlength="50" list="list-groups" autocomplete="off" value="'+escape(l?.group||groupName)+'" placeholder="Choose or type a group"></label>'+
+    '<datalist id="list-groups">'+listGroupNames().map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
     '<fieldset class="list-section-fields"><legend>Sections</legend><div id="list-sections">'+(l?.sections||[]).map(sectionField).join('')+'</div>'+
     '<button type="button" class="quiet" data-action="section-add">'+icon('plus')+'Add section</button><p class="hint">Clear a name to remove its section.</p></fieldset>'+
     '<label>Sort tasks<select name="sort">'+[['priority','Importance, then deadline'],['manual','Manual'],['title','Task title'],['due','Deadline'],['created','Newest first'],['today',"Today’s picks first"]].map(([k,v])=>'<option value="'+k+'"'+selected(l?.sort||'priority',k)+'>'+v+'</option>').join('')+'</select></label>'+
     '<label class="check-label"><input name="favorite" type="checkbox"'+checked(l?.favorite)+'> Pin to the top of Lists</label>'+formError()+
     (l?'<div class="secondary-actions"><button type="button" class="quiet" data-action="duplicate-list" data-id="'+escape(id)+'" title="Copy saved open tasks without reminders">'+icon('folders')+'Duplicate saved list</button><button type="button" class="quiet danger" data-action="list-delete" data-id="'+escape(id)+'">'+icon('trash-2')+'Remove list</button></div>':'')+
     formActions(l?'Save list':'Create list')+'</form>','list-name');
+  $('list-form').addEventListener('change',listNotes.tint);
+  listNotes.tint();
 }
 function searchBoth(){return $('search-panels')?.dataset.scope==='both';}
 function openSearch(scope,filter=null,status='all',focus='',listId,tag='') {
@@ -5314,6 +5442,7 @@ function onAction(e){
     disclosure.querySelector('summary').focus({preventScroll:true});
   }
   if(action.startsWith('sync-')){void cloudSync.action(action,stillHere);return;}
+  if(action.startsWith('list-note-')){void work(()=>listNotes.handle(b),b.form);return;}
   switch(action){
     case 'add':
       if(!state.rail&&!inCalendar()&&!$('agenda').hidden&&$('inline-form')?.dataset.active==='true')expandCapture();
@@ -5541,6 +5670,7 @@ function onAction(e){
       const day=writingDate(), entry=journal.start(day);
       journal.input(entry.id,template);openJournal(day,entry.id,true);return;
     }
+    case 'book-focus':books.nav.toggleFocus();return;
     case 'book-read':{
       const entry=data.journal.get(id);
       if(entry&&!entry.deleted&&journalEntrySource?.view==='books'&&Object.hasOwn(data.book.get(books.bookId)?.entries||{},id))openJournal(entry.day,id);
@@ -5600,17 +5730,25 @@ function onAction(e){
       stashEditor();
       if(drafts.has('task:'+id)){announceError(new Error('Save your task edits before rescheduling.'));return;}
       openPlanTask(id,'this');return;
+    case 'order-section':chooseTaskSection(id);return;
     case 'more-subtasks':
       childLimits.set(id,(childLimits.get(id)||20)+50);render();return;
     case 'expand-steps':
       if(expandedSteps.has(id))expandedSteps.delete(id);else expandedSteps.add(id);
       render();return;
     case 'calendar-handoff':openCalendarHandoff(id);return;
-    case 'lists-organize':
+    case 'group-new':
+      dialog(sheetHeader('New group','My lists')+'<form id="group-form" class="task-fields">'+
+        '<label>Group name<input id="group-name" name="group" maxlength="50" required autocomplete="off" placeholder="Work or Personal"></label>'+
+        '<p class="hint">Create an empty group, then add a new list or move existing lists into it.</p>'+
+        formError()+formActions('Create group')+'</form>','group-name');
+      return;
+    case 'group-list-new':openList('',b.dataset.group);return;
+    case 'group-edit':case 'lists-organize':
       dialog(sheetHeader('Edit my lists')+'<form id="list-order" class="task-fields">'+
-        '<p class="hint">Drag to reorder or drop on a group or My lists. Select a name to rename, move or pin.</p>'+
+        '<p class="hint">Select a group or list to edit it. Drag to reorder, or drop a list on a group or My lists.</p>'+
         '<div class="order-rows"></div><span class="sr-only" role="status"></span>'+formError()+formActions('Save changes')+'</form>');
-      organizeLists($('list-order'),data.list,listColor);
+      organizeLists($('list-order'),data.list,listColor,preferences(),b.dataset.group);
       return;
     case 'list-new':case 'list-edit':openList(id);return;
     case 'settings':openSettings();return;
@@ -5810,15 +5948,10 @@ function onAction(e){
       case 'undo':{const callback=undo;undo=null;if(callback)await callback();break;}
       case 'star':{const t=data.task.get(id);if(t)await commit([put('task',{...t,priority:!t.priority})]);break;}
       case 'trash':await taskTrash(id,false);break;
-      case 'order-up':case 'order-down':{
-        const changed=moveRank(data.task.get(id),action==='order-up'?-1:1);
-        if(changed.length){
-          if(changed.find(t=>t.id===id)?.rank>state.limit)state.limit+=50;
-          await commit(changed.map(t=>put('task',t)));
-          $('agenda-content').querySelector('[data-order="'+CSS.escape(id)+'"] summary')?.focus();
-        }
-        break;
-      }
+      case 'order-up':case 'order-down':
+        await moveListTask(id,{direction:action==='order-up'?-1:1},true);break;
+      case 'order-to':
+        closeSheet();await moveListTask(id,{section:b.dataset.section},true);break;
       case 'purge':{
         const task=data.task.get(id);
         if(!task?.deleted||!confirm('Permanently delete this task and its edit history? This cannot be undone.'))break;
@@ -5875,6 +6008,10 @@ function onAction(e){
         if(!source)break;
         const copy={...source,id:crypto.randomUUID(),name:source.name.slice(0,63)+' (copy)'};
         delete copy.railRank;
+        delete copy.pinnedEntry;
+        delete copy.guidance;
+        delete copy.routines;
+        delete copy.purpose;
         const open=tasks().filter(t=>t.listId===id&&scopedActive(t));
         const copies=new Map(open.map(t=>[t.id,crypto.randomUUID()]));
         const records=open.map(t=>put('task',makeTask(t.title,{
@@ -5974,9 +6111,17 @@ function onAction(e){
       case 'repeat-trash':await applyRepeatCleanup(false);break;
       case 'restore':await taskTrash(id,true);break;
       case 'list-delete':{
-        if(!confirm('Remove this list? Its tasks will move to Inbox.'))break;
+        const list=data.list.get(id);
+        const warning=list?.guidance?.length||list?.routines?.length||list?.pinnedEntry||list?.purpose?
+          ' Its list notes, checklists and pin will be removed. Journal entries will stay in Journal.':'';
+        if(!confirm('Remove this list? Its tasks will move to Inbox.'+warning))break;
         const toMove=tasks().filter(t=>t.listId===id).map(t=>put('task',{...t,listId:'',section:'',rank:0}));
-        if(preferences().defaultList===id)toMove.push(put('settings',{...preferences(),defaultList:''}));
+        const pref=preferences(),next=keepGroups(pref,list?.group);
+        if(next!==pref||pref.defaultList===id||pref.briefPick?.listId===id){
+          if(next.defaultList===id)next.defaultList='';
+          if(next.briefPick?.listId===id)delete next.briefPick;
+          toMove.push(put('settings',next));
+        }
         await commit(toMove,[remove('list',id)]);
         state.scope='inbox';state.mode='day';state.limit=50;render();closeSheet();notify('List removed. Tasks are in Inbox.');break;
       }
@@ -6286,6 +6431,7 @@ document.addEventListener('drop',e=>{
   }else if(target.dataset.id!==data.task.get(id)?.planned)void work(()=>movePlannedTask(id,target.dataset.id));
 });
 document.addEventListener('dragend',()=>{draggedTask='';clearDrop();});
+const cancelTaskDrag=enableTaskDrag($('agenda'),(id,destination)=>work(()=>moveListTask(id,destination)));
 document.addEventListener('beforeinput',e=>stopOversizeInput(e,e.data??e.dataTransfer?.getData('text/plain')));
 document.addEventListener('paste',e=>stopOversizeInput(e,e.clipboardData?.getData('text/plain')));
 function journalSelection(id) {
@@ -6448,7 +6594,7 @@ document.addEventListener('keydown',e=>{
   if(e.target.id==='search-field'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();renderSearch(e.target.value);if(searchBoth())renderJournalSearch();return;}
   if(e.key.toLowerCase()==='n'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!$('sheet').open&&!e.target.matches('textarea,input,[contenteditable]')&&state.ready){
     e.preventDefault();
-    if(state.scope==='journal'&&journalView==='books'){
+    if(state.scope==='journal'&&(journalView==='books'||bookReader())){
       $('journal-books').querySelector('[data-book-action="'+(books.bookId?'write':'create')+'"]')?.click();return;
     }
     if(guardJournalEdits(()=>startWriting()))return;
@@ -6461,6 +6607,7 @@ document.addEventListener('submit',e=>{
   if(form.id==='journal-search-form'){renderJournalSearch();return;}
   syncDay();
   work(async()=>{
+    if(form.id==='list-note-form'){await listNotes.save(form);return;}
     if(form.id==='backup-password'){
       const password=form.elements.password.value;
       if(password!==form.elements.repeat.value)throw new Error('The passphrases do not match.');
@@ -6621,11 +6768,13 @@ document.addEventListener('submit',e=>{
       const stillEditing=editor?.form===form;
       finishEditor(draftKey);if(stillEditing)closeSheet();notify('Task saved');
       if(t.reminder!==previous.reminder||!sameValue(t.extraReminders,previous.extraReminders))await requestTaskAlerts([t]);
+    }else if(form.id==='group-form'){
+      const name=form.elements.group.value.trim();
+      if(!name)throw Error('Enter a group name.');
+      if(listGroupNames().includes(name))throw Error('This group already exists.');
+      await saveOrganization(form,[put('settings',keepGroups(preferences(),name))],'Group created');
     }else if(form.id==='list-order'){
-      const changes=form.listUpdates();
-      if(!changes)return;
-      if(changes.length)await commit(changes);
-      if(currentSheet(form)){closeSheet();if(changes.length)notify('Lists saved');}
+      await saveOrganization(form,form.listUpdates(preferences()),'Lists saved');
     }else if(form.id==='section-form'){
       const list=data.list.get(form.dataset.id),name=form.elements.sectionName.value.trim();
       if(!list)throw Error('This list no longer exists.');
@@ -6655,7 +6804,12 @@ document.addEventListener('submit',e=>{
       const color=normalizeListColor(values.get('color'));
       const existing=data.list.get(id);
       if(form.dataset.id&&!existing)throw Error('This list no longer exists.');
-      await commit([put('list',{...existing,id,name,color,favorite:values.has('favorite'),...details}),...detached]);
+      if(existing&&(existing.group||'')!==form.elements.group.defaultValue)throw Error('The group changed on another device. Reopen this list to review it.');
+      const pref=preferences(),next=existing?.group===details.group?pref:keepGroups(pref,existing?.group,details.group);
+      if(next!==pref)detached.push(put('settings',next));
+      const list={...existing,id,name,color,favorite:values.has('favorite'),...details,purpose:values.get('purpose').trim()};
+      if(!list.purpose)delete list.purpose;
+      await commit([put('list',list),...detached]);
       state.scope=id;state.mode='day';state.rail=false;render();closeSheet();notify('List saved');
     }else if(form.id==='settings-form'){
       const f=new FormData(form), initial=new URLSearchParams(form.dataset.initialValues), pref=preferences(), changes={};

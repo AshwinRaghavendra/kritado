@@ -5,7 +5,7 @@ export const retiredFields={task:['grocery','aisle','fields'],list:['grocery'],j
 
 export function currentRecord(kind,value) {
   if(!value||typeof value!=='object')return value;
-  if(kind==='list')value={...value,...listDetails(value)};
+  if(kind==='list')value={...value,...listDetails(value),...listExtras(value)};
   if(kind==='template'&&value.list&&Array.isArray(value.items)){
     return {...value,...listTemplate(value)};
   }
@@ -137,6 +137,47 @@ export const listDetails = value => ({
   sort: ['manual', 'title', 'due', 'priority', 'created', 'today'].includes(value.sort) ? value.sort : 'priority'
 });
 
+// Private list material is never part of listDetails, which also builds
+// reusable templates and shared copies. Pins and brief picks are links only.
+function noteId(id,entry=false){
+  if(typeof id!=='string'||!(entry?/^j:[a-zA-Z0-9_-]{1,98}$/:/^[a-zA-Z0-9:_-]{1,100}$/).test(id))
+    throw Error('Invalid list reference.');
+  return id;
+}
+function noteLine(line,max){
+  if(typeof line!=='string'||!line.trim()||line.length>max||/[\r\n\0]/.test(line))throw Error('Use one line of up to '+max+' characters.');
+  return line.trim();
+}
+function noteRows(rows,clean){
+  if(!Array.isArray(rows)||rows.length>100)throw Error('Use up to 100 items.');
+  const seen=new Set();
+  return rows.map(row=>{
+    const id=noteId(row?.id);
+    if(seen.has(id))throw Error('Duplicate list item.');
+    seen.add(id);
+    return {id,...clean(row)};
+  });
+}
+export function listExtras(value){
+  const extra={};
+  if(value.purpose!=null)extra.purpose=noteLine(value.purpose,160);
+  if(value.pinnedEntry!=null)extra.pinnedEntry=noteId(value.pinnedEntry,true);
+  if(value.guidance!=null)extra.guidance=noteRows(value.guidance,row=>({text:noteLine(row.text,300)}));
+  if(value.routines!=null)extra.routines=noteRows(value.routines,row=>{
+    if(!Array.isArray(row.steps)||!row.steps.length||row.steps.length>200)throw Error('Use 1 to 200 checklist items.');
+    return {title:noteLine(row.title,100),steps:row.steps.map(step=>({text:noteLine(step?.text,300),done:step.done===true}))};
+  });
+  if((extra.routines||extra.guidance)&&new TextEncoder().encode(JSON.stringify(extra)).length>120000)
+    throw Error('Split these checklists across two lists.');
+  return extra;
+}
+function briefPick(value){
+  if(!['pin','line'].includes(value.kind))throw Error('Invalid Daily brief selection.');
+  const pick={listId:noteId(value.listId),kind:value.kind,id:noteId(value.id,value.kind==='pin')};
+  if(value.hiddenDay!=null&&dateOnly(value.hiddenDay))pick.hiddenDay=value.hiddenDay;
+  return pick;
+}
+
 // A section from an older list uses its original label as its permanent ID.
 function listSections(rows=[]) {
   if(!Array.isArray(rows)||rows.length>20)throw Error('Use up to 20 sections per list.');
@@ -185,7 +226,22 @@ export const UI_FONTS = Object.freeze({ubuntu:'Ubuntu Sans',atkinson:'Atkinson H
 export const normalizeFont = key => Object.hasOwn(UI_FONTS,key)?key:'ubuntu';
 export const normalizePalette = palette => Object.hasOwn(APP_PALETTES,palette) ? palette : 'royal';
 
+// Only names and positions belong here. Membership always comes from list.group.
+export function listGroupDetails(rows) {
+  if(!Array.isArray(rows))throw Error('Invalid list groups.');
+  const seen=new Set();
+  return rows.map(row=>{
+    const name=text(row?.name,50),rank=row?.railRank;
+    if(!name||name!==row.name||seen.has(name))throw Error('Use a unique group name of up to 50 characters.');
+    if(rank!==undefined&&(!Number.isSafeInteger(rank)||rank<1))throw Error('Invalid group position.');
+    seen.add(name);
+    return rank===undefined?{name}:{name,railRank:rank};
+  });
+}
+
 export const settingsDetails = value => ({
+  ...(value.briefPick!=null?{briefPick:briefPick(value.briefPick)}:{}),
+  ...(value.listGroups!=null?{listGroups:listGroupDetails(value.listGroups)}:{}),
   smartCapture: value.smartCapture !== false, keepCaptureText: value.keepCaptureText === true,
   palette: normalizePalette(value.palette),
   calendarListColors: value.calendarListColors !== false,
@@ -335,13 +391,6 @@ export function writeTaskCsv(rows) {
 export function taskFingerprint(t) {
   return JSON.stringify([(t.title || '').normalize('NFC').trim().toLowerCase(), t.listId || '',
     t.planned || '', t.due || '', t.dueTime || '', t.reminder || '', (t.notes || '').trim()]);
-}
-
-export function reorderTask(items, id, direction) {
-  const i = items.findIndex(t => t.id === id), next = i + direction;
-  if (i < 0 || next < 0 || next >= items.length) return [];
-  [items[i], items[next]] = [items[next], items[i]];
-  return items.flatMap((t, j) => t.rank === j + 1 ? [] : [{ ...t, rank:j + 1 }]);
 }
 
 export function canParent(taskId, parentId, tasks) {

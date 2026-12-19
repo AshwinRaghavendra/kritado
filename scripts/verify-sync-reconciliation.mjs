@@ -379,6 +379,58 @@ for(const names of [['Rename','Lunch'],['Lunch','Map'],[],['Map']]){
   }
 }
 
+// Group order, including an empty group, must survive backup and converge
+// without overwriting other preferences. Removing the final group clears it.
+{
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='settings/preferences';
+  a.edit(key,{id:'preferences',theme:'light'});
+  await a.sync();await b.sync();
+  const listGroups=[{name:'Projects',railRank:1},{name:'Empty',railRank:3}];
+  a.edit(key,{...a.values.get(key),listGroups});
+  a.edit('list/a',{id:'a',name:'House',group:'Projects',railRank:2});
+  b.edit(key,{...b.values.get(key),theme:'dark'});
+  await a.sync();await b.sync();await a.sync();
+  for(const replica of [a,b]){
+    const records=readBackup(writeBackup(replica.records()));
+    const settings=records.find(r=>r.kind==='settings').value;
+    assert.deepEqual(settings.listGroups,listGroups);
+    assert.equal(settings.theme,'dark');
+    assert.equal(records.find(r=>r.kind==='list').value.group,'Projects');
+  }
+  const next={...a.values.get(key)};
+  delete next.listGroups;
+  a.edit(key,next);a.edit('list/a',{...a.values.get('list/a'),group:''});
+  await a.sync();await b.sync();
+  assert(!Object.hasOwn(b.values.get(key),'listGroups'));
+  assert.equal(b.values.get('list/a').group,'');
+}
+
+  // Private list fields are optional. Removing a pin and clearing the brief
+  // on one device must not roll back a checklist edit from the other.
+  {
+    const cloud=await workspace(),a=client(cloud),b=client(cloud),key='settings/preferences';
+    const pick={listId:'a',kind:'pin',id:'j:ideas'};
+    const list={id:'a',name:'House',purpose:'Plan ahead',pinnedEntry:pick.id,guidance:[{id:'g',text:'Call first'}],
+      routines:[{id:'r',title:'Leaving',steps:[{text:'Lights',done:false}]}]};
+    a.edit('list/a',list);
+    a.edit(key,{id:'preferences',briefPick:pick});
+    await a.sync();await b.sync();
+    assert.deepEqual(b.values.get(key).briefPick,pick);
+    const backup=readBackup(writeBackup(b.records())).find(r=>r.kind==='list').value;
+    for(const field of ['purpose','pinnedEntry','guidance','routines'])assert.deepEqual(backup[field],list[field]);
+    const next={...a.values.get('list/a')},prefs={...a.values.get(key)};
+    delete next.pinnedEntry;delete next.purpose;delete next.guidance;delete prefs.briefPick;
+    a.edit('list/a',next);a.edit(key,prefs);
+    const other=structuredClone(b.values.get('list/a'));
+    other.routines[0].steps[0].done=true;b.edit('list/a',other);
+    await b.sync();await a.sync();await b.sync();
+    for(const replica of [a,b]){
+      for(const field of ['purpose','pinnedEntry','guidance'])assert(!Object.hasOwn(replica.values.get('list/a'),field));
+      assert(!Object.hasOwn(replica.values.get(key),'briefPick'));
+      assert(replica.values.get('list/a').routines[0].steps[0].done);
+    }
+  }
+
 // Both versions fit the shared text limit, yet the serialized record exceeds
 // 240,000 UTF-8 bytes. A fresh reader and backup must keep both complete.
 {

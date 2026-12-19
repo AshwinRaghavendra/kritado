@@ -221,11 +221,13 @@ Use **Rename**, edit the name and choose **Save name** to change the book title.
 
 ### Read and resume a book
 
-1. Choose a chapter title in the table of contents. At the bottom of the page, check the book name and your position, such as **2 of 3**.
-2. Use **Previous** or **Next** to read in order. Choose **Contents** to jump to another chapter.
-3. Next time, choose **Continue reading** on the shelf or in the book. It opens the last chapter you read on this device.
+1. Open a book. Use **Search page titles** to narrow the list and select a chapter. Use **Previous** and **Next** to read in order.
+2. In a wide window, the books and page titles stay beside the open entry. Drag a divider to resize a pane. Select a title and press ↑ or ↓ to change pages. Choose **Focus mode** to hide the panes and **Show navigation** to bring them back.
+3. On a phone, choose **Contents** to return to your place in the filtered list. Next time, choose **Continue reading** on the shelf. A wide window reopens the book at your last page on this device.
 
 ![Two cuttings from Maya open as chapter two of three, with Previous, Contents and Next along the bottom](../screenshots/journal/reading.png)
+
+In **Tasks + Journal**, open a saved entry that appears in Timeline and choose **Entry options → Pin to list**. Select a list, then choose **Pin entry** or **Replace pin**. The pin opens the original entry. Book-only chapters can’t be pinned.
 
 ## Share an editable copy
 

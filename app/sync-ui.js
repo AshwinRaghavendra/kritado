@@ -212,11 +212,11 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       if(cleanup){show('Checking sync history…');await clean(true);return;}
       show('Syncing workspace…');
       const key='kritado.sync.updated.'+session.workspace;
-      const cipher=localStorage.getItem(key)==='5'?session.cipher:compatibleWriter(session,()=>{
-        if(!(interactive||manual||expand)||!confirm('Have you updated Kritado on every device using this workspace? Older versions cannot read reordered lists or large files. Cancel to keep these changes on this device for now.'))return false;
-        localStorage.setItem(key,'5');
+      const cipher=compatibleWriter(session,()=>{
+        if(!(interactive||manual||expand)||!confirm('Have you updated Kritado on every device using this workspace? Older versions may not read list notes, groups, list order or large files. Cancel to keep these changes on this device for now.'))return false;
+        localStorage.setItem(key,'6');
         return true;
-      });
+      },localStorage.getItem(key));
       const excluded=await syncTasks({...session,cipher,commitRecords,canApply,onProgress:show,
         resolveConflicts:interactive||manual||expand?resolveConflicts:undefined});
       retryAt=0;show(excluded?'Other changes synced. “'+excluded+'” stayed on this device. '+(session.textOnly?'This workspace accepts UTF-8 text attachments.':'Replace the file with a supported format to sync it.'):'Synced at '+new Date().toLocaleTimeString());

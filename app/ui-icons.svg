@@ -169,4 +169,7 @@
   <symbol id="ki-photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 18 4-4 3 2 5-6 5 6"/></symbol>
   <symbol id="ki-camera" viewBox="0 0 24 24"><path d="M2 6h5l2-3h6l2 3h5v14H2z"/><circle cx="12" cy="13" r="4"/></symbol>
   <symbol id="ki-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0m-7 7v5M9 22h6"/></symbol>
+  <symbol id="ki-pin" viewBox="0 0 24 24">
+    <path d="m14 3 7 7m-8-6-4 6-4 1 8 8 1-4 6-4M9 15l-6 6"/>
+  </symbol>
 </svg>

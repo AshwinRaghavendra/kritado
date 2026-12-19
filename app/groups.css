@@ -1,0 +1,26 @@
+.rail-list-header { flex-wrap:nowrap; }
+.rail-list-header .rail-label { padding-inline-start:8px; overflow-wrap:anywhere; }
+.rail-group { position:relative; }
+.rail-group .list-group>summary { inline-size:calc(100% - 44px); padding-inline-end:4px; }
+.rail-group .list-group>summary span { white-space:normal; overflow-wrap:anywhere; line-height:1.3; }
+.rail-group .group-edit {
+  position:absolute; inset-inline-end:0; inset-block-start:0;
+  inline-size:44px; block-size:44px;
+}
+.rail-group .group-add {
+  min-height:44px; padding-inline-start:calc(8px + var(--nav-icon));
+  color:var(--accent); font-size:.86rem;
+}
+.order-fields:has([data-step=remove-group]) { grid-template-columns:minmax(0,1fr) auto; }
+.order-fields :is(label,.hint) { grid-column:1 / -1; }
+.order-fields .hint { margin:0; }
+.order-fields .quiet[data-step=remove-group] {
+  justify-self:start; color:var(--danger); white-space:normal;
+  padding-inline:0; text-align:start; min-height:44px;
+}
+.order-fields [data-step=done] { min-height:44px; }
+@media(max-width:690px), (pointer:coarse) {
+  .rail-group .list-group>summary { inline-size:calc(100% - 48px); min-height:48px; }
+  .rail-group .group-edit { inline-size:48px; block-size:48px; }
+  .rail-group .group-add { min-height:48px; }
+}

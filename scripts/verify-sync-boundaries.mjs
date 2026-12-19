@@ -197,7 +197,12 @@ const first=await openCloud(strictFolder,null,true),second=await openCloud(stric
 assert(first.textOnly&&second.bound.textOnly);
 const markerName='kritado-workspace-v2.bin',header=JSON.parse(remote.get(markerName));
 assert.equal(header.format,'kritado-sync-text-5');
-assert.equal(compatibleWriter(first,()=>assert.fail()),first.cipher);
+assert.equal(compatibleWriter(first,()=>assert.fail(),'6'),first.cipher);
+for(const change of [{key:'list/xyz',fields:{pinnedEntry:'j:123'}},{key:'settings/preferences',fields:{listGroups:null}}]){
+  const current=compatibleWriter(first,()=>false,'5');
+  assert.throws(()=>current.seal(name,[change]),e=>e.needsDecision===true);
+  await current.seal(name,[task]);
+}
 for(const format of ['kritado-sync-2','kritado-sync-text-1','kritado-sync-4','kritado-sync-text-4']){
   let allowed=false,requests=0;
   const writer=compatibleWriter({...first,format},()=>{requests++;return allowed;});

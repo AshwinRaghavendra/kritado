@@ -90,7 +90,9 @@ export const journalLessons = [
       'Open Journal → Books → New book. Enter a name, such as Kitchen herbs, and choose Create book.',
       'If you sync, update Kritado on every device before using book-only entries.',
       'In a book, choose Write entry to create a chapter that stays out of your timeline. To use existing entries, choose Add entries. Select Keep in books only to hide them from your timeline too.',
-      'Choose Reorder, set the reading order and choose Done. Open a chapter by title and use Previous, Contents or Next to move through the book. Choose Continue reading to return to the last chapter you read on this device.',
+      'Choose Reorder, set the reading order and choose Done. Use Search page titles to find a chapter, or read in order with Previous and Next.',
+      'In a wide window, your books, pages and open entry sit side by side. Drag a divider to resize a pane. Select a page title and press ↑ or ↓ to change pages. Choose Focus mode to read, then Show navigation to bring the panes back.',
+      'On your phone, tap a title to read it. Contents returns to your filtered list. Choose Continue reading to pick up where you left off on this device.',
       'Choose Export book as Markdown to save the chapters in order with the original line breaks.'
     ]
   },
@@ -144,8 +146,9 @@ export const journalLessons = [
     ]
   },
   {
-    id: 'journal-task-links', title: 'Connect a journal entry to a task', requires: ['tasks'],
+    id: 'journal-task-links', title: 'Connect a journal entry to a task or list', requires: ['tasks'],
     steps: [
+      'Open an entry shown in Timeline and choose Entry options → Pin to list. Select a list and choose Pin entry or Replace pin. The pin opens the original entry. Book-only chapters stay in Books.',
       'In the journal editor, choose Writing tools → Link task. Find a task, select it and save the entry. To reopen the task, select its title under Linked tasks.',
       'Select a sentence in a saved entry and choose Create task beside the selection. Review the title, list and plan date, then choose Create task. Your original words stay in the entry, with the linked task below.',
       'To create several tasks at once, select the lines you want in a saved entry and choose Entry options → Create tasks from lines. Review the titles and lists, then choose Create linked tasks.',
