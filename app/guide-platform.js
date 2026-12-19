@@ -298,7 +298,8 @@ export const platformLessons = [
     id: 'trial-data', title: 'Keep something you tried in the browser', requires: ['trial'],
     steps: [
       'Changes in the browser sample last for this session. To keep a copy before you reload or exit, open Settings → Backups and imports → Export readable backup.',
-      'Keep the downloaded JSON somewhere private. The installed app can preview and restore that workspace.'
+      'The JSON is unencrypted and includes the sample records. Keep it private. Preview it in the installed app before deciding what to recover.',
+      'To try an editable copy, open Import editable list under Tasks or Import book in Journal → Books. Use Demo help in the browser header to find the illustrated steps.'
     ]
   },
   {

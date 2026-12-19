@@ -44,12 +44,12 @@ export default async page=>{
         check((await guide.innerText()).includes('Create section'),'Missing direct section instructions');
         await back.click();
       }
-      await search.fill('nitya stotra');
+      await search.fill('kitchen herbs');
       check(await topic('journal-books').count()===Number(home!=='tasks'),'Book search visibility');
       if(home!=='tasks'){
         await topic('journal-books').click();
         await page.keyboard.press('Escape');
-        check(await search.inputValue()==='nitya stotra','Lost search on Back');
+        check(await search.inputValue()==='kitchen herbs','Lost search on Back');
       }
       await search.fill('xxx-no-such-feature');
       check(await guide.getByText('No matching features.',{exact:false}).isVisible(),'No empty search feedback');
@@ -75,11 +75,11 @@ export default async page=>{
     const before=await rows();
     if(!await browse.isVisible())await sheet.getByText('Explore the guide',{exact:true}).click();
     await browse.click();
-    await search.fill('recitation');
+    await search.fill('reading order');
     await topic('journal-books').click();
     const systemBack=()=>page.evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'systemBack'}})));
     await systemBack();
-    check(await search.inputValue()==='recitation','System Back lost search');
+    check(await search.inputValue()==='reading order','System Back lost search');
     await systemBack();
     check(!await guide.isVisible()&&await browse.isVisible(),'System Back lost Settings');
     check(JSON.stringify(await rows())===JSON.stringify(before),'Reading settings tutorial changed data');

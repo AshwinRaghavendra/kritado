@@ -1,10 +1,20 @@
 # Kritado
 
-[**Try Kritado in your browser**](https://ashwinraghavendra.github.io/kritado/) · [User guide](docs/ways-to-use-kritado.md) · [Support](https://github.com/AshwinRaghavendra/kritado-support) · [Privacy policy](https://ashwinraghavendra.github.io/kritado-privacy/)
+[**Try Kritado in your browser**](https://ashwinraghavendra.github.io/kritado/) · [Illustrated guide](https://ashwinraghavendra.github.io/kritado/guide.html) · [Guides on GitHub](docs/guide/README.md) · [Support](https://github.com/AshwinRaghavendra/kritado-support) · [Privacy policy](https://ashwinraghavendra.github.io/kritado-privacy/)
 
 Kritado is an offline task planner and journal for Windows, Android and iOS. Organize tasks into lists, plan deadlines in Calendar, and turn a line from a journal entry into a linked task. The native apps store tasks and entries in a SQLite workspace on your device. You can export a password-protected backup from Settings.
 
-The browser demo starts with fictional data and resets when you refresh or leave. In **Journal → Books → Balcony garden**, open the last entry, select “Find a clay pot for the mint” and choose **Create task**. Use **Export readable backup** before leaving to keep a copy, including the sample records. The file is unencrypted.
+The [interactive examples](https://ashwinraghavendra.github.io/kritado/#explore) open a fresh workspace with fictional data. Refreshing or leaving clears your changes. In **Journal → Books → Balcony garden**, open the last entry, select “Find a clay pot for the mint” and choose **Create task**. Use **Export readable backup** before leaving to keep a copy, including the sample records. The file is unencrypted.
+
+## Start here
+
+| I want to… | Try it in a fresh workspace | Follow the screenshots |
+| --- | --- | --- |
+| Start with an empty workspace | [Choose a home screen](https://ashwinraghavendra.github.io/kritado/sample.html#welcome) | [Settings and widgets](docs/guide/settings.md) |
+| Review a message with two dates | [Smart Capture](https://ashwinraghavendra.github.io/kritado/sample.html#smart-capture) | [Tasks and planning](docs/guide/tasks.md) |
+| Keep reference writing out of my diary | [Book-only chapter](https://ashwinraghavendra.github.io/kritado/sample.html#reference) | [Journal and books](docs/guide/journal.md) |
+| See how the week went | [Weekly review](https://ashwinraghavendra.github.io/kritado/sample.html#review) | [Calendar](docs/guide/calendar.md) |
+| Copy lists or move between devices | [Sample import](https://ashwinraghavendra.github.io/kritado/sample.html#import) | [Import, backup, sync and recovery](docs/guide/data.md) |
 
 ![Today in the browser demo with overdue work, deadlines and personal picks](docs/screenshots/today.png)
 
@@ -56,7 +66,7 @@ cd kritado
 npm test
 ```
 
-To run the browser demo locally, use `npm run build:trial` and serve the generated folder on loopback. With Python 3 installed, run `python -m http.server 8080 --bind 127.0.0.1 --directory .build/trial` and open [the local demo](http://127.0.0.1:8080/). The demo replaces the native bridge with an in-memory workspace. Device sign-in, file pickers, notifications and sync require a native build.
+To run the browser demo locally, use `npm run build:trial` and serve the generated folder on loopback. With Python 3 installed, run `python -m http.server 8080 --bind 127.0.0.1 --directory .build/trial` and open [the local demo](http://127.0.0.1:8080/). The demo replaces the native bridge with an in-memory workspace. It can open editable Kritado copies and Markdown books. Device sign-in, CSV and calendar file imports, restore, notifications and sync require a native build. See [how to rebuild the illustrated guide](docs/guide/maintaining.md).
 
 From the repository root, choose your platform.
 

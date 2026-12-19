@@ -1,5 +1,7 @@
 # Data safety and release checks
 
+[Practice files](guide/examples) · [Review the backup and restore screens](guide/data.md) · [Check the browser guide](guide/maintaining.md)
+
 ## Expected behavior
 
 * Saving a draft preserves unrelated edits. If the same field changed elsewhere, the user decides what to keep. A history restore changes only the advertised fields.

@@ -1,5 +1,7 @@
 # Optional assistant integration
 
+[Settings walkthrough](guide/settings.md#assistant-access) · [Mac bridge](mac-bridge.md)
+
 ## Compatibility
 
 **Verified with Codex CLI 0.144.6 on Windows x64.** In a disposable development build, Codex found the selected project, added and searched for a task, retried the same write without a duplicate, and logged and read a project update. Kritado denied personal journal search. After restart, the task appeared once and the update stayed in the project book. This check used the helper executable directly. The Microsoft Store execution alias and Codex desktop app are unverified.

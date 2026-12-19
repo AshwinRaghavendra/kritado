@@ -28,7 +28,7 @@ for(const platform of ['trial','windows','android','ios','mac']){
       }
       assert.equal(visible.has('task-calendar-handoff'),home!=='journal'&&platform!=='trial');
       for(const id of visible)reached.add(id);
-      if(home!=='tasks')assert(ids(findLessons(groups,'  STOTRA recitation  ')).includes('journal-books'));
+      if(home!=='tasks')assert(ids(findLessons(groups,'  HERBS reading  ')).includes('journal-books'));
       assert.equal(findLessons(groups,'zzzzzzzzunknown').length,0);
     }
   }

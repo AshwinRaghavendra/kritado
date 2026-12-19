@@ -18,6 +18,8 @@ For updates to attachments, backup or sync, follow the [offline reliability chec
 
 When adding or renaming a feature, update its in-app lesson in `app/guide-tasks.js`, `app/guide-journal.js` or `app/guide-platform.js`. Check the named controls in each supported workspace and platform. Run `npm test` to verify tutorial links and visibility.
 
+Keep the [illustrated user guide](docs/guide/README.md) and interactive examples aligned with those labels. [Rebuild the sample and refresh affected screenshots](docs/guide/maintaining.md) using fictional data. Include which example you tried, what you expected and what appeared in the pull request.
+
 For each new or changed setting, update its explanation in `docs/settings-guide.html`. Keep it brief and visible beside the control and in its choice picker. Check both at phone width and verify that screen readers can reach the description.
 
 Use the same symbol for an action in the app and its widgets. Keep a visible label on navigation items and an accessible name on icon-only buttons. The build bundles the symbols for offline use. [Interface icons](app/ui-icons.svg) · [Icon licenses](app/Lucide-LICENSE.txt)

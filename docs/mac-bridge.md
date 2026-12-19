@@ -1,5 +1,7 @@
 # Codex on Mac
 
+[Assistant permissions](guide/settings.md#assistant-access) · [Compatibility and limits](assistants.md)
+
 ## Contract
 
 Use a signed Mac Catalyst build of Kritado and its separately signed local helper. Codex launches the helper over standard input and output. The Mac app owns the workspace, performs each operation and records writes. A Mac running only the iOS simulator, an iPad app or an iPhone cannot serve these requests. There is no network listener, automatic cloud login or second database.

@@ -1,5 +1,9 @@
 # Smart Capture
 
+[Try a message with two dates](https://ashwinraghavendra.github.io/kritado/sample.html#smart-capture) · [See the review screen](guide/tasks.md#review-a-booking-with-smart-capture)
+
+The browser example starts with the message text. Use a supported installed app to test extracting text from a screenshot.
+
 Turn a message or screenshot into a task, journal entry or saved note. Kritado reads the image on your device. It needs no access to your inbox or calendar to find an appointment.
 
 ## Try it with a booking

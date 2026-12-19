@@ -5,42 +5,57 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Try Kritado · Tasks and journal</title>
 <meta name="description" content="Try Kritado in a sample workspace. Plan today, write a journal entry and turn a sentence into a task. Free and open source for Windows, Android and iOS.">
-<link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="trial.css">
+<link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="site.css">
 </head>
-<body class="trial-home">
-<header><a class="trial-brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Kritado</a>
-<nav aria-label="Project"><a href="https://github.com/AshwinRaghavendra/kritado">GitHub</a><a href="https://ashwinraghavendra.github.io/kritado-privacy/">Privacy policy</a></nav></header>
-<main>
-  <section class="trial-intro" aria-labelledby="intro-title">
+<body>
+<!-- masthead -->
+<main id="main">
+  <section class="intro">
     <div>
-      <h1 id="intro-title">Your tasks and journal, together.</h1>
-      <p>Plan your day, write about it and turn a sentence into a follow-up task. Kritado is free and open source, with no ads or tracking.</p>
+      <p class="eyebrow">Kritado <span>·</span> Tasks &amp; journal</p>
+      <h1>Plan your day.<br>Keep its story.</h1>
+      <p>Put a task on your calendar. Write about how it went. Turn a line from your journal into a follow-up task.</p>
       <a class="primary" href="sample.html">Open sample workspace <span aria-hidden="true">→</span></a>
-      <p class="trial-note">No sign-in. The sample resets when you refresh or leave. Use fictional details here.</p>
+      <p class="fine">No sign-in. Use fictional details. Refreshing or leaving clears your changes.</p>
     </div>
     <picture>
-      <source media="(max-width: 600px)" srcset="today-mobile.png" width="410" height="864">
-      <img src="today.png" width="1152" height="750" alt="Kritado Today showing overdue work, tasks due today and personal picks.">
+      <source media="(max-width: 540px)" srcset="today-mobile.png" width="390" height="844">
+      <img src="today.png" width="1220" height="850" alt="Today in the sample workspace, with overdue work, deadlines and personal picks.">
     </picture>
   </section>
-  <section class="trial-tour" aria-labelledby="tour-title">
-    <h2 id="tour-title">Try the balcony garden project</h2>
-    <ol>
-      <li><h3>Plan today</h3>Choose <strong>My picks</strong> in Today. The window-box task is on today’s list even though it’s due in two days.</li>
-      <li><h3>Add a section</h3>Open <a href="sample.html#weekend-project">Weekend project</a> and choose <strong>+ Add section</strong>. Name it “Finishing touches” and choose <strong>Create section</strong>. Add “Hang the string lights” there.</li>
-      <li><h3>Read the journal</h3>Open <strong>Journal → Books → Balcony garden</strong>. In the last entry, select “Find a clay pot for the mint” and choose <strong>Create task</strong>.</li>
-      <li><h3>See the day together</h3>Open <strong>Calendar</strong> and select <strong>Tasks + Journal</strong>. Pick a date to preview it, then choose <strong>Open day</strong>.</li>
-    </ol>
-    <p>To keep your changes, use <strong>Settings → Backups and imports → Export readable backup</strong> before leaving. The file includes the sample records and is unencrypted.</p>
+  <section class="trial-tour" id="explore">
+    <p class="eyebrow">Interactive examples</p>
+    <h2>Where would you like to start?</h2>
+    <p>Each example starts fresh. Follow the steps in one workspace to keep your changes together. Close any open editor or panel to reach <strong>Demo help</strong> in the header.</p>
+    <!-- examples -->
+    <section class="examples" id="downloads">
+      <div><h3>Practice files</h3><a href="guide.html#data">Import guide →</a></div>
+      <div>
+        <p>Download a fictional example to try importing it yourself. Check the preview before adding anything to a real workspace.</p>
+        <nav class="jump" aria-label="Browser and installed app samples">
+          <a download href="examples/List.kritadolist">List</a><a download href="examples/Entry.kritadoentry">Entry</a>
+          <a download href="examples/Book.kritadobook">Book</a><a download href="examples/Herbs.md">Markdown</a>
+        </nav>
+        <p>For the installed app, try a task spreadsheet or a calendar invitation.</p>
+        <nav class="jump" aria-label="Installed app samples">
+          <a download href="examples/Tasks.csv">Task CSV</a><a download href="examples/Workshop.ics">Calendar file</a>
+        </nav>
+      </div>
+    </section>
+    <p class="fine">To keep a copy, use <strong>Settings → Backups and imports → Export readable backup</strong> before leaving. The download includes all sample records and is unencrypted.</p>
   </section>
-  <section class="trial-local" aria-labelledby="local-title">
-    <h2 id="local-title">On your own device</h2>
-    <p>Kritado works offline on Windows, Android and iOS. The installed apps save your work locally. They support protected backups, reminders and optional sync through your own cloud account.</p>
-    <p>Use OneDrive across platforms, Google Drive on supported Windows and Android builds, or iCloud on supported Apple devices. If you connect Google Drive, Kritado uses its own hidden app folder to store and retrieve your encrypted workspace and its recovery key.</p>
+  <section class="device" id="install">
+    <div><p class="eyebrow">Windows · Android · iOS</p>
+      <h2>On your own device</h2>
+      <p>Kritado is free and open source, with no ads or tracking. The installed apps save your work locally and work offline.</p>
+      <a href="guide.html#data">Read the backup and sync guide →</a>
+    </div>
+    <div>
+      <h3>What needs the app?</h3>
+      <p>Device reminders, widgets, screenshot recognition, protected backups, restore and cloud sync require an installed app. The examples use sample text and calendar data. They never connect to your accounts.</p>
+      <p>Use OneDrive across platforms, Google Drive on supported Windows and Android builds, or iCloud on supported Apple devices. If you connect Google Drive, Kritado uses its own hidden app folder to store and retrieve your encrypted workspace and its recovery key.</p>
+    </div>
   </section>
 </main>
-<footer><a href="https://github.com/AshwinRaghavendra/kritado/blob/main/docs/ways-to-use-kritado.md">Task and journal guide</a>
-<a href="https://github.com/AshwinRaghavendra/kritado-support">Support</a>
-<a href="https://github.com/AshwinRaghavendra/kritado">Source and builds</a>
-<a href="https://ashwinraghavendra.github.io/kritado-privacy/">Privacy policy</a></footer>
+<!-- footer -->
 </body></html>

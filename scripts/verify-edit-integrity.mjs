@@ -81,7 +81,7 @@ assert.equal(pendingDrafts.size,5,'A failed restore can keep the complete origin
   assert.equal(library.editing(rescued).bookOnly,true);
 }
 {
-  const book={kind:'book',value:{id:'b:'+crypto.randomUUID(),name:'Nitya stotra'}};
+  const book={kind:'book',value:{id:'b:'+crypto.randomUUID(),name:'Kitchen herbs'}};
   const chapters=Array.from({length:23},(_,i)=>({kind:'journal',value:{
     ...makeJournal(day,{title:'Prayer '+i,body:'श्री गुरुभ्यो नमः ।\n\nಓಂ ಶಾಂತಿಃ ॥'}),
     bookId:book.value.id,chapterOrder:i*1024
