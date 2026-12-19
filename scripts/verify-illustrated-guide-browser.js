@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {tours} from '../trial/tours.js';
+import {topics,tours} from '../trial/tours.js';
 
 export default async page=>{
   const home=page.url(),guide=new URL('guide.html',home).href;
@@ -21,8 +21,41 @@ export default async page=>{
     'https://play.google.com/apps/testing/com.ashwinraghavendra.kritado',
     'https://play.google.com/store/apps/details?id=com.ashwinraghavendra.kritado'
   ]);
-  const examples=await loc('.trial-tour a[href^="sample.html#"]').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
-  assert.deepEqual(examples,tours.map(t=>t.id));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await loc('.preview:not(.playing)').waitFor();
+  for(const [i,id] of ['today','month','linked-task'].entries()){
+    await loc('.preview-controls [aria-pressed]').nth(i).click();
+    const scene=loc('.scenes a:visible');
+    assert.equal(await scene.getAttribute('href'),'sample.html#'+id);
+    await scene.locator('img').evaluate(img=>img.decode());
+    await fits(id+' preview');
+  }
+  await loc('.playback').click();
+  await loc('.preview.playing').waitFor();
+  await loc('.playback').click();
+  await loc('.preview:not(.playing)').waitFor();
+  await page.emulateMedia({reducedMotion:null});
+  const examples=[];
+  for(const topic of Object.keys(topics)){
+    const id='#examples-'+topic;
+    await loc('.topics a[href="'+id+'"]').click();
+    assert.equal(await loc('.trial-tour .examples:visible').count(),1);
+    // A hidden topic's lazy image has no current request until it enters the viewport.
+    const shot=id+' .spotlight img';
+    await loc(shot).scrollIntoViewIfNeeded();
+    await page.waitForFunction(selector=>{
+      const img=document.querySelector(selector);
+      return img?.complete&&img.naturalWidth===390&&img.naturalHeight===844;
+    },shot);
+    await loc(shot).evaluate(img=>img.decode());
+    if(await loc(id+' summary').count())await loc(id+' summary').click();
+    const ids=await loc(id+' a[href^="sample.html#"]:visible').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
+    assert.deepEqual([...ids].sort(),tours.filter(t=>t.topic===topic).map(t=>t.id).sort());
+    examples.push(...ids);
+    await fits(topic+' examples');
+  }
+  await page.goto(new URL('#downloads',home).href);
+  await loc('#downloads[open]').waitFor();
   for(const path of await loc('a[download]').evaluateAll(a=>a.map(l=>l.href))){
     const response=await page.request.get(path);
     assert(response.ok()&&(await response.body()).length>0,path);
