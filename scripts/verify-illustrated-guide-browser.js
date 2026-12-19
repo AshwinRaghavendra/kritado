@@ -40,7 +40,14 @@ export default async page=>{
     const id='#examples-'+topic;
     await loc('.topics a[href="'+id+'"]').click();
     assert.equal(await loc('.trial-tour .examples:visible').count(),1);
-    await loc(id+' .spotlight img').evaluate(img=>img.decode());
+    // A hidden topic's lazy image has no current request until it enters the viewport.
+    const shot=id+' .spotlight img';
+    await loc(shot).scrollIntoViewIfNeeded();
+    await page.waitForFunction(selector=>{
+      const img=document.querySelector(selector);
+      return img?.complete&&img.naturalWidth===390&&img.naturalHeight===844;
+    },shot);
+    await loc(shot).evaluate(img=>img.decode());
     if(await loc(id+' summary').count())await loc(id+' summary').click();
     const ids=await loc(id+' a[href^="sample.html#"]:visible').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
     assert.deepEqual([...ids].sort(),tours.filter(t=>t.topic===topic).map(t=>t.id).sort());
