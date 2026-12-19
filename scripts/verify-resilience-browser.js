@@ -10,7 +10,7 @@ export default async function run(page){
   await task.click();
   await page.getByText('Files and task actions',{exact:true}).click();
   assert.equal(await page.locator('[data-action=attach]:visible,[data-action=capture-photo]:visible').count(),0);
-  await page.getByText(/Use the installed app to attach files/).waitFor();
+  await page.getByText(/Install Kritado to attach files/).waitFor();
   await button('Cancel').click();
   await button('Settings').click();
   await page.locator('#sheet [data-panel=appearance]>summary').click();

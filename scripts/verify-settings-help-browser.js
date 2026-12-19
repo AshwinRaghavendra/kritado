@@ -139,7 +139,7 @@ export default async page=>{
     await checkQuietHours();
     await sheet.getByRole('button',{name:'Workspace sync',exact:true}).click();
     await sheet.getByRole('heading',{name:'Workspace sync',exact:true}).waitFor();
-    check(await sheet.getByText(/Sync is available in the installed app/).isVisible(),'Sample workspace offered unavailable sign-in');
+    check(await sheet.getByText(/Install Kritado to sync across devices/).isVisible(),'Demo did not explain how to sync');
     check(await sheet.locator('[data-action=sync-connect]').count()===0,'Sample must not offer sign-in');
     // Repeat with an installed host so the real settings and their explanations stay covered.
     await page.route('**/native.js',async route=>{

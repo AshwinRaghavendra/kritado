@@ -65,7 +65,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   }
   function open(){
     if(trial){
-      dialog(header('Workspace sync')+'<p>Sync is available in the installed app. This sample stays in your tab. To keep a copy, open Backups and imports and choose Export readable backup.</p>');
+      dialog(header('Workspace sync')+'<p>Install Kritado to sync across devices. To save a copy of your demo data, choose Settings → Backups and imports → Export readable backup before leaving this page. The file isn’t encrypted.</p>');
       return;
     }
     if(unreadable||disconnecting){

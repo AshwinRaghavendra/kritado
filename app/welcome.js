@@ -3,15 +3,15 @@ import {escape,formatClock} from './ui.js';
 
 const taskSteps=[
   {title:'Capture a task',action:'Recognize date',
-    instructions:'In Today, type a task as you’d say it. Kritado can pick up a planned date from your words.'},
+    instructions:'In Today, type a task with a date. Kritado recognizes words like “tomorrow” and fills in the date for you.'},
   {title:'Move a plan',action:'Plan for tomorrow',
-    instructions:'Move the plan to tomorrow. The deadline and reminder keep their dates.'}
+    instructions:'Plan to work on the task tomorrow. Its deadline and reminder stay the same.'}
 ];
 const linkedStep={title:'Turn a sentence into a task',action:'Create task',returnAction:'Back to meeting notes',
-  instructions:'Select a next step in a saved journal entry. The new task links back to your writing.'};
+  instructions:'Select a sentence in a saved journal entry and choose Create task. The task links back to that entry.'};
 const journalWelcomeSteps=[
-  {title:'Welcome to Kritado',action:'Preview timeline entry',instructions:'In Journal, write about your day and choose Save. Your entry appears in the timeline, where you can open it to read or edit.'},
-  {title:'Find a day again',action:'Try a search',instructions:'Find entries searches your writing. A tag can help you revisit a related day.'}
+  {title:'Welcome to Kritado',action:'Preview timeline entry',instructions:'In Journal, write about your day and choose Save. Open the entry in your timeline to read or edit it.'},
+  {title:'Find an earlier entry',action:'Try a search',instructions:'Remember a word from an entry? Use Find entries to search for it. Try “heron” to find the walk by the lake.'}
 ];
 export function activeWelcomeSteps(welcomeHome){
   if(welcomeHome==='journal')return journalWelcomeSteps;

@@ -59,7 +59,7 @@ export function native(command,data={}) {
 }
 async function request(command,data) {
   const port = await android;
-  if (!port && !windows && !ios) throw new Error('Open Kritado from its installed app.');
+  if (!port && !windows && !ios) throw new Error('Open the Kritado app to use this feature.');
   return new Promise((resolve, reject) => {
     const id = ++sequence;
     const bulkWrite = command === 'commit' && (data.replace || (data.upsert?.length || 0) + (data.drop?.length || 0) >= 1000);

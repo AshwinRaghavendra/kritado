@@ -50,7 +50,12 @@ function chapter(root,out,key,ids){
     const item=/^(-|\d+\.) (.+)/.exec(line);
     if(item){
       const type=item[1]==='-'?'ul':'ol';
-      if(list!==type){closeList();list=type;content+='<'+list+'>';}
+      if(list!==type){
+        closeList();list=type;
+        // A screenshot can interrupt a walkthrough. Resume at the author's step number.
+        const start=type==='ol'?Number(item[1].slice(0,-1)):1;
+        content+=start===1?'<'+type+'>':'<ol start="'+start+'">';
+      }
       content+='<li>'+inline(item[2])+'</li>';continue;
     }
     closeList();
@@ -87,7 +92,7 @@ function chapter(root,out,key,ids){
     <a href="#${key}">Overview</a>
     ${sections.map(s=>`<a class="level-${s.level}" href="#${s.id}">${escape(s.label)}</a>`).join('')}</details>`;
   const page=`<article id="${key}">
-    <p class="eyebrow">${labelFor(key)} <span>·</span> ${count} screenshots</p>
+    <p class="eyebrow">${labelFor(key)} <span>·</span> ${count} ${count===1?'screenshot':'screenshots'}</p>
     <h1>${escape(title)}</h1>
     <a href="index.html#${key==='start'?'explore':'examples-'+key}" class="try">Try the examples →</a>
     ${content}
@@ -97,18 +102,18 @@ function chapter(root,out,key,ids){
 
 // Each topic opens a working example. Keep every other example one click away.
 const highlights={
-  tasks:['smart-capture','tasks/smart-capture','Try Smart Capture'],
-  journal:['reorder','journal/reorder','Arrange a journal book'],
-  calendar:['week','journal/week','Plan a week'],
-  settings:['welcome','start/welcome','Choose your workspace'],
-  data:['receive-book','start/receive-book','Import a shared book']
+  tasks:['smart-capture','tasks/smart-capture'],
+  journal:['reorder','journal/reorder'],
+  calendar:['week','journal/week'],
+  settings:['welcome','start/welcome'],
+  data:['receive-book','start/receive-book']
 };
 
 function examples(){
   const keys=Object.keys(topics);
   const nav=keys.map(key=>`<a href="#examples-${key}">${labelFor(key)}</a>`).join('');
   const panels=keys.map(key=>{
-    const [id,image,title]=highlights[key];
+    const [id,image]=highlights[key];
     const group=tours.filter(t=>t.topic===key);
     const highlight=group.find(t=>t.id===id);
     const links=group.filter(t=>t!==highlight).map(t=>`<li><a href="sample.html#${t.id}">${escape(t.title)}</a></li>`);
@@ -117,12 +122,12 @@ function examples(){
     const more=extra.length?`<details><summary>${extra.length} more examples</summary><ul>${extra.join('')}</ul></details>`:'';
     return `<section class="examples" id="examples-${key}" aria-label="${labelFor(key)}">
       <a class="spotlight" href="sample.html#${id}">
-        <div><h3>${title}</h3><p>${escape(highlight.hint)}</p><span>Open example →</span></div>
+        <div><h3>${escape(highlight.title)}</h3><p>${escape(highlight.hint)}</p><span>Open example →</span></div>
         <img src="screenshots/${image}.png" alt="" loading="lazy" width="390" height="844">
       </a>
       <div class="workflows">
         <ul>${links.join('')}</ul>${more}
-        <a href="guide.html#${key}">${labelFor(key)} guide →</a>
+        <a href="guide.html#${key}" aria-label="Read the ${labelFor(key)} chapter">Read the guide →</a>
       </div>
     </section>`;
   });
