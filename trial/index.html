@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="google-site-verification" content="Ceb3XABmauoqOi-ZlohGfGbdo7gzM0z5asp32BK3UDY">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Kritado · Tasks and journal for iPhone, iPad, Windows and Android</title>
 <meta name="description" content="Get Kritado for iPhone, iPad or Windows, join the Android test, or try the browser demo. A free offline task planner and journal with no ads or tracking.">
 <meta property="og:type" content="website">
@@ -12,25 +12,60 @@
 <meta property="og:image" content="https://ashwinraghavendra.github.io/kritado/kritado.png">
 <meta property="og:image:alt" content="Kritado’s blue and gold journal icon">
 <link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="site.css">
+<script defer src="home.js"></script>
 </head>
 <body>
 <!-- masthead -->
 <main id="main">
   <section class="intro">
     <div>
-      <p class="eyebrow">Kritado <span>·</span> Tasks &amp; journal</p>
-      <h1>Plan your day.<br>Keep its story.</h1>
-      <p>Put a task on your calendar. Write about how it went. Turn a line from your journal into a follow-up task.</p>
+      <p class="eyebrow">Tasks <span>+</span> Journal</p>
+      <h1>Plan your day.<br><span>Keep its story.</span></h1>
+      <p>See your plans and your journal side by side. Turn any sentence into a task you can check off.</p>
       <div class="intro-actions">
         <a class="primary" href="#install">Get the app <span aria-hidden="true">↓</span></a>
         <a href="sample.html">Try in browser <span aria-hidden="true">→</span></a>
       </div>
-      <p class="fine">The demo uses fictional data. Refreshing or leaving clears your changes.</p>
+      <p class="fine">Try it with sample data. Refresh to start over.</p>
     </div>
-    <picture>
-      <source media="(max-width: 540px)" srcset="today-mobile.png" width="390" height="844">
-      <img src="today.png" width="1220" height="850" alt="Today in the sample workspace, with overdue work, deadlines and personal picks.">
-    </picture>
+    <div class="preview" role="group" aria-label="Kritado preview">
+      <div class="preview-controls" hidden>
+        <button type="button" aria-pressed="true">Today</button>
+        <button type="button" aria-pressed="false">Calendar</button>
+        <button type="button" aria-pressed="false">Journal</button>
+        <button type="button" class="playback" aria-label="Play preview">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+            <path class="play" d="M5 2L16 9 5 16Z"/><path class="pause" d="M4 3h3v12H4zM11 3h3v12h-3z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="scenes">
+        <a href="sample.html#today">
+          <div class="frame"><picture>
+            <source media="(max-width: 540px)" srcset="today-mobile.png" width="390" height="844">
+            <img src="today.png" width="1220" height="850" alt="Today groups overdue tasks, deadlines and personal picks.">
+          </picture></div>
+          <span>Plan today</span>
+        </a>
+        <a href="sample.html#month" hidden>
+          <div class="frame"><picture>
+            <source media="(max-width: 540px)" srcset="calendar-mobile.png" width="390" height="844">
+            <img src="screenshots/journal/month.png" width="1220" height="850" alt="The calendar shows tasks and journal entries for December 18.">
+          </picture></div>
+          <span>Explore the calendar</span>
+        </a>
+        <a href="sample.html#linked-task" hidden>
+          <div class="frame"><picture>
+            <source media="(max-width: 540px)" srcset="screenshots/journal/selected-task.png" width="390" height="844">
+            <img src="screenshots/start/connected.png" width="1220" height="850" alt="A journal sentence about finding a clay pot becomes a linked task.">
+          </picture></div>
+          <span>Turn a sentence into a task</span>
+        </a>
+        <svg class="ink" viewBox="0 0 125 58" preserveAspectRatio="none" aria-hidden="true">
+          <path pathLength="1" d="M92 7C45-2 3 9 4 30S118 68 121 27C122 8 55-4 22 11"/>
+        </svg>
+      </div>
+    </div>
   </section>
   <section id="install" aria-labelledby="install-title">
     <div>
@@ -55,14 +90,16 @@
     </div>
   </section>
   <section class="trial-tour" id="explore">
-    <p class="eyebrow">Interactive examples</p>
-    <h2>Where would you like to start?</h2>
-    <p>Each example starts fresh. Follow the steps in one workspace to keep your changes together. Close any open editor or panel to reach <strong>Demo help</strong> in the header.</p>
+    <h2>Try it yourself</h2>
+    <p>Each example opens a fresh workspace. Choose <strong>Demo help</strong> for a hint.</p>
     <!-- examples -->
-    <section class="examples" id="downloads">
-      <div><h3>Practice files</h3><a href="guide.html#data">Import guide →</a></div>
-      <div>
-        <p>Download a fictional example to try importing it yourself. Check the preview before adding anything to a real workspace.</p>
+  </section>
+  <section class="resources" aria-labelledby="resources-title">
+    <h2 id="resources-title">Beyond the demo</h2>
+    <details id="downloads">
+      <summary>Practice files</summary>
+      <div class="practice">
+        <p>Try importing a fictional example. <a href="guide.html#data">Import guide →</a></p>
         <nav class="jump" aria-label="Browser and installed app samples">
           <a download href="examples/List.kritadolist">List</a><a download href="examples/Entry.kritadoentry">Entry</a>
           <a download href="examples/Book.kritadobook">Book</a><a download href="examples/Herbs.md">Markdown</a>
@@ -72,20 +109,21 @@
           <a download href="examples/Tasks.csv">Task CSV</a><a download href="examples/Workshop.ics">Calendar file</a>
         </nav>
       </div>
-    </section>
-    <p class="fine">To keep a copy, use <strong>Settings → Backups and imports → Export readable backup</strong> before leaving. The download includes all sample records and is unencrypted.</p>
-  </section>
-  <section class="device">
-    <div><p class="eyebrow">Windows · Android · iOS</p>
-      <h2>On your own device</h2>
-      <p>Kritado is free and open source, with no ads or tracking. The installed apps save your work locally and work offline.</p>
-      <a href="guide.html#data">Read the backup and sync guide →</a>
-    </div>
-    <div>
-      <h3>What needs the app?</h3>
-      <p>Device reminders, widgets, screenshot recognition, protected backups, restore and cloud sync require an installed app. The examples use sample text and calendar data. They never connect to your accounts.</p>
-      <p>Use OneDrive across platforms, Google Drive on supported Windows and Android builds, or iCloud on supported Apple devices. If you connect Google Drive, Kritado uses its own hidden app folder to store and retrieve your encrypted workspace and its recovery key.</p>
-    </div>
+    </details>
+    <details>
+      <summary>Can I keep my changes?</summary>
+      <p>Refreshing or leaving clears the demo. Before you leave, choose <strong>Settings → Backups and imports → Export readable backup</strong>. This saves an unencrypted copy, including the sample data.</p>
+    </details>
+    <details>
+      <summary>What needs the installed app?</summary>
+      <p>Install Kritado for device reminders, widgets, screenshot recognition, protected backups, restore and sync. The demo uses fictional data and never connects to your accounts.</p>
+    </details>
+    <details>
+      <summary>How does sync work?</summary>
+      <p>Your work stays on your device unless you turn on sync. Use OneDrive across platforms, Google Drive on supported Windows and Android builds, or iCloud on supported Apple devices.</p>
+      <p>If you connect Google Drive, Kritado uses its own hidden app folder to store and retrieve your encrypted workspace and its recovery key.</p>
+      <a href="guide.html#data">Backup and sync guide →</a>
+    </details>
   </section>
 </main>
 <!-- footer -->
