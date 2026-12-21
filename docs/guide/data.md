@@ -50,6 +50,8 @@ While **Preparing backup** is visible, choose **Cancel** to stop. If Kritado rep
 
 In the installed app, with tasks visible, choose **Remind me to export**. Pick **Off**, **Weekly**, **Every 30 days** or **Every 90 days** and choose **Save settings**. When a backup is due, open **Today** and choose **Save protected backup** or **Tomorrow**. You still need to save the backup yourself.
 
+The interval syncs. Each device counts from its own last export or, on a fresh installation, from the day reminders turn on there. Check **Backups and imports** for the next reminder.
+
 ## Keep local recovery points
 
 Recovery points let you return to an earlier version of your workspace on this device. Kritado keeps the three most recent versions, including files. If nothing has changed, Kritado keeps the existing copies. If you lose or erase the device, you can lose all three copies.
@@ -112,7 +114,7 @@ Kritado syncs tasks, lists, journal entries, books, templates, supported attachm
 
 1. Update Kritado on every device. Save any open edits and back up each workspace separately before merging them.
 2. On the first device, open **Settings → Workspace sync**. In **Files for a new workspace**, choose **Include supported attachments** or **UTF-8 text attachments only**. This setting applies to every device using the new workspace. For an existing workspace, check **Workspace files**.
-3. Choose the provider both devices can use and follow its steps below. A device connects to one workspace at a time.
+3. Review the example alert. To keep task names off this device’s lock screen, turn on **Hide task titles in reminder notifications**. This local choice saves when you start connecting. Choose the provider both devices can use and follow its steps below.
 4. Keep Kritado open and online. Choose **Sync now** and read the status. Check for a sync time and any file exclusions before continuing.
 5. On the second device, connect to the same provider and account. Kritado merges work saved on that device with the cloud copy. Choose **Sync now** on each device. Check one recent task, a book’s chapter order and an attachment on both devices before you stop using the old one.
 
@@ -156,7 +158,7 @@ If you check different steps of the same reusable checklist on two devices offli
 
 ### Resolve differences
 
-**Warning. Resolving a conflict may overwrite edits on other devices.** If either copy has work you need, choose **Pause sync** first. Save a separate protected backup on each affected device, then choose **Sync now** to review the conflict again.
+**Warning. Resolving a conflict may overwrite edits on other devices.** If either copy has work you need, choose **Pause sync** first. Save a separate protected backup on each affected device. Choose **Sync paused · Review changes** above your workspace or **Sync now** in Workspace sync to return to the decision. The notice stays until sync succeeds or you disconnect.
 
 1. In **Which edits should stay?**, check the total number of conflicts and deletions. The preview shows up to five conflicts, but your choice applies to all of them.
 2. Choose **Keep this device’s versions** to use the local copies, or **Use cloud versions** to use the remote copies. **Use cloud versions and deletions** also applies the listed cloud deletions to this device.

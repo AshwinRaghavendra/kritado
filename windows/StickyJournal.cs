@@ -88,6 +88,7 @@ namespace Kritado {
 
     internal sealed class StickyJournalWindows : IDisposable {
         private readonly Dictionary<string,StickyJournalWindow> windows=new Dictionary<string,StickyJournalWindow>();
+        private readonly AppFonts fonts;
         private readonly Store store;
         private readonly Form host;
         private readonly Action<string> open;
@@ -97,7 +98,8 @@ namespace Kritado {
 
         private string paper;
         private bool titleOnly;
-        internal StickyJournalWindows(Store store,Form host,Action<string> open){
+        internal StickyJournalWindows(AppFonts fonts,Store store,Form host,Action<string> open){
+            this.fonts=fonts;
             this.store=store;this.host=host;this.open=open;
             string style=store.StickyStyle();
             titleOnly=style.EndsWith(":title",StringComparison.Ordinal);
@@ -129,7 +131,7 @@ namespace Kritado {
             }
             foreach(var row in rows)tagRows[row.Id]=row;
             if(tagWindow==null){
-                tagWindow=new StickyJournalWindow(()=>open(""),Screen.FromControl(host).WorkingArea,windows.Count){Icon=host.Icon,Font=host.Font};
+                tagWindow=new StickyJournalWindow(fonts,()=>open(""),Screen.FromControl(host).WorkingArea,windows.Count){Icon=host.Icon,Font=host.Font};
                 tagWindow.FormClosing+=(s,e)=>{
                     if(e.CloseReason!=CloseReason.UserClosing)return;
                     try{store.TagRows("",true);tag="";tagRows.Clear();}
@@ -150,7 +152,7 @@ namespace Kritado {
             string id=Store.Read(entry,"id");
             StickyJournalWindow window;
             if(!windows.TryGetValue(id,out window)){
-                window=new StickyJournalWindow(()=>open(id),Screen.FromControl(host).WorkingArea,windows.Count){Icon=host.Icon,Font=host.Font};
+                window=new StickyJournalWindow(fonts,()=>open(id),Screen.FromControl(host).WorkingArea,windows.Count){Icon=host.Icon,Font=host.Font};
                 window.FormClosing+=(s,e)=>{
                     // The caption Close command unpins. Session shutdown and host disposal keep the pin.
                     if(e.CloseReason!=CloseReason.UserClosing)return;
@@ -205,9 +207,13 @@ namespace Kritado {
         private readonly Label excerpt=new Label{AutoEllipsis=true,UseMnemonic=false,Dock=DockStyle.Fill,Padding=new Padding(0,5,0,3)};
         private readonly Button edit=new Button{Text="Open entry",AccessibleName="Open journal entry in Kritado",AutoSize=true,FlatStyle=FlatStyle.Flat,Anchor=AnchorStyles.Left};
         private Font headingFont;
+        private readonly AppFonts fonts;
         protected override bool ShowWithoutActivation {get{return true;}}
 
-        internal StickyJournalWindow(Action open,Rectangle area,int index){
+        internal StickyJournalWindow(AppFonts fonts,Action open,Rectangle area,int index){
+            this.fonts=fonts;
+            heading.TextChanged+=(s,e)=>UpdateHeadingFont();
+            excerpt.TextChanged+=(s,e)=>excerpt.Font=fonts.ForText(excerpt.Text);
             Text="Kritado · Sticky journal note";ShowInTaskbar=true;
             FormBorderStyle=FormBorderStyle.Sizable;StartPosition=FormStartPosition.Manual;
             MinimumSize=new Size(245,175);ClientSize=new Size(318,192);MaximizeBox=false;
@@ -229,10 +235,19 @@ namespace Kritado {
             page.Controls.Add(heading,0,0);page.Controls.Add(excerpt,0,1);page.Controls.Add(edit,0,2);
             Controls.Add(page);UpdateHeadingFont();
         }
-        protected override void OnFontChanged(EventArgs e){base.OnFontChanged(e);if(heading!=null)UpdateHeadingFont();}
+        protected override void OnFontChanged(EventArgs e){
+            base.OnFontChanged(e);
+            if(fonts==null)return;
+            UpdateHeadingFont();
+            excerpt.Font=fonts.ForText(excerpt.Text);
+        }
         private void UpdateHeadingFont(){
             Font previous=headingFont;
-            headingFont=new Font(Font.FontFamily,Font.SizeInPoints+3,FontStyle.Bold);heading.Font=headingFont;
+            var face=fonts.ForText(heading.Text)??Font;
+            var family=face.FontFamily;
+            var style=family.IsStyleAvailable(FontStyle.Bold)?FontStyle.Bold:FontStyle.Regular;
+            float size=(Font.SizeInPoints+3)*(face.SizeInPoints/Font.SizeInPoints);
+            headingFont=new Font(family,size,style);heading.Font=headingFont;
             if(previous!=null)previous.Dispose();
         }
         internal void DisplayTag(string tag,string rows){

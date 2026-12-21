@@ -14,7 +14,7 @@ export function captureReviewFields(file,installed){
   return choicesRow('destination','Save as',[['task','Task','circle-check'],['journal','Journal','notebook-pen'],['note','Note','sticky-note']])+
     '<p class="hint" role="status" data-scan hidden></p>'+
     '<p class="hint" data-note-help hidden>Saved in Journal with the tag #saved-note.</p>'+
-    '<label class="review-title"><span class="sr-only">Title</span><input name="title" maxlength="160" placeholder="Add a title"></label>'+
+    '<label class="review-title"><span class="sr-only">Title</span><input spellcheck="true" name="title" maxlength="160" placeholder="Add a title"></label>'+
     '<div data-task-only>'+choicesRow('schedule','Schedule',[['','No date'],['plan','Plan for'],['due','Due by']])+'</div>'+
     '<section data-schedule hidden>'+
       '<div data-dates><strong id="review-prompt" data-prompt></strong>'+
@@ -27,10 +27,10 @@ export function captureReviewFields(file,installed){
       '<label hidden>Similar task<select data-duplicate></select><small class="hint" data-previous></small></label>'+
       (installed?'<label class="check-label"><input type="checkbox" name="calendar"> Review in Calendar after saving</label>':'')+
     '</section>'+
-    '<label hidden>Location in notes<input name="place" maxlength="600"></label>'+
+    '<label hidden>Location in notes<input spellcheck="false" autocorrect="off" autocapitalize="none" name="place" maxlength="600"></label>'+
     '<label class="check-label" hidden><input type="checkbox" name="includeLink"><span data-link></span></label>'+
     '<details class="task-disclosure" data-message open><summary>'+(image?'Text from image':'Message')+'</summary>'+
-      '<textarea aria-label="Message text" id="intake-body" name="body" rows="4" maxlength="40000" placeholder="Paste an email, link, or note"></textarea></details>'+
+      '<textarea spellcheck="true" aria-label="Message text" id="intake-body" name="body" rows="4" maxlength="40000" placeholder="Paste an email, link, or note"></textarea></details>'+
     '<div class="review-includes"><label class="check-label" hidden><input type="checkbox" name="includeText"> Include text in notes</label>'+
     (image?'<label class="check-label"><input type="checkbox" name="includeImage"> Attach original image</label>':file?'<p>'+escape(file.name)+'</p>':'')+'</div>'+
     '<input type="hidden" name="subject"><input type="hidden" name="reviewed"><input type="hidden" name="suggestion">'+

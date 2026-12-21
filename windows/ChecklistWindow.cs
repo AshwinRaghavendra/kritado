@@ -8,6 +8,7 @@ namespace Kritado {
     internal sealed class ChecklistWindow : Form {
         private enum WidgetMark { None, Add, Incomplete, Complete }
         private readonly FlowLayoutPanel body=new FlowLayoutPanel();
+        private readonly AppFonts fonts;
         private readonly Action add;
         private readonly Action<string> complete,open;
         private readonly ComboBox sources=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Widget source",Width=285};
@@ -16,8 +17,9 @@ namespace Kritado {
         private string signature;
         private bool hasSource;
 
-        internal ChecklistWindow(Action add,Action<string> complete,Action<string> open,Action<string> changeSource,Action openSource,
+        internal ChecklistWindow(AppFonts fonts,Action add,Action<string> complete,Action<string> open,Action<string> changeSource,Action openSource,
             bool showOverdue,Action<bool> changeOverdue) {
+            this.fonts=fonts;
             this.add=add;this.complete=complete;this.open=open;
             sources.SelectionChangeCommitted+=(s,e)=>{var selected=sources.SelectedItem as WidgetSource;if(selected!=null)changeSource(selected.Key);};
             Text="Kritado · Widget";TopMost=true;ShowInTaskbar=false;
@@ -36,6 +38,9 @@ namespace Kritado {
             actions.Controls.Add(addTask);actions.Controls.Add(openList);body.Controls.Add(actions);
             body.Controls.Add(rows);
             Controls.Add(body);
+            FontChanged+=(s,e)=>{
+                foreach(Control row in rows.Controls)if(row is Button)row.Font=fonts.ForText(row.Text);
+            };
         }
         internal void ClearPreview(){
             hasSource=false;
@@ -63,6 +68,7 @@ namespace Kritado {
                 foreach(var task in tasks) {
                     var button=Button(task.Title,()=>{if(task.Completed)open(task.Id);else complete(task.Id);},
                         task.Completed?WidgetMark.Complete:WidgetMark.Incomplete);
+                    button.Font=fonts.ForText(task.Title);
                     button.AccessibleName=(task.Completed?"Open ":"Complete ")+task.Title;
                     rows.Controls.Add(button);
                 }
@@ -101,10 +107,12 @@ namespace Kritado {
     }
 
     internal sealed class ReminderWindow : Form {
+        private readonly AppFonts fonts;
         private readonly Timer dismiss=new Timer{Interval=30000};
         private readonly ListBox items=new ListBox{AccessibleName="Due tasks",BorderStyle=BorderStyle.None,HorizontalScrollbar=true,IntegralHeight=false};
         protected override bool ShowWithoutActivation {get{return true;}}
-        internal ReminderWindow(List<Store.Reminder> due,Action<Store.Reminder> open,Action<Store.Reminder> snooze,Action<Store.Reminder> complete) {
+        internal ReminderWindow(AppFonts fonts,List<Store.Reminder> due,Action<Store.Reminder> open,Action<Store.Reminder> snooze,Action<Store.Reminder> complete) {
+            this.fonts=fonts;
             Text="Kritado reminder";TopMost=true;ShowInTaskbar=false;
             FormBorderStyle=FormBorderStyle.FixedToolWindow;StartPosition=FormStartPosition.Manual;
             var area=Screen.PrimaryScreen.WorkingArea;
@@ -112,11 +120,22 @@ namespace Kritado {
             ClientSize=new Size(367,height);Location=new Point(area.Right-385,area.Bottom-height-53);
             items.SetBounds(12,12,342,height-73);
             foreach(var task in due)items.Items.Add(task);
+            UpdateReminderFont();
+            FontChanged+=(s,e)=>UpdateReminderFont();
             items.SelectedIndex=0;
             items.DoubleClick+=(s,e)=>InvokeSelected(open);
             Controls.Add(items);
             Add("Open",12,open);Add("Snooze 10 min",114,snooze);Add("Complete",244,complete);
             dismiss.Tick+=(s,e)=>Close();dismiss.Start();
+        }
+        private void UpdateReminderFont(){
+            Font common=null;
+            foreach(Store.Reminder task in items.Items){
+                var face=fonts.ForText(task.Title);
+                if(face==null||common!=null&&face!=common){common=null;break;}
+                common=face;
+            }
+            items.Font=common;
         }
         private void Add(string name,int x,Action<Store.Reminder> run){
             var button=new Button{Text=name,Left=x,Top=ClientSize.Height-54,Width=104,Height=36};
@@ -134,15 +153,17 @@ namespace Kritado {
                 return;
             }
             items.Items.RemoveAt(index);
-            if(items.Items.Count==0)Close();
-            else items.SelectedIndex=Math.Min(index,items.Items.Count-1);
+            if(items.Items.Count==0){Close();return;}
+            UpdateReminderFont();
+            items.SelectedIndex=Math.Min(index,items.Items.Count-1);
         }
         internal void Reconcile(Store store,bool replacing){
             if(replacing){Close();return;}
             for(int i=items.Items.Count-1;i>=0;i--)
                 if(!store.CurrentReminder((Store.Reminder)items.Items[i]))items.Items.RemoveAt(i);
-            if(items.Items.Count==0)Close();
-            else if(items.SelectedIndex<0)items.SelectedIndex=0;
+            if(items.Items.Count==0){Close();return;}
+            UpdateReminderFont();
+            if(items.SelectedIndex<0)items.SelectedIndex=0;
         }
         protected override void Dispose(bool disposing){if(disposing)dismiss.Dispose();base.Dispose(disposing);}
     }

@@ -1,6 +1,6 @@
 Kritado bundled fonts
 
-Kritado distributes the following unmodified, upright fonts under
+Kritado distributes the following unmodified fonts under
 their original licences. The internal font names and copyright records are
 retained. The adjacent licence files are included in app builds.
 
@@ -32,6 +32,30 @@ Tiro Devanagari Sanskrit, regular (unmodified)
 SIL Open Font License 1.1 (TiroSanskrit-OFL.txt)
 Distributed file: TiroSanskrit.ttf
 Source: https://github.com/google/fonts/tree/main/ofl/tirodevanagarisanskrit
+
+Shobhika 1.050, regular
+Copyright (c) 2016 IIT Bombay (www.iitb.ac.in)
+SIL Open Font License 1.1 (Shobhika-OFL.txt)
+Distributed file: Shobhika.otf
+SHA-256: bde48974337ea665b930d956c26d0b3884f1bc0549769bfb7d82caa3e0af181f
+Source: https://github.com/Sandhi-IITBombay/Shobhika/releases/tag/v1.05
+Original filename: Shobhika-Regular.otf
+
+Noto Serif Kannada 2.005
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/kannada)
+SIL Open Font License 1.1 (NotoSerifKannada-OFL.txt)
+Distributed file: NotoSerifKannada.ttf
+SHA-256: 3d97c98dd59251a85fcc6e95edf9be02b60147e92486927390247f1cd4d5eb37
+Source: https://github.com/google/fonts/tree/main/ofl/notoserifkannada
+Original filename: NotoSerifKannada[wght].ttf
+
+Noto Serif Telugu 2.005
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/telugu)
+SIL Open Font License 1.1 (NotoSerifTelugu-OFL.txt)
+Distributed file: NotoSerifTelugu.ttf
+SHA-256: 32210d8d514d9aad43bf927fbd47c7e3066ee6a20c0258678f2ee45915012a26
+Source: https://github.com/google/fonts/tree/main/ofl/notoseriftelugu
+Original filename: NotoSerifTelugu[wght].ttf
 
 Cormorant Garamond 4.001, italic variable (unmodified)
 Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant).

@@ -39,6 +39,7 @@ namespace Kritado {
                         case ".css": mime="text/css; charset=utf-8"; break;
                         case ".svg": mime="image/svg+xml"; break;
                         case ".ttf": mime="font/ttf"; break;
+                        case ".otf": mime="font/otf"; break;
                         default: return null;
                     }
                     return new MemoryStream(bytes,false);

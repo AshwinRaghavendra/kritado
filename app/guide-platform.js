@@ -24,6 +24,13 @@ export const platformLessons = [
     ]
   },
   {
+    id: 'settings-spelling', title: 'Check spelling while you write',
+    steps: [
+      'While editing a task or journal entry, right-click an underlined word on a computer. On a phone, tap the word or look above the keyboard for suggestions.',
+      'If suggestions are missing, check the spelling and language settings on your device or keyboard. Kritado leaves tags, links and search terms alone.'
+    ]
+  },
+  {
     id: 'settings-planning', title: 'Set defaults for new tasks and unfinished plans', requires: ['tasks'],
     steps: [
       'Open Settings → Planning. Set First day of the week and Default list for Quick Add. Under Unfinished plans, choose whether to show missed plans, move them to today or hide them from Today.',
@@ -248,6 +255,8 @@ export const platformLessons = [
     id: 'workspace-sync', title: 'Sync your workspace across devices', requires: ['sync'],
     steps: [
       'Open Settings → Workspace sync. Use OneDrive across platforms or Google Drive where available on Windows and Android. Choose the same provider and account on both devices. Your cloud account stores your encrypted data and recovery key.',
+      'Check the example alert before you connect. Turn on Hide task titles in reminder notifications on each device where you want generic reminders.',
+      'If Sync paused appears above your workspace, choose Review changes. To protect both copies before resolving a conflict, pause and save a protected backup on each device first.',
       'Update Kritado on every device before you start. If sync pauses after you move a list or attach a large file, check that all devices are up to date. Choose Sync now and confirm, or Cancel to keep the changes local for now.',
       'When creating a workspace, choose Include supported attachments to sync photos, recordings and PDFs. If you choose UTF-8 text attachments only, other files stay on the device where you added them.',
       'Under Sync on this device, choose how often to sync. The automatic option sends saved edits and checks for changes every 15 seconds while Kritado is open and online. You can also choose every minute, every five minutes or only when you select Sync now.',
@@ -291,7 +300,7 @@ export const platformLessons = [
     id: 'backup-reminder', title: 'Get a reminder to export a backup', requires: ['tasks', 'native'],
     steps: [
       'In Settings → Backups and imports, find “Remind me to export” and choose Weekly, Every 30 days or Every 90 days. Choose Save settings.',
-      'When the reminder appears in Today, export a backup or choose Tomorrow to postpone it.'
+      'The interval syncs. Each device shows its own next reminder date in Backups and imports. When the reminder appears in Today, export a backup or choose Tomorrow to postpone it.'
     ]
   },
   {

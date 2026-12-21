@@ -83,7 +83,7 @@ final class ShareViewController: SLComposeServiceViewController {
                         if provider.hasItemConformingToTypeIdentifier(type) { raw = try await file(provider,type,limit: 2097152) }
                         else if let suppliedURL { raw = try ShareInbox.readFile(suppliedURL, limit: 2097152, requireScope: true) }
                         else { throw ShareInboxError(message: "The source could not provide the file.") }
-                        guard let text = String(data: raw, encoding: .utf8) else { throw ShareInboxError(message:"Share a UTF-8 calendar or email file.") }
+                        guard let text = String(data: raw, encoding: .utf8) else { throw ShareInboxError(message:"Share a UTF-8 text, calendar or email file.") }
                         envelope["mime"] = mime; envelope["text"] = text
                     } else {
                         let proposed = ((suppliedURL?.lastPathComponent ?? provider.suggestedName ?? "Shared file") as NSString).lastPathComponent
@@ -102,7 +102,11 @@ final class ShareViewController: SLComposeServiceViewController {
                     let text = try await string(provider,type.identifier)
                     envelope["text"] = text
                     envelope["mime"] = type == .html ? "text/html" : "text/plain"
-                    if !comment.isEmpty && comment != text { envelope["comment"] = comment }
+                }
+                // The shared parser decodes mail before merging the comment. Calendar data stays intact.
+                if !comment.isEmpty, let text = envelope["text"] as? String,
+                   comment != text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    envelope["comment"] = comment
                 }
                 try ShareInbox.save(envelope,id:id)
                 extensionContext?.completeRequest(returningItems:nil)

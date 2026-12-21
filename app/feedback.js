@@ -82,10 +82,10 @@ export function finishCompletion(button,render,mobileHaptics,cue){
   row.classList.add('finishing');
   button.setAttribute('aria-disabled','true');
   mark.innerHTML=check;
-  // Keep the completed row for one stroke. A newer render always wins.
+  // A search refresh can detach the button without updating the agenda.
+  // Skip only when a newer full render already reflected this completion.
   setTimeout(()=>{
-    if(!button.isConnected)return;
-    render();
+    if(render()===false)return;
     if(wasOpen&&!ring.hidden&&ring.dataset.open==='0'){
       ring.classList.add('list-finished');
       setTimeout(()=>ring.classList.remove('list-finished'),550);

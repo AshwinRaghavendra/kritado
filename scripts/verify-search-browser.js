@@ -22,6 +22,18 @@ export default async page=>{
   await action('search').click();
   assert(!await el('#search-in-journal').isVisible());
   assert(!await el('#save-search').isVisible());
+  await el('#search-field').fill('walk');
+  await action('search-elsewhere').waitFor();
+  assert((await el('#search-status').boundingBox()).y<(await action('search-elsewhere').boundingBox()).y);
+  assert.equal(await el('#journal-search-results .journal-result').count(),0);
+  await action('search-elsewhere').click();
+  assert.equal(await el('#journal-query').inputValue(),'walk');
+  await el('#journal-search-results [data-id="j:walk"]').waitFor();
+  await el('#journal-query').fill('supplies');
+  await action('search-elsewhere').click();
+  await el('#search-results [data-id=supplies]').first().waitFor();
+  assert.equal(await el('#search-field').inputValue(),'supplies');
+  await el('#search-field').fill('');
   await both.click();
   assert(!await el('#journal-search-results').isVisible());
   await el('#search-field').fill('garden');
@@ -73,6 +85,9 @@ export default async page=>{
     await action('search').click();
     assert.equal(await both.count(),0);
     assert.equal(await el('#search-in-'+home).count(),1);
+    await el('#search-in-'+home+' input[type=search]').first().fill('missing');
+    await page.getByText(home==='journal'?'0 entries':'No matching tasks.',{exact:true}).first().waitFor();
+    assert.equal(await el('[data-action=search-elsewhere]').count(),0);
     if(home==='journal'){
       await el('#journal-query').fill('Private');
       await el('#journal-search-results [data-id="j:walk"]').waitFor();

@@ -1,9 +1,32 @@
 name: Source checks
-on: [push, pull_request]
+on:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: source-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The PR merge commit and both parents, including the exact base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        name: Select checks for the entire pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/source-scope.mjs >> "$GITHUB_OUTPUT"
   windows-build:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -14,51 +37,91 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Reuse checksum-verified Windows packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/deps/*.nupkg
+          key: windows-packages-${{ runner.arch }}-${{ hashFiles('scripts/build.mjs', 'scripts/version.mjs', 'scripts/windows-auth-packages.json') }}
       - name: Compile the unsigned Windows test application
         run: npm run build:windows -- --test
       - name: Exercise native SQLite, widget, protection and reminder logic
         run: node scripts/check-windows-workspace.mjs
   check:
-    needs: windows-build
+    needs: [scope, windows-build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
-      - name: Require a successful Windows build
-        if: needs.windows-build.result != 'success'
+      - name: Require a valid scope and the appropriate Windows result
+        if: >-
+          needs.scope.result != 'success' ||
+          !((needs.scope.outputs.mode == 'docs' && needs.windows-build.result == 'skipped') ||
+            (needs.scope.outputs.mode == 'full' && needs.windows-build.result == 'success'))
         run: exit 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Reuse the pinned scanner archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gitleaks_8.30.1_linux_x64.tar.gz
+          key: gitleaks-8.30.1-linux-x64
       - name: Check Git history for exposed secrets
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           archive=gitleaks_8.30.1_linux_x64.tar.gz
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+          test -f "$archive" || curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive" -o "$archive"
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
           tar -xzf "$archive" gitleaks
           ./gitleaks git --redact=100 --log-opts=--all "$GITHUB_WORKSPACE"
       - name: Verify the Android Gradle wrapper
+        if: needs.scope.outputs.mode == 'full'
         run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           package-manager-cache: false
+          cache: ${{ needs.scope.outputs.mode == 'full' && 'npm' || '' }}
+      - name: Validate documentation, example files and repository boundaries
+        if: needs.scope.outputs.mode == 'docs'
+        run: node --test scripts/verify-guide-examples.mjs scripts/verify-documentation.mjs scripts/verify-source-tree.mjs
       - name: Run offline regression and source tree checks
+        if: needs.scope.outputs.mode == 'full'
         run: npm test
+      - name: Reuse Chromium for the locked Playwright version
+        if: needs.scope.outputs.mode == 'full'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-ubuntu24-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - name: Install pinned browser test tools
+        if: needs.scope.outputs.mode == 'full'
         run: |
           npm ci --ignore-scripts
           npx --no-install playwright-core install --with-deps chromium
       - name: Exercise the shared application in Chromium
+        if: needs.scope.outputs.mode == 'full'
         run: npm run test:browser
+      - name: Reuse Gradle dependencies and verified OCR inputs
+        if: needs.scope.outputs.mode == 'full'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+            .build/deps/*.aar
+            .build/deps/*.traineddata
+          key: android-ubuntu24-${{ runner.arch }}-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties', 'scripts/build.mjs') }}
       - name: Check release dependencies for published advisories
+        if: needs.scope.outputs.mode == 'full'
         run: npm run audit:release
       - name: Validate the unsigned Android bundle with the Play adapter
+        if: needs.scope.outputs.mode == 'full'
         run: npm run build:android -- --store
       - name: Round-trip a large synthetic workspace
+        if: needs.scope.outputs.mode == 'full'
         run: node scripts/check-media-library.mjs

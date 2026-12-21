@@ -39,7 +39,9 @@ Open **Settings → Appearance**. The preview at the top shows how your changes 
 
 ### Make text easier to read
 
-All four fonts work offline. **Ubuntu Sans** is the default. Try **Atkinson Hyperlegible Next** to distinguish similar letters, **Noto Serif** for serif text or **Tiro Devanagari Sanskrit** for Devanagari. Reopen **Font** to change your choice independently of the color theme.
+All four font choices work offline. **Ubuntu Sans** is the default. Try **Atkinson Hyperlegible Next** to distinguish similar letters, **Noto Serif** for serif text or **Tiro Devanagari Sanskrit** for a traditional book style. You can change the font independently of the color theme.
+
+Kritado automatically uses **Shobhika** for Devanagari, **Noto Serif Kannada** for Kannada and **Noto Serif Telugu** for Telugu. You can mix scripts in one title or paragraph. Kritado matches their size to your chosen English font. Turn on **Larger text** to enlarge them together. The fonts work offline and don't change your saved text.
 
 ![Font picker listing all four offline fonts and showing the current selection](../screenshots/settings/font.png)
 
@@ -48,6 +50,12 @@ All four fonts work offline. **Ubuntu Sans** is the default. Try **Atkinson Hype
 - **List colors on calendar** shows each task in its list’s color. Turn it off to hide these marks in Calendar without changing the list colors.
 
 Choose **Save settings** to keep your changes.
+
+### Check spelling while you write
+
+Kritado uses the spelling tools available on your device. While editing a task or journal entry, right-click an underlined word on a computer. On a phone, tap the word or look above the keyboard for suggestions.
+
+If you don’t see suggestions, check that spelling is enabled for the language you’re using in your device or keyboard settings. Kritado skips spell checking in search fields, tags, web addresses and passwords.
 
 ## Planning and Quick Add
 
@@ -88,7 +96,7 @@ Check off a task in Kritado. Once it’s saved, the check mark and progress ring
 
 In **Settings → Reminders**, choose when you receive alerts and whether they show task titles. You can preview the settings in the browser demo. Install Kritado to receive notifications.
 
-1. Turn on **Hide task titles in reminder notifications** for a generic alert on this device. With it off, the task title can appear on the lock screen.
+1. Turn on **Hide task titles in reminder notifications** for a generic “Task reminder” alert. With it off, the task title can appear on the lock screen. This choice stays on this device. You can also preview it in **Workspace sync** when connecting a new device.
 2. Set both **Quiet hours start** and **Quiet hours end**. For example, a start of 10 PM and an end of 7 AM delay overnight reminders until morning. Clear both times or set matching times to turn quiet hours off.
 3. For a longer break, set **Pause reminders through** to the last day away. Reminders resume the next day. Clear the date to resume sooner.
 4. Choose **Save settings**. In the installed app, reopen **Reminders → Check reminders**, respond to any permission request and read the status. Test with a task that has a future reminder.

@@ -32,7 +32,7 @@ function permissionForm(data,info){
     .map(e=>({id:e.id,name:e.day+' · '+(e.title||previewSlice(e.body,0,60)||'Untitled')}));
   return '<form id="assistant-permissions" class="assistant-panel">'+
     (info.system?note('This permission applies to '+info.system+' on this device.'):
-      '<div><label>Connection name<input required name="label" maxlength="48" placeholder="e.g. Codex"></label>'+note('Shown on updates and in recent changes. Use a different name for each client.')+'</div>')+
+      '<div><label>Connection name<input spellcheck="false" autocorrect="off" autocapitalize="none" required name="label" maxlength="48" placeholder="e.g. Codex"></label>'+note('Shown on updates and in recent changes. Use a different name for each client.')+'</div>')+
     choose('listId','Task list',lists,'Read tasks, notes and steps in this list.')+
     '<div data-if="listId" hidden>'+toggle('add','Add tasks','Create tasks in this list, including reminders you request.')+
     toggle('edit','Plan and complete','Reschedule plans and complete tasks, including repeating ones.')+'</div>'+
@@ -166,7 +166,7 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
       if(key==='config'){
         showDetail('<div class="assistant-panel"><label>Client<select id="assistant-format">'+formats.map(name=>'<option>'+name+'</option>').join('')+'</select></label>'+
           (info.mac?'<p id="mac-client-hint" class="hint"></p>':note('Use your personal config. Run command examples in PowerShell. Never commit this to a shared project.'))+
-          '<textarea id="assistant-config" rows="7" readonly aria-label="Client configuration"></textarea>'+
+          '<textarea spellcheck="false" autocorrect="off" autocapitalize="none" id="assistant-config" rows="7" readonly aria-label="Client configuration"></textarea>'+
           '<div class="form-actions">'+action('cancel','Back')+action('copy','Copy','','primary')+'</div></div>');
         const select=$('assistant-format');
         select.onchange=()=>{

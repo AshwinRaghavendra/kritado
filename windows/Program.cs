@@ -74,6 +74,7 @@ namespace Kritado {
         private readonly WebView2 web=new WebView2();
         private readonly NotifyIcon tray=new NotifyIcon();
         private readonly Timer timer=new Timer{Interval=3000};
+        private readonly Timer widgetTimer=new Timer();
         private readonly Store store;
         private ChecklistShare checklistShare;
 #if TESTING
@@ -96,7 +97,7 @@ namespace Kritado {
         private ReminderWindow reminderWindow;
         private ChecklistWindow checklist;
         private readonly StickyJournalWindows stickyNotes;
-        private DateTime widgetDay;
+        private DateTime widgetAsOf,widgetRefreshAt;
         private readonly string widgetPreference;
         private string widgetSource="today";
         private bool widgetShowOverdue=true;
@@ -133,7 +134,7 @@ namespace Kritado {
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;
             store=new Store(Path.Combine(profile,"kritado.sqlite3"));
             assistants=new AssistantBridge(this,store,profile,Emit,()=>!ready||working||exiting||signingIn);
-            stickyNotes=new StickyJournalWindows(store,this,id=>{Reveal();Emit(new{@event=id==""?"showJournalTag":"showJournalEntry",id=id});});
+            stickyNotes=new StickyJournalWindows(appFonts,store,this,id=>{Reveal();Emit(new{@event=id==""?"showJournalTag":"showJournalEntry",id=id});});
             Font=appFonts.For(store.FontPreference());
             widgetPreference=Path.Combine(profile,"widget-source.txt");
             try{
@@ -156,6 +157,7 @@ namespace Kritado {
             tray.DoubleClick+=(s,e)=>Reveal();
             tray.BalloonTipClicked+=(s,e)=>{Reveal();if(latestFocus)Emit(new{@event="openFocus"});else if(latestReminder!=null)Emit(new{@event="showTask",id=latestReminder});};
             timer.Tick+=CheckReminders;
+            widgetTimer.Tick+=(s,e)=>{widgetTimer.Stop();RefreshWidget();};
             Shown+=(s,e)=>{
                 if(wakeOnly){Hide();ShowInTaskbar=true;timer.Start();CheckReminders(this,EventArgs.Empty);return;}
 #if !TESTING
@@ -177,7 +179,7 @@ namespace Kritado {
             };
             FormClosed+=(s,e)=>{
                 assistants.Dispose();
-                timer.Stop();if(checklist!=null)checklist.Dispose();if(reminderWindow!=null)reminderWindow.Dispose();
+                timer.Stop();widgetTimer.Dispose();if(checklist!=null)checklist.Dispose();if(reminderWindow!=null)reminderWindow.Dispose();
                 stickyNotes.Dispose();
                 if(checklistShare!=null)checklistShare.Dispose();
                 tray.Dispose();store.Dispose();
@@ -226,6 +228,30 @@ namespace Kritado {
             webStarting=true;OpenWebView(workspaceProfile);
         }
         private void Reveal(){EnsureWorkspace();Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();}
+        // Retain native commands so the WebView handles dictionary suggestions,
+        // clipboard permissions and undo. Never inspect the user's selection.
+        private static readonly HashSet<string> EditingCommands=new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "spellCheck", "undo", "redo", "cut", "copy", "paste", "pasteAndMatchStyle", "pasteAsPlainText", "selectAll"
+        };
+        private static void EditingMenu(object sender, CoreWebView2ContextMenuRequestedEventArgs args){
+            args.Handled=true;
+            var target=args.ContextMenuTarget;
+            // WebView2 can report IsRequestedForMainFrame=false on the app page.
+            // Check both URLs directly. Frame navigation is also blocked below.
+            if(target.PageUri!=Origin||target.FrameUri!=Origin||(!target.IsEditable&&!target.HasSelection))return;
+            var items=args.MenuItems;
+            // Keep a single native separator between surviving groups.
+            bool hasCommand=false;
+            for(int i=items.Count-1;i>=0;i--){
+                var item=items[i];
+                if(item.Kind==CoreWebView2ContextMenuItemKind.Command&&
+                    (target.IsEditable?EditingCommands.Contains(item.Name):item.Name=="copy"))hasCommand=true;
+                else if(item.Kind==CoreWebView2ContextMenuItemKind.Separator&&hasCommand)hasCommand=false;
+                else items.RemoveAt(i);
+            }
+            if(items.Count>0&&!hasCommand)items.RemoveAt(0);
+            args.Handled=items.Count==0;
+        }
         private async void OpenWebView(string profile){
             try{
                 var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(profile,"browser"));
@@ -254,7 +280,8 @@ namespace Kritado {
                 };
                 core.Settings.AreHostObjectsAllowed=false;
                 core.Settings.AreDevToolsEnabled=false;
-                core.Settings.AreDefaultContextMenusEnabled=false;
+                core.ContextMenuRequested+=EditingMenu;
+                core.Settings.AreDefaultContextMenusEnabled=true;
                 core.Settings.IsStatusBarEnabled=false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled=false;
                 core.WebMessageReceived+=OnMessage;
@@ -277,10 +304,11 @@ namespace Kritado {
                 else {checklist.Show();RefreshWidget();}
                 return;
             }
-            checklist=new ChecklistWindow(()=>{Reveal();Emit(new{@event="quickAdd"});},id=>Emit(new{@event="completeTask",id=id}),
+            checklist=new ChecklistWindow(appFonts,()=>{Reveal();Emit(new{@event="quickAdd"});},id=>Emit(new{@event="completeTask",id=id}),
                 id=>{Reveal();Emit(new{@event="showTask",id=id});},ChangeWidgetSource,
                 ()=>{Reveal();Emit(new{@event="openWidget",source=widgetSource});},widgetShowOverdue,
                 show=>{widgetShowOverdue=show;ChangeWidgetSource(widgetSource);}){Font=Font,Icon=Icon};
+            checklist.VisibleChanged+=(s,e)=>{if(!checklist.Visible)widgetTimer.Stop();};
             checklist.Show();RefreshWidget();
         }
         private void ChangeWidgetSource(string source){
@@ -292,12 +320,21 @@ namespace Kritado {
         private async void RefreshWidget(){
             if(checklist!=null&&!checklist.IsDisposed&&checklist.Visible){
                 try{
-                    widgetDay=DateTime.Today;
+                    widgetTimer.Stop();
+                    widgetAsOf=DateTime.Now;
+                    widgetRefreshAt=widgetAsOf.Date.AddDays(1);
                     int revision=++widgetRevision;
                     string selected=widgetSource;
                     bool showOverdue=widgetShowOverdue;
                     var rows=await Task.Run(()=>store.WidgetTasks(selected,showOverdue,()=>widgetRevision!=revision));
-                    if(revision==widgetRevision&&!IsDisposed&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible)checklist.ShowTasks(rows);
+                    if(revision==widgetRevision&&!IsDisposed&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible){
+                        checklist.ShowTasks(rows);
+                        widgetRefreshAt=rows.RefreshAt;
+                        // A separate one-shot timer leaves the next reminder wake-up untouched.
+                        double delay=(widgetRefreshAt-DateTime.Now).TotalMilliseconds+100;
+                        widgetTimer.Interval=(int)Math.Max(1000,Math.Min(86400000,delay));
+                        widgetTimer.Start();
+                    }
                 }
                 catch(IOException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
             }
@@ -309,7 +346,9 @@ namespace Kritado {
             await reminderGate.WaitAsync();
             try{
                 if(IsDisposed)return;
-                if(widgetDay!=DateTime.Today)RefreshWidget();
+                // Catch a clock change or resume from sleep before the widget timer fires.
+                var now=DateTime.Now;
+                if(now<widgetAsOf||now>=widgetRefreshAt)RefreshWidget();
 #if TESTING
                 if(!presentTestReminders){timer.Interval=60000;return;}
 #endif
@@ -330,7 +369,7 @@ namespace Kritado {
                 string title=reminders.Count==1?"Task reminder":reminders.Count+" task reminders";
                 // The tray history cannot be revoked. Keep names only in the app-owned popup.
                 tray.ShowBalloonTip(7000,title,"Open Kritado to review",ToolTipIcon.Info);
-                reminderWindow=new ReminderWindow(reminders,task=>{if(store.CurrentReminder(task)){Reveal();Emit(new{@event="showTask",id=task.Id});}},
+                reminderWindow=new ReminderWindow(appFonts,reminders,task=>{if(store.CurrentReminder(task)){Reveal();Emit(new{@event="showTask",id=task.Id});}},
                     task=>{store.Snooze(task);timer.Interval=1000;},
                     task=>{
                         if(!store.QueueCompletion(task))return;

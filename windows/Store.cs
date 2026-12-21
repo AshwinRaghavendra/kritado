@@ -442,12 +442,13 @@ namespace Kritado {
             }
             var source=sources.Find(option=>option.Key==sourceKey);
             var tasks=new List<Reminder>();
-            var result=new WidgetData{Sources=sources,Selected=source==null?"":source.Key,Tasks=tasks};
+            // Use one local minute for all pages, even across midnight.
+            var now=DateTime.Now;
+            var result=new WidgetData{Sources=sources,Selected=source==null?"":source.Key,Tasks=tasks,RefreshAt=now.Date.AddDays(1)};
             if(source==null)return result;
             const int rowLimit=12;
-            var date=DateTime.Today;
-            string today=date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-            string nextWeek=date.AddDays(7).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+            string minute=Minute(now),today=minute.Substring(0,10),time=minute.Substring(11);
+            string nextWeek=now.AddDays(7).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
             // Decrypt small pages away from the writer lock. A newer refresh supersedes this one.
             var reader=Json();
             string last="";
@@ -457,21 +458,28 @@ namespace Kritado {
                     if(disposed||cancelled!=null&&cancelled())return result;
                     rows=Query("SELECT id,payload FROM records WHERE kind='task' AND id>? ORDER BY id LIMIT 64",last);
                 }
-                if(rows.Count==0)return result;
+                if(rows.Count==0)break;
                 foreach(var row in rows){
                     last=row[0];
                     var task=Object(reader.DeserializeObject(LocalProtection.Decrypt(row[1])));
                     if(Number(task,"deleted")!=0||Number(task,"skipped")!=0)continue;
                     bool done=Number(task,"completed")!=0;
-                    if(!source.Matches(task,lists,today,nextWeek,done,showOverdue))continue;
+                    if(!source.Matches(task,lists,today,time,nextWeek,done,showOverdue))continue;
                     var item=new Reminder{Id=Read(task,"id"),Title=Read(task,"title"),Completed=done,Priority=Flag(task,"priority"),
-                        Due=Read(task,"due"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
+                        Due=Read(task,"due"),DueTime=Read(task,"dueTime"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
                     var index=tasks.FindIndex(existing=>CompareWidgetTasks(item,existing)<0);
                     if(index<0&&tasks.Count<rowLimit)tasks.Add(item);
                     else if(index>=0)tasks.Insert(index,item);
                     if(tasks.Count>rowLimit)tasks.RemoveAt(rowLimit);
                 }
             }
+            // A visible deadline becomes overdue at the start of the following minute.
+            if(source.Key=="today"&&!showOverdue)foreach(var task in tasks){
+                DateTime due;
+                if(task.Due==today&&DateTimeAt(today+"T"+task.DueTime,out due)&&due.AddMinutes(1)<result.RefreshAt)
+                    result.RefreshAt=due.AddMinutes(1);
+            }
+            return result;
         }
         private static int CompareWidgetTasks(Reminder a,Reminder b){
             int result=a.Completed.CompareTo(b.Completed);
@@ -484,6 +492,7 @@ namespace Kritado {
             internal List<WidgetSource> Sources;
             internal List<Reminder> Tasks;
             internal string Selected;
+            internal DateTime RefreshAt;
         }
         internal long AttachmentSize() {
             lock(mutex) return Int64.Parse(Query("SELECT coalesce(sum(contentSize),0) FROM records WHERE kind='attachment'")[0][0]);
@@ -600,7 +609,7 @@ namespace Kritado {
             return start<end?now>=start&&now<end:now>=start||now<end;
         }
         internal sealed class Reminder {
-            internal string Id,Title,Due,Origin;
+            internal string Id,Title,Due,DueTime,Origin;
             internal bool Completed,Priority,Picked,Hidden;
             internal double Created;
             public override string ToString(){return Title;}

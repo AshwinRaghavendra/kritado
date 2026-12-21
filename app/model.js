@@ -98,7 +98,7 @@ export function undoTaskChange(before,after,current) {
 // Earlier workspace formats omit empty optional fields, and native stores may reorder keys.
 export function disposableOccurrence(expected,tasks,journals) {
   const current=tasks.get(expected.id);
-  const defaults={dailySelection:'',calendarStart:null};
+  const defaults={dailySelection:'',calendarStart:null,completedLocal:null};
   if(!current||!sameValue({...defaults,...current},{...defaults,...expected}))return false;
   for(const task of tasks.values())if(task.parentId===current.id)return false;
   for(const entry of journals.values())if(entry.taskIds?.includes(current.id))return false;
@@ -373,11 +373,17 @@ function oneEdit(a,b) {
 }
 export const hasTaskReference = query => /\p{N}/u.test(query);
 export function matches(task, query, listName = '') {
+  return taskMatcher(query)(task,listName);
+}
+export function taskMatcher(query) {
+  const terms = normalize(query.trim()).split(/\s+/).map(value=>({value,reference:hasTaskReference(value)}));
+  return (task,listName='')=>matchesTerms(task,listName,terms);
+}
+function matchesTerms(task,listName,terms) {
   const text = normalize([task.title, listName, task.notes, ...task.tags, ...task.steps.map(s => s.text)].join(' '));
-  const terms = normalize(query.trim()).split(/\s+/);
   let words, identifiers;
-  return terms.every(term => {
-    if(hasTaskReference(term)){
+  return terms.every(({value:term,reference}) => {
+    if(reference){
       identifiers??=new Set(text.match(/[\p{L}\p{M}\p{N}_-]+/gu));
       if(/^[\p{L}\p{M}\p{N}_-]+$/u.test(term))return identifiers.has(term);
       return text.includes(term);

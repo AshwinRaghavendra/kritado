@@ -1,4 +1,4 @@
-import {$,escape} from './ui.js';
+import {$,escape,composing} from './ui.js';
 
 // Device-only view state. Never store search terms, titles or entry contents.
 export function createBookNavigation({render,selectChapter}){
@@ -99,7 +99,7 @@ export function createBookNavigation({render,selectChapter}){
     if(event.target.id==='book-pages'&&wide.matches)rememberList();
   },true);
   host.addEventListener('keydown',event=>{
-    if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+    if(composing(event)||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
     const field=event.target.id==='book-search';
     const row=event.target.closest('.book-chapters .book-chapter');
     if(field&&event.key==='Escape'&&query){

@@ -1,5 +1,13 @@
 import {mediaParts,mediaToken} from './journal-media.js';
 
+// For WebViews without field-sizing. Reuse this after late font swaps as
+// line wrapping can change even when the editor width stays the same.
+export function fitTextField(field){
+  if(!field.getClientRects().length)return;
+  field.style.height='auto';
+  field.style.height=field.scrollHeight+'px';
+}
+
 // Text edits and formatting operate only inside the selected paragraph. Keep
 // attachment markers on their own lines, even when Select all includes a break.
 function joinSegments(field,text=field.value){
@@ -50,23 +58,21 @@ export function focusMediaCaret(master){
 }
 
 // Each editable run remains a native textarea, including its IME and selection.
-export function showMediaEditor(card,entry,editing,renderTile,observe,update) {
+export function showMediaEditor(card,entry,editing,renderTile,observe,update,parts) {
   const master=card.querySelector('.journal-text'), host=card.querySelector('.journal-segments');
-  const parts=editing?mediaParts(entry.body,entry.attachments):[];
-  const hasMedia=parts.some(part=>part.id);
+  const hasMedia=editing&&parts.some(part=>part.id);
   master.parentElement.hidden=!editing||hasMedia;
   host.hidden=!hasMedia;
   if(!hasMedia){host.replaceChildren();delete host.dataset.body;delete host.selectedField;return;}
   // A fixed height from the previous orientation clips text on narrow screens.
   // Use native content sizing where possible and measure only on older WebViews.
-  const fit=field=>{field.style.height='auto';field.style.height=field.scrollHeight+'px';};
   const legacy=!CSS.supports('field-sizing','content');
   if(legacy&&!host.resizeObserver){
     let width=0;
     host.resizeObserver=new ResizeObserver(([{contentRect}])=>{
       if(width===contentRect.width)return;
       width=contentRect.width;
-      host.querySelectorAll('textarea').forEach(fit);
+      host.querySelectorAll('textarea').forEach(fitTextField);
     });
     host.resizeObserver.observe(host);
   }
@@ -92,9 +98,11 @@ export function showMediaEditor(card,entry,editing,renderTile,observe,update) {
     }
     const field=document.createElement('textarea');field.value=part.text;field.rows=1;
     field.className='journal-segment';field.maxLength=master.maxLength;field.setAttribute('aria-label','Entry paragraph');
-    field.setAttribute('aria-describedby',master.getAttribute('aria-describedby'));
+    for(const name of ['aria-describedby','spellcheck','autocapitalize','enterkeyhint']){
+      if(master.hasAttribute(name))field.setAttribute(name,master.getAttribute(name));
+    }
     for(const event of ['select','focus','keyup','pointerup'])field.addEventListener(event,()=>stitch(field,false));
-    field.addEventListener('input',()=>{if(legacy)fit(field);stitch(field,true);});
-    host.append(field);if(legacy)requestAnimationFrame(()=>fit(field));
+    field.addEventListener('input',()=>{if(legacy)fitTextField(field);stitch(field,true);});
+    host.append(field);if(legacy)requestAnimationFrame(()=>fitTextField(field));
   }
 }

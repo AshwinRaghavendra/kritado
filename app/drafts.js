@@ -53,6 +53,9 @@ export function journalDraftSnapshot(pending) {
     entry:{id,day,type,created,updated,createdZone,body,title,formatted,tags,taskIds,attachments,bookOnly,targetBookId},
     wasSaved:pending.wasSaved,body:pending.body,title:pending.title,formatted:pending.formatted,
     metadata:pending.metadata,stagedFiles:pending.stagedFiles,
+    // Undo can match the old baseline while still differing from a synced edit.
+    ...(Array.isArray(pending.conflicts)&&pending.conflicts.length?
+      {conflicts:['body','title','formatted'].filter(key=>pending.conflicts.includes(key))}:{}),
     // Only a pending remote deletion needs its own bounded copy of history.
     ...(Array.isArray(pending.preservedHistory)?{preservedHistory:journalHistory(pending.preservedHistory)}:{})
   };

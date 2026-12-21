@@ -81,7 +81,7 @@ export function openItemRestore(records,{data,dialog,back,sheetHeader,work,commi
   }
   let query='',limit=40;
   function picker(){
-    dialog(sheetHeader('Recover one item')+'<label>Search backup<input id="recover-query" type="search" maxlength="200"></label>'+
+    dialog(sheetHeader('Recover one item')+'<label>Search backup<input spellcheck="false" autocorrect="off" autocapitalize="none" id="recover-query" type="search" maxlength="200"></label>'+
       '<div id="recover-results" class="journal-results"></div><button class="quiet" id="recover-more">Show more</button>'+formError(),'recover-query');
     const input=$('recover-query'),results=$('recover-results');
     input.value=query;

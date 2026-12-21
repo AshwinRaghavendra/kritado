@@ -151,6 +151,8 @@ final class Store {
         try execute("CREATE INDEX IF NOT EXISTS tag_widget_order ON tag_widget_entries(day,created,id)")
         try prepareSync()
         try prepareLocalSyncIdentity(beside: folder)
+        // Protected previews may be unavailable at launch. A later list write retries migration.
+        try? migrateListWidgets()
     }
     deinit { sqlite3_close(db) }
 
@@ -263,6 +265,22 @@ final class Store {
         AND coalesce(json_extract(payload,'$.deleted'),0)=0 AND coalesce(json_extract(payload,'$.skipped'),0)=0
         """
     private static let widgetOrder = "coalesce(nullif(json_extract(payload,'$.rank'),0),2147483647),coalesce(json_extract(payload,'$.created'),0),id"
+    private func migrateListWidgets() throws {
+        guard try !syncRows("SELECT 1 FROM sqlite_master WHERE name='widget_order'").isEmpty,
+              try attachSticky() else { return }
+        defer { try? execute("DETACH DATABASE sticky") }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let changes = try prepareListWidgets()
+            if changes.permitted.isEmpty { try dropWidgetIndexes() }
+            let changed = try refreshListWidgets(changes.touched)
+            try execute("COMMIT")
+            if changed { reloadListWidgets() }
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
     private func prepareListWidgets(touched: Set<String> = []) throws -> (permitted: Set<String>, touched: Set<String>) {
         var permitted = Set<String>()
         var refresh = touched
@@ -272,26 +290,74 @@ final class Store {
             permitted.insert(row[0])
             if row[1] == "1" { refresh.insert(row[0]) }
         }
-        guard !permitted.isEmpty, try syncRows("SELECT 1 FROM sqlite_master WHERE name='widget_order'").isEmpty else {
+        guard !permitted.isEmpty, try syncRows("SELECT 1 FROM sqlite_master WHERE name='widget_tree_order'").isEmpty else {
             return (permitted, refresh)
         }
-        // The first grant or task write after upgrade must migrate every legacy preview
-        // in the same transaction that creates the manual-order index.
-        try execute("CREATE INDEX IF NOT EXISTS widget_order ON records(json_extract(payload,'$.listId'),\(Self.widgetOrder)) WHERE \(Self.widgetOpen)")
+        // Recompute every legacy preview in the same transaction that replaces the flat index.
+        try execute("DROP INDEX IF EXISTS widget_order")
+        try execute("""
+            CREATE INDEX IF NOT EXISTS widget_tree_order ON records(json_extract(payload,'$.listId'),\(Self.widgetOrder),
+                json_extract(payload,'$.section'),json_extract(payload,'$.parentId')) WHERE \(Self.widgetOpen)
+            """)
         return (permitted, permitted)
+    }
+    private func dropWidgetIndexes() throws {
+        try execute("DROP INDEX IF EXISTS widget_order")
+        try execute("DROP INDEX IF EXISTS widget_tree_order")
     }
     private func retireWidgetIndexIfUnused() throws {
         if try syncRows("SELECT 1 FROM sticky.task_lists LIMIT 1").isEmpty {
-            try execute("DROP INDEX IF EXISTS widget_order")
+            try dropWidgetIndexes()
         }
     }
-    private func widgetTasks(_ listID: String) throws -> [[String]] {
-        try syncRows("""
-            SELECT id, substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120),
-                   coalesce(json_extract(payload,'$.created'),0)
+    private func widgetTasks(_ listID: String, limit: Int = 5) throws -> [[String]] {
+        // Older lists store each label directly and use it as the section ID.
+        let sections = try syncRows("""
+            SELECT CASE s.type WHEN 'text' THEN s.value WHEN 'object' THEN json_extract(s.value,'$.id') END
+            FROM records AS r, json_each(r.payload,'$.sections') AS s
+            WHERE r.kind='list' AND r.id=? ORDER BY s.key
+            """, [listID]).map { $0[0].trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        // The index supplies sibling order. A rank only has meaning within a section or parent.
+        let rows = try syncRows("""
+            SELECT id, json_extract(payload,'$.section'), json_extract(payload,'$.parentId')
             FROM records WHERE \(Self.widgetOpen) AND json_extract(payload,'$.listId')=?
-            ORDER BY \(Self.widgetOrder) LIMIT 5
+            ORDER BY \(Self.widgetOrder)
             """, [listID])
+        let ids = Set(rows.map { $0[0] })
+        var parents = [String: String]()
+        for row in rows where ids.contains(row[2]) { parents[row[0]] = row[2] }
+        // Detach one row from each cycle, using the same traversal as listHierarchy.
+        var checked = Set<String>()
+        for start in parents.keys.sorted() where !checked.contains(start) {
+            var current = start, path = Set<String>()
+            while let parent = parents[current], !checked.contains(current) {
+                guard path.insert(current).inserted else { parents[current] = nil; break }
+                current = parent
+            }
+            checked.formUnion(path)
+        }
+        let known = Set(sections)
+        var roots = [String: [String]](), children = [String: [String]]()
+        for row in rows {
+            let id = row[0], section = row[1]
+            if let parent = parents[id] { children[parent, default: []].append(id) }
+            else { roots[known.contains(section) ? section : "", default: []].append(id) }
+        }
+        // Open children inherit their parent's visible section. Only read titles for the preview.
+        var result = [[String]]()
+        for section in [""] + sections {
+            var pending = Array((roots[section] ?? []).reversed())
+            while let id = pending.popLast() {
+                result.append(contentsOf: try syncRows("""
+                    SELECT id, substr(replace(replace(json_extract(payload,'$.title'),char(10),' '),char(13),' '),1,120),
+                           coalesce(json_extract(payload,'$.created'),0)
+                    FROM records WHERE kind='task' AND id=?
+                    """, [id]))
+                if result.count == limit { return result }
+                if let branch = children[id] { pending.append(contentsOf: branch.reversed()) }
+            }
+        }
+        return result
     }
 
     // The token identifies the pictured row even when two titles are identical.
@@ -302,7 +368,7 @@ final class Store {
     }
     func nextWidgetTask(_ listID: String, token: String) throws -> String? {
         guard !token.isEmpty, let list = StickyPreview.taskLists(id: listID).first, list.token == token,
-              let task = try widgetTasks(listID).first, task[1] == list.firstTitle,
+              let task = try widgetTasks(listID, limit: 1).first, task[1] == list.firstTitle,
               widgetToken(listID, task) == token else { return nil }
         return task[0]
     }
@@ -534,7 +600,7 @@ final class Store {
                 }
             }
             if replace {
-                try execute("DROP INDEX IF EXISTS widget_order")
+                try dropWidgetIndexes()
                 try execute("DELETE FROM file_streams WHERE asset IS NOT NULL")
                 try execute("DELETE FROM records")
                 if hasSticky {

@@ -100,7 +100,7 @@ test('Untitled journal previews, Daily brief drafts and book headings keep compl
   assert.equal(previewSlice('🌳trail🌲',1,8),'trail');
 });
 
-test('Daily snapshots are short and respect the active list, date and calendar layer',()=>{
+test('Daily snapshots include collapsed items and respect the active list, date and calendar layer',()=>{
   const journal=entries();
   const rows=Array.from({length:24},(_,i)=>task('Work '+i,{listId:'work',due:day}));
   rows.push(task('Private',{due:day}),task('Tomorrow',{due:tomorrow}));
@@ -109,7 +109,8 @@ test('Daily snapshots are short and respect the active list, date and calendar l
   assert.match(selected,/data-action="brief-more"/);
   assert.match(selected,/data-action="brief-save"/);
   const text=panel.briefText(day,'work');
-  assert.match(text,/21 more/);
+  assert.equal(text.match(/• Work \d+ ·/g)?.length,24);
+  assert.doesNotMatch(text,/… and \d+ more/);
   assert.match(text,/<personal>/);
   assert.doesNotMatch(text,/Private|Tomorrow|book/);
   assert.doesNotMatch(panel.briefText(day,'all','tasks'),/personal/);

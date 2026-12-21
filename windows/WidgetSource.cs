@@ -21,7 +21,7 @@ namespace Kritado {
             terms=Normalize(query).Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
         }
         public override string ToString(){return Label;}
-        internal bool Matches(Dictionary<string,object> task,Dictionary<string,string> lists,string day,string nextWeek,bool completed,bool showOverdue) {
+        internal bool Matches(Dictionary<string,object> task,Dictionary<string,string> lists,string day,string time,string nextWeek,bool completed,bool showOverdue) {
             if((status=="open"&&completed)||(status=="done"&&!completed)||important&&!Store.Flag(task,"priority"))return false;
             string id=Store.Read(task,"listId");
             if(listId!=""&&(listId=="inbox"?id!="":listId!=id))return false;
@@ -34,7 +34,10 @@ namespace Kritado {
             if(status=="suggested"&&(completed||Store.Read(task,"dailySelection")==day||Store.Read(task,"dismissedDay")==day||
                 String.CompareOrdinal(planned,day)>=0||!(due!=""&&String.CompareOrdinal(due,nextWeek)<=0||due==""&&planned==""||planned!=""&&carryPlans)))return false;
             if(today){
-                if(!showOverdue&&due!=""&&String.CompareOrdinal(due,day)<0)return false;
+                if(!showOverdue&&due!=""){
+                    string dueTime=Store.Read(task,"dueTime");
+                    if(String.CompareOrdinal(due,day)<0||due==day&&dueTime!=""&&String.CompareOrdinal(dueTime,time)<0)return false;
+                }
                 if(checkBack!=""&&String.CompareOrdinal(checkBack,day)<=0)return true;
                 if(Store.Read(task,"dailySelection")==day||planned==day||due!=""&&String.CompareOrdinal(due,day)<=0||
                     carryPlans&&planned!=""&&String.CompareOrdinal(planned,day)<0||

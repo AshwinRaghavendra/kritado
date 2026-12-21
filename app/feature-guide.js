@@ -43,7 +43,7 @@ export function openFeatureGuide(trigger,home,platform,services){
   dialog.innerHTML='<div class="sheet-body"><button type="button" class="quiet" id="guide-back" hidden></button>'+
     '<header class="sheet-header"><h2 id="feature-guide-title" tabindex="-1">Feature guide</h2>'+
     '<button type="button" class="icon" id="guide-close" aria-label="Close guide">'+icon('x')+'</button></header>'+
-    '<label id="guide-search-label">Find a feature<input id="guide-search" type="search" autocomplete="off"></label>'+
+    '<label id="guide-search-label">Find a feature<input spellcheck="false" autocorrect="off" autocapitalize="none" id="guide-search" type="search" autocomplete="off"></label>'+
     '<div id="guide-results"></div><span id="guide-status" class="sr-only" role="status"></span></div>';
   const get=id=>dialog.querySelector('#'+id);
   const title=get('feature-guide-title'),back=get('guide-back'),search=get('guide-search'),results=get('guide-results');

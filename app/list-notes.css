@@ -28,6 +28,10 @@
 .pin-open strong { font-size:1.14rem; line-height:1.3; }
 .pin-open :is(strong,.pin-excerpt) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .list-pin .icon { position:absolute; top:2px; right:2px; color:var(--ink); }
+.list-pin .pin-fold { top:auto; bottom:2px; }
+.list-pin.compact .pin-open { padding:12px 98px 12px 14px; min-height:60px; }
+.list-pin.compact .pin-fold { bottom:auto; top:2px; right:46px; }
+.list-pin.compact .pin-source { display:none; }
 .list-pin-art {
   pointer-events:none; position:absolute; bottom:0; right:0; width:min(36%,282px);
   color:color-mix(in srgb,var(--list-tint) 68%,var(--accent));

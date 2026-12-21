@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 globalThis.chrome??={webview:{addEventListener(){}}};
 const {batchCipher,syncTasks,compactSync,pruneDeletedShadows,decodeBatch}=await import('../app/sync.js');
-const {makeJournal,makeTask,readBackup,writeBackup}=await import('../app/model.js');
+const {dayKey,makeJournal,makeTask,readBackup,writeBackup,MAX_FILE,advanceOccurrence,calendarIndex,disposableOccurrence}=await import('../app/model.js');
+const {duplicateTask}=await import('../app/task-editor.js');
+const {completedRepeats,listSummary,scopedActive}=await import('../app/agenda.js');
+const {partBytes}=await import('../app/file-parts.js');
+const {stageBackup,readFileBackup}=await import('../app/file-backup.js');
 const {auditEdit}=await import('../app/phase1.js');
 const {withJournalBody,withJournalRevision}=await import('../app/journal.js');
 const {protectBackup,unlockBackup}=await import('../app/backup.js');
@@ -57,6 +61,218 @@ function client(cloud,values=new Map()){
     sync:(opts={})=>syncTasks({...cloud,call,...opts}),
     edit(key,value){rev++;dirty.add(key);if(value)values.set(key,value);else values.delete(key);}
   };
+}
+
+const reverseDrive=cloud=>({...cloud.drive,async *pages(){yield [...cloud.files.keys()].reverse();}});
+async function reconnect(a,b,reverse){
+  const [first,second]=reverse?[b,a]:[a,b];
+  await first.sync();await second.sync();await first.sync();
+}
+
+// A task copy is still offline when the original's last known owner removes
+// the file. The deleting writer can compact its own earlier manifest.
+for(const reverse of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),stale=client(cloud);
+  const files=['receipt','warranty'].map(name=>({id:crypto.randomUUID(),name:name+'.txt',mime:'text/plain',content:btoa(name)}));
+  for(const file of files)b.edit('attachment/'+file.id,file);
+  const task=makeTask('Pay bill',{id:'bill',attachments:files.map(f=>f.id)});
+  b.edit('task/bill',task);
+  await b.sync();await a.sync();await stale.sync();
+  const copy=duplicateTask(a.values.get('task/bill')),key='task/'+copy.id;
+  a.edit(key,copy);
+  b.edit('task/bill',{...task,attachments:[]});
+  for(const file of files)b.edit('attachment/'+file.id,null);
+  const create=cloud.drive.create;
+  cloud.drive.create=(name,...args)=>{
+    assert(!name.startsWith('file3-'),'a copy uses the verified chunks');
+    return create(name,...args);
+  };
+  if(!reverse){
+    await assert.rejects(a.sync({drive:{...cloud.drive,create(){throw Error('Interrupted');}}}),/Interrupted/);
+    readBackup(writeBackup(a.records()));
+  }
+  await reconnect(a,b,reverse);
+  await compactSync({...cloud,call:b.call},Infinity,true);
+  const fresh=client(cloud);await fresh.sync({drive:reverseDrive(cloud)});await stale.sync();
+  const ids=a.values.get(key).attachments;
+  assert.equal(ids.length,2);
+  assert(ids.every(id=>!task.attachments.includes(id)));
+  for(const peer of [a,b,stale,fresh]){
+    assert.deepEqual(peer.values.get(key).attachments,ids);
+    assert.deepEqual(peer.values.get('task/bill').attachments,[]);
+    const restored=readBackup(writeBackup(peer.records()));
+    assert.equal(restored.filter(r=>r.kind==='attachment').length,2);
+    for(const [index,id] of ids.entries()){
+      assert.deepEqual(restored.find(r=>r.value.id===id).value,{...files[index],id});
+    }
+  }
+}
+
+// Simulate the native promotion of staged parts in the commit transaction.
+function streamingClient(cloud){
+  const peer=client(cloud),files=new Map(),drafts=new Map();
+  async function call(command,d){
+    if(command==='filePart')return (d.draft?drafts:files).get(d.id)?.[d.index];
+    if(command==='stagePart'){
+      if(!drafts.has(d.id))drafts.set(d.id,[]);
+      const parts=drafts.get(d.id);
+      assert.equal(d.index,parts.length);parts.push(d.content);return;
+    }
+    if(command==='draftFileRemove')return drafts.delete(d.id);
+    if(command==='commit'){
+      const upsert=d.upsert.map(row=>{
+        if(!row.value.draftFile)return row;
+        const {draftFile,...value}=row.value;
+        assert(drafts.has(draftFile));
+        files.set(value.id,drafts.get(draftFile));drafts.delete(draftFile);
+        return {...row,value};
+      });
+      for(const row of d.drop)if(row.kind==='attachment')files.delete(row.id);
+      return peer.call(command,{...d,upsert});
+    }
+    return peer.call(command,d);
+  }
+  return {...peer,files,drafts,call,sync:opts=>peer.sync({call,...opts})};
+}
+{
+  const cloud=await workspace(),a=streamingClient(cloud),b=streamingClient(cloud);
+  const file={id:crypto.randomUUID(),name:'Report.txt',mime:'text/plain',byteLength:MAX_FILE+13};
+  const parts=Array.from({length:Math.ceil(file.byteLength/partBytes)},(_,i)=>
+    Buffer.alloc(Math.min(partBytes,file.byteLength-i*partBytes),65+i).toString('base64'));
+  const task=makeTask('Review',{id:'review',attachments:[file.id]});
+  b.files.set(file.id,parts);b.edit('attachment/'+file.id,file);b.edit('task/review',task);
+  await b.sync();await a.sync();
+  const copy=duplicateTask(a.values.get('task/review'));
+  a.edit('task/'+copy.id,copy);
+  b.edit('task/review',{...task,attachments:[]});b.edit('attachment/'+file.id,null);b.files.delete(file.id);
+  await b.sync();
+  await assert.rejects(a.sync({commitRecords(){throw Error('Rejected commit');}}),/Rejected commit/);
+  assert.equal(a.drafts.size,0);assert.deepEqual(a.files.get(file.id),parts);
+  await a.sync();await b.sync();
+  const fresh=streamingClient(cloud);await fresh.sync({drive:reverseDrive(cloud)});
+  const [id]=a.values.get('task/'+copy.id).attachments;
+  assert(id&&id!==file.id);
+  for(const peer of [a,b,fresh]){
+    assert(!peer.files.has(file.id));assert.deepEqual(peer.files.get(id),parts);
+    assert.deepEqual(peer.values.get('task/'+copy.id).attachments,[id]);
+  }
+  const backup=await stageBackup(fresh.call,'',fresh.records());
+  const restored=await readFileBackup(fresh.call,backup);
+  assert.deepEqual(restored.find(r=>r.value.id===copy.id).value.attachments,[id]);
+  assert.deepEqual(fresh.drafts.get(restored.find(r=>r.value.id===id).value.draftFile),parts);
+}
+
+// A confirmed list removal is different from a list yet to be downloaded.
+for(const reverse of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='task/towel';
+  const list={id:'chores',name:'Chores',sections:[{id:'laundry',name:'Laundry'}]};
+  a.edit('list/chores',list);await a.sync();await b.sync();
+  a.edit(key,makeTask('Wash towel',{id:'towel',listId:list.id,section:'laundry',rank:300}));
+  b.edit('list/chores',null);
+  await reconnect(a,b,reverse);
+  const fresh=client(cloud);
+  await assert.rejects(fresh.sync({drive:reverseDrive(cloud),commitRecords:data=>{
+    if(data.upsert.some(r=>r.kind==='task'&&!r.value.listId))throw Error('Paused during repair');
+    fresh.call('commit',data);
+  }}),/Paused during repair/);
+  await fresh.sync();
+  for(const peer of [a,b,fresh]){
+    const value=peer.values.get(key);
+    assert(!peer.values.has('list/chores'));
+    assert.deepEqual([value.listId,value.section,value.rank],['','',0]);
+    assert(scopedActive(value)&&!value.listId);
+    assert.equal(listSummary([value],new Map()).counts.get(''),1);
+    assert.deepEqual(readBackup(writeBackup(peer.records()))[0].value,value);
+  }
+  a.edit(key,{...a.values.get(key),notes:'Updated after filing'});
+  await a.sync();await b.sync();
+  assert.deepEqual(b.values.get(key),a.values.get(key));
+  const rows=readBackup(writeBackup(a.records()));
+  const restored=client(cloud,new Map(rows.map(r=>[r.kind+'/'+r.value.id,r.value])));
+  await restored.sync({resolveConflicts:()=>assert.fail('A restored Inbox task must agree with the deleted cloud list')});
+}
+{
+  const cloud=await workspace(),peer=client(cloud),key='task/arrived';
+  await cloud.send(2,[{key,fields:{title:'Arrived first',listId:'late',section:'red',rank:17}}]);
+  await peer.sync();
+  assert.equal(peer.values.get(key).listId,'late');
+  await cloud.send(1,[{key:'list/late',fields:{name:'Later list',sections:[{id:'red',name:'Red'}]}}]);
+  await peer.sync();
+  assert.equal(peer.values.get(key).section,'red');assert.equal(peer.values.get(key).rank,17);
+}
+
+// Force both outcomes to win, regardless of reconnect order. A fresh copy
+// must be able to reopen the occurrence and remove its untouched successor.
+for(const skipWins of [false,true])for(const reverse of [false,true]){
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='task/weekly';
+  const task=makeTask('Water plants',{id:'weekly',repeat:'weekly',planned:'2026-12-21'});
+  a.edit(key,task);await a.sync();await b.sync();
+  const winner=skipWins?b:a;
+  winner.edit('task/other',makeTask('Advance clock',{id:'other'}));await winner.sync();
+  const stamp=Date.UTC(2026,11,21,12),actions=[];
+  for(const [index,peer] of [a,b].entries()){
+    const action=advanceOccurrence(peer.values.get(key),new Map(),index===1,stamp+index*60000);
+    actions.push(action);
+    peer.edit(key,action.after);peer.edit('task/'+action.next.id,action.next);
+  }
+  await reconnect(a,b,reverse);
+  const fresh=client(cloud);await fresh.sync({drive:reverseDrive(cloud)});
+  const {after,next}=actions[Number(skipWins)];
+  for(const peer of [a,b,fresh]){
+    const current=peer.values.get(key),nextRows=peer.records().filter(r=>r.value.series===task.id);
+    assert.equal(nextRows.length,1);assert.equal(nextRows[0].value.created,next.created);
+    assert.equal(current.nextId,next.id);
+    assert.equal(current.completed,after.completed);assert.equal(current.skipped,after.skipped);
+    assert.equal(current.completedLocal??null,after.completedLocal);
+    assert.equal(calendarIndex([current]).size,Number(!skipWins));
+    assert.equal(completedRepeats([current]).length,Number(!skipWins));
+    const restored=readBackup(writeBackup(peer.records()));
+    assert(disposableOccurrence(next,new Map(restored.map(r=>[r.value.id,r.value])),new Map()));
+  }
+  fresh.edit(key,{...fresh.values.get(key),completed:0,skipped:0,completedLocal:null,nextId:''});
+  fresh.edit('task/'+next.id,null);await fresh.sync();await a.sync();await b.sync();
+  for(const peer of [a,b,fresh]){
+    assert(scopedActive(peer.values.get(key)));
+    assert(!peer.values.get(key).nextId&&!peer.values.has('task/'+next.id));
+  }
+}
+
+// Place exactly one side of the action on the initial 20-key page. The
+// successor sorts before the parent at occurrence 10.
+for(const index of [0,9]){
+  const cloud=await workspace(),peer=client(cloud);
+  const task=makeTask('Weekly',{id:index?'weekly:9':'weekly',series:index?'weekly':'',occurrence:index,
+    repeat:'weekly',planned:'2026-12-21'});
+  const key='task/'+task.id;
+  peer.edit(key,task);await peer.sync();
+  for(let i=0;i<19;i++)peer.edit('task/a'+i,makeTask('Earlier '+i,{id:'a'+i}));
+  const {after,next}=advanceOccurrence(task,new Map());
+  peer.edit(key,after);peer.edit('task/'+next.id,next);await peer.sync();
+  const batches=await Promise.all([...cloud.files].map(([name,body])=>cloud.cipher.open(name,body)));
+  const decision=batches.find(changes=>changes.some(c=>c.key===key&&c.fields.completed));
+  assert(decision.some(c=>c.key==='task/'+next.id&&c.fields.created===after.completed));
+}
+
+// Older versions published sparse outcomes. Replay and already-acknowledged
+// mixed state must converge even when the older completion arrives last.
+{
+  const cloud=await workspace(),key='task/legacy',actor=crypto.randomUUID();
+  const completed=Date.UTC(2026,11,21,10),skipped=completed+60000,nextId='legacy:1';
+  const fields={completed,completedLocal:new Date(completed).toISOString(),nextId};
+  await cloud.send(1,[{key,fields:{title:'Earlier task',repeat:'weekly'}}],actor);
+  await cloud.send(2,[{key,fields}],actor);
+  await cloud.send(3,[{key,fields:{skipped,nextId}}],actor);
+  const upgrade=client(cloud),fresh=client(cloud);
+  const value=makeTask('Earlier task',{id:'legacy',repeat:'weekly',...fields,skipped});
+  const shadow=JSON.stringify({values:{...fields,skipped,title:value.title},stamps:{completed:[2,actor],skipped:[3,actor]}});
+  upgrade.call('commit',{upsert:[{kind:'task',value}],drop:[],syncTxn:{rev:0,clock:3,pending:'',shadows:[{key,shadow}]}});
+  for(const name of cloud.files.keys())upgrade.seen.add(name);
+  await upgrade.sync();await fresh.sync({drive:reverseDrive(cloud)});
+  for(const peer of [fresh,upgrade]){
+    const current=peer.values.get(key);
+    assert.equal(current.skipped,skipped);assert.equal(current.completed,0);
+    assert(!current.completedLocal);assert.equal(current.nextId,nextId);
+  }
 }
 
 // Independent checks, including duplicate labels and unchecking, must survive
@@ -381,6 +597,50 @@ for(const names of [['Rename','Lunch'],['Lunch','Map'],[],['Map']]){
     assert.equal(rows[1].railRank,2);
     assert.equal(rows[1].sort,'manual');
     assert.equal(rows[1].group,'Home');
+  }
+}
+
+// Sync the interval, never the other device’s backup history or notification privacy.
+{
+  const cloud=await workspace(),a=client(cloud),b=client(cloud),key='settings/preferences';
+  const local={backupSince:'2018-01-01',lastBackup:'2018-03-01',backupDismissed:'2018-05-01',reminderPrivacy:true};
+  a.edit(key,{id:'preferences',backupInterval:7,...local});
+  await a.sync();
+  const before=dayKey();
+  await b.sync();
+  const received=b.values.get(key);
+  assert.equal(received.backupInterval,7);
+  assert([before,dayKey()].includes(received.backupSince));
+  for(const key of ['lastBackup','backupDismissed','reminderPrivacy'])assert.equal(Object.hasOwn(received,key),false);
+  b.edit(key,{...received,backupSince:'2019-01-01',lastBackup:'2019-05-01',reminderPrivacy:false});
+  await b.sync();await a.sync();
+  a.edit(key,{...a.values.get(key),backupInterval:30});
+  await a.sync();await b.sync();
+  for(const [name,value] of Object.entries(local))assert.equal(a.values.get(key)[name],value);
+  assert.equal(b.values.get(key).backupInterval,30);
+  assert.equal(b.values.get(key).lastBackup,'2019-05-01');
+  assert.equal(b.values.get(key).backupSince,'2019-01-01');
+  assert.equal(b.values.get(key).reminderPrivacy,false);
+}
+
+// Connecting with device-only choices cannot synthesize a conflict or overwrite cloud settings.
+{
+  const cloud=await workspace(),source=client(cloud),key='settings/preferences';
+  source.edit(key,{id:'preferences',theme:'dark',backupInterval:7});
+  await source.sync();
+  const files=cloud.files.size,deviceOnly={id:'preferences',welcomeSeen:true,reminderPrivacy:true};
+  const fresh=client(cloud,new Map([[key,deviceOnly]]));
+  await fresh.sync();
+  const received=fresh.values.get(key);
+  assert.equal(received.theme,'dark');assert.equal(received.backupInterval,7);
+  assert.ok(received.backupSince);
+  assert.equal(received.welcomeSeen,true);assert.equal(received.reminderPrivacy,true);
+  assert.equal(cloud.files.size,files);
+  for(const theme of ['system','light']){
+    const explicit=client(cloud,new Map([[key,{...deviceOnly,theme}]]));
+    await assert.rejects(explicit.sync(),e=>e.needsDecision===true);
+    assert.equal(explicit.values.get(key).theme,theme);
+    assert.equal(cloud.files.size,files);
   }
 }
 
@@ -809,4 +1069,4 @@ for(const bytes of [false,true]){
   assert.equal(device.values.get('task/full').notes,'Corrected');
   assert(device.seen.has(batch));
 }
-console.log('Verified offline task and reusable checklists, Keep in mind lines, text recovery, first-link reads, relink decisions, deletion ordering, journal history and book overflow.');
+console.log('Verified task copies with inline and streamed files, deleted lists, repeat decisions, offline checklists, Keep in mind lines, text recovery, first-link reads, relink decisions, deletion ordering, journal history and book overflow.');

@@ -1,4 +1,4 @@
-import {$,escape,formError,icon,fmt,now} from './ui.js';
+import {$,escape,formError,icon,fmt,now,composing} from './ui.js';
 import {listExtras} from './phase1.js';
 import {normalizeListColor} from './model.js';
 
@@ -23,7 +23,7 @@ export function routineSteps(text,previous=[]){
 }
 
 export function createListNotes({data,state,preferences,listsInOrder,put,commit,notify,dialog,sheetHeader,closeSheet,formActions,showTaskScope,excerpt}){
-  const collapsed=new Set(),folded=new Set();
+  const collapsed=new Set(),folded=new Set(),compactPins=new Set();
   let editing;
   function tint(){
     const root=document.documentElement;
@@ -38,6 +38,15 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
     const entry=data.journal.get(list.pinnedEntry);
     return preferences().home==='both'&&available(entry)?entry:null;
   }
+  function pinImpact(ids,restore=false){
+    const entries=new Set(ids);
+    const pinnedLists=[...data.list.values()].filter(l=>!l.deleted&&entries.has(l.pinnedEntry));
+    if(!pinnedLists.length)return '';
+    const brief=pinnedLists.some(l=>matches(preferences().briefPick,l,'pin',l.pinnedEntry));
+    const names=pinnedLists.slice(0,3).map(l=>l.name).join(', ')+(pinnedLists.length>3?' and '+(pinnedLists.length-3)+' more':'');
+    return (restore?'Restores':'Hides')+(pinnedLists.length===1?' the pin':' pins')+' on '+names+
+      (brief?' and in Daily brief':'')+'.';
+  }
   function pinHtml(list){
     const entry=pinned(list);
     if(!entry)return '';
@@ -45,10 +54,14 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
     const book=previews&&[...data.book.values()].find(b=>!b.deleted&&Object.hasOwn(b.entries||{},entry.id));
     const text=previews?excerpt(entry):'';
     const chosen=matches(preferences().briefPick,list,'pin',entry.id);
-    return '<div class="list-pin"><button class="pin-open" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
+    const compact=text&&compactPins.has(list.id);
+    return '<div class="list-pin'+(compact?' compact':'')+'"><button class="pin-open" data-action="journal-view-entry" data-id="'+escape(entry.id)+'">'+
       landscape+'<span class="pin-source">'+icon('pin')+escape(previews?(book?.name||'Journal')+' · '+stamp(entry):'Journal')+
       (chosen?' · Daily brief':'')+'</span><strong dir="auto">'+escape(previews?entry.title||'Journal entry':'Pinned journal entry')+'</strong>'+
-      (text?'<span dir="auto" class="pin-excerpt">'+escape(text)+'</span>':'')+'</button>'+editButton('pin',list.id,'Manage pinned entry')+'</div>';
+      (text&&!compact?'<span dir="auto" class="pin-excerpt">'+escape(text)+'</span>':'')+'</button>'+
+      editButton('pin',list.id,'Manage pinned entry')+
+      (text?action('fold-pin',compact?'Show pinned excerpt':'Hide pinned excerpt',list.id,
+        icon(compact?'chevron-down':'chevron-up'),'class="icon pin-fold" aria-expanded="'+!compact+'"'):'')+'</div>';
   }
   function header(list){
     if(!list)return '';
@@ -97,24 +110,28 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
   }
   function editLine(list,key){
     const row=list.guidance?.find(g=>g.id===key);
-    form('Keep in mind',list,'guidance',row,'<label>Reminder<input name="line" required maxlength="300" id="note-line" value="'+escape(row?.text)+'"></label>'+
+    form('Keep in mind',list,'guidance',row,'<label>Reminder<input spellcheck="true" name="line" required maxlength="300" id="note-line" value="'+escape(row?.text)+'"></label>'+
       '<p class="hint">Stays on this list without a due date, alert or checkbox.</p>'+choice(list,'line',key),'note-line',row?'Save':'Add');
   }
   function editRoutine(list,key){
     const row=list.routines?.find(r=>r.id===key);
     form(row?'Edit checklist':'New reusable checklist',list,'routines',row,
-      '<label>Name<input name="title" id="routine-title" maxlength="100" required value="'+escape(row?.title)+'"></label>'+
-      '<label>Items, one per line<textarea name="steps" rows="7" required>'+escape(row?.steps.map(s=>s.text).join('\n'))+'</textarea></label>'+
+      '<label>Name<input spellcheck="true" name="title" id="routine-title" maxlength="100" required value="'+escape(row?.title)+'"></label>'+
+      '<label>Items, one per line<textarea spellcheck="true" name="steps" rows="7" required>'+escape(row?.steps.map(s=>s.text).join('\n'))+'</textarea></label>'+
       '<p class="hint">Reset to reuse. Checks stay separate from task progress.</p>','routine-title',row?'Save checklist':'Create checklist');
   }
   function pin(list,entry){
     if(preferences().home!=='both')return;
     const current=pinned(list),selected=entry||current;
+    const original=data.journal.get(list.pinnedEntry);
+    const hidden=original?.bookOnly&&!original.deleted;
     const same=selected&&selected.id===list.pinnedEntry;
     form(list.pinnedEntry?'Pinned journal entry':'Pin journal entry',list,'pinnedEntry',list.pinnedEntry,
       (selected?'<p class="pin-choice"><strong>'+escape(selected.title||'Journal entry')+'</strong> · '+escape(stamp(selected))+'</p>'+
         '<input type="hidden" name="entry" value="'+escape(selected.id)+'">'+choice(list,'pin',selected.id):
-        list.pinnedEntry?'<p class="hint">The original entry is unavailable.</p>':'')+
+        hidden?'<p class="hint">This pin is hidden while its entry is book only. Open the chapter and choose Entry options → Show in journal to restore it.</p>'+
+          '<button type="button" class="quiet" data-action="journal-shelf">Open Books</button>':
+          list.pinnedEntry?'<p class="hint">The original entry is unavailable.</p>':'')+
       (selected?action('picker','Choose another entry',list.id):pickerHtml())+
       '<p class="hint">Opens the saved original. Removing a pin keeps the entry in Journal.'+
       (!preferences().journalPreviews?' Journal previews are off.':'')+'</p>',
@@ -122,7 +139,7 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
     if(!selected)filterEntries(list);
   }
   function pickerHtml(){
-    return '<label>Find a journal entry<input type="search" id="note-find" placeholder="Search by title or date"></label><div id="pin-entries" class="list-notes-menu"></div>';
+    return '<label>Find a journal entry<input spellcheck="false" autocorrect="off" autocapitalize="none" type="search" id="note-find" placeholder="Search by title or date"></label><div id="pin-entries" class="list-notes-menu"></div>';
   }
   function filterEntries(list){
     const entries=[...data.journal.values()].filter(available).sort((a,b)=>b.day.localeCompare(a.day)||b.created-a.created);
@@ -141,7 +158,7 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
     }
     input.addEventListener('input',()=>{limit=60;filter();});
     input.addEventListener('keydown',event=>{
-      if(event.key==='Enter'){event.preventDefault();$('pin-entries').querySelector('button')?.focus();}
+      if(event.key==='Enter'&&!composing(event)){event.preventDefault();$('pin-entries').querySelector('button')?.focus();}
     });
     filter();
   }
@@ -233,12 +250,13 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
       case 'manage':manage(getList(state.scope));return;
       case 'line':editLine(getList(state.scope),key);return;
       case 'routine':editRoutine(getList(state.scope),key);return;
-      case 'fold':case 'fold-routine':{
-        const store=action.endsWith('routine')?folded:collapsed;
+      case 'fold':case 'fold-pin':case 'fold-routine':{
+        const store=action.endsWith('routine')?folded:action.endsWith('pin')?compactPins:collapsed;
         if(store.has(key))store.delete(key);else store.add(key);
         const list=getList(state.scope);
-        if(store===collapsed)$('list-header').innerHTML=header(list);
-        else $('list-checklists').innerHTML=checklists(list);
+        const host=$(store===folded?'list-checklists':'list-header');
+        host.innerHTML=store===folded?checklists(list):header(list);
+        host.querySelector('[data-action="'+button.dataset.action+'"][data-id="'+CSS.escape(key)+'"]')?.focus({preventScroll:true});
         break;
       }
       case 'step':case 'reset':{
@@ -252,5 +270,5 @@ export function createListNotes({data,state,preferences,listsInOrder,put,commit,
     const selector='[data-action="'+CSS.escape(action)+'"][data-id="'+CSS.escape(key)+'"]'+(step!==undefined?'[data-step="'+CSS.escape(step)+'"]':'');
     document.querySelector(selector)?.focus({preventScroll:true});
   }
-  return {header,checklists,tint,handle,save,brief};
+  return {header,checklists,tint,handle,save,brief,pinImpact};
 }

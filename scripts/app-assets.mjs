@@ -7,6 +7,8 @@ export function installAppAssets(root, destination) {
   const assets=['index.html','nakshatra.css','nakshatra-border.svg','nakshatra-corner.svg',
     'fonts/CormorantGaramond-Italic.ttf','fonts/CormorantGaramond-OFL.txt','fonts/TiroSanskrit.ttf','fonts/TiroSanskrit-OFL.txt','kritado-mark.svg','Lucide-LICENSE.txt','fonts/UbuntuSans.ttf','fonts/UbuntuSans-LICENCE.txt','fonts/NOTICE.txt',
     'fonts/Atkinson.ttf','fonts/Atkinson-OFL.txt','fonts/NotoSerif.ttf','fonts/NotoSerif-OFL.txt',
+    'fonts/Shobhika.otf','fonts/Shobhika-OFL.txt','fonts/NotoSerifKannada.ttf','fonts/NotoSerifKannada-OFL.txt',
+    'fonts/NotoSerifTelugu.ttf','fonts/NotoSerifTelugu-OFL.txt',
     'app.js','list-order.js','ms-todo.js','ms-todo-panel.js','agenda.js','record-time.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js','journal-media.js','sharing.js','shared-copy.js','share-media.js','journal-media-editor.js','journal-viewer.js','sync-crypto.js',
     'sync.js','sync-files.js','file-parts.js','file-backup.js','voice-player.js','icloud.js','onedrive.js','google-drive.js','sync-ui.js','sync-review.js','sync-config.js','workspace.js','task-editor.js','android-backup.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js','activity.js','books.js','inbox-review.js','follow-ups.js','item-restore.js','feature-guide.js','settings-help.js','guide-tasks.js','guide-journal.js','guide-platform.js'];
   assets.push('capture-source.js','smart-capture.js','capture-review.js','calendar-view.js');

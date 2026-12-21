@@ -7,6 +7,24 @@ import {journalArticle,journalBodyHtml,journalEscape,journalHtml} from '../app/j
 import {journalText} from '../app/handoff.js';
 
 const stamp=Date.UTC(2026,10,1), day='2026-11-01';
+{
+  const rows=new Map(Array.from({length:80},(_,i)=>{
+    const item=makeJournal(day,{title:'Chapter '+i,bookOnly:true,id:'j:'+String(i).padStart(2,'0'),created:stamp});
+    return [item.id,item];
+  }));
+  const picker=new Journal(rows);
+  picker.rebuild();
+  let visits=0;
+  const firstPage=()=>picker.search('chapter','','',41,()=>{visits++;return true;},{includeBookOnly:true});
+  const page=firstPage();
+  assert.equal(visits,41);
+  assert.equal(page[0].id,'j:79');
+  const changed={...page[0],title:'Updated'};
+  rows.set(changed.id,changed);
+  picker.recordChanged(page[0],changed);
+  assert.equal(firstPage()[0].id,'j:78');
+  assert.deepEqual(picker.search(''),[]);
+}
 const pendingDrafts=new Map(['capture','share:abc','inline:scope:all','task:old','journal:j:old'].map(id=>[id,{label:id}]));
 assert.deepEqual([...parseDrafts(encodeDrafts(retainedOnRestore(pendingDrafts))).keys()],['capture','share:abc','inline:scope:all']);
 assert.equal(pendingDrafts.size,5,'A failed restore can keep the complete original draft map.');
@@ -248,6 +266,19 @@ assert.equal(await journal.saveDraft(id),false);
 assert.equal(journal.status(id),'conflict');
 assert.equal(records.get(id),fromPeer);
 assert.equal(journal.text(id),'Local edit');
+journal.input(id,beforeSync.body);
+assert.equal(journal.status(id),'conflict');
+const undoDraft=journalDraftSnapshot(journal.pending.get(id));
+const restarted=new Journal(records,()=>assert.fail('A peer edit was overwritten'),()=>{});
+assert.equal(restarted.restoreDraft(undoDraft),id);
+restarted.rebuild();
+assert.equal(restarted.text(id),beforeSync.body);
+assert.equal(restarted.status(id),'conflict');
+restarted.input(id,'New local edit');
+assert.equal(await restarted.saveDraft(id),false);
+assert.equal(records.get(id),fromPeer);
+restarted.input(id,fromPeer.body);
+assert.equal(restarted.status(id),'saved');
 journal.discardDraft(id);
 assert.equal(journal.text(id),'Remote edit');
 // A peer's later rename can be merged with an independently edited body.

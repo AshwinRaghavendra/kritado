@@ -4,6 +4,11 @@ export default async page=>{
   const action=name=>page.locator('[data-action="'+name+'"]:visible').first();
   const more=()=>page.locator('.journal-tools summary').click();
   await page.clock.install({time:new Date('2026-12-14T09:00:00-08:00')});
+  await page.route('**/native.js',async route=>{
+    const source=await (await route.fetch()).text();
+    await route.fulfill({contentType:'text/javascript',body:source.replace("case 'writeDrafts':",
+      "case 'writeDrafts':if(window.rejectDraftWrites)return false;")});
+  });
   await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
     import {makeJournal} from './model.js';
     export function trialRecords(){
@@ -64,7 +69,19 @@ export default async page=>{
   assert.equal(await reading.textContent(),'Private text');
   assert.equal(await page.locator('.journal-link-title').innerText(),'Send the estimate');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  // A same-entry return should dismiss the task, preserve its edits, and leave
+  // the original Back destination intact.
+  const back=await action('journal-back').innerText();
+  await page.locator('.journal-link-title').click();
+  await page.locator('#task-title').fill('Send the revised estimate');
+  await page.locator('.task-source').filter({hasText:'Return to open entry'}).click();
+  assert.ok(!await page.locator('#sheet').isVisible());
+  assert.equal(await action('journal-back').innerText(),back);
+  await page.locator('.journal-link-title').click();
+  assert.equal(await page.locator('#task-title').inputValue(),'Send the revised estimate');
+  await page.locator('#task-form [data-action=cancel]').click();
   await action('journal-back').click();
+  await page.locator('#journal-library:visible').waitFor();
 
   // Older matches are reachable, and changing the query resets pagination.
   await more();await action('journal-search').click();
@@ -87,4 +104,33 @@ export default async page=>{
   assert.equal(await entry.count(),0);
   await page.locator('#toast-undo:visible').click();await entry.waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+
+  // Pausing requires a confirmed local write, even on retry. Neither attempt
+  // should change the saved entry or expose the draft body in the list.
+  await entry.click();await action('journal-edit').click();
+  const field=page.locator('.journal-text:visible'),text='Local draft only.\n'.repeat(80);
+  await page.evaluate(()=>{window.rejectDraftWrites=true;});
+  await field.fill(text);
+  const reader=page.locator('.journal-page-scroll:visible');
+  await field.evaluate(el=>el.setSelectionRange(300,300));
+  await reader.evaluate(el=>{el.scrollTop=400;});
+  await action('journal-cancel').click();await page.locator('#journal-leave-draft').click();
+  await page.locator('#journal-leave-error').filter({hasText:'Could not keep'}).waitFor();
+  assert.equal(await field.inputValue(),text);
+  await page.evaluate(()=>{window.rejectDraftWrites=false;});
+  await page.locator('#journal-leave-draft').click();
+  await action('journal-edit').filter({hasText:'Resume draft'}).waitFor();
+  assert.doesNotMatch(await reading.innerText(),/Local draft only/);
+  await action('journal-back').click();await page.locator('#drafts-button').click();
+  assert.doesNotMatch(await page.locator('#sheet').innerText(),/Local draft only/);
+  await page.locator('[data-action=open-draft][data-id^="journal:"]').click();
+  assert.equal(await field.inputValue(),text);
+  assert.equal(await field.evaluate(el=>el.selectionStart),300);
+  assert.equal(await reader.evaluate(el=>el.scrollTop),400);
+  await page.evaluate(()=>{
+    const text=JSON.stringify({format:'kritado-list',version:1,title:'Supplies',tasks:[{title:'Pack the seeds'}]});
+    dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'sharedCopy',id:'copy1',text}}));
+  });
+  await page.locator('#journal-leave-draft').click();
+  await page.locator('#copy-panel').filter({hasText:'Pack the seeds'}).waitFor();
 };

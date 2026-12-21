@@ -84,7 +84,7 @@ function repeatSummary(series,limit){
   return '<section class="week-repeats"><h2>Repeat previews</h2>'+Array.from(series).slice(0,limit).map(([id,{title,days,tentative}])=>{
     const consecutive=shiftDay(days[0],days.length-1)===days.at(-1);
     const label=days.length===7?'Every day':consecutive&&days.length>2?weekday(days[0])+' – '+weekday(days.at(-1)):days.map(weekday).join(', ');
-    return '<button data-action="task" data-id="'+escape(id)+'">'+icon('calendar-clock')+
+    return '<button data-action="repeat-preview" data-id="'+escape(id)+'" data-days="'+days.join(' ')+'">'+icon('calendar-clock')+
       '<span class="calendar-text">'+escape(title)+'</span><span class="calendar-clock">'+(tentative?'Estimated · ':'')+escape(label)+'</span></button>';
   }).join('')+(series.size>limit?'<button data-action="more">Show more repeat previews</button>':'')+'</section>';
 }

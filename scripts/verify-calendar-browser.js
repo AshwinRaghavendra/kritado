@@ -74,6 +74,13 @@ export default async page=>{
   check(await pickedAgenda.locator('.journal-line').innerText()==='1 journal entry','Hidden journal preview is missing its count');
   check(!/Walk in the hills|Private body/.test(await page.locator('#calendar').innerHTML()),'Hidden journal content appeared in Week');
   check(await page.locator('.week-repeats button').count()===1,'Repeated projections should share a single summary');
+  await page.locator('.week-repeats button').click();
+  const currentButton=page.locator('#edit-current-repeat');
+  check(/Dec 14/.test(await currentButton.innerText()),'Preview must name the open task date');
+  check(!await page.locator('#task-form').count(),'Forecast opened an editable task');
+  await currentButton.click();
+  check(/Dec 14/.test(await page.locator('[data-action=skip-occurrence]').textContent()),'Skip must name the actual date');
+  await page.locator('#task-form [data-action=cancel]').click();
   check(await page.locator('.calendar-agenda').getByText('Water the herbs',{exact:true}).count()===1,'The scheduled instance should appear once');
   check(await cell('2026-12-16').locator('.icon-calendar-clock').count()===1,'Forecast day looks empty');
   check(await page.locator('.calendar-agenda').count()===2,'Week should only list days with actual work or entries');

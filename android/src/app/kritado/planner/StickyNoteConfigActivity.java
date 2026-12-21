@@ -51,13 +51,14 @@ public final class StickyNoteConfigActivity extends Activity {
         form.addView(search);
         status=new TextView(this);status.setText("Loading entries…");form.addView(status);
         list=new ListView(this);list.setDivider(null);
+        ScriptFonts fonts=new ScriptFonts(this);
         adapter=new ArrayAdapter<StickyNoteWidget.Note>(this,android.R.layout.simple_list_item_2,android.R.id.text1){
             @Override public View getView(int position,View convertView,ViewGroup parent){
                 View row=super.getView(position,convertView,parent);
                 StickyNoteWidget.Note note=getItem(position);
                 TextView label=row.findViewById(android.R.id.text1),detail=row.findViewById(android.R.id.text2);
-                label.setText(note.toString());label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                detail.setText(note.excerpt);detail.setSingleLine(true);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                label.setText(fonts.style(note.toString()));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                detail.setText(fonts.style(note.excerpt));detail.setSingleLine(true);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 return row;
             }
         };

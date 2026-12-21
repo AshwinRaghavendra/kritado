@@ -89,8 +89,10 @@ function mergeDraft(original,requested,saved,fields=contentKeys) {
   const base=contentOf(original), next=contentOf(saved);
   let conflict=false;
   for(const key of fields){
-    if(requested[key]===base[key])continue;
+    // A reconciled draft keeps an older baseline only for conflicting fields.
+    // Undo to that baseline must not acknowledge a different peer value.
     if(next[key]!==base[key]&&next[key]!==requested[key])conflict=true;
+    if(requested[key]===base[key])continue;
     next[key]=requested[key];
   }
   return {next,conflict};
@@ -108,6 +110,7 @@ export class Journal {
     this.byDay=new Map();
     this.byTask=new Map();
     this.searchText=new Map();
+    this.bookSearchOrder=null;
     this.blank=new Map();
     this.pending=new Map();
     this.queue=Promise.resolve();
@@ -132,10 +135,17 @@ export class Journal {
     const needle=journalKey(query.trim()), results=[];
     const matches=entry=>journalHasContent(entry)&&include(entry)&&(!needle||this.searchText.get(entry.id)?.includes(needle));
     if(includeBookOnly){
-      for(const entry of this.records.values()){
-        if(!entry.deleted&&(!from||entry.day>=from)&&(!to||entry.day<=to)&&matches(entry))results.push(entry);
+      if(limit<=0)return [];
+      // Only the book picker includes private chapters. Reuse its order
+      // between keystrokes, never the personal timeline's membership.
+      this.bookSearchOrder??=[...this.records.values()].filter(entry=>!entry.deleted)
+        .sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a));
+      for(const entry of this.bookSearchOrder){
+        if(from&&entry.day<from)break;
+        if((!to||entry.day<=to)&&matches(entry))results.push(entry);
+        if(results.length>=limit)break;
       }
-      return results.sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a)).slice(0,limit);
+      return results;
     }
     const days=[...this.byDay.keys()].sort().reverse();
     for(const day of days){
@@ -164,26 +174,31 @@ export class Journal {
     queueMicrotask(()=>this.statusChanged(saved.id));
     if(saved.deleted)return;
     const old=contentOf(draft.entry), edits=contentOf(draft), latest=contentOf(saved);
-    const baseline={...saved};
+    const baseline={...saved}, conflicts=[];
     // A remote move to the personal timeline cannot silently publish a
     // book-only draft. Let the writer keep those edits as a separate chapter.
     if(draft.entry.bookOnly)baseline.bookOnly=true;
     for(const key of contentKeys){
       // An independent edit can join the draft immediately. Keep the original
       // comparison value only for a field the writer actually changed.
-      if(edits[key]===old[key]||edits[key]===latest[key])draft[key]=latest[key];
-      else baseline[key]=old[key];
+      if(edits[key]===latest[key]||(edits[key]===old[key]&&!draft.conflicts?.includes(key)))draft[key]=latest[key];
+      else{
+        baseline[key]=old[key];
+        if(latest[key]!==old[key])conflicts.push(key);
+      }
     }
     for(const [key,values] of Object.entries(draft.metadata||{})){
       if(equalList(values,saved[key]))delete draft.metadata[key];
       else baseline[key]=draft.entry[key];
     }
     draft.entry=baseline;
+    draft.conflicts=conflicts;
     draft.wasSaved=true;
     if(!draft.preservedHistory&&sameContent(contentOf(draft),latest)&&!Object.keys(draft.metadata||{}).length)this.pending.delete(saved.id);
   }
 
   rebuild() {
+    this.bookSearchOrder=null;
     this.byDay.clear();
     this.byTask.clear();
     this.searchText.clear();
@@ -199,6 +214,7 @@ export class Journal {
   }
 
   recordChanged(before,after) {
+    this.bookSearchOrder=null;
     if(before){
       const entries=this.byDay.get(before.day);
       entries?.delete(before.id);
@@ -339,7 +355,8 @@ export class Journal {
     if(!entry||entry.deleted)return false;
     const draft=this.pending.get(id)||{entry,wasSaved:this.records.has(id),...contentOf(entry)};
     draft.metadata={...draft.metadata};
-    if(equalList(values,draft.entry[key])&&!(draft.promise&&Object.hasOwn(draft.requested.metadata,key)))delete draft.metadata[key];
+    const baseline=this.records.get(id)||draft.entry;
+    if(equalList(values,baseline[key])&&!(draft.promise&&Object.hasOwn(draft.requested.metadata,key)))delete draft.metadata[key];
     else draft.metadata[key]=values;
     if(files){
       const retained=new Set(mediaFileIds({history:draft.preservedHistory}));
@@ -370,7 +387,8 @@ export class Journal {
     if(!entry||entry.deleted||!validInput(body,title,formatted))return false;
     const draft=current||{entry,wasSaved:Boolean(saved)};
     Object.assign(draft,{body,title,formatted,failed:false});
-    const reverted=draft.wasSaved?sameContent(contentOf(draft),contentOf(entry)):!body.trim()&&!title.trim()&&!entry.history?.length;
+    const reverted=draft.wasSaved?saved&&!saved.deleted&&sameContent(contentOf(draft),contentOf(saved)):
+      !body.trim()&&!title.trim()&&!entry.history?.length;
     if(!draft.promise&&!draft.preservedHistory&&reverted&&!Object.keys(draft.metadata||{}).length)this.pending.delete(id);
     else this.pending.set(id,draft);
     this.statusChanged(id);
@@ -384,7 +402,7 @@ export class Journal {
     return true;
   }
 
-  restoreDraft({entry,wasSaved,body,title,formatted,metadata={},stagedFiles=[],preservedHistory}) {
+  restoreDraft({entry,wasSaved,body,title,formatted,metadata={},stagedFiles=[],preservedHistory,conflicts}) {
     if(!entry||typeof wasSaved!=='boolean'||!validInput(body,title,formatted)||this.pending.has(entry.id))return false;
     const saved=this.records.get(entry.id);
     if(!preservedHistory&&saved&&!saved.deleted&&sameContent(contentOf(saved),contentOf({body,title,formatted}))&&
@@ -396,7 +414,7 @@ export class Journal {
       delete metadata.taskIds;
       wasSaved=false;
     }else if(!saved)this.blank.set(entry.id,entry);
-    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted,metadata,stagedFiles,preservedHistory});
+    this.pending.set(entry.id,{entry,wasSaved,body,title,formatted,metadata,stagedFiles,preservedHistory,conflicts});
     if(saved&&!saved.deleted)this.reconcileDraft(saved);
     else this.statusChanged(entry.id);
     return this.pending.has(entry.id)?entry.id:false;
@@ -405,6 +423,7 @@ export class Journal {
   saveDraft(id) {
     const draft=this.pending.get(id);
     if(!draft)return Promise.resolve(true);
+    if(!draft.promise&&this.status(id)==='conflict')return Promise.resolve(false);
     // Save captures exactly the text, metadata and attachments visible at that moment.
     const requested=contentOf(draft);
     const metadata={...draft.metadata}, files=[...(draft.stagedFiles||[])];
@@ -449,7 +468,8 @@ export class Journal {
       }finally{
         if(draft.requested===requested){
           draft.promise=null;
-          if(!draft.failed&&!draft.preservedHistory&&draft.wasSaved&&sameContent(contentOf(draft),contentOf(draft.entry))&&
+          const live=this.records.get(id);
+          if(!draft.failed&&!draft.preservedHistory&&draft.wasSaved&&live&&!live.deleted&&sameContent(contentOf(draft),contentOf(live))&&
             !Object.keys(draft.metadata||{}).length)this.pending.delete(id);
         }
         this.statusChanged(id);

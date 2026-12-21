@@ -1,6 +1,8 @@
 import {dateOf,dayKey} from './model.js';
 
 export const $ = id => document.getElementById(id);
+// Some keyboards send a composition boundary key before isComposing changes.
+export const composing = event => event.isComposing || event.keyCode === 229;
 // Keep the preview within its UTF-16 budget without splitting a surrogate pair.
 export function previewSlice(text,start,end) {
   return text.slice(start,end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g,'');

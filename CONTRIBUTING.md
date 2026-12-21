@@ -12,6 +12,8 @@ Report suspected vulnerabilities and exposures of private content through the pr
 
 ## Check the experience
 
+For documentation edits, run the [guide and link checks](docs/reliability.md#regression-checks-for-daily-use). GitHub selects the checks from all files changed in the pull request. Editing help that ships in the app also triggers platform checks.
+
 For a change to navigation or controls, run `npm run test:browser` after following the [browser setup instructions](README.md#run-from-source). Check phone and desktop layouts, keyboard focus, Back, Cancel and a saved change after reopening. Use fictional data throughout. Browser tests cover the shared interface. Platform pickers, widgets, local storage and notifications need checks on the affected device.
 
 For updates to attachments, backup or sync, follow the [offline reliability checks](docs/reliability.md). Include an interrupted transfer, a retry and an export you can restore. Compare the recovered file contents and links as well as the item count.

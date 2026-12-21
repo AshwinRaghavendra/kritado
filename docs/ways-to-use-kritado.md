@@ -16,7 +16,7 @@ Open **Today → Daily brief** for a live summary. In the Journal workspace, ope
 
 Expand **Plan the rest of your day** for suggestions by list and time. To review the week, select a date in Calendar and choose **Review → Week**. You can look back at completed work, decide what to do with unfinished tasks or write a reflection.
 
-Opening the brief leaves your journal unchanged. To keep the summary, use **Show more** to include any extra items, choose **Draft journal entry**, edit the text and choose **Save**. [Book-only entries](journal-books.md) stay out of the brief.
+Opening the brief leaves your journal unchanged. To keep the summary, choose **Use full brief** to include collapsed items, edit the text and choose **Save**. [Book-only entries](journal-books.md) stay out of the brief.
 
 ## Organize your lists
 
@@ -67,7 +67,7 @@ In a journal entry, choose **Edit → Insert** to add a photo or PDF where you a
 | --- | --- |
 | Capture something before you forget it | Add “Call tomorrow at 9am #errands” to Inbox. Review the date and tag Kritado recognizes. On a phone, share text from an email with Kritado and keep the details in the task’s notes. |
 | Put a booking on your calendar | Share the message or a screenshot with Kritado, or choose **New task → Scan screenshot**. Check the suggested date, local time and reminder. Choose **Review in Calendar after saving** for a separate calendar copy. [Smart Capture](smart-capture.md) |
-| Decide what deserves today’s attention | In **Today**, select **Overdue**, **Due today** or **My picks**. Choose **Daily brief → Plan the rest of your day** for suggestions. If a filter is active, choose **Show all** first. **Pick for Today** adds a task to your day without moving its plan or deadline. |
+| Decide what deserves today’s attention | In **Today**, select **Overdue**, **Due today** or **My picks**. Choose **Daily brief → Plan the rest of your day** for suggestions. If a filter is active, choose **Show all** first. **Schedule → Add to My picks → Save changes** adds a task to your day without moving its plan or deadline. |
 | Follow through on a meeting | In **Tasks + Journal**, write “Send the revised estimate” in your meeting notes and save the entry. Select that sentence and choose **Create task** beside the selection. Review the title, list and date, then choose **Create task**. The entry stays linked. |
 | Record progress on a task | Use **Notes** for instructions you’ll need again. For a dated update in **Tasks + Journal**, open the saved task, choose **Write update**, check **Journal date** and choose **Save update**. Open the linked entry from the task, then choose **Back to task** to continue. |
 | Keep a book you can edit | Save each recipe, poem or essay as a journal entry. Add the entries to a book and arrange them in your own reading order. A correction to an entry appears in every book that includes it. [Books in Journal](journal-books.md) |

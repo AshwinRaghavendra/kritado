@@ -90,7 +90,7 @@ function windows(stage) {
   const webAssets=join(bin,'app');
   installAppAssets(root,webAssets);
   const webManifest=join(stage,'web-assets.txt');
-  const served=sources(webAssets,'').filter(file=>/\.(?:html|css|js|svg|ttf)$/.test(file)).sort();
+  const served=sources(webAssets,'').filter(file=>/\.(?:html|css|js|svg|ttf|otf)$/.test(file)).sort();
   writeFileSync(webManifest,served.map(file=>{
     const name=relative(webAssets,file).split(sep).join('/'),bytes=readFileSync(file);
     return [name,bytes.length,createHash('sha256').update(bytes).digest('base64')].join('\t');

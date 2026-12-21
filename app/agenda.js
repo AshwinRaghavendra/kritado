@@ -55,8 +55,9 @@ export function listSummary(rows,lists){
     }
     if(sections.has(task.listId)&&!task.deleted)nested.push(task);
   }
-  if(nested.length){
-    const {parents,children}=listHierarchy(nested);
+  const hierarchy=nested.length?listHierarchy(nested):null;
+  if(hierarchy){
+    const {parents,children}=hierarchy;
     const pending=nested.filter(t=>!parents.has(t.id));
     while(pending.length){
       const task=pending.pop(), parent=parents.get(task.id);
@@ -65,7 +66,7 @@ export function listSummary(rows,lists){
       for(const child of children.get(task.id)||[])pending.push(child);
     }
   }
-  return {counts,noDate,sections,membership};
+  return {counts,noDate,sections,membership,hierarchy};
 }
 
 export function repeatSeries(task){
