@@ -12,7 +12,8 @@ const options=[
   '/nologo','/target:exe','/platform:x64',
   '/reference:System.Web.Extensions.dll','/reference:System.Security.dll',
   '/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll',
-  ...['Store','AttachmentStore','SyncStore','OneDriveHttp','RecoveryPoints','FileInput','WidgetSource','CalendarTimes','StickyJournal','LocalProtection'].map(name=>join(cwd,'windows',name+'.cs')),
+  ...['Store','AttachmentStore','SyncStore','OneDriveHttp','RecoveryPoints','FileInput','WidgetSource',
+      'CalendarTimes','StickyJournal','AppTypography','PackagedWeb','LocalProtection'].map(name=>join(cwd,'windows',name+'.cs')),
 ];
 execFileSync(compiler,['/out:'+executable,...options,join(cwd,'scripts','VerifyNativeWorkspace.cs')],{cwd,stdio:'inherit'});
 execFileSync(executable,[],{cwd,stdio:'inherit'});
