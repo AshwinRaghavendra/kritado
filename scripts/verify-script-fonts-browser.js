@@ -45,6 +45,7 @@ export default async function run(page){
   };
   for(const [choice,[latin,...sizes]] of Object.entries(choices)){
     await page.evaluate(font=>{
+      document.documentElement.dataset.text='normal';
       document.documentElement.dataset.font=font;
       if(font==='tiro')document.documentElement.dataset.palette='nakshatra';
     },choice);
@@ -65,17 +66,25 @@ export default async function run(page){
       const measure=text=>{
         document.documentElement.dataset.text=text;
         const style=getComputedStyle(el);
-        ctx.font=style.fontSize+' '+style.fontFamily;
-        const widths=['Notes','प्रार्थना','ಕನ್ನಡ','తెలుగు'].map(word=>ctx.measureText(word).width);
-        return {size:parseFloat(style.fontSize),widths};
+        // Measure the scale independently of platform-specific glyph hinting.
+        // Sample at high resolution and convert advances back to CSS pixels.
+        const size=parseFloat(style.fontSize),resolution=32;
+        ctx.textRendering='geometricPrecision';
+        ctx.font=style.fontWeight+' '+(size*resolution)+'px '+style.fontFamily;
+        const widths=['Notes','प्रार्थना','ಕನ್ನಡ','తెలుగు'].map(word=>ctx.measureText(word).width/resolution);
+        return {size,widths,rootSize:parseFloat(getComputedStyle(document.documentElement).fontSize)};
       };
       return {heights,scales,normal:measure('normal'),large:measure('large')};
     });
     assert.deepEqual(scales,sizes,choice+' script sizes');
-    assert.ok(large.size>normal.size);
+    // The root scales by 12.5%. The journal also uses a viewport component.
+    assert.ok(Math.abs(large.rootSize/normal.rootSize-1.125)<0.001,choice+' larger text multiplier');
+    assert.ok(large.size>normal.size,choice+' journal text grows');
+    assert.deepEqual((await fonts('.journal-reading p')).sort(),rendered.sort(),choice+' faces at larger size');
     normal.widths.forEach((width,i)=>{
       const expected=width*large.size/normal.size;
-      assert.ok(Math.abs(large.widths[i]-expected)<0.5,choice+' text scaling for run '+i);
+      assert.ok(Math.abs(large.widths[i]-expected)<0.5,
+        choice+' text scaling for run '+i+': expected '+expected+', got '+large.widths[i]);
     });
     const [capital,headline,x,kannada,telugu]=heights;
     assert.ok(Math.abs(capital-headline)<=7,choice+' headline height: '+heights);
