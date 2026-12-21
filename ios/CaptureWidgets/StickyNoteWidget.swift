@@ -2,6 +2,58 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
+// WidgetKit renders outside the web view. Keep whole grapheme clusters together
+// and apply one font per run so ligatures and Vedic marks shape with their base.
+private func previewText(_ value: String, _ style: Font.TextStyle) -> Text {
+    let size: CGFloat
+    switch style {
+    case .caption: size = 12
+    case .footnote: size = 13
+    case .subheadline: size = 15
+    default: size = 17
+    }
+
+    var result = AttributedString()
+    var start = value.startIndex
+    var current: String?
+    var previous: String?
+    func append(until end: String.Index) {
+        guard start < end else { return }
+        var run = AttributedString(String(value[start..<end]))
+        if let current {
+            // Match app.css before Dynamic Type scales the text.
+            let scale: CGFloat
+            switch current {
+            case "NotoSerifTelugu-Regular": scale = 1.12
+            case "NotoSerifKannada-Regular": scale = 1.02
+            default: scale = 0.96
+            }
+            run.font = Font.custom(current, size: size * scale, relativeTo: style)
+        }
+        result.append(run)
+    }
+    for index in value.indices {
+        let character = value[index]
+        guard let scalar = character.unicodeScalars.first else { continue }
+        let face: String?
+        switch scalar.value {
+        case 0x0951...0x0952, 0x0964...0x0965, 0x1CDA: face = previous ?? "Shobhika-Regular"
+        case 0x0900...0x097F, 0x1CD0...0x1CFF, 0xA8E0...0xA8FF: face = "Shobhika-Regular"
+        case 0x0C00...0x0C7F: face = "NotoSerifTelugu-Regular"
+        case 0x0C80...0x0CFF: face = "NotoSerifKannada-Regular"
+        default: face = nil
+        }
+        if !character.isWhitespace { previous = face }
+        if face != current {
+            append(until: index)
+            start = index
+            current = face
+        }
+    }
+    append(until: value.endIndex)
+    return Text(result).font(.system(style))
+}
+
 struct StickyNoteChoice: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Journal entry"
     static let defaultQuery = StickyNoteQuery()
@@ -80,9 +132,9 @@ private struct NoteContent: View {
                     Text("Journal")
                 }
                 .font(.caption.weight(.medium)).widgetAccentable()
-                Text(verbatim: note.choiceLabel).font(.headline).lineLimit(note.excerpt.isEmpty ? 4 : 2)
+                previewText(note.choiceLabel, .headline).lineLimit(note.excerpt.isEmpty ? 4 : 2)
                 if !note.excerpt.isEmpty {
-                    Text(verbatim: note.excerpt).font(.subheadline).lineLimit(5)
+                    previewText(note.excerpt, .subheadline).lineLimit(5)
                 } else {
                     Text("Open to read").font(.caption)
                 }
@@ -141,7 +193,7 @@ private struct TagContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let preview = entry.preview {
-                Text(verbatim: "#" + preview.label).font(.headline).lineLimit(1)
+                previewText("#" + preview.label, .headline).lineLimit(1)
                     .foregroundStyle(.tint).widgetAccentable()
                 if preview.lines.isEmpty {
                     Text("No matching entries yet.").font(.subheadline).foregroundStyle(.secondary)
@@ -153,7 +205,7 @@ private struct TagContent: View {
                         let day = shortDay(split.map { String(line[..<$0.lowerBound]) } ?? line)
                         let title = split.map { String(line[$0.upperBound...]) } ?? ""
                         HStack(spacing: 6) {
-                            Text(verbatim: title.isEmpty ? day : title).font(.subheadline).lineLimit(1)
+                            previewText(title.isEmpty ? day : title, .subheadline).lineLimit(1)
                             if !title.isEmpty && family != .systemSmall {
                                 Spacer(minLength: 0)
                                 Text(verbatim: day).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -241,7 +293,7 @@ private struct ListContent: View {
                 HStack(alignment: .firstTextBaseline, spacing: small ? 4 : 7) {
                     Circle().stroke(.secondary, lineWidth: 1.3)
                         .frame(width: small ? 9 : 13, height: small ? 9 : 13)
-                    Text(verbatim: String(tasks[index])).font(small ? .footnote : .subheadline)
+                    previewText(String(tasks[index]), small ? .footnote : .subheadline)
                         .lineLimit(family == .systemMedium ? 1 : 2)
                 }
             }
@@ -255,8 +307,8 @@ private struct ListContent: View {
                     Image(decorative: "list-checks").resizable().frame(width: 17, height: 17)
                         .foregroundStyle(.tint).widgetAccentable()
                 }
-                Text(verbatim: list?.title ?? "Task list")
-                    .font(small ? .subheadline.weight(.semibold) : .headline)
+                previewText(list?.title ?? "Task list", small ? .subheadline : .headline)
+                    .fontWeight(.semibold)
                     .lineLimit(small ? 2 : 1)
             }
             if let list {
@@ -301,9 +353,9 @@ struct NextUpWidget: Widget {
                     .foregroundStyle(.tint).widgetAccentable()
                 if let list = entry.list {
                     Spacer(minLength: 0)
-                    Text(verbatim: list.firstTitle ?? "No open tasks").font(.headline).lineLimit(3)
+                    previewText(list.firstTitle ?? "No open tasks", .headline).lineLimit(3)
                     Spacer(minLength: 0)
-                    Text(verbatim: list.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    previewText(list.title, .caption).foregroundStyle(.secondary).lineLimit(1)
                 } else {
                     Text("Allow a list in Kritado, then choose it in Edit Widget.").font(.caption)
                 }

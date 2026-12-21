@@ -4,9 +4,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 final class WidgetSource {
     final String key,label,title;
@@ -40,8 +44,18 @@ final class WidgetSource {
         }
         return choices;
     }
-    boolean matches(JSONObject task,Map<String,String> lists,String today,String nextWeek,boolean showOverdue){
+    // Capture a single local minute for a complete scan, including the preview and tap checks.
+    static final class Minute {
+        final String today,time,nextWeek;
+        Minute(java.time.LocalDateTime now){
+            today=now.toLocalDate().toString();
+            time=now.toLocalTime().withSecond(0).withNano(0).toString();
+            nextWeek=now.toLocalDate().plusDays(7).toString();
+        }
+    }
+    boolean matches(JSONObject task,Map<String,String> lists,Minute now,boolean showOverdue){
         if(this==MISSING)return false;
+        String today=now.today,nextWeek=now.nextWeek;
         boolean done=task.optLong("completed")!=0;
         if(task.optLong("deleted")!=0||task.optLong("skipped")!=0||("open".equals(status)&&done)||("done".equals(status)&&!done)||
             (important&&!task.optBoolean("priority")))return false;
@@ -56,7 +70,9 @@ final class WidgetSource {
         if("suggested".equals(status)&&(done||today.equals(task.optString("dailySelection"))||today.equals(task.optString("dismissedDay"))||
             planned.compareTo(today)>=0||!(!due.isEmpty()&&due.compareTo(nextWeek)<=0||due.isEmpty()&&planned.isEmpty()||!planned.isEmpty()&&carryPlans)))return false;
         if("today".equals(key)){
-            if(!showOverdue&&!due.isEmpty()&&due.compareTo(today)<0)return false;
+            String time=task.optString("dueTime");
+            if(!showOverdue&&!due.isEmpty()&&(due.compareTo(today)<0||
+                due.equals(today)&&!time.isEmpty()&&time.compareTo(now.time)<0))return false;
             if(!checkBack.isEmpty()&&checkBack.compareTo(today)<=0)return true;
             if(today.equals(task.optString("dailySelection"))||today.equals(planned)||!due.isEmpty()&&due.compareTo(today)<=0||
                 carryPlans&&!planned.isEmpty()&&planned.compareTo(today)<0||CalendarTimes.remindsOn(task,task.optString("reminder"),today))return true;
@@ -97,27 +113,91 @@ final class WidgetSource {
         }
         return true;
     }
-    int compare(JSONObject a,JSONObject b,String today){
-        int result=Boolean.compare(a.optLong("completed")!=0,b.optLong("completed")!=0);
-        // Both mobile widgets follow the list's manual order, regardless of
-        // temporary sorting in the app. Unranked tasks follow in creation order.
-        if(key.startsWith("list/")){
-            if(result==0)result=Long.compare(rank(a),rank(b));
-            if(result==0)result=Long.compare(a.optLong("created"),b.optLong("created"));
-            return result!=0?result:a.optString("id").compareTo(b.optString("id"));
-        }
-        if(result==0&&"today".equals(key))
-            result=Boolean.compare(today.equals(b.optString("dailySelection")),today.equals(a.optString("dailySelection")));
-        if(result==0)result=Boolean.compare(b.optBoolean("priority"),a.optBoolean("priority"));
-        if(result==0){
-            String da=a.optString("due"),db=b.optString("due");
-            result=(da.isEmpty()?"z":da).compareTo(db.isEmpty()?"z":db);
-        }
-        return result!=0?result:Long.compare(a.optLong("created"),b.optLong("created"));
+    private static String sectionId(String value){
+        return value.substring(0,Math.min(60,value.length())).trim();
     }
-    private static long rank(JSONObject task){
-        long value=task.optLong("rank");
-        return value>0?value:Long.MAX_VALUE;
+    // A list can require every open row to find its first root. Keep only widget fields,
+    // never a list's worth of notes, steps, reminders and other task payloads.
+    static final class Row {
+        final String id,parentId,section,title,due,dueTime;
+        final long created,rank;
+        final boolean completed,priority,picked;
+        Row(JSONObject task,String today){
+            id=task.optString("id");parentId=task.optString("parentId");section=sectionId(task.optString("section"));
+            title=task.optString("title");due=task.optString("due");dueTime=task.optString("dueTime");
+            created=task.optLong("created");rank=task.optLong("rank")>0?task.optLong("rank"):Long.MAX_VALUE;
+            completed=task.optLong("completed")!=0;priority=task.optBoolean("priority");
+            picked=today.equals(task.optString("dailySelection"));
+        }
+    }
+    // A deadline becomes overdue on the following local minute. Re-evaluate also at
+    // midnight or a clock transition that skips or repeats a range of local times.
+    static long nextRefresh(java.time.ZonedDateTime now,List<Row> rows){
+        String today=now.toLocalDate().toString();
+        java.time.Instant next=now.toLocalDate().plusDays(1).atStartOfDay(now.getZone()).toInstant();
+        java.time.zone.ZoneOffsetTransition change=now.getZone().getRules().nextTransition(now.toInstant());
+        if(change!=null&&change.getInstant().isBefore(next))next=change.getInstant();
+        for(Row row:rows){
+            if(!today.equals(row.due)||row.dueTime.isEmpty())continue;
+            try{
+                java.time.Instant after=now.with(java.time.LocalTime.parse(row.dueTime)).plusMinutes(1).toInstant();
+                if(after.isAfter(now.toInstant())&&after.isBefore(next))next=after;
+            }catch(java.time.DateTimeException invalid){}
+        }
+        return next.toEpochMilli();
+    }
+    int compare(Row a,Row b){
+        int result=Boolean.compare(a.completed,b.completed);
+        if(result==0&&"today".equals(key))
+            result=Boolean.compare(b.picked,a.picked);
+        if(result==0)result=Boolean.compare(b.priority,a.priority);
+        if(result==0)result=(a.due.isEmpty()?"z":a.due).compareTo(b.due.isEmpty()?"z":b.due);
+        return result!=0?result:Long.compare(a.created,b.created);
+    }
+    private static final Comparator<Row> MANUAL=Comparator.comparingLong((Row row)->row.rank)
+        .thenComparingLong(row->row.created).thenComparing(row->row.id);
+
+    // Like orderedList and listHierarchy, only an open parent in this list owns a branch.
+    // The cursor supplies rows in id order so cycle breaking is deterministic.
+    static void orderList(List<Row> rows,JSONArray sections,int limit){
+        Map<String,Integer> groups=new HashMap<>();
+        if(sections!=null)for(int i=0;i<sections.length();i++){
+            // Legacy lists store the section label itself as its permanent id.
+            Object section=sections.opt(i);
+            String id=section instanceof JSONObject?((JSONObject)section).optString("id"):section instanceof String?(String)section:"";
+            id=sectionId(id);
+            if(!id.isEmpty())groups.put(id,i+1);
+        }
+        Map<String,Row> byId=new HashMap<>();
+        for(Row row:rows)byId.put(row.id,row);
+        Set<Row> detached=new HashSet<>();
+        Map<Row,Row> tracedFrom=new HashMap<>();
+        for(Row start:rows){
+            Row row=start;
+            while(row!=null&&!row.parentId.isEmpty()){
+                Row previous=tracedFrom.putIfAbsent(row,start);
+                if(previous!=null){
+                    if(previous==start)detached.add(row);
+                    break;
+                }
+                row=byId.get(row.parentId);
+            }
+        }
+        Map<String,List<Row>> children=new HashMap<>();
+        List<Row> pending=new ArrayList<>();
+        for(Row row:rows){
+            if(detached.contains(row)||!byId.containsKey(row.parentId))pending.add(row);
+            else children.computeIfAbsent(row.parentId,key->new ArrayList<>()).add(row);
+        }
+        // Pop in display order, with unsectioned roots first and sibling ranks local to their parent.
+        pending.sort(Comparator.comparingInt((Row row)->groups.getOrDefault(row.section,0)).thenComparing(MANUAL).reversed());
+        rows.clear();
+        while(!pending.isEmpty()&&rows.size()<limit){
+            Row row=pending.remove(pending.size()-1);
+            rows.add(row);
+            List<Row> branch=children.get(row.id);
+            if(branch!=null){branch.sort(MANUAL.reversed());pending.addAll(branch);}
+        }
     }
     private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
     private static final java.util.regex.Pattern NUMBER=java.util.regex.Pattern.compile("\\p{N}");

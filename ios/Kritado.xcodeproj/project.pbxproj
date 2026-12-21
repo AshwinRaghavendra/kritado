@@ -47,7 +47,7 @@ A00000000000000000000028 = {isa = PBXFileReference; lastKnownFileType = text.xml
 A00000000000000000000029 = {isa = PBXBuildFile; fileRef = A00000000000000000000028;};
 B10000000000000000000004 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (B10000000000000000000007, C10000000000000000000007); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;};
 B10000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = B10000000000000000000008; buildPhases = (B10000000000000000000009, B10000000000000000000010, B10000000000000000000019); buildRules = (); dependencies = (); name = KritadoCaptureWidgets; productName = KritadoCaptureWidgets; productReference = B10000000000000000000003; productType = "com.apple.product-type.app-extension";};
-B10000000000000000000002 = {isa = PBXGroup; children = (D10000000000000000000004, B10000000000000000000011, B10000000000000000000012, B10000000000000000000017); path = CaptureWidgets; sourceTree = "<group>";};
+B10000000000000000000002 = {isa = PBXGroup; children = (D10000000000000000000004, B10000000000000000000011, B10000000000000000000012, B10000000000000000000017, B20000000000000000000001, B20000000000000000000002, B20000000000000000000003); path = CaptureWidgets; sourceTree = "<group>";};
 B10000000000000000000003 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = KritadoCaptureWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR;};
 B10000000000000000000005 = {isa = PBXTargetDependency; platformFilters = (ios,); target = B10000000000000000000001; targetProxy = B10000000000000000000006;};
 B10000000000000000000006 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = B10000000000000000000001; remoteInfo = KritadoCaptureWidgets;};
@@ -62,7 +62,13 @@ B10000000000000000000014 = {isa = XCBuildConfiguration; baseConfigurationReferen
 B10000000000000000000015 = {isa = PBXBuildFile; fileRef = B10000000000000000000011;};
 B10000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "../.build/ios-assets/WidgetIcons.xcassets"; sourceTree = SOURCE_ROOT;};
 B10000000000000000000018 = {isa = PBXBuildFile; fileRef = B10000000000000000000017;};
-B10000000000000000000019 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000018); runOnlyForDeploymentPostprocessing = 0;};
+B10000000000000000000019 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B10000000000000000000018, B20000000000000000000004, B20000000000000000000005, B20000000000000000000006); runOnlyForDeploymentPostprocessing = 0;};
+B20000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = file; path = "../app/fonts/Shobhika.otf"; sourceTree = SOURCE_ROOT;};
+B20000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = file; path = "../app/fonts/NotoSerifKannada.ttf"; sourceTree = SOURCE_ROOT;};
+B20000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = file; path = "../app/fonts/NotoSerifTelugu.ttf"; sourceTree = SOURCE_ROOT;};
+B20000000000000000000004 = {isa = PBXBuildFile; fileRef = B20000000000000000000001;};
+B20000000000000000000005 = {isa = PBXBuildFile; fileRef = B20000000000000000000002;};
+B20000000000000000000006 = {isa = PBXBuildFile; fileRef = B20000000000000000000003;};
 C10000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = C10000000000000000000008; buildPhases = (C10000000000000000000009, C10000000000000000000010, C10000000000000000000019); buildRules = (); dependencies = (); name = KritadoShare; productName = KritadoShare; productReference = C10000000000000000000003; productType = "com.apple.product-type.app-extension";};
 C10000000000000000000002 = {isa = PBXGroup; children = (C10000000000000000000011, C10000000000000000000012, C10000000000000000000016); path = ShareExtension; sourceTree = "<group>";};
 C10000000000000000000003 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = KritadoShare.appex; sourceTree = BUILT_PRODUCTS_DIR;};

@@ -45,6 +45,10 @@ Use disposable records and an empty workspace on the receiving device. Compare t
 
 Run `npm test` for offline behavior, `npm run test:browser` for browser interactions, and `node scripts/check-media-library.mjs` for the larger synthetic media round trip. Use the unsigned build checks for native code. Provider simulators cannot verify sign-in, hardware behavior, operating-system delivery or real network latency.
 
-On Windows, run `node scripts/check-windows-workspace.mjs` for the native SQLite checks. Source checks on GitHub build Windows and the Android Play adapter and run the offline and browser suites.
+On Windows, run `node scripts/check-windows-workspace.mjs` for the native SQLite checks.
+
+GitHub runs **Source checks** once per pull request update. The required `check` job scans Git history for secrets on every run. Documentation-only changes run the guide, example and repository checks without installing app dependencies. Changes to packaged help, app code, workflows or unrecognized files run the full suite, including Windows, the Android Play adapter, offline checks and browser tests.
+
+Run the documentation checks locally with `node --test scripts/verify-guide-examples.mjs scripts/verify-documentation.mjs scripts/verify-source-tree.mjs`. A manual run of **Source checks** always selects the full suite. Running it on the default branch can populate shared dependency caches. GitHub Pages publishes separately after a merge.
 
 Build and test iOS manually on a Mac at the same revision. Run `npm run build:ios -- --unsigned` to compile the simulator app and widget. On an iPhone, verify screenshot sharing, calendar handoff and [sync and restore](iphone-sync-and-restore.md). Record the Mac result separately from GitHub checks.

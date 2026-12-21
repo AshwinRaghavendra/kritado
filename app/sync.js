@@ -1,10 +1,11 @@
 import {retiredFields,journalHistory,limitTaskHistory,MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES,validBookId,bookEntryRanks,listExtras} from './phase1.js';
 import {encodeEdits,decodeEdits,checklistConflict,chooseChecklist,mergeEdit,discardOldEdits,recoverText,sameRevision} from './sync-edits.js';
 import {uploadFile,downloadFile,manifestFor,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
-import {readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
+import {dayKey,readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
 import {appleBatchCipher,withFileCipher} from './sync-crypto.js';
+import {isStream,originals} from './file-parts.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -246,6 +247,16 @@ function shadow(row){
   return base;
 }
 const later=([clock,actor],stamp)=>!stamp||clock>stamp[0]||clock===stamp[0]&&actor>stamp[1];
+// A completion, skip or reopen replaces the whole occurrence decision. Older
+// writers sent just the nonzero timestamp and omitted unchanged empty fields.
+const occurrenceFields=['completed','skipped','completedLocal','nextId'];
+const inboxPlacement={listId:'',section:'',rank:0};
+function occurrenceDecision(value){
+  const completed=value.completed||0,skipped=completed?0:value.skipped||0;
+  return {completed,skipped,
+    completedLocal:completed&&Date.parse(value.completedLocal)===completed?value.completedLocal:null,
+    nextId:completed||skipped?value.nextId||'':''};
+}
 function forgetDeleted(base,stamp){
   base.removed=stamp;
   delete base.hidden;
@@ -332,7 +343,13 @@ function applyFields(base,change,clock,actor,skipSteps=false){
       base.versions.push(version);remaining-=version.body.length;
     }
   }
+  const decision=change.key.startsWith('task/')&&(Object.hasOwn(fields,'completed')||Object.hasOwn(fields,'skipped'));
+  if(decision&&later(version,base.stamps.completed)&&later(version,base.stamps.skipped)){
+    Object.assign(base.values,occurrenceDecision(fields));
+    for(const field of occurrenceFields)base.stamps[field]=version;
+  }
   for(const [field,value] of Object.entries(fields)){
+    if(decision&&occurrenceFields.includes(field))continue;
     if(!/^[a-zA-Z][a-zA-Z0-9]{0,48}$/.test(field)||['id','constructor','prototype','attachments','location'].includes(field))throw Error('Unsupported sync field.');
     if(field==='steps'&&skipSteps)continue;
     if(['steps','title','notes','body','routines','guidance'].includes(field)&&mergeEdit(base,change,field,version))continue;
@@ -341,6 +358,32 @@ function applyFields(base,change,clock,actor,skipSteps=false){
       base.values[field]=value;base.stamps[field]=[clock,actor];
     }
   }
+}
+// An occurrence and its newly generated successor must use the same clock.
+// They normally sort together, but can straddle a page (or sort backwards
+// when the sequence grows to two digits). Pull the pair into its own batch.
+async function pairOccurrence(s,read,waitingFiles){
+  const pending=id=>waitingFiles.has(id)||s.dirty.includes('attachment/'+id);
+  const tasks=new Map(s.rows.filter(r=>s.dirty.includes(r.key)&&r.key.startsWith('task/')&&r.value).map(r=>[r.key,r]));
+  for(const row of tasks.values()){
+    const t=row.value,forward=t.nextId&&(t.completed||t.skipped);
+    if(!forward&&(!t.series||!t.occurrence||row.shadow&&!shadow(row).gone))continue;
+    const key='task/'+(forward?t.nextId:t.series+(t.occurrence>1?':'+(t.occurrence-1):''));
+    if(!recordKey.test(key))continue;
+    let other=tasks.get(key);
+    if(!other&&(s.dirty.length===20||waitingFiles.size)){
+      const page=await read([key]);
+      if(page.rev!==s.rev)throw Error('Workspace changed during sync. Try again.');
+      other=page.rows.find(r=>r.key===key);
+    }
+    if(!other?.value||other.key===row.key)continue;
+    const [parent,child]=forward?[row,other]:[other,row];
+    if(child.shadow&&!shadow(child).gone||parent.value.nextId!==child.value.id||
+      parent.value.attachments?.some(pending)||child.value.attachments?.some(pending)||
+      child.value.created!==(parent.value.completed||parent.value.skipped))continue;
+    return {...s,rows:[parent,child],dirty:[parent.key,child.key],paired:true};
+  }
+  return s;
 }
 async function prepareLocal(s,transport){
   const clock=s.clock+1,changes=[],shadows=[];
@@ -397,12 +440,14 @@ async function prepareLocal(s,transport){
         }else if(base.gone||!(field==='history'?sameValue:equal)(value[field]??null,previous[field]??null))fields[field]=value[field]??null;
       }
     }
+    if(kind==='task'&&fields&&occurrenceFields.some(field=>Object.hasOwn(fields,field)))
+      Object.assign(fields,occurrenceDecision(value));
     if(value?Object.keys(fields).length||links?.length||members:!base.gone){
       const change={key:row.key,fields,...(value&&base.gone?{revive:true}:{}),
         ...(links?.length?{links}:{}),...(members?{members}:{}),...(kind==='journal'&&typeof fields?.body==='string'?{bodyAt:value.updated||value.created||1}:{})};
       const wire=encodeEdits(change,base,value,[clock,s.actor]);
       const length=encoder.encode(JSON.stringify(wire)).length;
-      if(size+length>512000&&changes.length)break;
+      if(size+length>(s.paired?900000:512000)&&changes.length)break;
       if(length>900000)throw Error('A workspace record exceeds the sync limit.');
       changes.push(wire);size+=length;applyFields(base,change,clock,s.actor);
     }
@@ -517,7 +562,7 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
   if(initial.clock||initial.pending||!initial.dirty.length)return initial;
   const {drive,cipher,call,textOnly,replay}=transport;
   let cacheRoom=4*1024*1024;
-  const overlaps=new Map(),localFiles=new Map();
+  const overlaps=new Map(),localFiles=new Map(),lists=new Map();
   async function inspectFile(id,historical=false){
     if(!localFiles.has(id)){
       const asset=await call('asset',{id});
@@ -553,9 +598,14 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
       if(state.rev!==initial.rev)throw changedDuringLink();
       for(const change of changes){
         const key=change.key;
+        if(key.startsWith('list/')&&(change.fields===null||change.revive)&&later([clock,actor],lists.get(key)?.stamp))
+          lists.set(key,{stamp:[clock,actor],gone:change.fields===null});
         if(!overlaps.has(key)){
           const row=state.rows.find(r=>r.key===key);
           if(!row?.value)continue;
+          // A fresh device may only have completed onboarding and set reminder privacy.
+          // Even an explicit shared default (e.g. theme: system) still needs review.
+          if(key==='settings/preferences'&&!row.shadow&&Object.keys(row.value).every(k=>k==='id'||localSettings.includes(k)))continue;
           overlaps.set(key,{local:row.value,base:{values:{},stamps:{}}});
         }
         const overlap=overlaps.get(key),version=[clock,actor];
@@ -579,6 +629,7 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
       if(!sameValue(await inspectFile(id),remote))conflicts.add(key);
     }else{
       const normalized=project(key,kind==='book'?visibleBook(remote):kind==='list'?visibleList(remote,base):remote);
+      if(kind==='task'&&lists.get('list/'+normalized.listId)?.gone)Object.assign(normalized,inboxPlacement);
       let current=project(key,local);
       if(textOnly&&(kind==='journal'||kind==='task')){
         const blocked=new Set();
@@ -626,7 +677,7 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
 const linkRepairKey='kritado.sync.fileLinks.v1';
 const linkRepairs=new Map();
 const unavailableFile='Sync incomplete. A linked attachment is unavailable. Sync the original device, then try again.';
-async function repairLegacyLinks(state,call,read,save,flush,textOnly){
+async function repairLegacyLinks(state,call,read,save,flush,textOnly,existing){
   const {actor}=state,storage=globalThis.localStorage;
   let keys=linkRepairs.get(actor);
   if(!keys){
@@ -636,7 +687,7 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
       previous.keys.filter(k=>typeof k==='string'&&recordKey.test(k)&&/^(task|journal)\//.test(k)):[]);
     // Reuse the one-time attachment scan. Only full histories can hide a draft.
     if((state.clock||state.dirty.length)&&(previous?.actor!==actor||previous.version!==3)){
-      const records=await call('load');
+      const records=existing||await call('load');
       const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
       const candidates=[];
       for(const {kind,value} of records)if(kind==='task'||kind==='journal'){
@@ -688,6 +739,59 @@ async function repairLegacyLinks(state,call,read,save,flush,textOnly){
   if(keys.size)throw Error(unavailableFile);
 }
 
+// Check both delivery orders after the pull. A missing list alone can just be
+// an out-of-order creation. Only an explicit, still-current deletion moves a
+// task to Inbox. Keep the original stamps so a concurrent move can still win.
+const checkedTasks=new Set();
+const taskCheckKey='kritado.sync.tasks.v1';
+async function repairTasks(lists,existing,call,read,save){
+  const keys=new Set();
+  if(existing){
+    const known=new Set(existing.filter(r=>r.kind==='list').map(r=>r.value.id));
+    for(const {kind,value} of existing)if(kind==='task'){
+      if(value.listId&&!known.has(value.listId))lists.add(value.listId);
+      if(value.completed&&value.skipped)keys.add('task/'+value.id);
+    }
+  }
+  const removed=new Set(),ids=[...lists];
+  for(let i=0;i<ids.length;i+=20){
+    const page=await read(ids.slice(i,i+20).map(id=>'list/'+id));
+    if(page.dirty.length||page.pending)throw Error('Workspace changed during task repair. Sync again.');
+    for(const row of page.rows)if(!row.value&&shadow(row).gone)removed.add(row.key.slice(5));
+  }
+  if(removed.size)for(const {kind,value} of existing||await call('load')){
+    if(kind==='task'&&removed.has(value.listId))keys.add('task/'+value.id);
+  }
+  const tasks=[...keys];
+  for(let i=0;i<tasks.length;i+=20){
+    const page=await read(tasks.slice(i,i+20)),upsert=[],shadows=[];
+    if(page.dirty.length||page.pending)throw Error('Workspace changed during task repair. Sync again.');
+    for(const row of page.rows){
+      if(!row.value||!row.shadow)continue;
+      const base=shadow(row),value={...row.value};
+      if(removed.has(value.listId)){
+        Object.assign(value,inboxPlacement);Object.assign(base.values,inboxPlacement);
+      }
+      // Devices upgraded after both older, partial edits were acknowledged
+      // need the same winning decision as a fresh replay.
+      if(value.completed&&value.skipped){
+        const {completed,skipped}=base.stamps;
+        const skip=skipped&&later(skipped,completed);
+        const decision=occurrenceDecision(skip?{...value,completed:0}:value);
+        Object.assign(value,decision);Object.assign(base.values,decision);
+        if(!value.completedLocal)delete value.completedLocal;
+        const stamp=skip?skipped:completed;
+        if(stamp)for(const field of Object.keys(decision))base.stamps[field]=stamp;
+      }
+      if(!sameValue(value,row.value)){
+        upsert.push({kind:'task',value});
+        shadows.push({key:row.key,shadow:JSON.stringify(base)});
+      }
+    }
+    if(upsert.length)await save(page,{shadows},upsert);
+  }
+}
+
 // Older writers excluded a photo from the current entry but left its file ID
 // inside revisions. Repair only after all available files have been received.
 // Never change a local-only original or a still-pending attachment.
@@ -736,6 +840,17 @@ async function repairHistory(state,call,read,save){
 // can commit only against the revision it read, including native widget changes.
 export async function syncTasks({workspace,drive,cipher,textOnly=false,call=native,commitRecords=data=>call('commit',data),onProgress=()=>{},canApply=()=>true,resolveConflicts}){
   const replay=new Map(),transport={drive,cipher,textOnly,call,onProgress,replay};
+  const lists=new Set();
+  function checkList(id,actor){
+    if(!id)return;
+    // An interruption between applying a batch and checking its references
+    // must retry even when the cloud no longer lists any unseen batches.
+    if(!lists.size){
+      checkedTasks.delete(actor);
+      globalThis.localStorage?.setItem(taskCheckKey,'');
+    }
+    lists.add(id);
+  }
   // A received file can be linked from several records or revisions. Cache
   // verified IDs only within this sync and invalidate on external edits.
   const available=new Set();
@@ -755,11 +870,14 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
     if(fileLinks(row.value).length)owners.set(key,row);
     else owners.delete(key);
   }
-  async function unlinkOwners(id,upsert){
+  async function loadOwners(){
     if(!owners){
       owners=new Map();
       for(const row of await call('load'))rememberOwner(row);
     }
+  }
+  async function unlinkOwners(id,upsert){
+    await loadOwners();
     for(const {kind,value} of owners.values())if(fileLinks(value).includes(id))
       upsert.push({kind,value:withoutMedia(value,new Set([id]))});
   }
@@ -776,6 +894,51 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
       }else if(owners)rememberOwner(row);
     }
   }
+  // Duplicate starts out sharing the local original. Before publishing a new
+  // task, give each shared file its own manifest. A peer that has never seen
+  // this task can then retire the old ID without retiring the copy. Repeat
+  // successors share a series and are not independent copies.
+  async function separateTaskFile(s){
+    for(const row of s.rows){
+      if(!s.dirty.includes(row.key)||!row.key.startsWith('task/')||row.shadow||row.value?.series)continue;
+      for(const id of row.value?.attachments||[]){
+        if(row.blockedLinks?.includes(id)||s.dirty.includes('attachment/'+id))continue;
+        await loadOwners();
+        if(![...owners.values()].some(r=>r.kind==='task'&&r.value.id!==row.value.id&&r.value.series!==row.value.id&&r.value.attachments?.includes(id)))continue;
+        const old='attachment/'+id,state=await read([old]);
+        if(state.rev!==s.rev)throw Error('Workspace changed during sync. Try again.');
+        const source=state.rows.find(r=>r.key===old);
+        if(!source?.value||!source.shadow)continue;
+        const base=shadow(source);
+        if(base.gone||!complete('attachment',base.values))continue;
+        const asset=await call('asset',{id});
+        if(asset?.id!==id)throw Error(unavailableFile);
+        const copy=crypto.randomUUID(),key='attachment/'+copy,clock=s.clock+1;
+        const change={key,fields:base.values},next={values:{},stamps:{}};
+        applyFields(next,change,clock,s.actor);
+        const name='k3-'+s.actor+'-'+clock+'.bin';
+        const pending=JSON.stringify({name,body:await cipher.seal(name,[change])});
+        const task={...row.value,attachments:row.value.attachments.map(item=>item===id?copy:item)};
+        const file={...asset,id:copy};
+        try{
+          if(isStream(asset)){
+            file.draftFile=copy;
+            let index=0;
+            for await(const content of originals(call,asset))await call('stagePart',{id:copy,index:index++,content});
+          }
+          // Commit the bytes, new link and durable upload together. The task
+          // stays dirty until the manifest has reached the cloud.
+          await save(s,{clock,pending,shadows:[{key,shadow:JSON.stringify(next)}]},
+            [{kind:'attachment',value:file},{kind:'task',value:task}]);
+        }catch(error){
+          if(file.draftFile)await call('draftFileRemove',{id:copy}).catch(()=>{});
+          throw error;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
   async function flush(s){
     // Keys sort by kind, with all attachments before every possible owner.
     // Walk past full pages of files and waiting owners once. Keep only IDs
@@ -791,6 +954,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
         // first dirty page always includes a file if any remain.
         await save(s,{seen:pending.name,keepSent:s.dirty.some(key=>key.startsWith('attachment/'))});
       }else{
+        if(!s.dirty[0].startsWith('attachment/'))files.clear();
         while(!scanned&&s.dirty.length===20&&s.dirty[0].startsWith('attachment/')){
           const page=after?await read([],[],after):s;
           if(page.rev!==s.rev||page.actor!==s.actor)throw Error('Workspace changed during sync. Try again.');
@@ -802,9 +966,18 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
           if(page.dirty.length<20){scanned=true;break;}
           after=page.dirty.at(-1);
         }
-        const {changes,clock,shadows,blocked}=await prepareLocal(s,transport);
+        if(await separateTaskFile(s)){
+          after='';scanned=false;files.clear();
+          s=await read();
+          continue;
+        }
+        const {changes,clock,shadows,blocked}=await prepareLocal(await pairOccurrence(s,read,files),transport);
         let pending='';
         if(changes.length){
+          for(const change of changes){
+            if(change.key.startsWith('list/')&&!change.fields)checkList(change.key.slice(5),s.actor);
+            if(change.key.startsWith('task/'))checkList(change.fields?.listId,s.actor);
+          }
           const name='k3-'+s.actor+'-'+clock+'.bin';
           pending=JSON.stringify({name,body:await cipher.seal(name,changes)});
         }
@@ -816,6 +989,7 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
     }
   }
   const initial=await read();
+  const checkExisting=!checkedTasks.has(initial.actor)&&globalThis.localStorage?.getItem(taskCheckKey)!==initial.actor;
   await flush(await compareOnLink(initial,read,save,transport,resolveConflicts));
   async function decideChecklist(s,change,clock,actor,keys,name){
     const key=change.key,row=s.rows.find(r=>r.key===key),base=shadow(row);
@@ -879,6 +1053,8 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
             kind==='book'&&!row.value&&change.fields?.name)pendingBookMigrations.add(workspace);
           const oldManifest=base.values.file;
           applyFields(base,change,clock,actor);
+          if(kind==='list'&&base.gone)checkList(id,s.actor);
+          if(kind==='task'&&!base.gone)checkList(base.values.listId,s.actor);
           let value;
           try{value=shown(key,base);}
           catch(error){
@@ -956,6 +1132,8 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
               if(!equal(project(key,row.value),normalized)){
                 const privateFields=kind==='settings'?localSettings:[];
                 const local=row.value?Object.fromEntries(privateFields.filter(f=>Object.hasOwn(row.value,f)).map(f=>[f,row.value[f]])):{};
+                // Only the interval travels. Anchor the first reminder in the same transaction on this device.
+                if(kind==='settings'&&normalized.backupInterval&&!local.lastBackup&&!local.backupSince)local.backupSince=dayKey();
                 upsert.push({kind,value:{...normalized,...local,id}});
               }
             }
@@ -1049,7 +1227,13 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
     pendingBookMigrations.delete(workspace);
   }
   await flush(final);
-  await repairLegacyLinks({...initial,excludedFile:final.excludedFile},call,read,save,flush,textOnly);
+  const existing=checkExisting&&!rejected&&(initial.clock||initial.dirty.length)?await call('load'):null;
+  if(!rejected&&(checkExisting||lists.size)){
+    await repairTasks(lists,existing,call,read,save);
+    checkedTasks.add(initial.actor);
+    globalThis.localStorage?.setItem(taskCheckKey,initial.actor);
+  }
+  await repairLegacyLinks({...initial,excludedFile:final.excludedFile},call,read,save,flush,textOnly,existing);
   if(rejected)throw rejected;
   if(textOnly&&(checkHistory||!checkedHistory.has(final.actor)))await repairHistory(final,call,read,save);
   await pruneDeletedShadows({workspace,actor:final.actor,call});

@@ -30,7 +30,7 @@ If the menu is missing, open **Settings**, set **Home workspace** to **Tasks + J
 1. Choose **Week** and select a date at the top. The selected day appears first. **Other days this week** lists the remaining dates that have tasks or journal entries.
 2. Select another day’s summary to bring it to the top. Select the number of completed tasks to see what you finished that day.
 3. To see what might repeat, select a future date such as Saturday the 19th. Choose **3 repeat previews** in this example, or scroll to **Repeat previews** for the week.
-4. Select the repeating task's name to check its schedule. A preview is a prediction. **Estimated** means its date depends on when you finish the previous occurrence.
+4. Select the repeating task’s name to see its predicted dates. The preview is read-only. **Edit current task** identifies the occurrence you can change. Check its date before skipping it. **Estimated** means the date depends on when you finish the previous occurrence.
 
 ![Phone Week view with Friday marked as today, Saturday selected and three predicted repeats above the other days](../screenshots/journal/week.png)
 
@@ -68,7 +68,7 @@ You can also start in **Journal → Timeline**. Choose a date heading to open th
 1. Select a date in **Calendar**. Choose **Review**, then **Day** if you see **Weekly review**. For today’s brief, you can also open **Today → Daily brief**. If you use only Journal, look for **Daily brief** beside **Books**.
 2. Check the date. Read the sections that apply, such as **Needs attention**, **Completed**, **Coming up**, **From your journal** and **On this day**. Open a title for details.
 3. Choose **Show more** to expand any section you want to include in the draft. Only visible items are copied. In Calendar, review **Open plans** separately.
-4. If Journal is enabled and there’s activity to include, choose **Draft journal entry**. Remove any details you want to leave out, add your thoughts and choose **Save**.
+4. If Journal is enabled and there’s activity to include, choose **Use full brief**. All items in the current scope are included, even in collapsed groups. Remove any details you want to leave out, add your thoughts and choose **Save**.
 5. To write in your own words, choose **Write a reflection**. Choose **Open reflection** to continue a saved one.
 
 ## Review the week and decide what carries over

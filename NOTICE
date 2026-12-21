@@ -23,8 +23,9 @@ Third-party material retains its original notices and licenses:
     The original ISC and Feather MIT notices are in app/Lucide-LICENSE.txt
     (Lucide-LICENSE.txt in the packaged app assets). Source: https://lucide.dev.
   - Bundled fonts: Ubuntu Sans uses the Ubuntu Font Licence 1.0.
-    Atkinson Hyperlegible Next, Noto Serif, Tiro Devanagari Sanskrit and
-    Cormorant Garamond use the SIL Open Font License 1.1. See app/fonts/NOTICE.txt
+    Atkinson Hyperlegible Next, Noto Serif, Tiro Devanagari Sanskrit,
+    Cormorant Garamond, Shobhika, Noto Serif Kannada and Noto Serif Telugu
+    use the SIL Open Font License 1.1. See app/fonts/NOTICE.txt
     and the corresponding license files.
   - Potion weights and vocabulary: models/potion/LICENSE.txt (MIT).
     Its terms also apply to this model data in generated app assets.

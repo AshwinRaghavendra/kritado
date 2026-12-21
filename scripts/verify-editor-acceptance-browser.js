@@ -15,6 +15,16 @@ export default async function run(page){
   const form=page.locator('#task-form'),id=await form.getAttribute('data-id');
   const saved=()=>page.evaluate(async id=>(await (await import('./native.js')).native('load')).find(r=>r.kind==='task'&&r.value.id===id).value,id);
   const initial=await saved(), notes='Bring the printed tickets';
+  const title=form.locator('#task-title'),body=form.locator('[name=notes]');
+  for(const field of [title,body])assert.equal(await field.getAttribute('spellcheck'),'true');
+  assert.equal(await form.locator('[name=tags]').getAttribute('spellcheck'),'false');
+  // Accepting a candidate in an input method must not submit the task.
+  assert.ok(await title.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',
+    {key:'Enter',bubbles:true,cancelable:true,isComposing:true}))));
+  const before=await body.inputValue();
+  await body.selectText();await body.press('x');
+  await body.press('ControlOrMeta+z');assert.equal(await body.inputValue(),before);
+  await body.press('ControlOrMeta+Shift+z');assert.equal(await body.inputValue(),'x');
   const files=form.getByText('Files and task actions',{exact:true});
   async function showFiles(){
     if(!await action(form,'attach').isVisible())await files.click();

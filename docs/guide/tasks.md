@@ -25,7 +25,7 @@ Each task appears once in the full view, even if it contributes to several count
 ### Star, pick or plan a task
 
 - **Star** a task to mark it as important. On a desktop, point to the task and select the star. On a phone, tap the title, expand **Organize**, select **Mark important** and choose **Save changes**. Clear the star when the priority changes.
-- **Schedule → Pick for Today** adds a task to **My picks** immediately without changing its dates. **Remove from Today** clears the pick. The task can still appear in **Today** if it’s due or planned for today.
+- Choose **Schedule → Add to My picks** or **Remove from My picks**, then **Save changes**. **Cancel** discards the pick along with other edits. The task can still appear in **Today** if it’s due or planned for today.
 - **Schedule → Set plan date to today** changes the day you intend to work on the task. Choose **Save changes**. The task will appear in **Today** even if you haven’t added it to **My picks**.
 
 ## Choose the next task in Daily brief
@@ -39,7 +39,7 @@ Open **Today → Daily brief**. If you see **Show all**, choose that first. The 
 - Choose **Keep the mint in its own pot** to open **Weekend project**. Choose **Not today** beside the reminder to hide it for today and keep it in the list.
 - Select a task under **Needs attention** to review a deadline, follow-up or missed plan. Choose **Show more** to expand a long group.
 - Check **On your list** for planned work, picks and reminders. **Coming up** shows other deadlines in the next seven days.
-- With **Tasks + Journal**, open a related entry, choose **Write a reflection** or use **Draft journal entry** to start with the visible summary. Expand the groups you want first. Review and save the draft in [Journal](journal.md).
+- With **Tasks + Journal**, open a related entry, choose **Write a reflection** or choose **Use full brief** to include every item in the selected scope. **Show more** only changes the preview. Review and save the draft in [Journal](journal.md).
 
 ### Review suggestions
 
@@ -64,7 +64,7 @@ Open **Today → Daily brief**. If you see **Show all**, choose that first. The 
 
 1. Open **Inbox** or a list. In **Add a task**, type the title. On a phone the field sits above the navigation bar.
 2. Check **List** and the optional **Due date**. By default, Kritado adds the task to the open list or section. In **Today**, Quick Add also plans the task for today.
-3. Choose **Add** or press **Enter**. Choose **Undo** in the confirmation if you added it by mistake.
+3. Choose **Add** or press **Enter**. If the task is outside your view, choose **View task** in the confirmation. For example, adding a task while **My picks** is open plans it for today without making it a pick. **Undo** removes a mistaken capture.
 
 Try `Call tomorrow at 9am #ask` in **Home**. The preview shows the title **Call**, tomorrow's plan date, a nine o'clock reminder and the tag **#ask**. Set a separate start time in **Schedule** if you need one.
 
@@ -77,11 +77,12 @@ Try `Call tomorrow at 9am #ask` in **Home**. The preview shows the title **Call*
 
 ### Enter several titles or add details
 
-Choose the arrow beside **Add a task** to open your draft in **New task**. On a desktop, you can also choose **New task** or press **N** in a task view when no text field or dialog is open.
+Choose the arrow beside **Add a task** to open your draft in **New task**. On a desktop, you can also choose **New task** or press **N** in a task view when no text field or dialog is open. Starting a task from **Today** plans it for today by default, whichever route you use.
 
-1. Paste one title per line or press **Shift+Enter** for a new line. **Enter** submits the form. You can add up to 200 tasks with up to 500 characters per title. When you add several tasks at once, Kritado keeps the text as written. To recognize a date or tag in a title, add that task separately.
-2. Choose the **List**, **Section** (if available) and **Plan for** date. These choices apply to the whole batch. Select **×** beside the date to leave the tasks unscheduled.
-3. Check the count on the button. Choose **Add 3 tasks** for the example below or **Add task** for a single title.
+1. Paste one title per line or press **Shift+Enter** for a new line. **Enter** submits the form. You can add up to 200 tasks with up to 500 characters per title.
+2. Check the numbered preview. For example, type `Call tomorrow at 9am @Home #errands` and then `Buy milk` on a new line. The call keeps its own reminder, list and tag. Milk uses the defaults. To keep all words as typed without recognizing fields, turn off recognition under **More options** for this capture.
+3. Choosing **List** or **Plan for** sets that field for every line. Select **Use each line’s list and date** to restore the individual choices. **Section** applies only to tasks in that list. **Due** applies to every task. Clear the planned date with **×** to leave all tasks unscheduled.
+4. Check the count and choose **Add 3 tasks** for the example below. **View tasks** lets you review the saved batch, and **Undo** removes the batch if it hasn’t changed.
 
 ![New task with three titles going to Inbox and More options expanded to show title recognition and Paste link](../screenshots/tasks/new-task.png)
 
@@ -193,7 +194,7 @@ In **Settings → Planning → Unfinished plans**, choose **Show in Missed plans
 
 Save your edits, then open **Schedule → Repeat** on the current task in the series.
 
-- **Skip this occurrence** advances the series without marking the task complete. You’ll find the skipped task under **Skipped** in its list. Choose **Undo** immediately if you skipped it by mistake.
+- **Skip** shows the date it will skip. Check it before continuing. Skipping advances the series without marking the task complete. You’ll find the skipped task under **Skipped** in its list. Choose **Undo** immediately if you skipped it by mistake.
 - **Reschedule repeat** opens **New date** and **Apply to**. Choose **This occurrence** to keep later dates on the original schedule. Choose a date before the next occurrence. Use **This and future occurrences** to change the schedule going forward.
 - Review **Move reminders by the same number of days** and the preview before choosing **Reschedule**. If the task has a planned date and a deadline, the new date becomes the deadline. Kritado shifts the planned date by the same number of days.
 - **Pause repeat** stops the next occurrence from being created. Clear it and save before completing or skipping if you want the series to continue. To stop repeating, choose **Never** and save.
@@ -403,9 +404,9 @@ For English searches, look for **Related tasks** below the direct matches. If yo
 [Review sharing options in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#share-list)
 
 1. Open a named list, a section or **Inbox**. Make sure it contains tasks, then choose **List actions → Share tasks → Editable copy**.
-2. Check the tasks to send. Expand **Edit what is shared** under each one to adjust the title, section and checklist steps for the copy. Select both a parent and child to keep them together.
+2. Check the tasks to send. Choose **Titles only** to share the list name and selected task titles without sections, steps, parent relationships, notes or deadlines. Otherwise, expand **Edit what is shared** under each one to adjust the title, section and checklist steps for the copy. Select both a parent and child to keep them together.
 3. Notes and deadlines are optional. Check for private details before including them. Edits here affect only the outgoing copy.
-4. Choose **Preview shared copy**. Verify the contents and recipient before using **Save editable file** or **Share file**. The `.kritadolist` file gives the recipient a separate copy. Later changes to either copy won’t affect the other.
+4. Choose **Preview shared copy**. Check the counts above the preview, including any steps, notes and due dates. Verify the contents and recipient before using **Save editable file** or **Share file**. The `.kritadolist` file gives the recipient a separate copy. Later changes to either copy won’t affect the other.
 
 ![Share list with two selected tasks, their parent relationship and Planting section included, and a deadline left out](../screenshots/tasks/editable-copy.png)
 

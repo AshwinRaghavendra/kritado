@@ -1,4 +1,4 @@
-import {$,escape,formError,icon,previewSlice} from './ui.js';
+import {$,escape,formError,icon,previewSlice,composing} from './ui.js';
 import {dateOf} from './model.js';
 import {boundedText,MAX_BOOK_ENTRIES} from './phase1.js';
 
@@ -83,11 +83,6 @@ function action(name,label,css='',id=''){
   return '<button type="button" class="'+css+'" data-book-action="'+name+'"'+(id?' data-id="'+escape(id)+'"':'')+'>'+label+'</button>';
 }
 
-function bookOnlyChoice(checked=false){
-  return '<label class="book-only-option"><input type="checkbox" name="bookOnly"'+(checked?' checked':'')+'>'+
-    '<span>Keep in books only<small>Hide from the timeline, calendar and journal search.</small></span></label>';
-}
-
 export function appendedBook(book,additions){
   const entries={...book.entries},ids=orderedIds(entries);
   if(ids.length+additions.length>MAX_BOOK_ENTRIES)return null;
@@ -100,8 +95,15 @@ export function appendedBook(book,additions){
 }
 
 export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,closeSheet,openChapter,writeInBook,exportBook,sharing,render,
-  enterBooks,guardJournalEdits,previews,notify=()=>{}}){
+  enterBooks,guardJournalEdits,pinImpact,previews,notify=()=>{}}){
   let bookId='',arranging=false,lastMarkup='',unfiledLimit=40;
+
+  function bookOnlyChoice(entryId,checked=false){
+    const impact=entryId?pinImpact([entryId]):'';
+    return '<label class="book-only-option"><input type="checkbox" name="bookOnly"'+(checked?' checked':'')+'>'+
+      '<span>Keep in books only<small>Hide from the timeline, calendar, search and widgets. '+
+      '<span id="book-pin-impact" role="status">'+escape(impact)+'</span></small></span></label>';
+  }
 
   const nav=createBookNavigation({render,selectChapter:id=>select('chapter',id)});
   const displayTitle=entry=>entry.title?.trim()||(previews()?chapterTitle(entry):'Untitled entry');
@@ -193,7 +195,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
         (chapters.length>1?moveButton(entry,'earlier',index===0)+moveButton(entry,'later',index===chapters.length-1):'')+
         action('remove','Remove from book','quiet book-remove',entry.id)+'</div>':'')+'</li>');
     const search=chapters.length&&!arranging?'<label class="book-search">'+icon('search')+
-      '<input id="book-search" type="search" placeholder="Search page titles" aria-label="Search page titles" autocomplete="off" aria-controls="book-pages"></label>'+
+      '<input spellcheck="false" autocorrect="off" autocapitalize="none" id="book-search" type="search" placeholder="Search page titles" aria-label="Search page titles" autocomplete="off" aria-controls="book-pages"></label>'+
       '<p id="book-results" class="hint" role="status" hidden></p>':'';
     return (compact?'':action('shelf',icon('chevron-left')+'Books','quiet book-back'))+
       '<header class="books-heading"><h1 id="journal-books-heading" tabindex="-1">'+escape(book.name)+'</h1>'+
@@ -205,12 +207,16 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
           (arranging?'Done':chapters.length===1?'Manage entry':'Reorder')+'</button>':'')+
         (arranging?'':'<div class="books-actions">'+action('write',icon('pen-line')+'Write entry','quiet book-action')+
           action('add-entries',icon('plus')+'Add entries','quiet')+'</div>')+'</div>'+search+
-        (rows.length?'<ol id="book-pages" class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Write a book-only entry or add one from your journal.</p>')+'</section><div class="settings-controls">'+(chapters.length?action('share','Share book','quiet')+action('export','Export book as Markdown','quiet'):'')+action('delete','Delete book','quiet danger')+'</div>';
+        (rows.length?'<ol id="book-pages" class="book-chapters'+(rows.length>=100?' long-book':'')+'" role="list">'+rows.join('')+'</ol>':'<p class="books-empty">Write a book-only entry or add one from your journal.</p>')+'</section>'+
+      '<div class="settings-controls">'+(chapters.length?action('share','Share book','quiet'):'')+
+        '<details class="book-options"><summary>Book options</summary>'+
+        (chapters.length?action('export','Export book as Markdown','quiet'):'')+
+        action('delete','Delete book','quiet danger')+'</details></div>';
   }
   function nameForm(book,withEntry='',bookOnly=false){
     const title=book?'Rename book':'New book';
-    dialog(sheetHeader(title)+'<form id="book-name-form"><label>Book name<input id="book-name" name="bookName" required maxlength="160" value="'+
-      escape(book?.name||'')+'"></label>'+(withEntry&&!data.journal.get(withEntry)?.bookOnly?bookOnlyChoice(bookOnly):'')+
+    dialog(sheetHeader(title)+'<form id="book-name-form"><label>Book name<input spellcheck="true" id="book-name" name="bookName" required maxlength="160" value="'+
+      escape(book?.name||'')+'"></label>'+(withEntry&&!data.journal.get(withEntry)?.bookOnly?bookOnlyChoice(withEntry,bookOnly):'')+
       formError()+'<div class="form-actions"><button type="button" class="quiet" data-action="close">Cancel</button>'+
       '<button type="submit" class="primary">'+(book?'Save name':'Create book')+'</button></div></form>','book-name');
     const form=$('book-name-form');
@@ -227,7 +233,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
           closeSheet();
           if(withEntry)notify('Added to '+value.name+'.');else open(value.id);
         }
-      });
+      },form);
     };
   }
   function available(id){
@@ -262,7 +268,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
   function entryPicker(book){
     const selected=new Set();
     dialog(sheetHeader('Add entries',book.name)+'<form id="book-entry-picker"><label>Search journal entries'+
-      '<input id="book-entry-search" type="search" autocomplete="off"></label><div class="book-entry-results" id="book-entry-results"></div>'+
+      '<input spellcheck="false" autocorrect="off" autocapitalize="none" id="book-entry-search" type="search" autocomplete="off"></label><div class="book-entry-results" id="book-entry-results"></div>'+
       '<button type="button" class="quiet" id="book-entry-more" hidden>Show more</button>'+bookOnlyChoice()+formError()+
       '<div class="form-actions"><span id="book-selected-count" role="status"></span><button type="button" class="quiet" data-action="close">Cancel</button>'+
       '<button type="submit" class="primary" disabled>Add to book</button></div></form>','book-entry-search');
@@ -282,12 +288,13 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
       more.hidden=candidates.length<=limit;
     }
     search.oninput=()=>{limit=40;refreshResults();};
-    search.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing)event.preventDefault();};
+    search.onkeydown=event=>{if(event.key==='Enter'&&!composing(event))event.preventDefault();};
     more.onclick=()=>{limit+=40;refreshResults();};
     results.onchange=event=>{
       const field=event.target;
       if(field.checked)selected.add(field.value);else selected.delete(field.value);
       $('book-selected-count').textContent=selected.size?selected.size+' selected':'';
+      $('book-pin-impact').textContent=pinImpact([...selected].filter(id=>!data.journal.get(id)?.bookOnly));
       form.querySelector('[type=submit]').disabled=!selected.size;
     };
     form.onsubmit=event=>{
@@ -310,7 +317,7 @@ export function createJournalBooks({data,journal,commit,work,dialog,sheetHeader,
     dialog(sheetHeader('Add to book')+'<form id="entry-book-form"><label>Book<select name="book" id="entry-book-choice">'+choices.map(book=>{
       const included=Object.hasOwn(book.entries||{},entryId);
       return '<option value="'+escape(book.id)+'"'+(included?' disabled':'')+'>'+escape(book.name)+(included?' · Already added':'')+'</option>';
-    }).join('')+'<option value="">New book…</option></select></label>'+(data.journal.get(entryId).bookOnly?'':bookOnlyChoice())+formError()+
+    }).join('')+'<option value="">New book…</option></select></label>'+(data.journal.get(entryId).bookOnly?'':bookOnlyChoice(entryId))+formError()+
       '<div class="form-actions"><button type="button" class="quiet" data-action="close">Cancel</button>'+
       '<button type="submit" class="primary">Add to book</button></div></form>','entry-book-choice');
     const form=$('entry-book-form');

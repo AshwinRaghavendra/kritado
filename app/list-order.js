@@ -128,7 +128,7 @@ export function organizeLists(form,lists,color,pref,selectedGroup) {
     const panel=document.createElement('div');
     panel.className='order-fields';
     const available=item.items?flatten(layout).filter(list=>list.favorite||list.group!==item.name):[];
-    panel.innerHTML='<label>'+(item.items?'Group':'List')+' name<input name="label" required maxlength="'+(item.items?50:70)+'" value="'+escape(item.name)+'"></label>'+
+    panel.innerHTML='<label>'+(item.items?'Group':'List')+' name<input spellcheck="true" name="label" required maxlength="'+(item.items?50:70)+'" value="'+escape(item.name)+'"></label>'+
       (item.items?
        (available.length?'<label>Move a list here<select name="member"><option value="">Choose a list…</option>'+
          available.map((list,i)=>choice(i,list.name+(list.favorite?' (unpin)':list.group?' · '+list.group:''))).join('')+'</select></label>':'')+
@@ -136,7 +136,7 @@ export function organizeLists(form,lists,color,pref,selectedGroup) {
        '<button type="button" class="quiet danger" data-step="remove-group">Remove group</button>':
        '<label>Move to<select name="location">'+choice('root','My lists (ungrouped)')+choice('pinned','Pinned')+
        names.map((name,i)=>choice('g'+i,'Group · '+name)).join('')+choice('new','New group…')+'</select></label>'+
-       '<label hidden>New group name<input name="newGroup" maxlength="50"></label>')+
+       '<label hidden>New group name<input spellcheck="true" name="newGroup" maxlength="50"></label>')+
       '<button type="button" class="quiet" data-step="done">Done</button>';
     element.after(panel);
     element.querySelector('[data-step=edit]').setAttribute('aria-expanded','true');

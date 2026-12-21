@@ -44,7 +44,7 @@ Use the **…** menu next to the calendar icon on Timeline for **More journal op
 
 ### Make your own prompts
 
-1. In **Journal templates**, select **…** next to an example and select **Customize**, or scroll to **New template**. From a saved entry, choose **Entry options → Save as template**.
+1. In **Journal templates**, choose **New template** or select **… → Customize** beside an example. From a saved entry, choose **Entry options → Save as template**.
 2. Enter a **Template name**, such as **Plant check**. In **Writing prompts**, put each question on its own line. You could ask what grew, what needs water and what to try next.
 3. Remove personal details from reused writing. Keep the name within 60 characters and the prompts within 1,500. Choose **Save template**.
 4. Find your template above **Examples**. Choose **Use** to start writing or **… → Edit** to revise it. You can save up to ten personal journal templates. **Delete template** removes the prompts after you confirm. Existing entries keep their text.
@@ -80,7 +80,7 @@ To open a task from your journal or a journal entry from a task, choose **Settin
 
 1. Open **A plan for the balcony** and choose **Edit → Writing tools → Link task**.
 2. Enter part of a title in **Find task**. Try **potting** and choose **Collect potting soil** in **Weekend project**. The results exclude tasks already linked to this entry.
-3. Choose **Save**. Select a title under **Linked tasks** to open the task. Select the journal entry’s title on the task to return to your writing.
+3. Choose **Save**. Select a title under **Linked tasks** to open the task. Choose **Return to open entry** there to go back to the same place in your writing. Any unfinished task edits stay in Drafts.
 4. To remove just the link, edit the entry, choose the cross beside the task and save. Both items remain available.
 
 ![Link existing task on a phone with potting entered and Collect potting soil in the Weekend project list](../screenshots/journal/link-task.png)
@@ -142,7 +142,8 @@ Check that you have enough space for attachments and local recovery points. If y
 
 ### Resume an unfinished edit
 
-- If you choose **Cancel** after typing, select **Keep editing** to return to the draft or **Save changes** to save it. **Discard changes** removes your unsaved edits.
+- Choose **Cancel → Keep as draft** to pause without changing the saved entry. In **Drafts**, look for the entry title, book name if applicable, and time. Choose **Open** to resume writing. Drafts stay on this device. In the browser demo they last until the tab closes or reloads.
+- Choose **Keep editing** to stay in the editor or **Save changes** to save the entry. **Discard changes** removes your unsaved edits.
 - After an interruption, choose **Drafts** and then **Open** beside your writing, or open the entry and choose **Resume draft**. If draft recovery is unavailable, save current work before closing the app and use **Retry draft recovery**.
 - If a save fails, keep the editor open and choose **Retry save**. If another device changed the saved passage, choose **Save as new entry** to keep both versions. Compare them before combining the text you want.
 
@@ -151,7 +152,7 @@ Check that you have enough space for attachments and local recovery points. If y
 [Read two earlier versions in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#history)
 
 1. Open a saved entry and choose **Entry options → Version history**. If you’re editing the entry, choose **Writing tools → Version history**.
-2. Expand **Current saved version** and one of the **Earlier versions**. Compare their timestamps and text. In the example, the earlier version still has the sentence about room for the watering can.
+2. Expand **Current saved version** and one of the **Earlier versions**. Compare their timestamps, text and attachments. If restoring would add or remove files, their names appear above the restore button.
 3. Choose **Restore this version** on the version you want. If you have unsaved edits, choose **Keep editing**, save your changes, then reopen version history. **Discard edits and restore** permanently discards your unsaved changes.
 4. Check the restored entry. The saved text it replaced moves into history.
 
@@ -200,8 +201,10 @@ A book lets you arrange saved entries in any order. You can include the same ent
 If you sync, update Kritado on every device first. An older version may stop syncing or reject a backup that contains book-only chapters.
 
 1. Open a book’s **Table of contents**, choose **Write entry**, enter a chapter title and text, then choose **Save**. New chapters in a book start as **Book only**. The same applies to chapters imported as part of a book.
-2. For an existing chapter, open **Entry options → Keep in books only**. The choice applies to that entry in every book.
-3. To return the chapter to your diary, open it in **Books** and choose **Entry options → Show in journal**. Look on its original date.
+2. For an existing chapter, open **Entry options → Keep in books only**. The choice applies to that entry in every book. Check the affected lists before continuing. Their pins and any Daily brief pick for this entry will be hidden.
+3. To return the chapter to your diary, open it in **Books** and choose **Entry options → Show in journal**. Look on its original date. Existing pins return unless you removed or replaced them.
+
+You can open linked tasks from a book-only chapter. The task hides the link back to the chapter. Check the task title before saving because it can appear on widgets and reminders.
 
 Book-only chapters don’t appear in Timeline, Calendar, Daily brief, memories, general journal search, activity counts, task links, widgets or journal exports by date. Anyone who can open the book can still read those chapters. Book exports and full workspace backups can include them.
 
@@ -217,7 +220,7 @@ Book-only chapters don’t appear in Timeline, Calendar, Daily brief, memories, 
 
 ![Balcony garden in Reorder mode with chapter numbers, up and down arrows, Remove from book and Done](../screenshots/journal/reorder.png)
 
-Use **Rename**, edit the name and choose **Save name** to change the book title. **Delete book** removes the table of contents and its reading order. Check the book name before confirming **Delete book**. Entries and attachments remain available.
+Use **Rename**, edit the name and choose **Save name** to change the book title. **Book options → Delete book** removes the table of contents and its reading order. Check the book name before confirming **Delete book**. Entries and attachments remain available.
 
 ### Read and resume a book
 
@@ -300,7 +303,7 @@ Before sharing, check the entire entry. For a short passage, use **Share a copy*
 
 ![Export journal on a phone with Web page selected, optional photo embedding and dated task notes included](../screenshots/journal/journal-export.png)
 
-To export a whole book in reading order, open its table of contents and choose **Export book as Markdown**. It includes chapter text with the original line breaks. Anyone with an exported file can read its contents. Use a [protected workspace backup](data.md) to preserve books, original attachments and version history for recovery.
+To export a whole book in reading order, open its table of contents and choose **Book options → Export book as Markdown**. It includes chapter text with the original line breaks. Anyone with an exported file can read its contents. Use a [protected workspace backup](data.md) to preserve books, original attachments and version history for recovery.
 
 ## Put an entry on a sticky note
 

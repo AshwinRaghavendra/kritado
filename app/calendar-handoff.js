@@ -11,7 +11,7 @@ function presetLabel(choice){
 
 export function calendarForm(calendarTask){
   const choices=calendarChoices(calendarTask);
-  return '<form id="event-form"><label>Event title<input id="event-title" name="title" maxlength="500" required value="'+escape(calendarTask.title)+'"></label>'+
+  return '<form id="event-form"><label>Event title<input spellcheck="true" id="event-title" name="title" maxlength="500" required value="'+escape(calendarTask.title)+'"></label>'+
     (choices.length===1?'<input type="hidden" name="preset" value="custom">':
       '<label>Start from<select name="preset">'+choices.map(choice=>'<option value="'+choice.key+'">'+escape(presetLabel(choice))+'</option>').join('')+'</select></label>')+
     '<div class="form-grid"><label>Date<input name="date" type="date" required></label>'+

@@ -6,7 +6,6 @@ import {buildSite} from './guide/site.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),out=join(root,'.build','trial');
 installAppAssets(root,out);
-for(const image of ['today.png','today-mobile.png','calendar-mobile.png'])copyFileSync(join(root,'docs','screenshots',image),join(out,image));
 const page=readFileSync(join(out,'index.html'),'utf8')
   .replace('<title>Kritado</title>','<title>Kritado demo</title><link rel="icon" href="kritado-mark.svg"><link rel="stylesheet" href="trial.css">')
   .replace('<header class="topbar">','<header class="topbar"><button type="button" class="quiet trial-exit" aria-haspopup="dialog">Demo help</button>')

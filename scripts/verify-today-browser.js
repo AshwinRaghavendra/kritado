@@ -51,6 +51,10 @@ export default async page=>{
     check(await page.getByRole('heading',{name:label,exact:true}).isVisible(),'Subset heading obscures overlapping tasks: '+label);
   }
   const all=await rowIds();
+  const explanation=await panel.locator('#today-overlap').innerText();
+  check(explanation.includes(all.length+' open')&&explanation.includes('56 carried over')&&
+    explanation.includes('1 deadline passed today')&&explanation.includes('3 picks also due or overdue'),
+    'Today should explain its unique count and overlapping filters: '+explanation);
   check(new Set(all).size===all.length&&['picked-overdue','picked-due-today','earlier-today','personal-pick','previous-plan','afternoon-reminder'].every(id=>all.includes(id)),'Missing or repeated agenda rows');
 
   await filter('picks').focus();await page.keyboard.press('Enter');

@@ -42,28 +42,40 @@ public final class ReminderReceiver extends BroadcastReceiver {
             created=extras.getLong("created");
         }
     }
-    static PendingIntent widgetComplete(Context context,String id,long created){
-        return action(context,WIDGET_COMPLETE,id,Long.toString(created));
+    static PendingIntent widgetComplete(Context context,int widgetId,String binding,WidgetSource.Row row){
+        // Extras do not distinguish PendingIntents. A new selection or workspace must get a
+        // different intent even when a backup has restored the exact same task and timestamp.
+        Uri data=new Uri.Builder().scheme("kritado").authority("complete-widget")
+            .appendPath(Integer.toString(widgetId)).appendPath(binding)
+            .appendPath(row.id).appendPath(Long.toString(row.created)).build();
+        Intent intent=new Intent(context,ReminderReceiver.class).setAction(WIDGET_COMPLETE).setData(data)
+            .putExtra("widgetId",widgetId).putExtra("binding",binding).putExtra("id",row.id).putExtra("created",row.created);
+        return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE);
     }
     private static PendingIntent action(Context context,String action,String id,String token){
         Intent intent=new Intent(context,ReminderReceiver.class).setAction(action).putExtra("id",id).putExtra("token",token)
             .setData(Uri.parse("kritado://local/"+action+"/"+id+"/"+token));
         return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
-    private static synchronized void applyAction(Context app,String type,String id,String token) throws org.json.JSONException {
-        if(token==null)return;
+    private static synchronized void applyAction(Context app,String type,String id,Intent intent) throws org.json.JSONException {
         Store store=Store.get(app);
         if(WIDGET_COMPLETE.equals(type)){
-            if(store.complete(id,Long.parseLong(token),null))MainActivity.workspaceChanged();
-            AgendaWidget.refreshAll(app);
+            try{
+                int widgetId=intent.getIntExtra("widgetId",0);
+                String binding=intent.getStringExtra("binding");
+                if(widgetId>0&&binding!=null&&AgendaWidget.ownsChecklist(app,widgetId)&&
+                    store.completeWidget(id,intent.getLongExtra("created",-1),widgetId,binding))MainActivity.workspaceChanged();
+            }finally{AgendaWidget.refreshAll(app);}
             return;
         }
+        String token=intent.getStringExtra("token");
+        if(token==null)return;
         NotificationManager nm=app.getSystemService(NotificationManager.class);
         for(StatusBarNotification notice:nm.getActiveNotifications()){
             if(notice.getId()!=1||!id.equals(notice.getTag())||!token.equals(notice.getNotification().extras.getString("token")))continue;
             Alert alert=new Alert(notice);
             if(COMPLETE.equals(type)){
-                if(store.complete(id,alert.created,alert)){MainActivity.workspaceChanged();AgendaWidget.refreshAll(app);}
+                if(store.complete(alert)){MainActivity.workspaceChanged();AgendaWidget.refreshAll(app);}
             }else store.snooze(alert,LocalDateTime.now().plusMinutes(10).format(FORMAT));
             nm.cancel(id,1);
             return;
@@ -76,10 +88,11 @@ public final class ReminderReceiver extends BroadcastReceiver {
                 Context app=context.getApplicationContext();
                 String type=intent.getAction(), id=intent.getStringExtra("id");
                 if((COMPLETE.equals(type)||SNOOZE.equals(type)||WIDGET_COMPLETE.equals(type))&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")){
-                    applyAction(app,type,id,intent.getStringExtra("token"));
+                    applyAction(app,type,id,intent);
                 }
-                if(Intent.ACTION_TIMEZONE_CHANGED.equals(type)||Intent.ACTION_TIME_CHANGED.equals(type))AgendaWidget.requestRefresh(app);
                 refresh(app);
+                if(Intent.ACTION_TIMEZONE_CHANGED.equals(type)||Intent.ACTION_TIME_CHANGED.equals(type)||
+                    Intent.ACTION_BOOT_COMPLETED.equals(type)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(type))AgendaWidget.refreshAll(app);
             }catch(Exception error){android.util.Log.w("Kritado","Reminder action failed: "+error.getClass().getSimpleName());}
             finally{pending.finish();}
         },"Kritado reminders").start();

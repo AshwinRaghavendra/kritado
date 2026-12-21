@@ -38,6 +38,19 @@ function inline(line){
   }).join('');
 }
 
+function screenshot(root,out,path,target=path){
+  const source=join(root,'docs',path);
+  const image=readFileSync(source);
+  const w=image.readUInt32BE(16),h=image.readUInt32BE(20);
+  if(!image.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||!w||!h)
+    throw Error('Invalid guide screenshot '+path);
+  if(out){
+    mkdirSync(join(out,target,'..'),{recursive:true});
+    copyFileSync(source,join(out,target));
+  }
+  return {w,h};
+}
+
 function chapter(root,out,key,ids){
   const lines=readFileSync(join(root,'docs/guide',key+'.md'),'utf8').trim().split(/\r?\n/);
   const title=lines.shift().match(/^# (.+)$/)?.[1];
@@ -72,11 +85,8 @@ function chapter(root,out,key,ids){
     const shot=/^!\[([^\]]+)\]\(\.\.\/(screenshots\/[a-z-]+\/[a-z0-9-]+\.png)\)$/.exec(line);
     if(shot){
       const [,description,path]=shot;
-      const source=join(root,'docs',path);
-      const image=readFileSync(source);
-      const w=image.readUInt32BE(16),h=image.readUInt32BE(20);
-      mkdirSync(join(out,path,'..'),{recursive:true});
-      copyFileSync(source,join(out,path));count++;
+      const {w,h}=screenshot(root,out,path);
+      count++;
       content+=`<figure class="${w<h?'phone':'desktop'}"><a class="zoom" href="${path}" aria-label="Enlarge screenshot. ${escape(description)}">
         <img loading="lazy" decoding="async" width="${w}" height="${h}" src="${path}" alt="${escape(description)}"></a>
         <figcaption>${escape(description)}</figcaption></figure>`;
@@ -134,6 +144,22 @@ function examples(){
   return `<nav class="topics" aria-label="Example topics">${nav}</nav>`+panels.join('');
 }
 
+// The same guide validation runs for documentation PRs without a site build.
+export function readGuide(root,out){
+  for(const name of ['today.png','today-mobile.png','calendar-mobile.png']){
+    screenshot(root,out,'screenshots/'+name,name);
+  }
+  const ids=new Set(subjects);
+  const chapters=subjects.map(key=>chapter(root,out,key,ids));
+  const guide=readFileSync(join(root,'trial','guide.html'),'utf8')
+    .replace('<!-- contents -->',()=>chapters.map(c=>c.nav).join(''))
+    .replace('<!-- chapters -->',()=>chapters.map(c=>c.page).join(''));
+  for(const [,id] of guide.matchAll(/href="#([^"]+)"/g)){
+    if(!ids.has(id))throw Error('Unresolved chapter link #'+id);
+  }
+  return {guide,chapters};
+}
+
 export function buildSite(root,out){
   const version=JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version;
   const header=`<a class="skip" href="#main">Skip to content</a><header class="mast">
@@ -156,13 +182,7 @@ export function buildSite(root,out){
   for(const name of ['site.css','guide.js','home.js'])copyFileSync(join(root,'trial',name),join(out,name));
   copyFileSync(join(root,'ios/Kritado/Assets.xcassets/AppIcon.appiconset/AppIcon.png'),join(out,'kritado.png'));
   const template=name=>readFileSync(join(root,'trial',name),'utf8');
-  const ids=new Set(subjects);
-  const chapters=subjects.map(key=>chapter(root,out,key,ids));
-  const guide=template('guide.html').replace('<!-- contents -->',()=>chapters.map(c=>c.nav).join(''))
-    .replace('<!-- chapters -->',()=>chapters.map(c=>c.page).join(''));
-  for(const [,id] of guide.matchAll(/href="#([^"]+)"/g)){
-    if(!ids.has(id))throw Error('Unresolved chapter link #'+id);
-  }
+  const {guide,chapters}=readGuide(root,out);
   write('guide.html',guide);
   write('index.html',template('index.html').replace('<!-- examples -->',()=>examples()));
   console.log(tours.length+' examples, '+chapters.length+' chapters, '+chapters.reduce((sum,c)=>sum+c.count,0)+' illustrated steps');

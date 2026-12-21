@@ -79,10 +79,9 @@
   padding-inline:0; font-size:.85rem; min-height:40px; text-align:start; white-space:normal;
 }
 .book-spread #book-contents .settings-controls .danger { color:var(--danger); }
-@media (max-height:680px) {
-  .book-spread #book-contents .settings-controls [data-book-action=export] { order:1; }
-  .book-spread #book-contents .settings-controls .danger { margin-inline-start:auto; }
-}
+.book-options summary { min-height:44px; line-height:1.4; padding-block:.75rem; cursor:pointer; font-size:.85rem; color:var(--muted); }
+.book-options[open] { flex-basis:100%; }
+.book-options button { display:flex; text-align:start; white-space:normal; }
 .book-spread #journal-books [data-resize] {
   display:grid; place-items:center; cursor:col-resize; touch-action:none; user-select:none;
   background:linear-gradient(var(--line),var(--line)) center / 1px 100% no-repeat;

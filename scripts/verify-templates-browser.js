@@ -69,10 +69,10 @@ export default async page=>{
   await taskForm.locator('[name=section]').selectOption({label:'Pantry'});
   await taskForm.locator('[name=notes]').fill('Still a draft');
   await taskForm.locator('#task-schedule>summary').click();
-  await button('Pick for Today').click();
-  await button('Remove from Today').waitFor();
+  await button('Add to My picks').click();
+  await button('Remove from My picks').waitFor();
   const bread=async()=>(await records()).find(r=>r.kind==='task'&&r.value.title==='Pick up bread').value;
-  expect((await bread()).dailySelection&&!(await bread()).notes&&!(await bread()).planned,'Picking for Today also saved the draft or a plan');
+  expect(!(await bread()).dailySelection&&!(await bread()).notes&&!(await bread()).planned,'Picking for Today committed the draft');
   await button('Set plan date to today').click();
   expect(await taskForm.locator('[name=planned]').inputValue()&&!(await bread()).planned,'Date shortcut committed the form');
   await button('Save changes').click();await sheet.waitFor({state:'hidden'});

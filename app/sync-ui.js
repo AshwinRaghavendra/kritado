@@ -7,9 +7,10 @@ import {oneDriveClientId} from './sync-config.js';
 import {chooseWorkspace,resolveConflicts} from './sync-review.js';
 
 const cadenceKey='kritado.sync.cadence';
+const reviewKey='kritado.sync.review';
 const cadences=new Map([['automatic',15000],['minute',60000],['five',300000],['manual',0]]);
 
-export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBeforeReset,beforeDrop}){
+export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBeforeReset,beforeDrop,reminderPrivacy,setReminderPrivacy}){
   const mobileAuth=isAndroid||isIOS;
   let available=!isIOS,googleAvailable=false;
   let config=null,session=null,timer=0,dueAt=0,signingIn=false,unreadable=false,busy=false,retryAt=0,status='Sync is off.';
@@ -21,6 +22,16 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   let followUp=false,requestTextOnly=false,needsDecision=false;
   const legacy='kritado.onedrive.v1';
   const visible=()=>Boolean(document.querySelector('#sheet[open] #onedrive-panel'));
+  // Keep the pause through restarts and failed reviews. Never persist error text or task details.
+  function pauseForReview(paused){
+    needsDecision=paused;
+    const notice=document.querySelector('#sync-attention');
+    if(notice)notice.hidden=!paused;
+    try{
+      if(paused)localStorage.setItem(reviewKey,config.bound.id);
+      else localStorage.removeItem(reviewKey);
+    }catch{ /* A failed marker write must not change the outcome of a sync. */ }
+  }
   function show(text){
     status=text;
     const el=document.querySelector('#onedrive-status');
@@ -95,8 +106,18 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       [['automatic','After changes · check every 15 seconds'],['minute','Every minute'],['five','Every 5 minutes'],['manual','Only when I choose Sync now']]
         .map(([value,label])=>'<option value="'+value+'"'+(value===cadence?' selected':'')+'>'+label+'</option>').join('')+
       '</select></label><p class="hint" id="onedrive-cadence-help" data-setting-hint="onedrive-cadence"></p>'+
+      (!config&&reminderPrivacy?'<label class="check-label"><input type="checkbox" id="sync-privacy" aria-describedby="sync-privacy-help"'+
+        (reminderPrivacy()?' checked':'')+'> Hide task titles in reminder notifications</label>'+
+        '<p class="hint" id="sync-privacy-help">Choose what can appear on this device’s lock screen. Saved when you start connecting. <span aria-live="polite"></span></p>':'')+
       '<p id="onedrive-status" class="hint" role="status">'+escape(status)+'</p><div class="settings-controls">'+
       controls(apple,google)+'</div></div>');
+    const privacy=document.querySelector('#sync-privacy');
+    if(privacy){
+      privacy.disabled=busy;
+      const preview=document.querySelector('#sync-privacy-help span');
+      privacy.onchange=()=>{preview.textContent='Example alert · '+(privacy.checked?'Task reminder':'Pick up milk');};
+      privacy.onchange();
+    }
     document.querySelector('#onedrive-cadence').onchange=event=>{
       const value=event.target.value;
       if(!cadences.has(value))return;
@@ -196,6 +217,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   }
   async function run(interactive=false,expand=false,manual=false,cleanup=false,provider){
     if(busy){if(manual||interactive)show('A sync operation is already in progress.');return;}
+    if(cleanup&&needsDecision){show('Choose Sync now to review changes before cleaning up sync history.');return;}
     if(unreadable||disconnecting||config?.reset||(!interactive&&!expand&&!config?.fullWorkspace))return;
     if(navigator.onLine===false){show('Changes are saved on this device. Reconnect to sync.');return;}
     if(!interactive&&!expand&&Date.now()<retryAt){
@@ -206,8 +228,16 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       if(manual)show('Finish editing and try Sync now again.');
       schedule(5000);return;
     }
-    stopTimer();busy=true;followUp=false;needsDecision=false;
+    stopTimer();busy=true;followUp=false;
     try{
+      // Save before sign-in so even the first incoming task uses the chosen privacy level.
+      if(interactive&&!config&&setReminderPrivacy){
+        const privacy=document.querySelector('#sync-privacy');
+        if(!privacy||!visible())return;
+        privacy.disabled=true;
+        await setReminderPrivacy(privacy.checked);
+        if(!visible())return;
+      }
       if(interactive||!session||config?.provider==='icloud')await connect(interactive,provider);
       if(cleanup){show('Checking sync history…');await clean(true);return;}
       show('Syncing workspace…');
@@ -219,15 +249,18 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       },localStorage.getItem(key));
       const excluded=await syncTasks({...session,cipher,commitRecords,canApply,onProgress:show,
         resolveConflicts:interactive||manual||expand?resolveConflicts:undefined});
+      if(needsDecision)pauseForReview(false);
       retryAt=0;show(excluded?'Other changes synced. “'+excluded+'” stayed on this device. '+(session.textOnly?'This workspace accepts UTF-8 text attachments.':'Replace the file with a supported format to sync it.'):'Synced at '+new Date().toLocaleTimeString());
       if(config?.provider==='icloud')return;
       try{await clean(false);}catch(error){show('Workspace synced. History cleanup will retry. '+error.message);retryAt=Date.now()+(error.retryAfter||60)*1000;}
     }catch(error){
       if(config?.provider==='google')session=null;
       if(inheritedLink&&visible())open();
-      needsDecision=Boolean(error.needsDecision);
-      show(error.message);retryAt=needsDecision?0:Date.now()+(error.retryAfter||15)*1000;
+      if(error.needsDecision)pauseForReview(true);
+      show(error.message);retryAt=error.needsDecision?0:Date.now()+(error.retryAfter||15)*1000;
     }finally{
+      const privacy=document.querySelector('#sync-privacy');
+      if(privacy)privacy.disabled=false;
       busy=false;schedule(followUp&&cadence==='automatic'?1500:cadences.get(cadence));
     }
   }
@@ -253,7 +286,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
         const cloud=await openCloud(drive,config.bound);
         const reset=await drive.prepareReset(cloud.bound);
         const next={...config,reset};
-        await save(next);config=next;session=null;
+        await save(next);config=next;session=null;pauseForReview(false);
       }
       if(visible())open();
       show('Clearing the Google Drive workspace…');
@@ -284,7 +317,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   async function finishDisconnect(alreadyUnlinked=false,google=config?.provider==='google'){
     // A persisted, token-free marker makes both local cleanup steps restartable.
     disconnecting=true;config=google?{provider:'google',disconnecting:true}:{disconnecting:true};
-    session=null;stopTimer();retryAt=0;needsDecision=false;
+    session=null;stopTimer();retryAt=0;pauseForReview(false);
     try{
       if(!alreadyUnlinked)await native('syncDisconnect');
       if(google)await native('googleDriveDisconnect');
@@ -332,13 +365,18 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
         // A concurrent edit can defer it safely to the next synchronization.
         const workspace=await native('syncLinkInfo');
         if(workspace)void sweep(workspace,config.bound);
+        if(config.bound?.id&&localStorage.getItem(reviewKey)===config.bound.id){
+          pauseForReview(true);
+          show('Sync paused. Choose Sync now to review changes.');
+          return;
+        }
       }
       show(config.fullWorkspace?(cadence==='manual'?'Connected. Choose Sync now to check for changes.':'Resuming '+(config.provider==='icloud'?'iCloud':config.provider==='google'?'Google Drive':'OneDrive')+' sync…'):'Review the expanded workspace before resuming sync.');schedule(0);
     }
   })().catch(()=>{unreadable=true;show('Could not read the saved connection. Reopen Kritado to retry.');});
   async function action(name,isCurrent=()=>true){
     await initialized;
-    if(name==='sync-open'&&!isCurrent())return;
+    if((name==='sync-open'||name==='sync-review')&&!isCurrent())return;
     if(!available){
       if(name==='sync-open')dialog(header('OneDrive sync','WORKSPACE')+
         '<p>OneDrive sync is unavailable in this iOS build. To move your workspace, export or restore a backup in Settings → Backups and imports.</p>');
@@ -349,6 +387,11 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       if(trial)return;
       if(unreadable&&!['sync-disconnect','sync-backup-reset'].includes(name))return;
       if(busy&&name!=='sync-cancel'){show('Wait for the current operation to finish.');return;}
+      if(name==='sync-review'&&needsDecision){
+        open();
+        await run(false,false,true);
+        return;
+      }
       if(name==='sync-finish-reset'){await finishPreviousReset();return;}
       if(name==='sync-expand'){await run(false,true);return;}
       if(name==='sync-cancel'&&signingIn&&mobileAuth){await native('oneDriveCancel');return;}
@@ -385,9 +428,9 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
           open();
           if(!confirm('Your protected backup was saved. Reset this sync connection? Local records stay here. Pending deletions will no longer reach the previous account.'))return;
           busy=true;
-          try{await save({disconnecting:true});await finishDisconnect();open();}
+          try{await save({disconnecting:true});await finishDisconnect();}
           catch(error){show(error.message);}
-          finally{busy=false;}
+          finally{busy=false;if(visible())open();}
         });
         return;
       }
@@ -411,8 +454,9 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
             try{await save({disconnecting:true,...(google?{provider:'google'}:{})});}
             catch(error){detachedReset=previous;throw error;}
           }
-          await finishDisconnect(isIOS&&!disconnecting,google);if(visible())open();
+          await finishDisconnect(isIOS&&!disconnecting,google);
         }finally{busy=false;}
+        if(visible())open();
       }
     }catch(error){show(error.message);}
   }

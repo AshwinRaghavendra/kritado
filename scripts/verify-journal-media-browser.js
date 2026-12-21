@@ -47,6 +47,11 @@ export default async function run(page){
   const fields=page.locator('.journal-segment');
   await fields.first().waitFor();
   assert.equal(await fields.count(),2);
+  for(const field of [master,...await fields.all()]){
+    assert.equal(await field.getAttribute('spellcheck'),'true');
+    assert.equal(await field.getAttribute('autocapitalize'),'sentences');
+    assert.equal(await field.getAttribute('enterkeyhint'),'enter');
+  }
   // Inserting a file should not leave us with separate per-paragraph limits.
   assert.equal(await fields.last().evaluate(field=>{
     const paste=new Event('paste',{bubbles:true,cancelable:true});
@@ -56,6 +61,21 @@ export default async function run(page){
   }),true);
   assert.match(await master.inputValue(),/After the walk/);
   await fields.last().fill('A long sentence that wraps at different widths. '.repeat(25));
+  // Simulate a WebView without native autosizing after a delayed font load.
+  assert.ok(await fields.last().evaluate(field=>{
+    const supports=CSS.supports,style=field.style.cssText;
+    try{
+      CSS.supports=(...args)=>args[0]!=='field-sizing'&&supports.call(CSS,...args);
+      field.style.fieldSizing='fixed';
+      field.style.height='1px';
+      if(field.scrollHeight<=field.clientHeight+2)return false;
+      document.fonts.dispatchEvent(new Event('loadingdone'));
+      return field.scrollHeight<=field.clientHeight+2;
+    }finally{
+      CSS.supports=supports;
+      field.style.cssText=style;
+    }
+  }),'Delayed fonts must not clip a paragraph beside an attachment');
   for(const width of [700,320,390]){
     await page.setViewportSize({width,height:844});
     await page.waitForFunction(()=>{

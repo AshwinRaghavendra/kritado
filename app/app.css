@@ -24,6 +24,74 @@
 #planning-match {margin-top:.5rem;display:grid;gap:.45rem}
 #planning-status:empty,#planning-results:empty {display:none}
 #planning-status {color:var(--accent)}
+/* Relative to each text style, including Larger text and Dynamic Type.
+   The Tiro pairing is the visual reference. The other sets follow the
+   mean of the Latin cap and x-heights. Browsers share the same 3 files.
+   Keep the sizes in sync with ScriptFonts.java and AppTypography.cs. */
+@font-face {
+  font-family:"Shobhika ubuntu"; src:url("fonts/Shobhika.otf");
+  size-adjust:99%; font-display:swap;
+  unicode-range:U+0900-097F,U+1CD0-1CFF,U+A8E0-A8FF;
+}
+@font-face {
+  font-family:"Noto Serif Kannada ubuntu"; src:url("fonts/NotoSerifKannada.ttf");
+  size-adjust:105%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C80-0CFF,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+@font-face {
+  font-family:"Noto Serif Telugu ubuntu"; src:url("fonts/NotoSerifTelugu.ttf");
+  size-adjust:115%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C00-0C7F,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+:root { --script-fonts:"Shobhika ubuntu","Noto Serif Kannada ubuntu","Noto Serif Telugu ubuntu"; }
+@font-face {
+  font-family:"Shobhika atkinson"; src:url("fonts/Shobhika.otf");
+  size-adjust:95%; font-display:swap;
+  unicode-range:U+0900-097F,U+1CD0-1CFF,U+A8E0-A8FF;
+}
+@font-face {
+  font-family:"Noto Serif Kannada atkinson"; src:url("fonts/NotoSerifKannada.ttf");
+  size-adjust:101%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C80-0CFF,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+@font-face {
+  font-family:"Noto Serif Telugu atkinson"; src:url("fonts/NotoSerifTelugu.ttf");
+  size-adjust:111%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C00-0C7F,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+:root[data-font=atkinson] { --script-fonts:"Shobhika atkinson","Noto Serif Kannada atkinson","Noto Serif Telugu atkinson"; }
+@font-face {
+  font-family:"Shobhika noto"; src:url("fonts/Shobhika.otf");
+  size-adjust:102%; font-display:swap;
+  unicode-range:U+0900-097F,U+1CD0-1CFF,U+A8E0-A8FF;
+}
+@font-face {
+  font-family:"Noto Serif Kannada noto"; src:url("fonts/NotoSerifKannada.ttf");
+  size-adjust:108%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C80-0CFF,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+@font-face {
+  font-family:"Noto Serif Telugu noto"; src:url("fonts/NotoSerifTelugu.ttf");
+  size-adjust:119%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C00-0C7F,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+:root[data-font=noto] { --script-fonts:"Shobhika noto","Noto Serif Kannada noto","Noto Serif Telugu noto"; }
+@font-face {
+  font-family:"Shobhika"; src:url("fonts/Shobhika.otf");
+  size-adjust:96%; font-display:swap;
+  unicode-range:U+0900-097F,U+1CD0-1CFF,U+A8E0-A8FF;
+}
+@font-face {
+  font-family:"Noto Serif Kannada"; src:url("fonts/NotoSerifKannada.ttf");
+  size-adjust:102%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C80-0CFF,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+@font-face {
+  font-family:"Noto Serif Telugu"; src:url("fonts/NotoSerifTelugu.ttf");
+  size-adjust:112%; font-weight:100 900; font-display:swap;
+  unicode-range:U+0C00-0C7F,U+0951-0952,U+0964-0965,U+1CD0-1CFF,U+A8F3;
+}
+:root[data-font=tiro] { --script-fonts:"Shobhika","Noto Serif Kannada","Noto Serif Telugu"; }
 @font-face {
   font-family:"Atkinson Hyperlegible Next";
   src:url("fonts/Atkinson.ttf") format("truetype");
@@ -36,8 +104,8 @@
   font-weight:100 900;
   font-display:swap;
 }
-:root[data-font=atkinson] { --font-ui:"Atkinson Hyperlegible Next",sans-serif; }
-:root[data-font=noto] { --font-ui:"Noto Serif",serif; }
+:root[data-font=atkinson] { --font-ui:"Atkinson Hyperlegible Next",var(--script-fonts),sans-serif; }
+:root[data-font=noto] { --font-ui:"Noto Serif",var(--script-fonts),serif; }
 @font-face {
   font-family:"Ubuntu Sans";
   src:url("fonts/UbuntuSans.ttf") format("truetype");
@@ -45,7 +113,7 @@
   font-display:swap;
 }
 :root {
-  --font-ui:"Ubuntu Sans",sans-serif;
+  --font-ui:"Ubuntu Sans",var(--script-fonts),sans-serif;
   font-size:var(--ios-body-size,100%);
   --ink:#192c40;
   --on-accent:#fff;
@@ -364,7 +432,8 @@ kbd { font-family:inherit; font-size:.72rem; font-weight:500; padding:2px 5px; b
 }
 
 #agenda { min-width:0; }
-#today-attention { display:flex; align-items:center; gap:0 1rem; margin:0; }
+#today-attention { display:flex; flex-wrap:wrap; align-items:center; gap:0 1rem; margin:0; }
+#today-overlap { flex-basis:100%; order:3; color:var(--muted); font-size:.8rem; }
 .today-counts { display:flex; align-items:stretch; gap:.35rem; min-width:0; }
 .today-counts button { display:flex; align-items:center; justify-content:center; min-height:44px; min-width:0; gap:.32rem; padding:0 .5rem; line-height:1.2; color:var(--ink); background:var(--surface); }
 .today-counts strong { font-size:.9rem; color:var(--accent); font-weight:650; font-variant-numeric:tabular-nums; }
@@ -1050,6 +1119,8 @@ dialog:has(#settings-path) {
   .writing-entry .journal-save-bar .journal-status { order:0; flex:none; text-align:start; }
 }
 #journal-leave { max-width:30rem; }
+#journal-leave .form-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+#journal-leave .form-actions button { min-height:44px; white-space:normal; }
 #sync-review { max-width:min(94vw,32rem); overflow-wrap:anywhere; }
 #sync-review .form-actions { display:grid; grid-template-columns:1fr; }
 #sync-review button { min-height:46px; white-space:normal; }
@@ -1145,6 +1216,10 @@ dialog:has(#settings-path) {
 .template-row .template-edit summary::after { display:none; }
 .template-edit[open] summary { color:var(--accent); }
 @media(max-width:600px) {
+  .journal-template-row.template-row { column-gap:8px; }
+  .template-actions { gap:4px; }
+}
+@media(max-width:280px) {
   .journal-template-row.template-row { grid-template-columns:1fr; gap:0; }
 }
 @media(min-width:1100px) {
@@ -1384,13 +1459,21 @@ dialog.task-editor::backdrop { background:var(--bg); }
   outline:2px solid var(--accent); outline-offset:-2px; caret-color:var(--accent);
 }
 #capture-form .capture-routing { display:grid; min-width:0; }
+#capture-batch { min-width:0; overflow-wrap:anywhere; }
+#capture-batch ol { max-height:24dvh; overflow:auto; padding-inline-start:2.25em; margin:0 0 .5rem; }
+#capture-batch li+li { margin-block-start:.5rem; }
+#capture-batch strong { font-weight:550; color:var(--ink); }
+#capture-batch button { color:var(--accent); padding-inline:0; }
+.capture-results button { display:grid; gap:3px; text-align:start; width:100%; overflow-wrap:anywhere; }
+.toast:has(#capture-view) { gap:6px; }
+.toast:has(#capture-view) button { flex-shrink:0; max-width:32%; overflow-wrap:normal; }
 #capture-form .capture-item {
   position:relative; display:flex; flex-direction:row; align-items:center; flex:1; gap:10px;
   min-height:48px; min-width:0; font-weight:520; font-size:.94rem; border-radius:6px; white-space:nowrap;
 }
 .capture-item .ui-icon { color:var(--muted); }
 .capture-item>.ui-icon:first-child { color:var(--accent); }
-.capture-date:has(#capture-clear-day:not([hidden])) .icon-chevron-down { display:none; }
+.capture-date:has(button:not([hidden])) .icon-chevron-down { display:none; }
 .capture-item>span { margin-inline-start:auto; min-width:0; color:var(--muted); font-weight:450; text-align:end; white-space:normal; overflow-wrap:anywhere; }
 #capture-form .capture-item :is(select,input) { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 #capture-form .capture-item:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
@@ -1473,7 +1556,8 @@ dialog.task-editor::backdrop { background:var(--bg); }
 }
 @media(max-height:540px) {
   #intake-form [data-message] textarea { min-height:3.8em; }
-  #capture-form #capture-title { min-height:2.6em; }
+  #capture-form #capture-title { min-height:2.6em; scroll-margin-top:1rem; }
+  #sheet:has(#capture-form) { overflow-anchor:none; }
   :is(#capture-form,#intake-form) .form-actions { position:relative; }
 }
 @media(forced-colors:active) {
@@ -1756,6 +1840,15 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
   #period-review { padding-inline:5px; }
   .task-row .task-body { padding-inline-end:4px; }
 }
+@media(max-width:690px) and (max-height:500px) {
+  .mobile-dock:has(#mobile-inline :focus) .mobile-nav { display:none; }
+  #mobile-inline:focus-within { max-height:78dvh; padding-bottom:env(safe-area-inset-bottom,0px); }
+  #mobile-inline:focus-within .inline-capture { display:flex; flex-direction:column; }
+  #mobile-inline:focus-within .inline-form { position:sticky; top:0; z-index:1; background:var(--bg); }
+  #mobile-inline:focus-within .inline-options { order:2; }
+  #mobile-inline:focus-within .inline-date-preview { padding-inline:8px; }
+  #mobile-inline:focus-within .capture-chips { margin:0; }
+}
 @media(max-height:450px) {
   #rail-contents { overflow-y:auto; }
   #rail-collections { overflow:visible; flex-shrink:0; }
@@ -1838,7 +1931,7 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
 .journal-writing-tools>summary { color:var(--accent); padding-inline:0; min-height:46px; }
 .journal-tool-palette {
   position:absolute; z-index:3; inset-inline-end:0; bottom:100%; width:min(100%,23rem);
-  max-height:clamp(48px,calc(var(--journal-visible-height,100dvh) - 8rem),21rem);
+  max-height:clamp(48px,calc(min(100dvh,var(--journal-visible-height,100dvh)) - 8rem),21rem);
   overflow:auto; overscroll-behavior:contain; padding:8px 16px; color:var(--ink);
   background:var(--bg); box-shadow:var(--shadow); border-radius:12px;
 }
@@ -1892,7 +1985,7 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
   padding:.6rem 0; background:transparent; color:var(--ink); line-height:1.5; overflow-wrap:anywhere;
 }
 .book-shelf-row { grid-template-columns:minmax(0,1fr) auto 18px; }
-.book-shelf-row .book-title,.book-chapter { font-weight:550; }
+.book-shelf-row .book-title,.book-chapter { font-weight:500; }
 .book-count,.chapter-number,.book-shelf-row .ui-icon { color:var(--muted); }
 .book-count,.chapter-number { font-variant-numeric:tabular-nums; font-size:.85rem; font-weight:400; }
 .book-chapters li { display:flex; align-items:center; }
@@ -1920,7 +2013,7 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
 #book-entry-picker .book-entry-option { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:.65rem; padding:.6rem 0; cursor:pointer; }
 .book-entry-option input { margin-top:.24rem; }
 .book-entry-option strong,.book-entry-option small { display:block; overflow-wrap:anywhere; }
-.book-entry-option strong { font-weight:550; }
+.book-entry-option strong { font-weight:500; }
 .book-entry-option small { color:var(--muted); font-weight:400; }
 #book-entry-more { justify-self:start; }
 #book-selected-count { margin-inline-end:auto; color:var(--muted); }
@@ -2028,11 +2121,13 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
   .mobile-nav { padding-inline:3px; }
 }
 @media (max-width:430px), (min-width:691px) and (max-width:820px) {
-  #today-attention { gap:6px; }
+  #today-attention { gap:2px 6px; }
   .today-counts { flex:1; }
   .today-counts button { flex:1; flex-direction:column; gap:2px; padding:5px 1px; }
   .today-counts span { display:grid; place-items:center; flex:1; font-size:.78rem; overflow-wrap:anywhere; }
   #today-attention { padding-block-end:5px; }
+  #today-attention:has(#today-overlap) { padding-block-end:0; margin-bottom:0; }
+  #today-attention:has(#today-overlap)~#agenda-content>.agenda-group:first-child .group-head { padding-bottom:4px; }
   .today-choices .quiet { white-space:normal; max-width:4.2rem; text-align:center; line-height:1.25; }
 }
 @media(max-width:360px) {
@@ -2077,6 +2172,8 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
 #search-panels .form-grid { grid-template-columns:repeat(auto-fit,minmax(min(9.5rem,100%),1fr)); }
 #search-panels summary { min-height:44px; color:var(--muted); gap:10px; }
 #search-panels .search-results { margin-top:0; }
+#search-panels .search-elsewhere { color:var(--accent); padding-inline:0; min-height:44px; }
+#search-panels .search-matches:has(.search-elsewhere) .group-empty { margin-bottom:0; padding-bottom:0; }
 #search-panels #search-results:not(:empty)+#search-related,
 #search-panels[data-scope=both] #search-in-journal .both-heading {
   border-block-start:1px solid var(--line); margin-block-start:10px; padding-block-start:12px;
@@ -2264,3 +2361,11 @@ details[open]:where(:not(.rail-library,.settings-section,.action-disclosure,.edi
   @keyframes cross-out { from {background-size:0 1px} to {opacity:.62} }
 }
 @media print { #task-progress:not([hidden]) {display:none;} }
+#sync-attention { position:sticky; top:env(safe-area-inset-top,0px); z-index:2; margin-inline:auto; background:var(--bg);
+  max-width:calc(var(--page-width) + 2 * var(--page-gutter)); padding-inline:var(--page-gutter); }
+#sync-attention button { color:var(--accent); padding-inline:0; min-height:44px; white-space:normal; text-align:start; }
+html:has(#sync-attention:not([hidden])) { scroll-padding-top:calc(max(48px,3.5rem) + env(safe-area-inset-top,0px)); }
+#workspace:has(#journal-pane.editing-entry:not([hidden])) #sync-attention { display:none; }
+#onedrive-panel label:has(#sync-privacy) { min-height:44px; }
+#onedrive-panel #sync-privacy-help { margin-block:-6px 0; }
+@media print { #sync-attention {display:none;} }

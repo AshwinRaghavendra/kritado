@@ -1,7 +1,7 @@
 export const taskLessons = [
   {
     id:'task-share-editable', title:'Share an editable checklist',
-    steps:['Open a list or Inbox and choose List actions → Share tasks → Editable copy. Select tasks and review their sections and checklist steps. You can also include notes and deadlines.',
+    steps:['Open a list or Inbox and choose List actions → Share tasks → Editable copy. Select tasks. Choose Titles only for a simple list, or check the sections and steps in the preview. You can also include notes and deadlines.',
       'Preview the copy, then save or share the file. The recipient can choose Import editable list under Tasks to review it. Imported tasks and steps start unchecked.']
   },
   {
@@ -26,7 +26,8 @@ export const taskLessons = [
     steps: [
       "Open Tasks → Inbox on your phone or Inbox in the desktop sidebar. Type “Bring the library card” in Add a task, then press Enter or choose Add. You can also add tasks directly to a list. Add a task in Today to put it on today’s plan.",
       "Try “Call tomorrow at 9am #errands”. Check the date, time and tag before adding the task. Tap a field to keep those words in the title, or choose Keep text for the whole line. To choose a list, type @ followed by its name.",
-      "Choose the arrow beside Add a task to open your draft in New task. Pick a list and a date, or use Templates to fill in notes and steps. To add several tasks, enter one title per line."
+      "Choose the arrow beside Add a task to open your draft in New task. Pick a list and a date, or use Templates to fill in notes and steps. Starting from Today also plans the task for today with New task or the N shortcut.",
+      "For several tasks, enter one title per line. Check the numbered preview for dates, reminders, lists and tags. Changing List or Plan for applies that choice to every line. If the task is outside your current view, choose View task in the confirmation."
     ]
   },
   {
@@ -72,7 +73,7 @@ export const taskLessons = [
     steps: [
       "Open a task and expand Schedule. Use Plan for to choose when you’ll work on it and Due to set a deadline. You might plan to pay a bill on Monday even though it’s due Friday.",
       "Set Start time and Due time, then estimate how many minutes you need. Use Remind me for the first alert and Add reminder for any others. Choose Save changes.",
-      "In Schedule, choose Pick for Today to keep the planned date and deadline. To move the planned date, choose Set plan date to today. Choose Save changes. Use the star to mark the task as important."
+      "In Schedule, choose Add to My picks or Remove from My picks. Neither changes the planned date or deadline. To move the planned date, choose Set plan date to today. Choose Save changes. Use the star to mark the task as important."
     ]
   },
   {
@@ -83,7 +84,7 @@ export const taskLessons = [
       "In Calendar, a filled circle marks today and shading shows the selected date. Switch between Day, Week and Month without losing your place. Use the arrows to move forward or back.",
       "Select a date to see plans, deadlines, reminders and completed work. Select the number of completed tasks to jump to them. Tasks you add here are planned for the selected date.",
       "In Week or Month, select a date to preview it. Open a task directly or choose Open day for the full agenda. In Week, you can see upcoming repeats grouped by task.",
-      "In the Tasks view, choose Plan task to move a task to another day. To reorder tasks without a start time, choose Move up or Move down."
+      "In the Tasks view, choose Plan task to move a task to another day. Move up and Move down reorder visible tasks in the same Planned group that have no start time."
     ]
   },
   {
@@ -99,7 +100,7 @@ export const taskLessons = [
     title: "Choose what deserves your attention today",
     requires: ['tasks'],
     steps: [
-      "Today shows three counts. Overdue lists tasks past their deadline. Due today lists open tasks due today. My picks shows tasks you chose for today, including any that are also due. Select a count to see those tasks, then choose Show all to go back.",
+      "Today counts each task once. A task can match several filters. Overdue lists tasks past their deadline. Due today lists open tasks due today. My picks shows tasks you chose for today, including any that are also due. Select a count to see those tasks, then choose Show all to go back.",
       "To review progress, estimates and deadlines, open Daily brief. If you selected a count, choose Show all first. Expand Plan the rest of your day for suggestions. Filter by list or time available. Choose Pick for Today to keep the original dates, Not today to skip a suggestion or Undo to reverse your last choice.",
       "Choose Browse undated work to see tasks without dates. Choose Find more tasks to search the selected list. To group tasks by list in Today, choose List actions → Group by list."
     ]
@@ -208,7 +209,7 @@ export const taskLessons = [
     steps: [
       "Open Schedule → Repeat. To repeat every other week, choose Weekly, set Every to 2 and select the days. Under Count from, choose Scheduled date or Completion to decide when the next interval starts.",
       "Check the next date in the preview. You can set an end date or a limit on repeats, choose how to handle missed dates, or pause the series. Choose Save changes.",
-      "To change a saved repeating task, choose Skip this occurrence or Reschedule repeat. When rescheduling, choose whether to move just this occurrence or all future ones too. Decide whether to move the reminders."
+      "Open a repeat preview to see the date. To make a change, choose Edit current task and check the date on Skip, or choose Reschedule repeat. When rescheduling, choose whether to move just this occurrence or all future ones too. Decide whether to move the reminders."
     ]
   },
   {

@@ -21,14 +21,14 @@ export const journalLessons = [
   {
     id: 'journal-drafts', title: 'Keep a draft or undo an accidental edit',
     steps: [
-      'If you change an entry by mistake, choose Cancel, then Discard changes to keep the original. To return to your draft, choose Keep editing.',
-      'To continue an unfinished edit, open Drafts or choose Resume draft on the entry. If a save fails, keep the editor open and choose Retry save.'
+      'To pause, choose Cancel → Keep as draft. Open Drafts on this device or choose Resume draft on the entry to pick up where you left off. Demo drafts last until you close or reload the tab.',
+      'Choose Keep editing to stay in the editor or Discard changes to remove unsaved edits. If a save fails, keep the editor open and choose Retry save.'
     ]
   },
   {
     id: 'journal-history', title: 'Read or restore an earlier version',
     steps: [
-      'Open a saved entry and choose Entry options (···) → Version history. Expand an earlier version to compare its title and text with the current entry.',
+      'Open a saved entry and choose Entry options (···) → Version history. Expand an earlier version to compare the writing and see which files a restore would add or remove.',
       'Choose Restore this version. Kritado keeps the version it replaces in history. If you have an unfinished draft, check the confirmation before discarding it.'
     ]
   },
@@ -73,7 +73,7 @@ export const journalLessons = [
   {
     id: 'journal-search', title: 'Find a passage, date or web link',
     steps: [
-      'In Journal, open Search or choose More (···) → Find entries. Search for a phrase anywhere in your writing. In a combined workspace, choose Both to see tasks and entries grouped separately.',
+      'In Journal, open Search or choose More (···) → Find entries. Search for a phrase anywhere in your writing. Choose Both for grouped results. If nothing matches, switch between Tasks and Journal without retyping.',
       'In Filters, set a date range with From and Through. Choose Contains → Web link to find saved links. Choose Show more entries to see older matches.'
     ]
   },
@@ -81,7 +81,7 @@ export const journalLessons = [
     id: 'journal-brief', title: 'Save a daily brief or write a reflection',
     steps: [
       'Open Daily brief in Today. If you use only Journal, look beside Books. The brief excludes book-only entries.',
-      'Choose Show more to see additional items. To save a brief, choose Draft journal entry, edit the text and choose Save. To start with a blank page, choose Write a reflection. For another date, open Calendar, select the date and choose Review.'
+      'Choose Use full brief to include every item in the current view, even in collapsed groups. Edit the text and choose Save. To start with a blank page, choose Write a reflection. For another date, open Calendar, select the date and choose Review.'
     ]
   },
   {
@@ -93,15 +93,15 @@ export const journalLessons = [
       'Choose Reorder, set the reading order and choose Done. Use Search page titles to find a chapter, or read in order with Previous and Next.',
       'In a wide window, your books, pages and open entry sit side by side. Drag a divider to resize a pane. Select a page title and press ↑ or ↓ to change pages. Choose Focus mode to read, then Show navigation to bring the panes back.',
       'On your phone, tap a title to read it. Contents returns to your filtered list. Choose Continue reading to pick up where you left off on this device.',
-      'Choose Export book as Markdown to save the chapters in order with the original line breaks.'
+      'Choose Book options → Export book as Markdown to save the chapters in order with the original line breaks.'
     ]
   },
   {
     id: 'journal-book-membership', title: 'Use the same entry in two books',
     steps: [
       'Open a chapter and choose Entry options → Add to book. Select another book or create one. Each book keeps its own reading order.',
-      'Edits appear in every book that includes the entry. Choose Entry options → Keep in books only to hide it from Timeline, Calendar, search, widgets and Daily brief. Choose Show in journal to put it back on its original date.',
-      'To remove a chapter, choose Reorder, then Remove from book. For a book with one chapter, start with Manage entry. Choose Delete book to remove the entire book. Your entries and attachments stay in Kritado either way.',
+      'Edits appear in every book that includes the entry. Entry options → Keep in books only hides the entry from Timeline, Calendar, search, widgets, list pins and Daily brief. Choose Show in journal to restore its original date and existing pins.',
+      'To remove a chapter, choose Reorder, then Remove from book. For a book with one chapter, start with Manage entry. Choose Book options → Delete book to remove the entire book. Your entries and attachments stay in Kritado either way.',
       'If you remove a book-only entry from its last book, find it in Books → Unfiled. Open it to add it to another book or show it in your journal.'
     ]
   },
@@ -149,7 +149,7 @@ export const journalLessons = [
     id: 'journal-task-links', title: 'Connect a journal entry to a task or list', requires: ['tasks'],
     steps: [
       'Open an entry shown in Timeline and choose Entry options → Pin to list. Select a list and choose Pin entry or Replace pin. The pin opens the original entry. Book-only chapters stay in Books.',
-      'In the journal editor, choose Writing tools → Link task. Find a task, select it and save the entry. To reopen the task, select its title under Linked tasks.',
+      'Choose Writing tools → Link task. Select a task and save the entry. Open it under Linked tasks, then choose Return to open entry on the task. A book-only chapter links to its tasks, but tasks hide the chapter.',
       'Select a sentence in a saved entry and choose Create task beside the selection. Review the title, list and plan date, then choose Create task. Your original words stay in the entry, with the linked task below.',
       'To create several tasks at once, select the lines you want in a saved entry and choose Entry options → Create tasks from lines. Review the titles and lists, then choose Create linked tasks.',
       'In a saved task, choose Write update. Check Journal date, record what happened and choose Save update. To export updates with journal entries, select Include dated task notes in Export journal.'

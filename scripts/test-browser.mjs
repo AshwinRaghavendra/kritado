@@ -8,7 +8,7 @@ import {once} from 'node:events';
 
 const {chromium}=createRequire(import.meta.url)('playwright-core');
 const root=fileURLToPath(new URL('../.build/trial',import.meta.url));
-const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.ttf':'font/ttf'};
+const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.ttf':'font/ttf','.otf':'font/otf'};
 const server=createServer(async(req,res)=>{
   try{
     const file=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));

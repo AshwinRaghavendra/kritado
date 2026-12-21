@@ -53,7 +53,11 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS file_parts(owner TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,bytes INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS removed_shares(id TEXT PRIMARY KEY NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE IF NOT EXISTS task_widgets(widgetId INTEGER PRIMARY KEY,source TEXT NOT NULL,overdue INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS task_widgets(widgetId INTEGER PRIMARY KEY,source TEXT NOT NULL,overdue INTEGER NOT NULL,selection TEXT NOT NULL DEFAULT '')");
+        try(Cursor columns=db.rawQuery("SELECT * FROM task_widgets LIMIT 0",null)){
+            if(columns.getColumnIndex("selection")==-1)
+                db.execSQL("ALTER TABLE task_widgets ADD COLUMN selection TEXT NOT NULL DEFAULT ''");
+        }
         db.execSQL("CREATE TABLE IF NOT EXISTS widget_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT NOT NULL)");
         if(SyncStore.scalar(db,"SELECT token FROM widget_scope")==null){
             // Migrate only explicit selections. An absent preference used to imply Today.
@@ -64,7 +68,7 @@ final class Store extends SQLiteOpenHelper {
                 for(java.util.Map.Entry<String,?> pref:legacy.getAll().entrySet()){
                     String key=pref.getKey();
                     if(key.matches("[1-9][0-9]{0,9}")&&pref.getValue() instanceof String&&!pref.getValue().equals(""))
-                        db.execSQL("INSERT INTO task_widgets VALUES(?,?,?)",new Object[]{key,pref.getValue(),legacy.getBoolean("overdue/"+key,true)?1:0});
+                        db.execSQL("INSERT INTO task_widgets(widgetId,source,overdue) VALUES(?,?,?)",new Object[]{key,pref.getValue(),legacy.getBoolean("overdue/"+key,true)?1:0});
                 }
                 db.setTransactionSuccessful();
             }finally{db.endTransaction();}
@@ -371,12 +375,27 @@ final class Store extends SQLiteOpenHelper {
             &&(alert.hidden||alert.title.equals(task.optString("title","Task reminder")))
             &&SyncStore.scalar(db,"SELECT 1 FROM alarms WHERE taskId=? AND at=? AND snoozed=0",alert.id,alert.origin)!=null;
     }
-    boolean complete(String taskId,long created,ReminderReceiver.Alert alert) throws JSONException {
+    private interface CompletionCheck {
+        boolean allows(SQLiteDatabase db,JSONObject task) throws JSONException;
+    }
+    boolean complete(ReminderReceiver.Alert alert) throws JSONException {
+        return complete(alert.id,alert.created,(db,task)->currentReminder(db,alert,task));
+    }
+    boolean completeWidget(String id,long created,int widgetId,String binding) throws JSONException {
+        return complete(id,created,(db,task)->{
+            WidgetCatalog catalog=widgetCatalog();
+            WidgetSelection current=taskWidget(widgetId,catalog);
+            return current.source!=WidgetSource.MISSING&&current.binding.equals(binding)&&
+                current.source.matches(task,catalog.lists,new WidgetSource.Minute(java.time.LocalDateTime.now()),current.showOverdue);
+        });
+    }
+    private boolean complete(String taskId,long created,CompletionCheck check) throws JSONException {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransactionNonExclusive();
         try {
             JSONObject task=readTask(db,id(taskId));
-            if(!open(task)||task.optLong("created")!=created||alert!=null&&!currentReminder(db,alert,task))return false;
+            // Recheck authority in the same transaction, before generating a repeat or writing either row.
+            if(!open(task)||task.optLong("created")!=created||!check.allows(db,task))return false;
             long stamp=System.currentTimeMillis();
             JSONObject next=Occurrences.next(task,java.time.LocalDate.now(),stamp);
             String completedLocal=java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX",java.util.Locale.ROOT));
@@ -489,9 +508,11 @@ final class Store extends SQLiteOpenHelper {
     }
     static final class WidgetCatalog {
         final java.util.Map<String,String> lists;
+        final java.util.Map<String,JSONArray> sections;
         final java.util.List<WidgetSource> sources;
         final String fontFamily;
-        WidgetCatalog(java.util.Map<String,String> lists,JSONObject settings){
+        WidgetCatalog(java.util.Map<String,String> lists,java.util.Map<String,JSONArray> sections,JSONObject settings){
+            this.sections=sections;
             this.lists=lists;this.sources=WidgetSource.sources(lists,settings);
             this.fontFamily=settings.optString("fontFamily");
         }
@@ -507,15 +528,20 @@ final class Store extends SQLiteOpenHelper {
             if(!widgetScope().equals(scope)||widgetCatalog().source(key)==WidgetSource.MISSING)return false;
             ContentValues value=new ContentValues();
             value.put("widgetId",id);value.put("source",key);value.put("overdue",overdue);
+            // Saving the same source again must not reactivate a previous selection's actions.
+            value.put("selection",java.util.UUID.randomUUID().toString());
             long saved=db.insertWithOnConflict("task_widgets",null,value,onlyIfUnset?SQLiteDatabase.CONFLICT_IGNORE:SQLiteDatabase.CONFLICT_REPLACE);
             db.setTransactionSuccessful();
             return saved!=-1;
         }finally{db.endTransaction();}
     }
     WidgetSelection taskWidget(int id,WidgetCatalog catalog){
-        try(Cursor row=getReadableDatabase().rawQuery("SELECT source,overdue FROM task_widgets WHERE widgetId=?",new String[]{Integer.toString(id)})){
+        // Read the widget, grant and workspace generation in one snapshot. Even migrated
+        // selections without a per-save token have different bindings for different widgets.
+        String sql="SELECT source,overdue,token||'/'||widgetId||'/'||selection||'/'||source||'/'||overdue AS binding FROM task_widgets CROSS JOIN widget_scope WHERE widgetId=?";
+        try(Cursor row=getReadableDatabase().rawQuery(sql,new String[]{Integer.toString(id)})){
             if(!row.moveToFirst())return new WidgetSelection(WidgetSource.MISSING,true);
-            return new WidgetSelection(catalog.source(row.getString(0)),row.getInt(1)!=0);
+            return new WidgetSelection(catalog.source(row.getString(0)),row.getInt(1)!=0,row.getString(2));
         }
     }
     void removeTaskWidget(int id){
@@ -523,34 +549,48 @@ final class Store extends SQLiteOpenHelper {
     }
     WidgetCatalog widgetCatalog() throws JSONException {
         java.util.Map<String,String> lists=new java.util.LinkedHashMap<>();
+        java.util.Map<String,JSONArray> sections=new java.util.HashMap<>();
         try(Cursor c=getReadableDatabase().rawQuery("SELECT id,payload FROM records WHERE kind='list' ORDER BY id",null)){
-            while(c.moveToNext())lists.put(c.getString(0),new JSONObject(c.getString(1)).optString("name"));
+            while(c.moveToNext()){
+                JSONObject list=new JSONObject(c.getString(1));
+                lists.put(c.getString(0),list.optString("name"));
+                sections.put("list/"+c.getString(0),list.optJSONArray("sections"));
+            }
         }
-        return new WidgetCatalog(lists,settings());
+        return new WidgetCatalog(lists,sections,settings());
     }
     static final class WidgetSelection {
         final WidgetSource source;
         final boolean showOverdue;
-        final java.util.List<JSONObject> rows=new java.util.ArrayList<>();
-        WidgetSelection(WidgetSource source,boolean showOverdue){this.source=source;this.showOverdue=showOverdue;}
+        final java.util.List<WidgetSource.Row> rows=new java.util.ArrayList<>();
+        final String binding;
+        WidgetSelection(WidgetSource source,boolean showOverdue){this(source,showOverdue,"");}
+        WidgetSelection(WidgetSource source,boolean showOverdue,String binding){
+            this.source=source;this.showOverdue=showOverdue;this.binding=binding;
+        }
+        String group(){return "today".equals(source.key)&&!showOverdue?"today/hide-overdue":source.key;}
     }
-    void widgetTasks(String today,java.util.Collection<WidgetSelection> selections,WidgetCatalog catalog,int limit) throws JSONException{
+    void widgetTasks(WidgetSource.Minute now,java.util.Collection<WidgetSelection> selections,WidgetCatalog catalog,int limit) throws JSONException{
         if(selections.isEmpty())return;
-        String nextWeek=java.time.LocalDate.parse(today).plusDays(7).toString();
         try(Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='task' ORDER BY id",null)){
             while(c.moveToNext()){
                 JSONObject task=new JSONObject(c.getString(0));
+                WidgetSource.Row row=null;
                 for(WidgetSelection selection:selections){
                     WidgetSource source=selection.source;
-                    if(!source.matches(task,catalog.lists,today,nextWeek,selection.showOverdue))continue;
-                    java.util.List<JSONObject> out=selection.rows;
+                    if(!source.matches(task,catalog.lists,now,selection.showOverdue))continue;
+                    if(row==null)row=new WidgetSource.Row(task,now.today);
+                    java.util.List<WidgetSource.Row> out=selection.rows;
+                    if(source.key.startsWith("list/")){out.add(row);continue;}
                     int pos=0;
-                    while(pos<out.size()&&source.compare(task,out.get(pos),today)>=0)pos++;
-                    if(pos<limit)out.add(pos,task);
+                    while(pos<out.size()&&source.compare(row,out.get(pos))>=0)pos++;
+                    if(pos<limit)out.add(pos,row);
                     if(out.size()>limit)out.remove(limit);
                 }
             }
         }
+        for(WidgetSelection selection:selections)if(selection.source.key.startsWith("list/"))
+            WidgetSource.orderList(selection.rows,catalog.sections.get(selection.source.key),limit);
     }
     JSONObject settings() throws JSONException {
         try (Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='settings' AND id='preferences'",null)) {

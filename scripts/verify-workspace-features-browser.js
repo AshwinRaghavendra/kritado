@@ -76,6 +76,7 @@ export default async page=>{
   await page.locator('#journal-back').click();
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Book contents overflowed the mobile viewport');
   await page.setViewportSize({width:1200,height:850});
+  await page.locator('.book-options:visible summary').click();
   const downloaded=page.waitForEvent('download');await page.locator('[data-book-action=export]').click();
   check((await downloaded).suggestedFilename().endsWith('.md'),'Book download did not produce Markdown');
   await action('settings').click();await page.getByText('Backups and imports',{exact:true}).filter({visible:true}).click();

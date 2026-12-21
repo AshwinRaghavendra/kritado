@@ -152,13 +152,14 @@ final class Assets: NSObject, WKURLSchemeHandler {
             let prefix = "kritado://app/"
             guard url.absoluteString.hasPrefix(prefix) else { throw HostError(message: "Invalid asset URL.") }
             let path = String(url.absoluteString.dropFirst(prefix.count))
-            guard path.range(of: #"\A(?:index\.html|(?:app|nakshatra)\.css|(?:kritado-mark|nakshatra-border|nakshatra-corner)\.svg|[a-z][a-z0-9-]*\.js|fonts/[A-Za-z0-9_-]+\.ttf)\z"#, options: .regularExpression) != nil else {
+            guard path.range(of: #"\A(?:index\.html|(?:app|nakshatra)\.css|(?:kritado-mark|nakshatra-border|nakshatra-corner)\.svg|[a-z][a-z0-9-]*\.js|fonts/(?:[A-Za-z0-9_-]+\.ttf|Shobhika\.otf))\z"#, options: .regularExpression) != nil else {
                 throw HostError(message: "Invalid asset path.")
             }
             let file = root.appendingPathComponent(path)
             let data = try Data(contentsOf: file)
-            let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "ttf": "font/ttf"]
-            task.didReceive(URLResponse(url: url, mimeType: types[file.pathExtension] ?? "application/octet-stream", expectedContentLength: data.count, textEncodingName: "utf-8"))
+            let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "ttf": "font/ttf", "otf": "font/otf"]
+            let mime = types[file.pathExtension] ?? "application/octet-stream"
+            task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: mime.hasPrefix("font/") ? nil : "utf-8"))
             task.didReceive(data)
             task.didFinish()
         } catch { task.didFailWithError(error) }

@@ -130,6 +130,9 @@ public final class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        // Allow system pinch zoom without floating controls over the editor.
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -157,11 +160,11 @@ public final class MainActivity extends Activity {
                 Uri uri=request.getUrl();
                 String path=uri.getEncodedPath();
                 if (!"GET".equals(request.getMethod()) || uri.getEncodedQuery()!=null || uri.getEncodedUserInfo()!=null || !"https".equals(uri.getScheme()) || !"kritado.local".equals(uri.getHost()) ||
-                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|(?:app|nakshatra)\\.css|(?:kritado-mark|nakshatra-border|nakshatra-corner)\\.svg|[a-z][a-z0-9-]*\\.js|fonts/[A-Za-z0-9_-]+\\.ttf)")) {
+                    uri.getPort()!=-1 || path==null || !path.matches("/(?:index\\.html|(?:app|nakshatra)\\.css|(?:kritado-mark|nakshatra-border|nakshatra-corner)\\.svg|[a-z][a-z0-9-]*\\.js|fonts/[A-Za-z0-9_-]+\\.(?:ttf|otf))")) {
                     return blocked();
                 }
                 try {
-                    String type=path.endsWith(".js")?"text/javascript":path.endsWith(".css")?"text/css":path.endsWith(".ttf")?"font/ttf":path.endsWith(".svg")?"image/svg+xml":"text/html";
+                    String type=path.endsWith(".js")?"text/javascript":path.endsWith(".css")?"text/css":path.endsWith(".ttf")?"font/ttf":path.endsWith(".otf")?"font/otf":path.endsWith(".svg")?"image/svg+xml":"text/html";
                     return new WebResourceResponse(type,"UTF-8",200,"OK",
                         java.util.Collections.singletonMap("X-Content-Type-Options","nosniff"),getAssets().open("app"+path));
                 } catch(IOException e) {
@@ -388,9 +391,10 @@ public final class MainActivity extends Activity {
                 if(isFinishing()||isDestroyed()){cancelled=true;decision.countDown();return;}
                 String detail=bytes>0?android.text.format.Formatter.formatFileSize(MainActivity.this,bytes):
                     "Size unknown. Only copy files from an app you trust.";
+                ScriptFonts fonts=new ScriptFonts(MainActivity.this);
                 prompt=shareConfirmation=new AlertDialog.Builder(MainActivity.this)
                     .setTitle("Copy this file to Kritado?")
-                    .setMessage(display+"\n"+detail)
+                    .setMessage(fonts.style(display+"\n"+detail))
                     .setNegativeButton(android.R.string.cancel,(d,w)->cancelled=true)
                     .setPositiveButton("Copy",null)
                     .setOnCancelListener(d->cancelled=true)
@@ -399,7 +403,7 @@ public final class MainActivity extends Activity {
                 copy.setFilterTouchesWhenObscured(true);
                 copy.setOnClickListener(v->{
                     prompt.setTitle("Copying shared file");
-                    prompt.setMessage(display);
+                    prompt.setMessage(fonts.style(display));
                     v.setVisibility(View.GONE);
                     approved=true;
                     decision.countDown();
@@ -618,9 +622,9 @@ public final class MainActivity extends Activity {
                             JSONArray widgetRows=new JSONArray();
                             int previewLimit=Math.max(1,Math.min(256,d.optInt("limit",3)));
                             Store.WidgetSelection preview=new Store.WidgetSelection(source,d.optBoolean("showOverdue",true));
-                            store.widgetTasks(java.time.LocalDate.now().toString(),java.util.Collections.singleton(preview),catalog,previewLimit);
-                            for(JSONObject task:preview.rows)
-                                widgetRows.put(new JSONObject().put("id",task.optString("id")).put("completed",task.optLong("completed")!=0));
+                            store.widgetTasks(new WidgetSource.Minute(java.time.LocalDateTime.now()),java.util.Collections.singleton(preview),catalog,previewLimit);
+                            for(WidgetSource.Row task:preview.rows)
+                                widgetRows.put(new JSONObject().put("id",task.id).put("completed",task.completed));
                             reply(id,new JSONObject().put("source",source.key).put("rows",widgetRows));break;
                         case "dismissMissed":
                             store.dismissMissed(d.getString("id"),ReminderReceiver.missedCutoff());

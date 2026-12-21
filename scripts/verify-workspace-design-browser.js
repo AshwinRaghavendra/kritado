@@ -46,10 +46,12 @@ export default async function run(page){
   await first('#task-schedule>summary').click();
   const pick=first('[data-action=toggle-today]');
   await pick.click();
-  await first('#toast-undo').click();
-  await page.getByText('Today pick restored',{exact:true}).waitFor();
+  assert.equal(await pick.getAttribute('aria-pressed'),'true');
+  await first('#task-form [data-action=cancel]').click();
+  await openTask();
+  await first('#task-schedule>summary').click();
   assert.equal(await pick.getAttribute('aria-pressed'),'false');
-  assert.equal(await pick.innerText(),'Pick for Today');
+  assert.equal(await pick.innerText(),'Add to My picks');
   const notes=first('#task-form [name=notes]');
   await notes.fill('Keep this');
   await page.keyboard.insertText('x'.repeat(40004));

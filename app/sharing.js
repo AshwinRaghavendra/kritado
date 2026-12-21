@@ -8,8 +8,10 @@ import {cleanImage,pageNumbers} from './share-media.js';
 const button=(label,action,css='quiet')=>'<button type="button" class="'+css+'" data-copy="'+action+'">'+label+'</button>';
 const isOpen=el=>el.isConnected&&el.closest('dialog')?.open;
 const rowTitle=(item,i)=>item.title||'Chapter '+(i+1);
-const labelBox=(label,field,checked=false)=>'<label class="check-label"><input type="checkbox" data-field="'+field+'"'+(checked?' checked':'')+'> '+escape(label)+'</label>';
-const input=(label,field,value,max)=>'<label>'+escape(label)+'<input data-field="'+field+'" maxlength="'+max+'" value="'+escape(value)+'"></label>';
+const labelBox=(label,field,checked=false)=>'<label class="check-label"><input type="checkbox" data-field="'+field+'"'+(checked?' checked':'')+'> <span>'+escape(label)+'</span></label>';
+const input=(label,field,value,max)=>'<label>'+escape(label)+'<input data-field="'+field+'" '+
+  (field.startsWith('pages-')?'spellcheck="false" autocorrect="off" autocapitalize="none"':'spellcheck="true"')+
+  ' maxlength="'+max+'" value="'+escape(value)+'"></label>';
 function contents(doc,row){
   if(doc.tasks)return (row.parent!==undefined?'<p>Under '+escape(doc.tasks[row.parent].title)+'</p>':'')+(row.section?'<p>'+escape(row.section)+'</p>':'')+
     (row.steps?.length?'<ul>'+row.steps.map(s=>'<li>'+escape(s)+'</li>').join('')+'</ul>':'')+
@@ -65,19 +67,31 @@ function journalRow(entry,files,selection){
 function taskRow(task,sections){
   return {title:task.title,section:sections.find(s=>s.id===task.section)?.name||'',steps:task.steps.map(s=>s.text),notes:task.notes||'',due:task.due||'',dueTime:task.dueTime||''};
 }
+function taskCopySummary(tasks){
+  const count=(n,label)=>n?n+' '+label+(n===1?'':'s'):'';
+  const nested=count(tasks.filter(t=>t.parent!=null).length,'subtask');
+  const total=count(tasks.length,'task')+(nested?' (including '+nested+')':'');
+  const details=[
+    count(tasks.reduce((sum,t)=>sum+(t.steps?.length||0),0),'step'),
+    count(new Set(tasks.map(t=>t.section).filter(Boolean)).size,'section'),
+    count(tasks.filter(t=>t.notes).length,'note'),
+    count(tasks.filter(t=>t.due).length,'due date')
+  ].filter(Boolean);
+  return [total,...details,...(!nested&&!details.length?['Titles only']:[])].join(' · ');
+}
 function editFields(item,list,single=false){
   let html=input(list?'Task title':single?'Entry title (optional)':'Chapter title','title',item.title,list?500:160);
   if(list){
     if(item.section)html+=labelBox('Section · '+item.section,'includeSection',item.includeSection);
     if(item.parentId)html+=labelBox('Keep under its parent if both tasks are shared','includeParent',item.includeParent);
     if(item.steps.length)html+='<details><summary>Checklist steps ('+item.steps.length+')</summary>'+item.steps.map((step,n)=>labelBox(step,'step-'+n,item.chosenSteps.has(n))).join('')+'</details>';
-    if(item.notes)html+=labelBox('Include notes','includeNotes',item.includeNotes)+'<label>Notes for this copy<textarea data-field="notes" maxlength="40000">'+escape(item.notes)+'</textarea></label>';
+    if(item.notes)html+=labelBox('Include notes','includeNotes',item.includeNotes)+'<label>Notes for this copy<textarea spellcheck="true" data-field="notes" maxlength="40000">'+escape(item.notes)+'</textarea></label>';
     if(item.due)html+=labelBox('Due '+item.due+(item.dueTime?' · '+item.dueTime:''),'includeDue',item.includeDue);
     return html;
   }
   item.parts.forEach((part,n)=>{
     if(Object.hasOwn(part,'text')){
-      html+='<label>Shared text<textarea data-part="'+n+'" maxlength="40000">'+escape(part.text)+'</textarea></label>';
+      html+='<label>Shared text<textarea spellcheck="true" data-part="'+n+'" maxlength="40000">'+escape(part.text)+'</textarea></label>';
     }else{
       html+=labelBox(part.file.name,'file-'+n,part.included);
       if(part.file.mime==='application/pdf')html+=input('Pages to send as images','pages-'+n,part.pages,100);
@@ -111,23 +125,39 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
       includeSection:true,chosenSteps:new Set(t.steps.map((_,i)=>i))})));
   }
 
-  function edit(format,name,items){
+  function edit(format,name,items,titlesOnly=false){
     const list=format==='kritado-list',single=format==='kritado-entry';
     if(!items.length){notify('There is nothing to share here.');return;}
     if(single)items[0].selected=true;
-    const root=panel('Share '+copyTypes[format].label,(single?'':input(list?'List name':'Book name','name',name,list?70:160)+button('Select all','all'))+
+    const root=panel('Share '+copyTypes[format].label,(single?'':input(list?'List name':'Book name','name',name,list?70:160)+button(items.every(row=>row.selected)?'Clear selection':'Select all','all'))+
+      (list?labelBox('Titles only','titlesOnly',titlesOnly):'')+
       '<div class="copy-items">'+items.map((item,i)=>'<section data-row="'+i+'">'+
         (single?'<div class="copy-fields">'+editFields(item,false,true)+'</div>':
           labelBox(rowTitle(item,i),'selected',item.selected)+'<details><summary>Edit what is shared</summary><div class="copy-fields"></div></details>')+'</section>').join('')+
       '</div><p class="hint">'+(single?'Edits here affect only the shared copy.':'Only selected content appears in the preview.')+'</p><footer class="form-actions">'+button('Preview shared copy','preview','primary')+'</footer>');
+    function setTitlesOnly(value){
+      titlesOnly=value;
+      for(const details of root.querySelectorAll('[data-row]>details')){
+        details.hidden=value;
+        if(value)details.open=false;
+      }
+    }
+    if(titlesOnly)setTitlesOnly(true);
     for(const details of root.querySelectorAll('[data-row]>details')){
       const item=items[Number(details.closest('section').dataset.row)];
       details.ontoggle=()=>{const fields=details.querySelector('.copy-fields');if(details.open&&!fields.hasChildNodes())fields.innerHTML=editFields(item,list);};
     }
     root.oninput=e=>{
       const section=e.target.closest('[data-row]');
-      if(section)fieldChange(items[Number(section.dataset.row)],e.target);
+      if(section){
+        const index=Number(section.dataset.row), item=items[index];
+        fieldChange(item,e.target);
+        if(!single&&e.target.dataset.field==='title'){
+          section.querySelector('[data-field=selected] + span').textContent=list?item.title||'Untitled task':rowTitle(item,index);
+        }
+      }
       else if(e.target.dataset.field==='name')name=e.target.value;
+      else if(e.target.dataset.field==='titlesOnly')setTitlesOnly(e.target.checked);
     };
     root.onclick=e=>{
       const action=e.target.closest('[data-copy]')?.dataset.copy;
@@ -146,14 +176,14 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
           const doc={format,version:1,title};
           if(list){
             const positions=new Map(chosen.map((t,i)=>[t.id,i]));
-            doc.tasks=chosen.map(t=>({title:t.title,...(t.includeSection&&t.section?{section:t.section}:{}),
+            doc.tasks=chosen.map(t=>titlesOnly?{title:t.title}:({title:t.title,...(t.includeSection&&t.section?{section:t.section}:{}),
               ...(t.includeParent&&positions.has(t.parentId)?{parent:positions.get(t.parentId)}:{}),
               ...(t.chosenSteps.size?{steps:t.steps.filter((_,i)=>t.chosenSteps.has(i))}:{}),
               ...(t.includeNotes&&t.notes?{notes:t.notes}:{}),...(t.includeDue&&t.due?{due:t.due,...(t.dueTime?{dueTime:t.dueTime}:{})}:{})}));
           }
           else Object.assign(doc,await projectChapters(chosen));
           const payload=pack(doc);
-          if(isOpen(root))outgoing(doc,payload,()=>edit(format,name,items));
+          if(isOpen(root))outgoing(doc,payload,()=>edit(format,name,items,titlesOnly));
         }finally{root.inert=false;}
       });
     };
@@ -192,11 +222,11 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
   }
   function outgoing(doc,payload,back){
     const rows=doc.tasks||doc.chapters,file=copyTypes[doc.format].file;
-    const count=rows.length,single=doc.format==='kritado-entry',units=doc.tasks?'task':'chapter';
+    const count=rows.length,single=doc.format==='kritado-entry';
     const browse=count>8;
     const articles=rows.map((r,i)=>browse?'<details data-preview="'+i+'"><summary>'+escape(rowTitle(r,i))+'</summary><article></article></details>':
       '<article>'+(single?'':'<h4>'+escape(rowTitle(r,i))+'</h4>')+contents(doc,r)+'</article>').join('');
-    const summary=[single?'':count+' '+units+(count===1?'':'s'),doc.images?.length?doc.images.length+' image'+(doc.images.length===1?'':'s'):''].filter(Boolean).join(' · ');
+    const summary=doc.tasks?taskCopySummary(doc.tasks):[single?'':count+' chapter'+(count===1?'':'s'),doc.images?.length?doc.images.length+' image'+(doc.images.length===1?'':'s'):''].filter(Boolean).join(' · ');
     const root=panel('Preview shared copy','<h3>'+escape(doc.title)+'</h3>'+(summary?'<p class="hint">'+summary+'</p>':'')+articles+
       '<footer class="form-actions">'+button('Back','back')+button('Copy text','text')+button('Save Markdown','md')+
       button('Save editable file','save',installed?'outline':'primary')+(installed?button('Share file','share','primary'):'')+'</footer>');

@@ -34,7 +34,7 @@ public final class WidgetConfigActivity extends Activity {
         hint.setText(next?"Next up shows the first open task in this view on your home screen.":"Task titles in this view will appear on your home screen.");
         content.addView(hint);
         Spinner list=new Spinner(this,Spinner.MODE_DIALOG);list.setPrompt("Widget source");list.setContentDescription("Widget source");content.addView(list);
-        CheckBox overdue=new CheckBox(this);overdue.setText("Show overdue tasks");
+        CheckBox overdue=new CheckBox(this);overdue.setText("Show overdue tasks\nInclude tasks past their due date or time.");
         overdue.setVisibility(View.GONE);content.addView(overdue);
         TextView status=new TextView(this);status.setText("Loading lists…");content.addView(status);
         Button save=new Button(this);save.setText("Save widget");save.setEnabled(false);content.addView(save);
@@ -59,14 +59,15 @@ public final class WidgetConfigActivity extends Activity {
                     title.setTypeface(typeface);save.setTypeface(typeface);status.setTypeface(typeface);
                     overdue.setTypeface(typeface);hint.setTypeface(typeface);
                     ContextThemeWrapper themed=new ContextThemeWrapper(this,theme);
-                    List<String> labels=new ArrayList<>();
+                    ScriptFonts fonts=new ScriptFonts(this,catalog.fontFamily);
+                    List<CharSequence> labels=new ArrayList<>();
                     int selected=0;
                     overdue.setChecked(previous.showOverdue);
                     for(WidgetSource source:sources){
                         if(source==previous.source)selected=labels.size();
-                        labels.add(source==WidgetSource.MISSING?source.title:source.label);
+                        labels.add(fonts.style(source==WidgetSource.MISSING?source.title:source.label));
                     }
-                    ArrayAdapter<String> adapter=new ArrayAdapter<>(themed,android.R.layout.simple_spinner_item,labels);
+                    ArrayAdapter<CharSequence> adapter=new ArrayAdapter<>(themed,android.R.layout.simple_spinner_item,labels);
                     adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
                     adapter.setDropDownViewTheme(themed.getTheme());
                     list.setAdapter(adapter);list.setSelection(selected);status.setVisibility(View.GONE);save.setEnabled(selected>0);

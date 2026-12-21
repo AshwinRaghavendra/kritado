@@ -28,6 +28,7 @@ final class ChecklistPdf {
         String font=data.optString("font");
         int fontId="tiro".equals(font)?R.font.tiro:"atkinson".equals(font)?R.font.atkinson:"noto".equals(font)?R.font.noto:R.font.ubuntu_sans;
         Typeface face=context.getResources().getFont(fontId);
+        ScriptFonts fonts=new ScriptFonts(context,font);
         // Rasterize once at print resolution. A drawable drawn at 16pt directly
         // on Android's PDF canvas may be cached at just 16 screen pixels.
         Drawable artwork=context.getResources().getDrawable(R.drawable.app_mark,null);
@@ -40,15 +41,15 @@ final class ChecklistPdf {
             int number=1, y=MARGIN;
             PdfDocument.Page page=page(pdf,number,mark,face);
             try{
-                StaticLayout title=layout(data.getString("title"),ink,WIDTH-2*MARGIN);
+                StaticLayout title=layout(fonts,data.getString("title"),ink,WIDTH-2*MARGIN);
                 draw(page.getCanvas(),title,MARGIN,y);y+=title.getHeight()+15;
                 ink.setTextSize(12);ink.setTypeface(face);
                 if(journal){
                     String body=data.getString("body"),date=data.getString("date");
                     if(date.length()!=10||body.length()>160000)throw new IOException("Could not prepare the journal PDF.");
-                    String text=date+"\n\n"+body;
+                    CharSequence text=fonts.style(date+"\n\n"+body);
                     StaticLayout writing=StaticLayout.Builder.obtain(text,0,text.length(),ink,WIDTH-2*MARGIN)
-                        .setLineSpacing(3,1).setIncludePad(false).build();
+                        .setLineSpacing(3,1).setIncludePad(text instanceof android.text.Spanned).build();
                     // Shape once. Move the page break to a line boundary and draw
                     // only that vertical slice, including on very long entries.
                     for(int first=0;first<writing.getLineCount();){
@@ -69,7 +70,7 @@ final class ChecklistPdf {
                     }
                 }else for(int i=0;i<rows.length();i++){
                     JSONObject row=rows.getJSONObject(i);
-                    StaticLayout line=layout(row.getString("title"),ink,WIDTH-2*MARGIN-INDENT);
+                    StaticLayout line=layout(fonts,row.getString("title"),ink,WIDTH-2*MARGIN-INDENT);
                     if(y+line.getHeight()>BOTTOM){
                         pdf.finishPage(page);page=page(pdf,++number,mark,face);y=MARGIN;
                     }
@@ -102,11 +103,11 @@ final class ChecklistPdf {
         canvas.drawText(String.valueOf(number),WIDTH-MARGIN,HEIGHT-39,footer);
         return page;
     }
-    private static StaticLayout layout(String title,TextPaint paint,int width) throws IOException {
+    private static StaticLayout layout(ScriptFonts fonts,String title,TextPaint paint,int width) throws IOException {
         if(title.length()>500)throw new IOException("The checklist contains an invalid title.");
-        String text=title.replaceAll("\\s+"," ").trim();
+        CharSequence text=fonts.style(title.replaceAll("\\s+"," ").trim());
         return StaticLayout.Builder.obtain(text,0,text.length(),paint,width)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build();
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(text instanceof android.text.Spanned).build();
     }
     private static void draw(Canvas canvas,StaticLayout layout,int x,int y){
         canvas.save();canvas.translate(x,y);layout.draw(canvas);canvas.restore();
