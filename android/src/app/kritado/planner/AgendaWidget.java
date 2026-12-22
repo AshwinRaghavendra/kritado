@@ -98,12 +98,19 @@ public class AgendaWidget extends AppWidgetProvider {
         }catch(java.util.concurrent.RejectedExecutionException ignored){}
     }
     private static java.util.concurrent.ScheduledFuture<?> pending;
-    static synchronized void requestRefresh(Context context){
+    static void requestRefresh(Context context){
         Context app=context.getApplicationContext();
-        if(pending!=null)pending.cancel(false);
-        pending=updates.schedule(()->refreshAll(app),180,java.util.concurrent.TimeUnit.MILLISECONDS);
+        // Enqueuing a save must never wait for a renderer scanning task rows.
+        synchronized(updates){
+            if(pending!=null)pending.cancel(false);
+            pending=updates.schedule(()->update(app,null,true),180,java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
     }
     static void refreshAll(Context context){
+        synchronized(updates){
+            if(pending!=null)pending.cancel(false);
+            pending=null;
+        }
         update(context,null,true);
     }
     private static void update(Context context,int[] ids,boolean retryAllowed){

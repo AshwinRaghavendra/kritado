@@ -1,17 +1,18 @@
-function checklistReview(label,rows,expanded){
+function versionReview(label,rows,expanded,sections){
   const group=document.createElement('details'),heading=document.createElement('summary');
-  heading.textContent='Version '+label+' · '+(rows.length?rows.filter(r=>r.done).length+' of '+rows.length+' done':'Empty');
+  const count=sections?rows.length+' section'+(rows.length===1?'':'s'):rows.filter(r=>r.done).length+' of '+rows.length+' done';
+  heading.textContent='Version '+label+' · '+(rows.length?count:'Empty');
   group.open=expanded;
   group.append(heading);
   for(const row of rows){
     const line=document.createElement('p');
-    line.textContent=(row.done?'✓ ':'○ ')+row.text;
-    line.setAttribute('aria-label',(row.done?'Complete. ':'Open. ')+row.text);
+    line.textContent=sections?row.name:(row.done?'✓ ':'○ ')+row.text;
+    if(!sections)line.setAttribute('aria-label',(row.done?'Complete. ':'Open. ')+row.text);
     group.append(line);
   }
   return group;
 }
-function review(title,description,items,choices,checklist){
+function review(title,description,items,choices,versions,sections=false){
   if(document.hidden||document.getElementById('sync-review'))return null;
   const prompt=document.createElement('dialog');
   prompt.id='sync-review';
@@ -21,9 +22,9 @@ function review(title,description,items,choices,checklist){
   prompt.querySelector('p').textContent=description;
   const list=prompt.querySelector('ul');
   list.hidden=!items.length;
-  if(checklist){
-    const {local,cloud}=checklist,expanded=local.length+cloud.length<=12;
-    list.before(checklistReview('A',local,expanded),checklistReview('B',cloud,expanded));
+  if(versions){
+    const {local,cloud}=versions,expanded=local.length+cloud.length<=12;
+    list.before(versionReview('A',local,expanded,sections),versionReview('B',cloud,expanded,sections));
   }
   for(const item of items){
     const li=document.createElement('li');li.textContent=item;list.append(li);
@@ -47,7 +48,11 @@ export function chooseWorkspace(counts){
     [],counts.map((count,i)=>['Workspace '+(i+1)+' · '+count+' cloud files',i]));
 }
 
-export function resolveConflicts({count,deleted,preview=[],checklist}){
+export function resolveConflicts({count,deleted,preview=[],checklist,sections}){
+  if(sections){
+    return review('Choose list sections','Two devices changed the sections in “'+sections.title+'”. Choose one version to keep on both. Tasks from omitted sections will appear under No section.',
+      [],[['Keep A','local'],['Keep B','cloud']],sections,true);
+  }
   if(checklist){
     return review('Choose a checklist','The steps in “'+checklist.title+'” changed on two devices. Choose one version to keep on both. Other task details stay intact.',
       [],[['Keep A','local'],['Keep B','cloud']],checklist);

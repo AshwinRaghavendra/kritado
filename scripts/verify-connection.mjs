@@ -25,23 +25,23 @@ function fixture(){
     s==='#sync-attention'?attention:s==='#sync-privacy-help span'?preview:
     s==='#sync-privacy'&&state.html.includes('id="sync-privacy"')?privacy:
     s==='#onedrive-status'?status:s==='#onedrive-cadence'?{}:null});
-  globalThis.confirm=()=>true;
+  globalThis.confirm=()=>state.approved;
   const state={config:'',binding:null,credential:null,candidate:null,failSave:false,html:'',objects,faults,local,status,
-    store,attention,privacy,preview,peer:device('')};
+    approved:true,disconnects:[],store,attention,privacy,preview,peer:device('')};
   host=async(cmd,d)=>{
     switch(cmd){
       case 'googleDriveCapability':return true;
       case 'googleDriveAuthorize':if(d.interactive)state.candidate=faults.account;return true;
       case 'googleDriveCommit':state.credential=state.candidate;state.candidate=null;return true;
       case 'googleDriveCancel':state.candidate=null;return true;
-      case 'googleDriveDisconnect':state.credential=null;state.candidate=null;return true;
+      case 'googleDriveDisconnect':state.disconnects.push(cmd);state.credential=null;state.candidate=null;return true;
       case 'oneDriveRead':return state.config;
       case 'oneDriveSave':
         if(state.failSave)throw Error('Simulated save failure');
         state.config=d.value;return true;
       case 'syncLinkInfo':return state.binding;
       case 'syncRead':state.binding=d.workspace;return local.call(cmd,d);
-      case 'syncDisconnect':state.binding=null;return true;
+      case 'syncDisconnect':state.disconnects.push(cmd);state.binding=null;return true;
       case 'workspaceRows':return [...local.values.values()].map(value=>['task',JSON.stringify(value)]);
       case 'googleDriveRequest':return local.service(cmd,d);
       default:return local.call(cmd,d);
@@ -200,4 +200,48 @@ test('an unavailable account cannot trap a local workspace in a pending reset',a
   s.faults.account='tester';await restarted('finish-reset');
   assert.equal(s.objects.length,0);assert.equal(s.config,'');
   assert.equal(s.local.values.get('task/local').title,'Local records stay');
+});
+
+test('Drive reset requires a backup and confirmation, then resumes once after restart',async()=>{
+  const s=fixture(),act=await s.start();
+  assert.match(s.html,/Connect Google Drive/);
+  s.approved=false;
+  await act('google');
+  assert.equal(s.config,'');
+  assert.equal(s.objects.length,0);
+
+  s.approved=true;
+  s.local.edit(makeTask('Stay on this device',{id:'local'}));
+  await act('google');
+  assert.equal(JSON.parse(s.config).provider,'google');
+  const unrelated={name:'unrelated.txt',id:crypto.randomUUID(),body:'opaque'};
+  s.objects.push(unrelated);
+  const before=structuredClone(s.objects);
+  await act('google-reset-resume');
+  assert.deepEqual(s.objects,before);
+  await act('google-reset');
+  assert.deepEqual(s.objects,before);
+  s.approved=false;
+  await s.backedUp();
+  assert.deepEqual(s.objects,before);
+  assert(!JSON.parse(s.config).reset);
+
+  s.approved=true;
+  s.faults.failRemove=s.objects.find(f=>f.name.includes('k3-')).name;
+  await act('google-reset');
+  await s.backedUp();
+  assert.ok(JSON.parse(s.config).reset);
+  assert.match(s.status.textContent,/Interrupted deletion/);
+  const restart=await s.start();
+  assert.match(s.html,/Resume clearing Google Drive/);
+  const interrupted=structuredClone(s.objects);
+  await restart('now');
+  assert.deepEqual(s.objects,interrupted);
+  await restart('google-reset-resume');
+  assert.equal(s.config,'');
+  assert.deepEqual(s.disconnects.sort(),['googleDriveDisconnect','syncDisconnect']);
+  assert.equal(s.binding,null);
+  assert.equal(s.credential,null);
+  assert.equal(s.local.values.get('task/local').title,'Stay on this device');
+  assert.deepEqual(s.objects,[unrelated]);
 });

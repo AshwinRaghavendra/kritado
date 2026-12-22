@@ -2,6 +2,33 @@ import {stageAttachment} from './sync-files.js';
 import {makeTask,localPlan} from './model.js';
 import {auditEdit} from './phase1.js';
 
+// Keep distinct checkbox taps in order. A second tap on a pending row
+// isn't an undo. A changed row must be reviewed before it can be toggled.
+export function taskCompletions(tasks,available,work,toggle,notify){
+  const pending=new Map();
+  function drain(){
+    if(!available()||!pending.size)return;
+    const [id,{task,button}]=pending.entries().next().value;
+    void work(async()=>{
+      try{
+        if(tasks.get(id)!==task){notify('This task changed. Check it before trying again.');return;}
+        await toggle(id,button);
+      }finally{
+        pending.delete(id);
+        button.removeAttribute('aria-busy');
+      }
+    });
+  }
+  function enqueue(id,button){
+    const task=tasks.get(id);
+    if(!task||task.deleted||task.skipped||pending.has(id))return;
+    button.setAttribute('aria-busy','true');
+    pending.set(id,{task,button});
+    drain();
+  }
+  return {enqueue,drain};
+}
+
 export function taskChanges(form){
   return form.taskChanges??={files:[],removed:[],children:[]};
 }

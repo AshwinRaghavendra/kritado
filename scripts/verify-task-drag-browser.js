@@ -1,19 +1,18 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
-  const fixture=`import {makeTask} from './model.js';
-    export function trialRecords(){
-      const sections=[{id:'moving',name:'In progress'},{id:'later',name:'Later'},{id:'empty',name:'Ideas'}];
-      const list=(id,sort)=>({kind:'list',value:{id,name:id,sort,sections}});
-      let created=0;
-      const task=(id,fields={})=>({kind:'task',value:makeTask(id,{id,listId:'Manual',section:'moving',created:++created,...fields})});
-      return [list('Manual','manual'),list('Automatic','title'),
-        task('parent',{title:'Prepare the workshop',steps:[{text:'Find materials',done:false}],priority:true}),
-        task('child',{parentId:'parent',section:'later'}),task('next'),task('last'),task('later',{section:'later'}),
-        task('z',{listId:'Automatic'}),task('a',{listId:'Automatic'}),task('b',{listId:'Automatic'}),
-        ...Array.from({length:60},(_,i)=>task('backlog'+i,{listId:'Automatic',section:'later'}))];
-    }`;
-  await page.route('**/trial-workspace.js',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+  await seedWorkspace(page,({makeTask})=>{
+    const sections=[{id:'moving',name:'In progress'},{id:'later',name:'Later'},{id:'empty',name:'Ideas'}];
+    const list=(id,sort)=>({kind:'list',value:{id,name:id,sort,sections}});
+    let created=0;
+    const task=(id,fields={})=>({kind:'task',value:makeTask(id,{id,listId:'Manual',section:'moving',created:++created,...fields})});
+    return [list('Manual','manual'),list('Automatic','title'),
+      task('parent',{title:'Prepare the workshop',steps:[{text:'Find materials',done:false}],priority:true}),
+      task('child',{parentId:'parent',section:'later'}),task('next'),task('last'),task('later',{section:'later'}),
+      task('z',{listId:'Automatic'}),task('a',{listId:'Automatic'}),task('b',{listId:'Automatic'}),
+      ...Array.from({length:60},(_,i)=>task('backlog'+i,{listId:'Automatic',section:'later'}))];
+  });
   await page.goto(new URL('./sample.html',page.url()).href);
   const el=s=>page.locator(s);
   const list=id=>el('#rail [data-action=scope][data-id='+id+']').click();
@@ -126,14 +125,14 @@ export default async page=>{
 
   // Finish the touch fling before switching input devices. Otherwise Edge
   // can consume the first sidebar click to stop momentum scrolling.
-  await page.evaluate(()=>new Promise(resolve=>{
-    let last=scrollY,stable=0;
-    function check(){
-      stable=scrollY===last?stable+1:0;last=scrollY;
-      if(stable>=4)resolve();else requestAnimationFrame(check);
+  await page.waitForFunction(async()=>{
+    const initial=scrollY;
+    for(let frame=0;frame<4;frame++){
+      await new Promise(requestAnimationFrame);
+      if(scrollY!==initial)return false;
     }
-    requestAnimationFrame(check);
-  }));
+    return true;
+  });
   await list('Manual');
   await title('parent').waitFor();
   await page.setViewportSize({width:320,height:850});

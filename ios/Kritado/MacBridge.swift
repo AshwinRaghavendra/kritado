@@ -245,10 +245,11 @@ private final class MacListener {
         return result
     }
 
+    var offline: Bool { !grants.isEmpty && listener == nil }
     func info(_ state: String?) -> [String: Any] {
         let installed = key != nil && FileManager.default.isExecutableFile(atPath: command)
         return ["mac": true, "available": installed || !grants.isEmpty, "state": state as Any? ?? NSNull(),
-                "command": command, "offline": !grants.isEmpty && listener == nil, "pathTooLong": pathTooLong]
+                "command": command, "offline": offline, "pathTooLong": pathTooLong]
     }
 
     // Check resources before saving the first grant. The listener cannot
@@ -268,6 +269,7 @@ private final class MacListener {
     }
 
     func configure(_ state: String, save: () async throws -> Void) async throws {
+        guard !AssistantBridge.shared.suspended else { throw HostError(message: "Reopen assistant settings after unlocking this device.") }
         guard !configuring else { throw HostError(message: "Finish the current change first.") }
         guard let next = labels(state) else { throw HostError(message: "Check the connection names and try again.") }
         configuring = true
@@ -287,8 +289,12 @@ private final class MacListener {
         }
     }
 
-    func activate(_ state: String?) -> Bool {
-        let next = state.flatMap(labels) ?? [:]
+    func activate(_ state: String?) -> Bool? {
+        let next: [String: String]
+        if let state {
+            guard let valid = labels(state) else { return nil }
+            next = valid
+        } else { next = [:] }
         if next != grants {
             cancel()
             grants = next
@@ -305,6 +311,11 @@ private final class MacListener {
         }
         try? prepare()
         return listener != nil
+    }
+
+    func suspend() {
+        listener = nil
+        cancel()
     }
 
     private var bindings: [String: String] {
@@ -347,7 +358,7 @@ private final class MacListener {
     }
 
     private func receive(_ peer: MacPeer, key: BridgeKey) {
-        guard !configuring, !grants.isEmpty, peers.count < 4, AssistantBridge.shared.host != nil else { return }
+        guard listener != nil, !configuring, !grants.isEmpty, peers.count < 4, AssistantBridge.shared.host != nil else { return }
         let id = ObjectIdentifier(peer)
         peers[id] = peer
         Task {

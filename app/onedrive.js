@@ -13,12 +13,16 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function temporary(error){
   return /unreachable|could not be reached|did not respond in time|network|connection|SocketException|EOFException|InterruptedIOException/i.test(error.message);
 }
-async function transfer(request,data){
-  try{return await request('oneDriveHttp',data);}
+async function transfer(request,data,guard){
+  async function attempt(){
+    if(guard)data.token=await guard();
+    return request('oneDriveHttp',data);
+  }
+  try{return await attempt();}
   catch(error){
     if(!temporary(error))throw error;
     await wait(1200);
-    return request('oneDriveHttp',data);
+    return attempt();
   }
 }
 function randomSecret(){
@@ -49,7 +53,29 @@ async function oauth(path,form,request){
 }
 export function graphDrive(client,initial,onRefresh,request=native){
   let token=initial.access_token||'',refresh=initial.refresh_token,expires=Date.now()+(initial.expires_in||0)*1000,folderPath='',drivePath='';
+  let folderId='',boundMarker='',invalid=false;
+  function changed(){
+    invalid=true;
+    return Object.assign(Error('The OneDrive folder or workspace marker changed or is missing. Check the original account and restore the workspace file before syncing.'),{bindingChanged:true});
+  }
+  async function verifyBinding(recheck=true){
+    await drive.identity();
+    const checkedToken=token;
+    if(boundMarker){
+      if(await drive.get(marker)!==boundMarker)throw changed();
+    }else{
+      // A retry of the first marker upload may follow a folder change or
+      // a competing initialization. Never put a fresh key over orphaned data.
+      for await(const names of drive.pages())if(names.some(n=>batchName.test(n)||chunkName.test(n)))throw changed();
+    }
+    if(token!==checkedToken){
+      if(recheck)return verifyBinding(false);
+      throw changed();
+    }
+    return token;
+  }
   async function send(method,url,body='',ifMatch){
+    if(invalid)throw changed();
     for(let attempt=0;attempt<2;attempt++){
       if(!token||Date.now()+60000>=expires){
         const r=initial.brokerAccount
@@ -59,7 +85,10 @@ export function graphDrive(client,initial,onRefresh,request=native){
         if(r.refresh_token&&refresh!==r.refresh_token){refresh=r.refresh_token;await onRefresh(refresh);}
         token=r.access_token;expires=Date.now()+r.expires_in*1000;
       }
-      const r=await transfer(request,{method,url,body,token,...(ifMatch?{ifMatch}:{})});
+      // Check with the token used for each mutation, including network
+      // retries and the second attempt after a 401.
+      const r=await transfer(request,{method,url,body,token,...(ifMatch?{ifMatch}:{})},
+        method!=='GET'?verifyBinding:null);
       if(r.status===401&&attempt===0){token='';continue;}
       if(r.status===429||r.status===503){
         const error=Error('OneDrive is temporarily busy. Sync will retry.');
@@ -74,38 +103,56 @@ export function graphDrive(client,initial,onRefresh,request=native){
     if(name!==marker&&!batchName.test(name)&&!chunkName.test(name))throw Error('Invalid OneDrive filename.');
     return root+':/'+name+':/content';
   };
-  const ok=r=>{if(r.status<200||r.status>=300)throw Error('OneDrive request failed (HTTP '+r.status+').');return r.body;};
+  const ok=r=>{if(!Number.isInteger(r.status)||r.status<200||r.status>=300)throw Error('OneDrive request failed (HTTP '+r.status+').');return r.body;};
   let scannedTag=null;
   const drive={
     retryListing(){scannedTag=null;},
+    bindGeneration(id,body){
+      if(boundMarker&&body!==boundMarker)throw changed();
+      boundMarker=body;
+    },
     async identity(){
-      const folder=JSON.parse(ok(await send('GET',root+'?$select=id,parentReference')));
+      const response=await send('GET',root+'?$select=id,parentReference');
+      if(response.status===404&&folderId)throw changed();
+      const folder=JSON.parse(ok(response));
       const validId=value=>typeof value==='string'&&value.length<=512&&/^[A-Za-z0-9!_.:-]+$/.test(value);
-      if(!validId(folder.id)||!validId(folder.parentReference?.driveId))throw Error('Could not identify the OneDrive app folder.');
+      if(!validId(folder?.id)||!validId(folder.parentReference?.driveId)){
+        if(folderId)throw changed();
+        throw Error('Could not identify the OneDrive app folder.');
+      }
+      const current=folder.parentReference.driveId+'/'+folder.id;
+      if(folderId&&folderId!==current)throw changed();
+      folderId=current;
       folderPath='/v1.0/me/drive/items/'+folder.id+'/children';
       drivePath='/v1.0/drives/'+folder.parentReference.driveId+'/items/'+folder.id+'/children';
-      return folder.parentReference.driveId+'/'+folder.id;
+      return folderId;
     },
     async get(name){
       const r=await send('GET',content(name));if(r.status===404)return null;return ok(r);
     },
     async create(name,body,verifyExisting){
-      const r=await send('PUT',content(name)+'?@microsoft.graph.conflictBehavior=fail',body);
+      const url=content(name)+'?@microsoft.graph.conflictBehavior=fail';
+      if(!folderId||(name===marker?boundMarker:!boundMarker))throw changed();
+      const r=await send('PUT',url,body);
       if(r.status===409||r.status===412){
-        if(name===marker)return;
-        const saved=await drive.get(name);
-        if(saved===body||(verifyExisting&&saved&&await verifyExisting(saved)))return;
-        throw Error('OneDrive has different contents for a previously saved sync batch.');
-      }
-      ok(r);
+        if(name!==marker){
+          const saved=await drive.get(name);
+          if(saved!==body&&!(verifyExisting&&saved&&await verifyExisting(saved)))
+            throw Error('OneDrive has different contents for a previously saved sync batch.');
+        }
+      }else ok(r);
+      if(boundMarker)await verifyBinding();
+      else await drive.identity();
     },
     async removeBatch(name,etag){
       if(!batchName.test(name)||!name.startsWith('k3-')||typeof etag!=='string'||!/^"[^"\x00-\x20\x7f]{1,200}"$/.test(etag))throw Error('Invalid OneDrive batch version.');
+      if(!boundMarker)throw changed();
       const r=await send('DELETE',root+':/'+name,'',etag);
       if(r.status===404||r.status===412)return false;
-      ok(r);return true;
+      ok(r);await verifyBinding();return true;
     },
     async *pages(changesOnly=false,versions=false){
+      if(boundMarker)await verifyBinding();
       // Keep the tag from before enumeration. Concurrent writes cause the next scan to run again.
       const tag=changesOnly?JSON.parse(ok(await send('GET',root+'?$select=cTag'))).cTag:null;
       if(tag&&tag===scannedTag)return;

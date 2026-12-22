@@ -14,11 +14,40 @@ const encode=text=>new TextEncoder().encode(text);
 const invalid=()=>Error('Incomplete or invalid Kritado backup.');
 const discard=(call,id)=>call('draftFileRemove',{id}).catch(()=>{});
 
-export async function needsFileBackup(call){
-  // Keep the original format for small workspaces. Never call 'all' on a
-  // library of originals that could otherwise exhaust the WebView heap.
-  const chars=await call('attachmentSize');
-  return chars>8*1024*1024||chars>0&&(await call('load')).some(r=>r.kind==='attachment'&&isStream(r.value));
+export async function backupSnapshot(call,workspace){
+  const limit=8*1024*1024;
+  if(workspace){
+    // Commits replace rows. Capture references once, without transferring a
+    // second full copy of the text across the native bridge.
+    const records=[];
+    let stream=false;
+    for(const [kind,map] of Object.entries(workspace)){
+      for(const value of map.values()){
+        records.push({kind,value});
+        if(kind==='attachment'&&isStream(value))stream=true;
+      }
+    }
+    let size=!stream&&workspace.attachment.size?await call('attachmentSize'):0;
+    let deadline=performance.now()+8;
+    for(const row of records){
+      if(stream||size>limit)break;
+      size+=encode(JSON.stringify(row)).byteLength+1;
+      if(performance.now()>=deadline){
+        await new Promise(resolve=>setTimeout(resolve,0));
+        deadline=performance.now()+8;
+      }
+    }
+    if(stream||size>limit){
+      const verify=()=>{
+        if(records.length!==Object.values(workspace).reduce((n,map)=>n+map.size,0)||
+           records.some(({kind,value})=>workspace[kind].get(value.id)!==value))
+          throw Error('Your workspace changed during backup. Please try again.');
+      };
+      verify();
+      return {records,stream:true,verify};
+    }
+  }
+  return {records:await call('all'),stream:false};
 }
 
 function cipherParams(header,index){

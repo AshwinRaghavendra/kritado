@@ -28,6 +28,72 @@ function union(a,b){
 // With an empty array a metadata-only row projects to no steps or revisions.
 const attach=(rows,edits)=>[{...rows[0],syncEdits:edits},...rows.slice(1)];
 
+// A mark records when a section joined this order and when its name last
+// changed. A reorder starts a new layout. A clear stays [] on the wire:
+// old readers require a real section in every row, even the first one.
+function sectionEdit(base,rows,version){
+  // Older list creations could omit an empty sections field.
+  const old=base.edits?.sections,stamp=base.stamps.sections??base.stamps.name;
+  const before=base.values.sections||[],seen=union(old?.seen??[stamp],[version]);
+  const root=old?.root??stamp;
+  let last=-1;
+  const marks=[];
+  for(const row of rows){
+    const index=before.findIndex(s=>s.id===row.id);
+    if(index===-1){
+      marks.push([version,version]);last=before.length;
+    }else{
+      if(index<last)return {root,layout:version,seen,marks:rows.map(()=>[version,version])};
+      const [added,changed]=old?.marks[index]??[stamp,stamp];
+      marks.push([added,row.name===before[index].name?changed:version]);
+      last=index;
+    }
+  }
+  return {root,layout:old?.layout??stamp,seen,marks};
+}
+
+// Each payload is a complete section snapshot. Comparing its per-writer
+// clocks works even if the common ancestor arrives last or was compacted.
+function mergeSections(base,change,version){
+  const left={rows:base.values.sections||[],edit:base.edits?.sections,stamp:base.stamps.sections};
+  const right={rows:change.fields.sections,edit:metadata.get(change)?.sections,stamp:version};
+  if(!left.stamp)return right;
+  const latest=newer(version,left.stamp)?right:left;
+  if(!left.edit&&!right.edit)return latest;
+  const known=prior(base,'sections');
+  if(covers(known,version))return left;
+  if(right.edit&&known.every(stamp=>covers(right.edit.seen,stamp)))return right;
+  // A plain snapshot is a legacy layout reset. A strictly later clear
+  // supersedes an earlier order, while simultaneous edits need review.
+  const root=side=>side.edit?.root??side.stamp;
+  if(left.stamp[0]<root(right)[0]&&(right.edit||!right.rows.length))return right;
+  if(version[0]<root(left)[0]&&(left.edit||!left.rows.length))return left;
+  const a=left.edit,b=right.edit;
+  if(!a||!b||newer(a.layout,b.layout)||newer(b.layout,a.layout)){
+    if(left.rows.length!==right.rows.length||left.rows.some((row,i)=>
+      row.id!==right.rows[i].id||row.name!==right.rows[i].name))return null;
+    const selected=latest.edit?latest:left.edit?left:right;
+    return {...latest,edit:{...selected.edit,seen:union(known,b?.seen??[version])}};
+  }
+  const combined=[];
+  for(const id of new Set([...left.rows,...right.rows].map(row=>row.id))){
+    const i=left.rows.findIndex(row=>row.id===id),j=right.rows.findIndex(row=>row.id===id);
+    const x=a.marks[i],y=b.marks[j];
+    if(!x||!y){
+      const mark=x??y,absent=x?b:a;
+      if(covers(absent.seen,mark[1]))continue; // Deleted after seeing this name.
+      if(covers(absent.seen,mark[0]))return null; // Deleted versus renamed.
+    }else if(left.rows[i].name!==right.rows[j].name&&
+      !covers(a.seen,y[1])&&!covers(b.seen,x[1]))return null;
+    combined.push(!y||x&&newer(x[1],y[1])?{row:left.rows[i],mark:x}:{row:right.rows[j],mark:y});
+  }
+  if(combined.length>20)return null;
+  // Stable sort keeps the writer's order for multiple additions in one save.
+  combined.sort((x,y)=>newer(x.mark[0],y.mark[0])?1:newer(y.mark[0],x.mark[0])?-1:0);
+  return {rows:combined.map(it=>it.row),stamp:latest.stamp,
+    edit:{...a,seen:union(a.seen,b.seen),marks:combined.map(it=>it.mark)}};
+}
+
 // Reusable checks have no step IDs. An edit to the ordered lists of routines
 // or labels starts a new layout, as does removing or editing a reminder.
 // Ordinary checks and appended reminders retain their layout's revision.
@@ -37,6 +103,10 @@ function sameRoutines(a,b){
 }
 function encodeList(change,base,version){
   const fields={...change.fields},edits={};
+  if(fields.sections?.length&&(base.stamps.sections||base.stamps.name)){
+    edits.sections=sectionEdit(base,fields.sections,version);
+    fields.sections=attach(fields.sections,edits.sections);
+  }
   for(const field of listFields){
     const rows=fields[field],before=base.values[field]||[];
     if(!rows?.length)continue;
@@ -117,6 +187,14 @@ export function decodeEdits(change,version,steps,text,list){
       new Set(seen.map(v=>v[1])).size!==seen.length)invalid();
     return seen;
   }
+  if(list?.sections!==undefined){
+    const {root,layout,marks}=list.sections||{},seen=vectors(list.sections||{});
+    const known=stamp=>valid(stamp)&&covers(seen,stamp);
+    if(!known(root)||!known(layout)||newer(root,layout)||!Array.isArray(marks)||marks.length!==change.fields.sections.length||
+       marks.some((mark,i)=>!Array.isArray(mark)||mark.length!==2||!mark.every(known)||
+         newer(mark[0],mark[1])||newer(i?marks[i-1][0]:layout,mark[0])))invalid();
+    edits.sections={root,layout,marks,seen};
+  }
   if(list)for(const field of listFields){
     if(list[field]===undefined)continue;
     const {layout,marks}=list[field]||{},rows=change.fields[field];
@@ -171,10 +249,15 @@ function revision(base,change,field,version){
 
 // Different layouts are not safe to align by label. A later explicit choice
 // supersedes both versions, including on devices replaying in reverse order.
-export function checklistConflict(base,change,version){
+export function layoutConflict(base,change,version){
+  if(base.removed&&!newer(version,base.removed))return;
+  if(change.fields?.sections&&!mergeSections(base,change,version))return 'sections';
+  if(checklistConflict(base,change,version))return 'steps';
+}
+function checklistConflict(base,change,version){
   if(!change.fields?.steps)return false;
   const incoming=revision(base,change,'steps',version);
-  if(!incoming||base.removed&&!newer(version,base.removed))return false;
+  if(!incoming)return false;
   const seen=prior(base,'steps');
   if(covers(seen,version)||seen.every(stamp=>covers(incoming.seen,stamp)))return false;
   const previous=base.values.steps||[],next=change.fields.steps,layout=base.edits?.steps?.layout;
@@ -184,7 +267,17 @@ export function checklistConflict(base,change,version){
   return !!(layout&&incoming.layout&&(layout[0]!==incoming.layout[0]||layout[1]!==incoming.layout[1])&&
     previous.some((row,i)=>row.done!==next[i].done));
 }
-export function chooseChecklist(base,change,choice,version,incoming){
+export function chooseLayout(base,change,field,choice,version,incoming){
+  if(field==='sections'){
+    const sections=choice==='local'?base.values.sections:change.fields.sections;
+    const seen=union(prior(base,field),metadata.get(change)?.sections?.seen??[incoming]);
+    // Supersede only the versions reviewed, not an unseen offline addition.
+    const root=sections.length?base.edits?.sections?.root??base.stamps.sections:version;
+    const edit={root,layout:version,seen:union(seen,[version]),marks:sections.map(()=>[version,version])};
+    base.values.sections=sections;base.stamps.sections=version;
+    (base.edits??={}).sections=edit;
+    return {key:change.key,fields:{sections:sections.length?attach(sections,edit):[]}};
+  }
   const seen=union(prior(base,'steps'),revision(base,change,'steps',incoming).seen);
   const steps=choice==='local'?base.values.steps||[]:change.fields.steps;
   const edit={seen:union(seen,[version]),checks:steps.map(()=>version),layout:version};
@@ -237,6 +330,13 @@ function mergeList(base,change,field,version){
 }
 
 export function mergeEdit(base,change,field,version){
+  if(field==='sections'){
+    const {rows,stamp,edit}=mergeSections(base,change,version);
+    base.values.sections=rows;base.stamps.sections=stamp;
+    if(edit)(base.edits??={}).sections=edit;
+    else if(base.edits)delete base.edits.sections;
+    return true;
+  }
   if(change.key.startsWith('list/'))return mergeList(base,change,field,version);
   const edit=revision(base,change,field,version),stamp=base.stamps[field];
   // Older clients sent a before-edit checkpoint plus only the changed fields.

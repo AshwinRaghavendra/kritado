@@ -1,3 +1,4 @@
+import {seedWorkspace} from './browser-bridge.js';
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
   const panel=page.locator('#today-attention');
@@ -8,23 +9,21 @@ export default async page=>{
     await page.waitForFunction(values=>['overdue','due','picks'].every((key,i)=>
       document.querySelector('#today-attention [data-id="'+key+'"] strong')?.textContent===String(values[i])),expected);
   };
-  const url='**/trial-workspace.js';
-  const fixture=`import {dayKey,shiftDay,makeTask} from './model.js';
-    export function trialRecords(){
-      const today=dayKey(),past=shiftDay(today,-1),listId='work';
-      const task=(title,fields={})=>({kind:'task',value:makeTask(title,{id:title.toLowerCase().replaceAll(' ','-'),listId,...fields})});
-      return [{kind:'list',value:{id:listId,name:'Work'}},{kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}},
-        ...Array.from({length:55},(_,i)=>task('Backlog '+(i+1),{due:past})),
-        task('Picked overdue',{due:past,dailySelection:today}),
-        task('Earlier today',{due:today,dueTime:'09:00',dailySelection:today,habit:true,focusMinutes:20}),
-        task('Picked due today',{due:today,dailySelection:today}),
-        task('Evening deadline',{due:today,dueTime:'19:00',planned:today}),
-        task('Personal pick',{dailySelection:today,duration:15}),task('Important only',{priority:true,duration:10}),
-        task('Previous plan',{planned:past}),task('Afternoon reminder',{reminder:today+'T16:00'}),
-        ...['completed','deleted','skipped'].map(key=>task(key,{due:past,dailySelection:today,[key]:1}))];
-    }`;
   let home='both';
-  await page.route(url,route=>route.fulfill({contentType:'text/javascript',body:home?fixture.replace("home:'both'","home:'"+home+"'"):'export const trialRecords=()=>[];'}));
+  await seedWorkspace(page,({dayKey,shiftDay,makeTask},{home})=>{
+    if(!home)return [];
+    const today=dayKey(),past=shiftDay(today,-1),listId='work';
+    const task=(title,fields={})=>({kind:'task',value:makeTask(title,{id:title.toLowerCase().replaceAll(' ','-'),listId,...fields})});
+    return [{kind:'list',value:{id:listId,name:'Work'}},{kind:'settings',value:{id:'preferences',home,welcomeSeen:true}},
+      ...Array.from({length:55},(_,i)=>task('Backlog '+(i+1),{due:past})),
+      task('Picked overdue',{due:past,dailySelection:today}),
+      task('Earlier today',{due:today,dueTime:'09:00',dailySelection:today,habit:true,focusMinutes:20}),
+      task('Picked due today',{due:today,dailySelection:today}),
+      task('Evening deadline',{due:today,dueTime:'19:00',planned:today}),
+      task('Personal pick',{dailySelection:today,duration:15}),task('Important only',{priority:true,duration:10}),
+      task('Previous plan',{planned:past}),task('Afternoon reminder',{reminder:today+'T16:00'}),
+      ...['completed','deleted','skipped'].map(key=>task(key,{due:past,dailySelection:today,[key]:1}))];
+  },()=>({home}));
   await page.clock.install({time:new Date('2026-12-05T18:00:00-08:00')});
   await page.goto(sample);
   const resizeToday=async width=>{

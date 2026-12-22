@@ -60,12 +60,10 @@ public final class ReminderReceiver extends BroadcastReceiver {
     private static synchronized void applyAction(Context app,String type,String id,Intent intent) throws org.json.JSONException {
         Store store=Store.get(app);
         if(WIDGET_COMPLETE.equals(type)){
-            try{
-                int widgetId=intent.getIntExtra("widgetId",0);
-                String binding=intent.getStringExtra("binding");
-                if(widgetId>0&&binding!=null&&AgendaWidget.ownsChecklist(app,widgetId)&&
-                    store.completeWidget(id,intent.getLongExtra("created",-1),widgetId,binding))MainActivity.workspaceChanged();
-            }finally{AgendaWidget.refreshAll(app);}
+            int widgetId=intent.getIntExtra("widgetId",0);
+            String binding=intent.getStringExtra("binding");
+            if(widgetId>0&&binding!=null&&AgendaWidget.ownsChecklist(app,widgetId)&&
+                store.completeWidget(id,intent.getLongExtra("created",-1),widgetId,binding))MainActivity.workspaceChanged();
             return;
         }
         String token=intent.getStringExtra("token");
@@ -75,7 +73,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
             if(notice.getId()!=1||!id.equals(notice.getTag())||!token.equals(notice.getNotification().extras.getString("token")))continue;
             Alert alert=new Alert(notice);
             if(COMPLETE.equals(type)){
-                if(store.complete(alert)){MainActivity.workspaceChanged();AgendaWidget.refreshAll(app);}
+                if(store.complete(alert))MainActivity.workspaceChanged();
             }else store.snooze(alert,LocalDateTime.now().plusMinutes(10).format(FORMAT));
             nm.cancel(id,1);
             return;
@@ -88,7 +86,11 @@ public final class ReminderReceiver extends BroadcastReceiver {
                 Context app=context.getApplicationContext();
                 String type=intent.getAction(), id=intent.getStringExtra("id");
                 if((COMPLETE.equals(type)||SNOOZE.equals(type)||WIDGET_COMPLETE.equals(type))&&id!=null&&id.matches("[A-Za-z0-9:_-]{1,100}")){
-                    applyAction(app,type,id,intent);
+                    try{applyAction(app,type,id,intent);}
+                    finally{
+                        // Keep goAsync alive during display, outside the save/reminder monitor.
+                        if(!SNOOZE.equals(type))AgendaWidget.refreshAll(app);
+                    }
                 }
                 refresh(app);
                 if(Intent.ACTION_TIMEZONE_CHANGED.equals(type)||Intent.ACTION_TIME_CHANGED.equals(type)||

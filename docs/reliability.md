@@ -45,6 +45,20 @@ Use disposable records and an empty workspace on the receiving device. Compare t
 
 Run `npm test` for offline behavior, `npm run test:browser` for browser interactions, and `node scripts/check-media-library.mjs` for the larger synthetic media round trip. Use the unsigned build checks for native code. Provider simulators cannot verify sign-in, hardware behavior, operating-system delivery or real network latency.
 
+For a focused rerun, pick the smallest check that covers the change.
+
+| Scope | Command |
+| --- | --- |
+| Drive reset from Settings | `node --test --test-name-pattern="Drive reset" scripts/verify-connection.mjs` |
+| Offline conflicts | `node --test scripts/verify-sync-conflicts.mjs` |
+| Sync protocol, including lists, media and retention | `node --test "scripts/verify-sync-*.mjs"` |
+| Calendar and search with a fresh demo | `npm run test:browser -- calendar search` |
+| Same checks with an already current demo | `node scripts/test-browser.mjs calendar search` |
+
+Browser suite names come from the part of the filename between `verify-` and `-browser.js`. Omit the names to run all suites.
+
+Give independent scenarios their own names and data. Use `syncStore()` for native sync state and keep provider faults in the transport fixture. Use `seedWorkspace()` for page data and `browserBridge()` for native responses. Wait for an observable result or advance a controlled clock.
+
 On Windows, run `node scripts/check-windows-workspace.mjs` for the native SQLite checks.
 
 GitHub runs **Source checks** once per pull request update. The required `check` job scans Git history for secrets on every run. Documentation-only changes run the guide, example and repository checks without installing app dependencies. Changes to packaged help, app code, workflows or unrecognized files run the full suite, including Windows, the Android Play adapter, offline checks and browser tests.

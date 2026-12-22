@@ -1,3 +1,4 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
@@ -64,12 +65,11 @@ export default async page=>{
   assert.equal(await el('#rail-collections').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
 
   // Start the desktop check with a legacy group, a pinned member and a task.
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:
-    'export const trialRecords=()=>'+JSON.stringify([
-      {kind:'list',value:{id:'a',name:'Calls',group:'Legacy',favorite:true}},
-      {kind:'list',value:{id:'b',name:'Yard',group:'Legacy',sections:[{id:'s',name:'Plants'}]}},
-      {kind:'task',value:{id:'t',title:'Water',listId:'b',section:'s',steps:[],tags:[],attachments:[]}}
-    ])+';'}));
+  await seedWorkspace(page,()=>[
+    {kind:'list',value:{id:'a',name:'Calls',group:'Legacy',favorite:true}},
+    {kind:'list',value:{id:'b',name:'Yard',group:'Legacy',sections:[{id:'s',name:'Plants'}]}},
+    {kind:'task',value:{id:'t',title:'Water',listId:'b',section:'s',steps:[],tags:[],attachments:[]}}
+  ]);
   await page.setViewportSize({width:1040,height:720});
   await page.goto(new URL('./sample.html?legacy',page.url()).href);
   await group('Legacy').locator('summary').click();

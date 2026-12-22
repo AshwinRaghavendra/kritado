@@ -1,3 +1,4 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
@@ -59,20 +60,18 @@ export default async page=>{
   assert.equal(await page.evaluate(async()=>(await (await import('./native.js')).native('load'))
     .filter(r=>r.kind==='journal'&&r.value.body==='Ready to review').length),1);
 
-  const fixture=`import {dayKey,makeTask,makeJournal} from './model.js';
-    export function trialRecords(){
-      const day=dayKey();
-      return [
-        ...Array.from({length:52},(_,i)=>({kind:'task',value:makeTask('Plan '+i,{
-          id:'row'+i,planned:day,agendaOrderDay:day,agendaRank:1+Math.floor(i/2),created:1+i})})),
-        {kind:'task',value:makeTask('Priority',{id:'pick',planned:day,dailySelection:day})},
-        {kind:'attachment',value:{id:'old',name:'Notes <1>.txt',mime:'text/plain'}},
-        {kind:'attachment',value:{id:'new',name:'Notes 2.pdf',mime:'application/pdf'}},
-        {kind:'journal',value:makeJournal(day,{id:'j:history',body:'New version',attachments:['new'],
-          history:[{at:123456,body:'',attachments:['old']}]})}
-      ];
-    }`;
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:fixture}));
+  await seedWorkspace(page,({dayKey,makeTask,makeJournal})=>{
+    const day=dayKey();
+    return [
+      ...Array.from({length:52},(_,i)=>({kind:'task',value:makeTask('Plan '+i,{
+        id:'row'+i,planned:day,agendaOrderDay:day,agendaRank:1+Math.floor(i/2),created:1+i})})),
+      {kind:'task',value:makeTask('Priority',{id:'pick',planned:day,dailySelection:day})},
+      {kind:'attachment',value:{id:'old',name:'Notes <1>.txt',mime:'text/plain'}},
+      {kind:'attachment',value:{id:'new',name:'Notes 2.pdf',mime:'application/pdf'}},
+      {kind:'journal',value:makeJournal(day,{id:'j:history',body:'New version',attachments:['new'],
+        history:[{at:123456,body:'',attachments:['old']}]})}
+    ];
+  });
   await page.setViewportSize({width:1366,height:768});
   await page.goto(sample);
   const plan=async id=>{

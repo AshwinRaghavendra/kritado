@@ -18,6 +18,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
+import static android.view.WindowManager.LayoutParams.FLAG_SECURE;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import android.database.Cursor;
@@ -32,10 +33,14 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // External content providers can take arbitrarily long to return. Keep workspace writes independent.
     private final ExecutorService shareReader=Executors.newSingleThreadExecutor();
+    private JournalPdfService.Document previewPDF;
+    private final java.util.Set<JournalPdfService.Document> pdfThumbnails=new java.util.HashSet<>();
+    private volatile boolean pdfPaused;
+    private volatile long pdfGeneration;
     // Never queue large screenshots or delay saves behind a recognition request.
     private final ExecutorService recognition=new java.util.concurrent.ThreadPoolExecutor(
         0,1,15,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<>());
-    private final java.util.Set<String> sharedThisSession=new java.util.HashSet<>();
+    private final java.util.Set<String> sharedThisSession=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final GoogleGrant googleGrant=new GoogleGrant(this);
     private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
     private WebView web;
@@ -110,6 +115,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);
         active=new java.lang.ref.WeakReference<>(this);
         boolean restoring=state!=null&&state.containsKey("shareReceipt");
         if(restoring){
@@ -146,7 +152,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if(!url.equals(HOST+"index.html"))return;
-                if(channel!=null)channel.close();
+                if(channel!=null){closePDF(null);channel.close();}
                 WebMessagePort[] ports=view.createWebMessageChannel();
                 channel=ports[0];
                 channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -252,7 +258,52 @@ public final class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    private synchronized JournalPdfService.Document pdfDocument(JSONObject data,long generation)throws Exception{
+        if(generation!=pdfGeneration||pdfPaused||getSystemService(android.app.KeyguardManager.class).isDeviceLocked())
+            throw new IOException("PDF preview unavailable.");
+        String file=Store.id(data.getString("id"));
+        if(!data.has("session")){
+            JournalPdfService.Document thumb=new JournalPdfService.Document(file,"");
+            pdfThumbnails.add(thumb);
+            return thumb;
+        }
+        String session=Store.id(data.getString("session"));
+        if(previewPDF==null||!previewPDF.matches(file,session)){
+            if(previewPDF!=null)previewPDF.close();
+            previewPDF=new JournalPdfService.Document(file,session);
+        }
+        return previewPDF;
+    }
+    private synchronized void closePDF(String session){
+        if(session==null){
+            pdfGeneration++;
+            for(JournalPdfService.Document thumb:pdfThumbnails)thumb.close();
+            pdfThumbnails.clear();
+        }
+        if(previewPDF!=null&&(session==null||previewPDF.session.equals(session))){
+            previewPDF.close();
+            previewPDF=null;
+        }
+    }
+    // Recheck on the UI thread after rendering and serializing. The activity
+    // may have paused or replaced its workspace while delivery was queued.
+    private synchronized void finishPDF(WebMessagePort port,int ticket,JournalPdfService.Document doc,String payload){
+        boolean current=pdfThumbnails.remove(doc)||previewPDF==doc;
+        if(port!=channel)return;
+        if(!current||payload==null||doc.isClosed()||pdfPaused||getSystemService(android.app.KeyguardManager.class).isDeviceLocked())
+            fail(ticket,"PDF preview unavailable.");
+        else postPayload(payload);
+    }
+    private boolean securedForRecents;
     @Override protected void onPause(){
+        // Before API 33 the system may capture Recents before this callback.
+        // Protect the paused window without changing an existing secure flag.
+        if(Build.VERSION.SDK_INT<33&&(getWindow().getAttributes().flags&FLAG_SECURE)==0){
+            getWindow().addFlags(FLAG_SECURE);
+            securedForRecents=true;
+        }
+        pdfPaused=true;
+        closePDF(null);
         assistant.foreground(false);
         if(backEnabled)appEvent("flushJournal");
         super.onPause();
@@ -260,7 +311,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume(){
         super.onResume();
+        if(securedForRecents){
+            getWindow().clearFlags(FLAG_SECURE);
+            securedForRecents=false;
+        }
+        pdfPaused=false;
         assistant.foreground(true);
+        if(ready&&!shareReader.isShutdown())shareReader.execute(()->replayShares(false));
         if(ready){try{emit(new JSONObject().put("event","resumed"));}catch(JSONException ignored){}}
         if(!worker.isShutdown())worker.execute(() -> {ReminderReceiver.refresh(this);StickyNoteWidget.refreshAll(this);});
     }
@@ -341,8 +398,8 @@ public final class MainActivity extends Activity {
         shareReader.execute(()->{
             try{
                 if(sharedThisSession.contains(receipt)){runOnUiThread(()->readingShares--);return;}
-                JSONObject saved=ShareReceipts.read(this,receipt);
-                if(saved!=null){sharedThisSession.add(receipt);shareEvent(saved);return;}
+                JSONObject saved=ShareReceipts.retained(this,receipt)?recoverShare(receipt):null;
+                if(saved!=null){shareEvent(saved);return;}
                 JSONObject event=new JSONObject().put("event","sharedContent").put("id",receipt);
                 if(subject!=null)event.put("subject",subject.substring(0,Math.min(500,subject.length())));
                 if(caption!=null&&caption.length()>2*1024*1024)throw new IOException("Choose a shorter text excerpt.");
@@ -430,19 +487,24 @@ public final class MainActivity extends Activity {
             if(ready)emit(event);else pendingShares.addLast(event);
         });
     }
-    private void replayShares(){
+    private JSONObject recoverShare(String id)throws JSONException{
+        JSONObject event=ShareReceipts.recover(this,id);
+        if(event!=null&&!event.optBoolean("locked"))sharedThisSession.add(id);
+        return event;
+    }
+    private void replayShares(boolean launch){
         try{
             IncomingShare.finishReplacement(this,Store.get(this).getWritableDatabase());
-            try{AttachmentParts.prune(this,LocalDrafts.read(this));}
+            if(launch)try{AttachmentParts.prune(this,LocalDrafts.read(this));}
             catch(Exception deferred){android.util.Log.w("Kritado","File cleanup deferred.");}
             for(File file:ShareReceipts.pending(this)){
                 String id=file.getName();
                 if(sharedThisSession.contains(id))continue;
                 try{
-                    JSONObject pending=ShareReceipts.read(this,id);
-                    if(pending!=null){sharedThisSession.add(id);emit(pending);}
+                    JSONObject pending=recoverShare(id);
+                    if(pending!=null)emit(pending);
                 }catch(Exception failure){
-                    emit(new JSONObject().put("event","shareError").put("message","Could not recover one shared item."));
+                    emit(ShareReceipts.failure(id,true));
                 }
             }
         }catch(Exception failure){android.util.Log.w("Kritado","Pending shares could not be checked.");}
@@ -478,6 +540,8 @@ public final class MainActivity extends Activity {
 
     private void send(String raw) {
             if(raw==null || raw.length()>Store.MESSAGE_LIMIT || worker.isShutdown())return;
+            final long generation=pdfGeneration;
+            final WebMessagePort port=channel;
             worker.execute(() -> {
                 int id=0;
                 try {
@@ -597,11 +661,15 @@ public final class MainActivity extends Activity {
                                 reply(ticket,true);
                             });break;
                         }
+                        case "pdfClose":closePDF(Store.id(d.getString("session")));reply(id,true);break;
                         case "pdfPage":{
                             final int ticket=id;
+                            JournalPdfService.Document doc=pdfDocument(d,generation);
                             shareReader.execute(()->{
-                                try{reply(ticket,JournalPdfService.page(this,store,d));}
-                                catch(Exception failure){fail(ticket,"PDF preview unavailable.");}
+                                try{
+                                    String payload=success(ticket,doc.page(this,store,d)).toString();
+                                    runOnUiThread(()->finishPDF(port,ticket,doc,payload));
+                                }catch(Exception failure){runOnUiThread(()->finishPDF(port,ticket,doc,null));}
                             });
                             break;
                         }
@@ -630,9 +698,13 @@ public final class MainActivity extends Activity {
                             store.dismissMissed(d.getString("id"),ReminderReceiver.missedCutoff());
                             reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
                         case "attachmentSize": reply(id,store.attachmentSize());break;
+                        case "retryShared":reply(id,recoverShare(d.getString("id")));break;
+                        case "discardSharedReceipt":
                         case "shareHandled":{
                             final String receipt=d.getString("id");final int ticket=id;
-                            ShareReceipts.handled(this,receipt);
+                            if(req.getString("command").equals("discardSharedReceipt"))ShareReceipts.discardUnreadable(this,receipt);
+                            else ShareReceipts.handled(this,receipt);
+                            sharedThisSession.remove(receipt);
                             runOnUiThread(()->{if(receipt.equals(shareReceipt))shareHandled=true;reply(ticket,true);});
                             break;
                         }
@@ -645,27 +717,35 @@ public final class MainActivity extends Activity {
                                 if(restoreTransfer.count!=d.getInt("restoreCount"))throw new IOException("Backup transfer is incomplete.");
                                 restoreTransfer.file.seek(0);
                             }
-                            java.util.Set<String> changed;
+                            Store.Commit committed;
+                            if(d.optBoolean("replace"))closePDF(null);
                             // A receiver must finish presenting the previous workspace before this
                             // commit can change a title, privacy setting or delivery history.
                             synchronized(ReminderReceiver.class){
-                                changed=store.commit(d,restoreTransfer);
-                                if(d.optBoolean("replace")||changed.contains("alarms")||changed.contains("settings"))
+                                committed=store.commit(d,restoreTransfer);
+                                if(d.optBoolean("replace")||committed.changed.contains("alarms")||committed.changed.contains("settings"))
                                     ReminderReceiver.refresh(this,d.optBoolean("replace"));
                             }
-                            if(d.optBoolean("replace")){
-                                runOnUiThread(assistant::cancel);
-                                assistant.activate(null);
+                            if(!d.optBoolean("replace")&&committed.changed.contains("attachment"))closePDF(null);
+                            try{
+                                if(d.optBoolean("replace")){
+                                    runOnUiThread(assistant::cancel);
+                                    assistant.activate(null);
+                                }
+                                for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
+                            }catch(RuntimeException deferred){android.util.Log.w("Kritado","Workspace saved. Cleanup deferred.");}
+                            reply(id,committed.result);
+                            try{
+                                java.util.Set<String> changed=committed.changed;
+                                if(d.optBoolean("replace")||changed.contains("journal")||changed.contains("widgetFont")){
+                                    StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
+                                }
+                                if(d.optBoolean("replace"))AgendaWidget.refreshAll(this);
+                                else if(changed.contains("task")||changed.contains("widgetFilters")||changed.contains("widgetFont")||changed.contains("list"))AgendaWidget.requestRefresh(this);
+                            }catch(RuntimeException deferred){
+                                android.util.Log.w("Kritado","Workspace saved. Widget refresh deferred.");
+                                runOnUiThread(()->appEvent("refreshError"));
                             }
-                            for(String file:staged)try{IncomingShare.discard(MainActivity.this,file);}catch(IOException ignored){}
-                            // Authorization changes commit with the data. Launcher delivery
-                            // is best effort and must never cause a second, failed reply.
-                            reply(id,true);
-                            if(changed.contains("journal")||changed.contains("settings")){
-                                StickyNoteWidget.refreshAll(this);TagJournalWidget.refreshAll(this);
-                            }
-                            if(d.optBoolean("replace"))AgendaWidget.refreshAll(this);
-                            else if(changed.contains("task")||changed.contains("settings")||changed.contains("list"))AgendaWidget.requestRefresh(this);
                             break;
                         case "showKeyboard":{
                             final int ticket=id;
@@ -715,7 +795,7 @@ public final class MainActivity extends Activity {
                             runOnUiThread(() -> {
                                 ready=true;reply(ticket,takeLaunch());
                                 while(!pendingShares.isEmpty())emit(pendingShares.removeFirst());
-                                if(!shareReader.isShutdown())shareReader.execute(MainActivity.this::replayShares);
+                                if(!shareReader.isShutdown())shareReader.execute(()->replayShares(true));
                             });break;
                         }
                         case "notifications": {
@@ -1072,20 +1152,26 @@ public final class MainActivity extends Activity {
         if(ext.matches("txt|md|csv")||ext.matches(binary?"png|jpg|jpeg|webp|pdf|webm|kritado|bin":"ics|json|html|kritadobook|kritadoentry|kritadolist"))return safe;
         return binary?"Attachment.bin":"Export.txt";
     }
+    private void postPayload(String payload){
+        if(isFinishing()||isDestroyed())return;
+        if(channel!=null&&(HOST+"index.html").equals(web.getUrl()))channel.postMessage(new WebMessage(payload));
+    }
     private void emit(JSONObject json){
         final String payload=json.toString();
-        runOnUiThread(() -> {
-            if(isFinishing()||isDestroyed())return;
-            if(channel!=null&&(HOST+"index.html").equals(web.getUrl()))channel.postMessage(new WebMessage(payload));
-        });
+        runOnUiThread(()->postPayload(payload));
+    }
+    private static JSONObject success(int id,Object value)throws JSONException{
+        return new JSONObject().put("id",id).put("ok",true).put("value",value==null?JSONObject.NULL:value);
     }
     void reply(int id,Object value){
-        try{emit(new JSONObject().put("id",id).put("ok",true).put("value",value==null?JSONObject.NULL:value));}catch(JSONException ignored){}
+        try{emit(success(id,value));}catch(JSONException ignored){}
     }
     void fail(int id,String error){
         try{emit(new JSONObject().put("id",id).put("ok",false).put("error",error==null?"The operation failed.":error));}catch(JSONException ignored){}
     }
     @Override protected void onDestroy(){
+        pdfPaused=true;
+        closePDF(null);
         signInHandler.removeCallbacks(cancelSignIn);
         if(shareConfirmation!=null)shareConfirmation.dismiss();
         syncNetwork.shutdownNow();

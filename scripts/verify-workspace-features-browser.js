@@ -1,3 +1,4 @@
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 export default async page=>{
   const check=(value,message)=>{if(!value)throw Error(message);};
   const button=name=>page.getByRole('button',{name,exact:true});
@@ -5,29 +6,24 @@ export default async page=>{
   const records=()=>page.evaluate(async()=>await (await import('./native.js')).native('load'));
   const url=new URL('./sample.html',page.url()).href;
   await page.setViewportSize({width:1200,height:850});
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:
-    `import {dayKey,makeTask,makeJournal} from './model.js';
-    import {listDetails} from './phase1.js';
-    export function trialRecords(){
-      const day=dayKey(),r=(kind,value)=>({kind,value});
-      return [r('list',{id:'home',name:'Home',...listDetails({})}),r('settings',{id:'preferences',home:'both',welcomeSeen:true}),
-        r('task',makeTask('Call the printer',{id:'call',created:1,duration:15})),
-        r('task',makeTask('Choose paper',{id:'paper',created:2,duration:45})),
-        r('task',makeTask('Check delivery',{id:'delivery',created:3})),
-        r('journal',makeJournal(day,{id:'j:first',title:'Meeting',body:'Ask for the proof\\nSend the final draft'})),
-        r('journal',makeJournal(day,{id:'j:second',title:'Closing verse',body:'Śāntiḥ\\nಶಾಂತಿಃ'})),
-        r('book',{id:'b:reading',name:'Notebook',entries:{'j:first':1,'j:second':2}})];
-    }`}));
+  await seedWorkspace(page,({dayKey,makeTask,makeJournal,listDetails})=>{
+    const day=dayKey(),r=(kind,value)=>({kind,value});
+    return [r('list',{id:'home',name:'Home',...listDetails({})}),r('settings',{id:'preferences',home:'both',welcomeSeen:true}),
+      r('task',makeTask('Call the printer',{id:'call',created:1,duration:15})),
+      r('task',makeTask('Choose paper',{id:'paper',created:2,duration:45})),
+      r('task',makeTask('Check delivery',{id:'delivery',created:3})),
+      r('journal',makeJournal(day,{id:'j:first',title:'Meeting',body:'Ask for the proof\nSend the final draft'})),
+      r('journal',makeJournal(day,{id:'j:second',title:'Closing verse',body:'Śāntiḥ\nಶಾಂತಿಃ'})),
+      r('book',{id:'b:reading',name:'Notebook',entries:{'j:first':1,'j:second':2}})];
+  });
   const backup={format:'kritado',version:1,records:[
     {kind:'task',value:{id:'call',title:'Earlier call',notes:'From backup',attachments:['qa-file']}},
     {kind:'attachment',value:{id:'qa-file',name:'details.txt',mime:'text/plain',content:'aGVsbG8='}}]};
   // Simulate the installed host and file picker. Validation, review and commits use the app.
   const csv=['Title,List',...Array.from({length:50},(_,i)=>'Ignored '+i+',Unused list'),'Buy a pen,Shopping'].join('\n');
-  await page.route('**/native.js',async route=>{
-    const response=await route.fetch(),body=await response.text();
-    const files={tasks:{name:'tasks.csv',content:Buffer.from(csv).toString('base64')},
-      backup:{name:'qa.json',content:Buffer.from(JSON.stringify(backup)).toString('base64')}};
-    await route.fulfill({response,body:body.replace('isAndroid=false','isAndroid=true').replace("case 'load':","case 'pick':return "+JSON.stringify(files)+"[data.purpose];case 'load':")});
+  await browserBridge(page,'isAndroid',(command,data,next,files)=>command==='pick'?files[data.purpose]:next(),{
+    tasks:{name:'tasks.csv',content:Buffer.from(csv).toString('base64')},
+    backup:{name:'qa.json',content:Buffer.from(JSON.stringify(backup)).toString('base64')}
   });
   await page.goto(url);
   await page.getByRole('heading',{name:'Today',exact:true}).waitFor();

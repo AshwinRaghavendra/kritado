@@ -1,6 +1,14 @@
 // The native hosts own SQLite, shared files, and operating system actions.
 const pending = new Map();
 let sequence = 0;
+// A write deadline is a progress notification, never a rollback. Keep the
+// original promise (and the Windows queue) pending until the host replies.
+const delayedWrites=new Set();
+function waiting(id,active){
+  if(active)delayedWrites.add(id);
+  else if(!delayedWrites.delete(id))return;
+  globalThis.dispatchEvent?.(new CustomEvent('kritado-write-wait',{detail:delayedWrites.size>0}));
+}
 const ios = globalThis.webkit?.messageHandlers?.kritado;
 const windows = globalThis.chrome?.webview;
 const android = windows || ios ? null : new Promise(resolve => {
@@ -29,6 +37,7 @@ function receive(raw) {
   if (!reply) return;
   pending.delete(message.id);
   clearTimeout(reply.timeout);
+  waiting(message.id,false);
   if (message.ok) reply.resolve(message.value);
   else reply.reject(new Error(message.error || 'The operation could not be completed.'));
 }
@@ -40,6 +49,7 @@ export const isAndroid = !windows && /Android/i.test(navigator.userAgent);
 
 let windowsQueue=Promise.resolve();
 export function native(command,data={}) {
+  if(command==='commit'&&delayedWrites.size)return Promise.reject(Error('Wait for the previous save to finish.'));
   if(isAndroid&&!ios){
     if(command==='all')return import('./android-backup.js').then(m=>m.androidSnapshot(request));
     if(command==='commit'&&data.replace)return import('./android-backup.js').then(m=>m.androidRestore(request,data));
@@ -65,6 +75,7 @@ async function request(command,data) {
     const bulkWrite = command === 'commit' && (data.replace || (data.upsert?.length || 0) + (data.drop?.length || 0) >= 1000);
     const fileTransfer=command==='readSharedFile'||command==='recovery'&&(data.assetId||data.action==='read')||command==='export'&&data.assetId||command==='pick'&&['attachment','photo','captureImage','backup'].includes(data.purpose);
     const timeout = setTimeout(() => {
+      if(command==='commit'){waiting(id,true);return;}
       pending.delete(id);
       reject(new Error('The app did not respond in time. Reopen Kritado before trying again.'));
     }, fileTransfer?2147483647:['oneDriveSignIn','googleDriveAuthorize','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'backupSeal', 'backupOpen', 'backupSnapshot', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite || command==='recognizeImage' ? 120000 : 30000);

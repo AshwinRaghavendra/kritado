@@ -1,3 +1,4 @@
+import {syncStore} from './fixtures/sync-store.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -8,7 +9,7 @@ import {gzipSync} from 'node:zlib';
 globalThis.chrome={webview:{addEventListener(){}}};
 const {packPart,unpackPart,partBytes}=await import('../app/file-parts.js');
 const {checkStaged,uploadFile,downloadFile}=await import('../app/sync-files.js');
-const {stageBackup,readFileBackup,protectedStage}=await import('../app/file-backup.js');
+const {backupSnapshot,stageBackup,readFileBackup,protectedStage}=await import('../app/file-backup.js');
 const {makeTask,makeJournal,readBackup,writeBackup}=await import('../app/model.js');
 const {batchCipher,syncTasks}=await import('../app/sync.js');
 const cipher=await batchCipher(randomBytes(32).toString('base64'),'local-fixture');
@@ -53,37 +54,25 @@ function device(size){
 // Record what each native transaction exposes, including intermediate states
 // between pages, rollbacks, retries and local edits.
 function replica(d,clock=0){
-  const actor=crypto.randomUUID(),values=new Map(),shadows=new Map(),dirty=new Set(),seen=new Set(),blocked=new Set();
-  const sent=new Set();
-  let rev=0,pending='';
-  const records=()=>Array.from(values,([key,value])=>({kind:key.split('/')[0],value}));
+  const store=syncStore({clock}),sent=new Set();
   async function call(cmd,p){
-    if(cmd==='load')return records();
-    if(cmd==='asset')return values.get('attachment/'+p.id);
     if(cmd==='syncChunk'&&p.direction==='sent'){
       if(p.body)sent.add(p.name);
       return sent.has(p.name);
     }
-    if(cmd==='syncRead'){
-      const changes=[...dirty].filter(key=>key>(p.dirtyAfter||'')).sort().slice(0,20);
-      const rows=[...new Set([...p.keys,...changes])].map(key=>({key,value:values.get(key),shadow:shadows.get(key),blockedLinks:[...blocked]}));
-      return {actor,clock,rev,pending,dirty:changes,seen:p.names.filter(name=>seen.has(name)),rows,
-        excludedFile:blocked.size?'old.dat':''};
-    }
-    if(cmd!=='commit')return d.call(cmd,p);
+    if(!['asset','load','syncRead','commit'].includes(cmd))return d.call(cmd,p);
+    const result=store.call(cmd,p);
+    if(cmd!=='commit')return result;
     const t=p.syncTxn;
-    assert.equal(t.rev,rev);rev++;clock=t.clock;pending=t.pending;
-    if(t.seen){seen.add(t.seen);if(!t.keepSent)sent.clear();}
-    if(t.blocked){blocked.add(t.blocked.slice(11));dirty.delete(t.blocked);}
-    for(const {key,shadow} of t.shadows){shadows.set(key,shadow);if(!t.keepDirty)dirty.delete(key);}
-    for(const {kind,value} of p.upsert)values.set(kind+'/'+value.id,value);
-    for(const {kind,id} of p.drop)values.delete(kind+'/'+id);
+    if(t.seen&&!t.keepSent)sent.clear();
     for(const key of t.received||[])d.receipts.delete(key);
-    if(!records().some(r=>r.value.byteLength))readBackup(writeBackup(records()));
+    const rows=store.records();
+    if(!rows.some(r=>r.value.byteLength))readBackup(writeBackup(rows));
+    return result;
   }
   const drive={...d.drive,async *pages(){yield [...d.objects.keys()].reverse();}};
-  return {actor,values,shadows,seen,drive,call,blocked,sent,
-    edit(key,value){values.set(key,value);dirty.add(key);rev++;},
+  const {actor,values,shadows,seen,blocked,edit}=store;
+  return {actor,values,shadows,seen,blocked,edit,drive,call,sent,
     sync:opts=>syncTasks({workspace:'local-fixture',cipher,drive,call,...opts})};
 }
 
@@ -397,4 +386,40 @@ test('attachment lists survive round trips beyond 25 and staged text rejects inv
   for(const row of list.slice(0,2))assert.deepEqual(row.value.attachments,ids);
   const file={id:ids[0],name:'a.md',mime:'text/plain',byteLength:2};
   await assert.rejects(checkStaged(file,async()=>'/wA='));
+});
+
+test('multilingual text and history stream without a second full workspace read',async t=>{
+  const d=device(0),workspace={attachment:new Map(),journal:new Map()};
+  const body='ಕನ್ನಡ తెలుగు हिन्दी '.repeat(1500);
+  for(let i=0;i<65;i++){
+    const item=makeJournal('2030-01-01',{id:'j:'+crypto.randomUUID(),body:i+body,history:[{at:1,body}]});
+    workspace.journal.set(item.id,item);
+  }
+  const {stream,records,verify}=await backupSnapshot(d.call,workspace);
+  assert.ok(stream);
+  const check=async(file,password='')=>{
+    const restored=await readFileBackup(d.call,file,password);
+    assert.equal(restored.length,workspace.journal.size);
+    for(const {value} of restored){
+      assert.equal(value.body,workspace.journal.get(value.id).body);
+      assert.equal(value.history[0].body,body);
+    }
+  };
+  for(const password of ['','temporary test password'])await check(await stageBackup(d.call,password,records),password);
+  const {localRecovery}=await import('../app/backup.js');
+  const native=async(cmd,p)=>{
+    if(cmd!=='recovery')return d.call(cmd,p);
+    assert.equal(p.action,'save');
+    const byteLength=d.staged.get(p.assetId).reduce((n,part)=>n+Buffer.byteLength(part,'base64'),0);
+    await check({id:p.assetId,byteLength});
+    return 'verified';
+  };
+  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{setItem(){}}});
+  t.after(()=>original?Object.defineProperty(globalThis,'localStorage',original):delete globalThis.localStorage);
+  assert.equal(await localRecovery({workspace,native,waitForSaves:async()=>{}}).capture(),'verified');
+  verify();
+  const first=records[0].value;
+  workspace.journal.set(first.id,{...first,body:'New edit'});
+  assert.throws(verify,/workspace changed/);
 });

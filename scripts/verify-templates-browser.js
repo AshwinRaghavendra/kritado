@@ -1,3 +1,4 @@
+import {seedWorkspace} from './browser-bridge.js';
 export default async page=>{
   const expect=(condition,message)=>{if(!condition)throw Error(message);};
   const button=name=>page.getByRole('button',{name,exact:true});
@@ -5,8 +6,7 @@ export default async page=>{
   const records=()=>page.evaluate(async()=>(await import('./native.js')).native('load'));
   const sheet=page.locator('#sheet');
   const examples=sheet.locator('details').filter({has:page.getByText('Examples',{exact:true})});
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:
-    "export function trialRecords(){return [{kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}}]}"}));
+  await seedWorkspace(page,()=>[{kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}}]);
   await page.goto(new URL('./sample.html',page.url()).href);
   await page.setViewportSize({width:1200,height:850});
   await page.getByRole('heading',{name:'Today',exact:true}).waitFor();

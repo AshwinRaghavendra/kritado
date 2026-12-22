@@ -4,6 +4,7 @@ import {mediaParts} from './journal-media.js';
 import {journalBodyHtml} from './journal-format.js';
 import {COPY_LIMIT,copyTypes,importRecords,markdownBook,pack,parseCopy,readableCopy,validateCopy} from './shared-copy.js';
 import {cleanImage,pageNumbers} from './share-media.js';
+import {openPdf} from './journal-viewer.js';
 
 const button=(label,action,css='quiet')=>'<button type="button" class="'+css+'" data-copy="'+action+'">'+label+'</button>';
 const isOpen=el=>el.isConnected&&el.closest('dialog')?.open;
@@ -113,7 +114,7 @@ function fieldChange(item,el){
   else item[key]=el.type==='checkbox'?el.checked:el.value;
 }
 
-export function createSharing({data,native,installed,dialog,sheetHeader,closeSheet,work,notify,commit,afterImport}){
+export function createSharing({data,native,installed,pdfSessions,dialog,sheetHeader,closeSheet,work,notify,commit,afterImport}){
   function panel(title,html){
     dialog(sheetHeader(title)+'<div id="copy-panel" class="copy-panel">'+html+formError()+'</div>');
     return $('copy-panel');
@@ -200,10 +201,12 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
         if(Object.hasOwn(part,'text')){appendText(part.text);continue;}
         if(!part.included)continue;
         const pdf=part.file.mime==='application/pdf';
-        for(const page of pdf?pageNumbers(part.pages):[1]){
+        const pages=pdf?pageNumbers(part.pages):[1];
+        const reader=pdf?openPdf(native,part.file.id,pdfSessions&&pages.length>1):null;
+        try{for(const page of pages){
           const key=part.file.id+'/'+page;
           if(!seen.has(key)){
-            const file=pdf?await native('pdfPage',{id:part.file.id,page:page-1,edge:1600}):
+            const file=pdf?await reader.page(page-1,1600):
               part.file.byteLength?{mime:'image/jpeg',content:await native('imagePreview',{id:part.file.id,draft:false,edge:1600})}:
               await native('asset',{id:part.file.id});
             if(!file||pdf&&page>file.pages)throw Error('A selected file or page is unavailable.');
@@ -213,7 +216,7 @@ export function createSharing({data,native,installed,dialog,sheetHeader,closeShe
           // Inline file tokens must occupy their own line in the receiving journal.
           if(parts.length&&(!Object.hasOwn(parts.at(-1),'text')||!parts.at(-1).text.endsWith('\n')))appendText('\n');
           parts.push({image:seen.get(key)});
-        }
+        }}finally{await reader?.close();}
       }
       chapters.push({title:item.title,parts:parts.length?parts:[{text:''}],...(item.includeDay?{day:item.day}:{}),
         ...(item.chosenTags.size?{tags:[...item.chosenTags]}:{}),...(item.formatted?{formatted:true}:{})});

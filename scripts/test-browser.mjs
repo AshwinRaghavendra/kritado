@@ -6,6 +6,16 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {once} from 'node:events';
 
+// Without arguments run everything. An explicit selection must match in full.
+const files=await readdir(new URL('./',import.meta.url));
+const available=files.filter(name=>/^verify-.+-browser\.js$/.test(name)).sort();
+const requested=[...new Set(process.argv.slice(2))];
+const suites=requested.length?requested.map(topic=>'verify-'+topic+'-browser.js'):available;
+if(!suites.length)throw Error('No browser checks were discovered.');
+for(const file of suites){
+  if(!available.includes(file))throw Error('Unknown browser suite: '+file);
+}
+
 const {chromium}=createRequire(import.meta.url)('playwright-core');
 const root=fileURLToPath(new URL('../.build/trial',import.meta.url));
 const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.ttf':'font/ttf','.otf':'font/otf'};
@@ -22,13 +32,11 @@ await once(server,'listening');
 let browser;
 try{
   browser=await chromium.launch({channel:process.env.KRITADO_BROWSER_CHANNEL||undefined});
-  const scripts=await readdir(new URL('./',import.meta.url));
-  const suites=scripts.filter(name=>/^verify-.*-browser\.js$/.test(name)).sort();
-  if(!suites.length)throw Error('No browser checks were discovered.');
   const origin='http://127.0.0.1:'+server.address().port;
   let passed=0;
   for(const file of suites){
-    const page=await browser.newPage({locale:'en-US',timezoneId:'America/Vancouver'});
+    const start=performance.now();
+    const page=await browser.newPage({locale:'en-US',timezoneId:'America/Vancouver',serviceWorkers:'block'});
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     // The sample must work without external services. Block an unexpected
@@ -49,11 +57,12 @@ try{
       await page.goto(origin+'/index.html');
       const run=(await import('./'+file)).default;
       await run(page);
-      if(errors.length)throw Error(errors.join('\n'));
+      if(errors.length)throw Error('Unexpected browser errors');
       passed++;
-      console.log('PASS',file);
+      console.log('PASS',file,Math.round(performance.now()-start)+'ms');
     }catch(error){
       process.exitCode=1;console.error('FAIL',file,error);
+      for(const message of new Set(errors))console.error('  '+message);
     }finally{await page.close();}
   }
   console.log(passed+'/'+suites.length+' browser suites passed');

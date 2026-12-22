@@ -140,8 +140,9 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
   function commitRecords(data){
     applying=(async()=>{
       if(data.drop.length)await beforeDrop?.(data.drop);
-      await native('commit',data);
+      const result=await native('commit',data);
       onApplied(data.upsert,data.drop);
+      return result;
     })().finally(()=>{applying=null;});
     return applying;
   }
@@ -252,9 +253,12 @@ export function oneDriveSettings({dialog,header,escape,canApply,onApplied,saveBe
       if(needsDecision)pauseForReview(false);
       retryAt=0;show(excluded?'Other changes synced. “'+excluded+'” stayed on this device. '+(session.textOnly?'This workspace accepts UTF-8 text attachments.':'Replace the file with a supported format to sync it.'):'Synced at '+new Date().toLocaleTimeString());
       if(config?.provider==='icloud')return;
-      try{await clean(false);}catch(error){show('Workspace synced. History cleanup will retry. '+error.message);retryAt=Date.now()+(error.retryAfter||60)*1000;}
+      try{await clean(false);}catch(error){
+        if(error.bindingChanged)throw error;
+        show('Workspace synced. History cleanup will retry. '+error.message);retryAt=Date.now()+(error.retryAfter||60)*1000;
+      }
     }catch(error){
-      if(config?.provider==='google')session=null;
+      if(config?.provider==='google'||error.bindingChanged)session=null;
       if(inheritedLink&&visible())open();
       if(error.needsDecision)pauseForReview(true);
       show(error.message);retryAt=error.needsDecision?0:Date.now()+(error.retryAfter||15)*1000;

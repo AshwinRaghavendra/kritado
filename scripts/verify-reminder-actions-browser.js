@@ -1,29 +1,27 @@
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
   const saved=()=>page.evaluate(async()=>(await import('./native.js')).native('load'));
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {dayKey,makeTask} from './model.js';
-    export const trialRecords=()=>[
-      {kind:'settings',value:{id:'preferences',quietStart:'22:00',quietEnd:'07:00'}},
-      ...['a','b'].map(id=>({kind:'task',value:makeTask(id,{id,planned:dayKey(),repeat:'daily'})}))
-    ];`}));
+  await seedWorkspace(page,({dayKey,makeTask})=>[
+    {kind:'settings',value:{id:'preferences',quietStart:'22:00',quietEnd:'07:00'}},
+    ...['a','b'].map(id=>({kind:'task',value:makeTask(id,{id,planned:dayKey(),repeat:'daily'})}))
+  ]);
   let platform='isIOS';
-  await page.route('**/native.js',async route=>{
-    const response=await route.fetch();
-    const body=(await response.text()).replace(platform+'=false',platform+'=true').replace("case 'load':",`
-      case 'notifications':
-        window.alertRequests.push(data.focus);
-        return {status:window.access,message:'Access '+window.access};
-      case 'pendingReminderCompletion':return window.queue[0]||null;
-      case 'load':`).replace('store=next;return true;',`
-        if(data.upsert.some(row=>row.fromReminder)){
-          if(window.failOnce){window.failOnce=false;throw Error('Fixture write failed');}
-          window.completed.push(window.queue.shift());
-        }
-        store=next;return true;`);
-    await route.fulfill({response,body});
+  await browserBridge(page,()=>platform,async(command,data,next)=>{
+    if(command==='notifications'){
+      window.alertRequests.push(data.focus);
+      return {status:window.access,message:'Access '+window.access};
+    }
+    if(command==='pendingReminderCompletion')return window.queue[0]||null;
+    if(command==='commit'&&data.upsert.some(row=>row.fromReminder)){
+      if(window.failOnce){window.failOnce=false;throw Error('Fixture write failed');}
+      const result=await next();
+      window.completed.push(window.queue.shift());
+      return result;
+    }
+    return next();
   });
   await page.addInitScript(()=>{
     window.access='disabled';window.alertRequests=[];

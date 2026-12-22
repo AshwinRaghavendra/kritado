@@ -1,11 +1,11 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 export default async page=>{
-  await page.route('**/native.js',async route=>{
-    const bridge=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:bridge.replace("case 'commit':{",
-      "case 'commit':{if(window.failNextImport){window.failNextImport=false;throw Error('Could not save the import.');}")});
+  await browserBridge(page,null,(command,data,next)=>{
+    if(command==='commit'&&window.failNextImport){window.failNextImport=false;throw Error('Could not save the import.');}
+    return next();
   });
   await page.goto(new URL('./sample.html',page.url()).href);
   await page.getByRole('heading',{name:'Today',exact:true}).waitFor();

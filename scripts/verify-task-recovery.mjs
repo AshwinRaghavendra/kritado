@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {taskDraft,taskDraftConflicts,encodeDrafts,parseDrafts} from '../app/drafts.js';
-import {localPlan,makeTask,matches,quickCapture,repeatForecast,nextOccurrence,readBackup,writeBackup,moveOccurrence} from '../app/model.js';
+import {localPlan,makeTask,matches,taskMatcher,taskSearchText,quickCapture,repeatForecast,nextOccurrence,readBackup,writeBackup,moveOccurrence} from '../app/model.js';
 import {calendarChoices,readCalendarFile} from '../app/handoff.js';
 import {chapterTitle,bookMarkdown} from '../app/books.js';
 import {markdownBook,readableCopy} from '../app/shared-copy.js';
@@ -9,6 +9,16 @@ import {overview,suggestions,suggestedForToday,undatedChoices} from '../app/plan
 
 globalThis.chrome={webview:{addEventListener(){}}};
 const {taskEditTransaction,duplicateTask,alarmEdits}=await import('../app/task-editor.js');
+
+test('reused search text follows list renames, task edits and exact references',()=>{
+  const cached=taskSearchText(),task=makeTask('Call about INV-54230',{notes:'Tromsø'});
+  const match=term=>taskMatcher(term,cached);
+  assert.ok(match('trips')(task,'Trips'));
+  assert.equal(match('trips')(task,'Work'),false);
+  assert.equal(match('INV-5423')(task,'Work'),false);
+  assert.ok(match('INV-5423')({...task,title:'Call about INV-5423'},'Work'));
+  assert.ok(match('INV-54230')(task,'Work'));
+});
 
 test('task drafts keep independent changes and preserve overlapping edits across restart',()=>{
   const initial={values:{notes:['base'],priority:[false],list:['a'],section:['s'],due:['2026-12-12'],dueTime:['14:00']},steps:[]};

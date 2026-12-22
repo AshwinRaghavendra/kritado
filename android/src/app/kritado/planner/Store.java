@@ -23,6 +23,11 @@ final class Store extends SQLiteOpenHelper {
         return instance;
     }
     private final Context app;
+    // Older Android builds may omit SQLite JSON functions. They retain the
+    // full scan and the same Java eligibility checks.
+    private static final String OPEN_WIDGET_TASKS="kind='task' AND coalesce(json_extract(payload,'$.completed'),0)=0"
+        +" AND coalesce(json_extract(payload,'$.deleted'),0)=0 AND coalesce(json_extract(payload,'$.skipped'),0)=0";
+    private boolean widgetIndex;
     private Store(Context context) {
         super(context, "kritado.sqlite3", null, 4);
         app=context;
@@ -54,6 +59,12 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS removed_shares(id TEXT PRIMARY KEY NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS sticky_widgets(widgetId INTEGER PRIMARY KEY,entryId TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS task_widgets(widgetId INTEGER PRIMARY KEY,source TEXT NOT NULL,overdue INTEGER NOT NULL,selection TEXT NOT NULL DEFAULT '')");
+        try{
+            db.execSQL("CREATE INDEX IF NOT EXISTS widget_open_tasks ON records(id) WHERE "+OPEN_WIDGET_TASKS);
+            widgetIndex=true;
+        }catch(android.database.sqlite.SQLiteException unavailable){
+            widgetIndex=false;
+        }
         try(Cursor columns=db.rawQuery("SELECT * FROM task_widgets LIMIT 0",null)){
             if(columns.getColumnIndex("selection")==-1)
                 db.execSQL("ALTER TABLE task_widgets ADD COLUMN selection TEXT NOT NULL DEFAULT ''");
@@ -147,10 +158,12 @@ final class Store extends SQLiteOpenHelper {
         if (!KINDS.contains(kind)) throw new IllegalArgumentException("Invalid record type.");
         return kind;
     }
-    Set<String> commit(JSONObject input) throws JSONException {
-        return commit(input,null);
+    static final class Commit {
+        final Set<String> changed;
+        final Object result;
+        Commit(Set<String> changed,Object result){this.changed=changed;this.result=result;}
     }
-    Set<String> commit(JSONObject input,BackupTransfer staged) throws JSONException {
+    Commit commit(JSONObject input,BackupTransfer staged) throws JSONException {
         JSONArray inserts = input.getJSONArray("upsert"), deletes = input.getJSONArray("drop");
         if(staged!=null&&(!input.optBoolean("replace")||inserts.length()!=0||input.has("syncTxn")))throw new IllegalArgumentException("Invalid staged restore.");
         int insertCount=staged==null?inserts.length():staged.count;
@@ -160,6 +173,7 @@ final class Store extends SQLiteOpenHelper {
         String keptDrafts=replacing?input.optString("drafts","[]"):null;
         Set<String> retiredShares=replacing?IncomingShare.replacementSnapshot(app,keptDrafts):null;
         Set<String> changed=replacing?new HashSet<>(KINDS):new HashSet<>();
+        Object result=true;
         Set<String> retiredParts=new HashSet<>();
         Set<String> indexedIds=replacing?new HashSet<>():null;
         db.beginTransactionNonExclusive();
@@ -192,6 +206,7 @@ final class Store extends SQLiteOpenHelper {
                 JSONObject d = deletes.getJSONObject(i);
                 String recordKind=kind(d.getString("kind")), recordId=id(d.getString("id"));
                 changed.add(recordKind);
+                if(recordKind.equals("settings"))changed.add("widgetFont");
                 if(recordKind.equals("attachment"))AttachmentParts.forget(db,recordId,retiredParts);
                 if(recordKind.equals("journal"))db.delete("sticky_widgets","entryId=?",new String[]{recordId});
                 if(recordKind.equals("journal"))db.delete("tag_widget_entries","id=?",new String[]{recordId});
@@ -205,6 +220,12 @@ final class Store extends SQLiteOpenHelper {
                 JSONObject insert = staged==null?inserts.getJSONObject(i):staged.next(), value = insert.getJSONObject("value");
                 String kind = kind(insert.getString("kind")), id = id(value.getString("id"));
                 changed.add(kind);
+                if(kind.equals("settings")&&!replacing&&id.equals("preferences")){
+                    JSONObject previous=settings();
+                    if(!previous.optString("fontFamily").equals(value.optString("fontFamily")))changed.add("widgetFont");
+                    if(!previous.optString("carry").equals(value.optString("carry"))||
+                        !previous.optString("filters").equals(value.optString("filters")))changed.add("widgetFilters");
+                }
                 if(kind.equals("journal")&&(value.optLong("deleted")!=0||value.optBoolean("bookOnly")))db.delete("sticky_widgets","entryId=?",new String[]{id});
                 if(kind.equals("journal")&&!replacing){
                     if(widgetTag==null)widgetTag=tag(db);
@@ -246,7 +267,7 @@ final class Store extends SQLiteOpenHelper {
                     if(indexAlarms(db,id,value,reindex))changed.add("alarms");
                 }
             }
-            if(!replacing&&(changed.contains("settings")||changed.contains("list"))){
+            if(!replacing&&(changed.contains("widgetFilters")||changed.contains("widgetFont")||changed.contains("list"))){
                 // Never re-enable a removed filter when its list or id is reused.
                 java.util.List<String> filters=new java.util.ArrayList<>();
                 try(Cursor rows=db.rawQuery("SELECT DISTINCT source FROM task_widgets WHERE source LIKE 'filter/%'",null)){
@@ -261,23 +282,25 @@ final class Store extends SQLiteOpenHelper {
             if(txn!=null)SyncStore.update(db,txn);
             if(replacing)AssistantAccess.save(db,null);
             else if(input.has("assistantState"))AssistantAccess.save(db,input.getString("assistantState"));
+            if(txn!=null)result=new JSONObject().put("rev",Long.parseLong(SyncStore.scalar(db,"SELECT rev FROM sync_control")));
             if(input.has("assistantTicket"))MainActivity.requireAssistantTicket(input.getString("assistantTicket"));
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         for(String token:retiredParts){
             try{AttachmentParts.discard(app,token);}
-            catch(java.io.IOException|android.database.SQLException deferred){
+            catch(java.io.IOException|RuntimeException deferred){
                 android.util.Log.w("Kritado","A retired attachment will be cleared on the next cleanup.");
             }
         }
         if(replacing){
-            LocalDrafts.afterCommit(app,keptDrafts,true);
+            try{LocalDrafts.afterCommit(app,keptDrafts,true);}
+            catch(RuntimeException deferred){android.util.Log.w("Kritado","Draft cleanup deferred.");}
             try{IncomingShare.finishReplacement(app,db);}
-            catch(java.io.IOException|android.database.SQLException deferred){
+            catch(java.io.IOException|RuntimeException deferred){
                 android.util.Log.w("Kritado","Old shared files will be cleared on the next launch.");
             }
         }
-        return changed;
+        return new Commit(changed,result);
     }
     static String tag(SQLiteDatabase db){
         String value=SyncStore.scalar(db,"SELECT tag FROM tag_widget");
@@ -402,7 +425,7 @@ final class Store extends SQLiteOpenHelper {
             task.put("completed",stamp).put("completedLocal",completedLocal).put("nextId",next==null?"":next.getString("id"));
             JSONArray upsert=new JSONArray().put(new JSONObject().put("kind","task").put("value",task));
             if(next!=null&&readTask(db,next.getString("id"))==null)upsert.put(new JSONObject().put("kind","task").put("value",next));
-            commit(new JSONObject().put("upsert",upsert).put("drop",new JSONArray()));
+            commit(new JSONObject().put("upsert",upsert).put("drop",new JSONArray()),null);
             db.setTransactionSuccessful();
             return true;
         } finally {db.endTransaction();}
@@ -572,7 +595,12 @@ final class Store extends SQLiteOpenHelper {
     }
     void widgetTasks(WidgetSource.Minute now,java.util.Collection<WidgetSelection> selections,WidgetCatalog catalog,int limit) throws JSONException{
         if(selections.isEmpty())return;
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT payload FROM records WHERE kind='task' ORDER BY id",null)){
+        SQLiteDatabase db=getReadableDatabase();
+        boolean onlyOpen=widgetIndex;
+        for(WidgetSelection selection:selections)if(selection.source.includesCompleted())onlyOpen=false;
+        String query=onlyOpen?"SELECT payload FROM records INDEXED BY widget_open_tasks WHERE "+OPEN_WIDGET_TASKS+" ORDER BY id":
+            "SELECT payload FROM records WHERE kind='task' ORDER BY id";
+        try(Cursor c=db.rawQuery(query,null)){
             while(c.moveToNext()){
                 JSONObject task=new JSONObject(c.getString(0));
                 WidgetSource.Row row=null;

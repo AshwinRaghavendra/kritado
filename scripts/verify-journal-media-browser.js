@@ -1,3 +1,4 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
@@ -5,15 +6,15 @@ export default async function run(page){
   const sample=new URL('./sample.html',page.url()).href;
   // The browser fixture supplies only file selection, staging and a page bitmap.
   // Exercise the same draft, editor, viewer and settings as an installed app.
-  await page.route('**/native.js',async route=>{
-    const original=await (await route.fetch()).text();
-    const bridge=original.replace('isAndroid=false','isAndroid=true')
-      .replace('switch(command){',[
-        'switch(command){',
-        "case 'pick':return {name:'Field notes.pdf',mime:'application/pdf',content:btoa('%PDF-1.4\\n%%EOF')};",
-        "case 'pdfPage':{(window.testPdfPages??=[]).push(data.page);const canvas=document.createElement('canvas');canvas.width=120;canvas.height=180;return {pages:2,image:canvas.toDataURL('image/jpeg').split(',')[1]};}"
-      ].join('\n'));
-    await route.fulfill({contentType:'text/javascript',body:bridge});
+  await browserBridge(page,'isAndroid',(command,data,next)=>{
+    if(command==='pick')return {name:'Field notes.pdf',mime:'application/pdf',content:btoa('%PDF-1.4\n%%EOF')};
+    if(command==='pdfClose'){(window.closedSessions??=[]).push(data.session);return true;}
+    if(command!=='pdfPage')return next();
+    (window.testPdfPages??=[]).push(data.page);
+    if(data.session)(window.viewSessions??=[]).push(data.session);
+    const canvas=document.createElement('canvas');
+    canvas.width=120;canvas.height=180;
+    return {pages:2,image:canvas.toDataURL('image/jpeg').split(',')[1]};
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto(sample);
@@ -115,6 +116,10 @@ export default async function run(page){
     assert.ok(close.x>=0&&close.x+close.width<=width+1);
   }
   await sheet.getByRole('button',{name:'Close',exact:true}).click();
+  await page.waitForFunction(()=>window.closedSessions?.length===1);
+  const [first,...rest]=await page.evaluate(()=>window.viewSessions);
+  assert.ok(first&&rest.length>=2&&rest.every(id=>id===first));
+  assert.deepEqual(await page.evaluate(()=>window.closedSessions),[first]);
   assert.match(await page.locator('.journal-reading').innerText(),/Before the walk\.[\s\S]*Field notes\.pdf[\s\S]*I took the long way home\./);
   await page.locator('[data-action=journal-entry-menu]:visible').click();
   await page.locator('[data-action=share-entry-copy]').click();

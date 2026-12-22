@@ -1,11 +1,9 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
   // The installed editor has extra capture and attachment actions.
-  await page.route('**/native.js',async route=>{
-    const source=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:source.replace('isAndroid=false','isAndroid=true')});
-  });
+  await browserBridge(page,'isAndroid');
   const tap=selector=>page.locator(selector).first().click();
   const close=()=>page.keyboard.press('Escape');
   const checkSheet=async selector=>{

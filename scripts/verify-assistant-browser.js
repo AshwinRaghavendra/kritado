@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
@@ -14,22 +14,23 @@ export default async page=>{
   assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.includes('assistant'))),false);
 
   // Reuse the trial's in-memory host and exercise the installed-app surface with a fake transport.
-  const trial=readFileSync(new URL('../.build/trial/native.js',import.meta.url),'utf8');
-  await page.route('**/native.js',route=>route.fulfill({contentType:'text/javascript',body:trial
-    .replace('isWindows=false','isWindows=true').replace('switch(command){',`switch(command){
+  await browserBridge(page,'isWindows',async(command,data,next)=>{
+    switch(command){
       case 'assistantInfo':return {available:true,command:'C:/Apps/Kritado.exe',state:window.grants,...window.assistantHost};
       case 'assistantConfigure':window.grants=data.state;return true;
       case 'assistantReply':window.reply=data.result;return true;
-      case 'sharedInbox':return null;`)
-    .replace("case 'commit':{","case 'commit':{if(data.assistantState)window.grants=data.assistantState;")}));
+      case 'sharedInbox':return [];
+    }
+    const result=await next();
+    if(command==='commit'&&data.assistantState)window.grants=data.assistantState;
+    return result;
+  });
   const id='b:abba5500-1111-4444-8000-123456789000';
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {makeJournal,dayKey} from './model.js';
-    export function trialRecords(){return [
-      {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}},
-      {kind:'journal',value:makeJournal(dayKey(),{body:'x'.repeat(59)+'🌲 extra words'})},
-      {kind:'book',value:{id:'${id}',name:'Workshop',entries:{}}}
-    ];}`}));
+  await seedWorkspace(page,({makeJournal,dayKey},{id})=>[
+    {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}},
+    {kind:'journal',value:makeJournal(dayKey(),{body:'x'.repeat(59)+'🌲 extra words'})},
+    {kind:'book',value:{id,name:'Workshop',entries:{}}}
+  ],()=>({id}));
   await page.setViewportSize({width:360,height:760});
   await page.goto(sample);
   await support();

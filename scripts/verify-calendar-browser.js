@@ -1,3 +1,4 @@
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 // Calendar Day is a date detail with its own range, filter and capture context.
 export default async page=>{
   const check=(ok,message)=>{if(!ok)throw Error(message);};
@@ -16,21 +17,19 @@ export default async page=>{
   };
   await page.clock.install({time:new Date('2026-12-14T09:00:00-08:00')});
   let previews=false,busyDay=false;
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {makeTask,makeJournal} from './model.js';
-    export function trialRecords(){
-      const task=(title,fields)=>({kind:'task',value:makeTask(title,fields)});
-      return [
-        {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true,defaultList:'work',journalPreviews:${previews}}},
-        {kind:'list',value:{id:'work',name:'Work',color:'blue',sections:[]}},
-        task('Check the alarm',{id:'alarm',planned:'${picked}',plannedTime:'09:00',due:'${picked}',dueTime:'15:00',reminder:'${picked}T13:00'}),
-        task('Water the herbs',{id:'herbs',due:'${current}',repeat:'daily',series:'herbs'}),
-        task('Old deadline',{id:'late',due:'2026-12-01'}),
-        ...Array.from({length:${busyDay?60:0}},(_,i)=>task('Plan '+i,{id:'plan'+i,planned:'${picked}',plannedTime:'08:00'})),
-        ...Array.from({length:${busyDay?5:0}},(_,i)=>task('Done '+i,{id:'done'+i,completed:Date.parse('${picked}T21:30:00Z')})),
-        {kind:'journal',value:makeJournal('${picked}',{id:'j:walk',title:'Walk in the hills',body:'Private body'})}
-      ];
-    }`}));
+  await seedWorkspace(page,({makeTask,makeJournal},{picked,current,busyDay,previews})=>{
+    const task=(title,fields)=>({kind:'task',value:makeTask(title,fields)});
+    return [
+      {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true,defaultList:'work',journalPreviews:previews}},
+      {kind:'list',value:{id:'work',name:'Work',color:'blue',sections:[]}},
+      task('Check the alarm',{id:'alarm',planned:picked,plannedTime:'09:00',due:picked,dueTime:'15:00',reminder:picked+'T13:00'}),
+      task('Water the herbs',{id:'herbs',due:current,repeat:'daily',series:'herbs'}),
+      task('Old deadline',{id:'late',due:'2026-12-01'}),
+      ...Array.from({length:busyDay?60:0},(_,i)=>task('Plan '+i,{id:'plan'+i,planned:picked,plannedTime:'08:00'})),
+      ...Array.from({length:busyDay?5:0},(_,i)=>task('Done '+i,{id:'done'+i,completed:Date.parse(picked+'T21:30:00Z')})),
+      {kind:'journal',value:makeJournal(picked,{id:'j:walk',title:'Walk in the hills',body:'Private body'})}
+    ];
+  },()=>({picked,current,busyDay,previews}));
   const sample=new URL('./sample.html',page.url()).href;
   async function calendar(){
     await page.goto(sample);
@@ -165,11 +164,7 @@ export default async page=>{
   // A native picker resolves after the Calendar overflow menu has closed.
   const ics=['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:calendar-check',
     'DTSTART:20261217T093000','SUMMARY:Studio tour','END:VEVENT','END:VCALENDAR'].join('\r\n');
-  await page.route('**/native.js',async route=>{
-    const response=await route.fetch(),body=await response.text();
-    await route.fulfill({response,body:body.replace('isAndroid=false','isAndroid=true')
-      .replace("case 'load':","case 'pick':return "+JSON.stringify({name:'studio.ics',text:ics})+";case 'load':")});
-  });
+  await browserBridge(page,'isAndroid',(command,data,next,file)=>command==='pick'?file:next(),{name:'studio.ics',text:ics});
   await calendar();
   await page.locator('#calendar-task-actions summary').click();
   await page.locator('#calendar-import').click();
@@ -178,23 +173,20 @@ export default async page=>{
   // A custom WKWebView origin can expose secure randomness without SubtleCrypto.
   // Files and Share must resolve the same UID even after a failed preview.
   await page.unroute('**/native.js');
-  await page.route('**/native.js',async route=>{
-    const response=await route.fetch(),body=await response.text();
-    await route.fulfill({response,body:body.replace('isIOS=false','isIOS=true').replace('switch(command){',`
-      if(command==='pick')return {name:'studio.ics',content:'${Buffer.from(ics).toString('base64')}'};
-      if(command==='syncDigest'){
-        if(window.failOnce){
-          window.failOnce=false;
-          // The previous sheet's close can arrive before the digest reply.
-          document.querySelector('#sheet').dispatchEvent(new Event('close'));
-          throw Error('Try the preview again.');
-        }
-        const bytes=Uint8Array.from(atob(data.bytes),c=>c.charCodeAt(0));
-        return btoa(String.fromCharCode(...new Uint8Array(await window.hostCrypto.digest('SHA-256',bytes))));
+  await browserBridge(page,'isIOS',async(command,data,next,content)=>{
+    if(command==='pick')return {name:'studio.ics',content};
+    if(command==='syncDigest'){
+      if(window.failOnce){
+        window.failOnce=false;
+        document.querySelector('#sheet').dispatchEvent(new Event('close'));
+        throw Error('Try the preview again.');
       }
-      if(command==='discardShared'){window.released.push(data.id);return true;}
-      switch(command){`)});
-  });
+      const bytes=Uint8Array.from(atob(data.bytes),c=>c.charCodeAt(0));
+      return btoa(String.fromCharCode(...new Uint8Array(await window.hostCrypto.digest('SHA-256',bytes))));
+    }
+    if(command==='discardShared'){window.released.push(data.id);return true;}
+    return next();
+  },Buffer.from(ics).toString('base64'));
   await calendar();
   await page.evaluate(()=>{
     window.hostCrypto=crypto.subtle;

@@ -17,6 +17,9 @@ extension Store {
         if status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 {
             return SymmetricKey(data: bytes)
         }
+        if status == errSecSuccess || (status == errSecItemNotFound && !create) {
+            throw HostError(message: "This device cannot verify the saved assistant settings.")
+        }
         if status == errSecItemNotFound && create {
             let key = SymmetricKey(size: .bits256)
             var item = query
@@ -33,10 +36,16 @@ extension Store {
 
     func readAssistantState() throws -> String? {
         try ensureAssistantTable()
-        guard let blob = try syncRows("SELECT state FROM assistant_local WHERE id=1").first?.first,
-              let data = Data(base64Encoded: blob), let box = try? AES.GCM.SealedBox(combined: data),
-              let bytes = try? AES.GCM.open(box, using: assistantKey(create: false)) else { return nil }
-        return String(data: bytes, encoding: .utf8)
+        // Only an absent row confirms removal. A Keychain or decoding failure
+        // must suspend the bridge without revoking any paired programs.
+        guard let blob = try syncRows("SELECT state FROM assistant_local WHERE id=1").first?.first else { return nil }
+        let key = try assistantKey(create: false)
+        guard let data = Data(base64Encoded: blob), let box = try? AES.GCM.SealedBox(combined: data),
+              let bytes = try? AES.GCM.open(box, using: key), let state = String(data: bytes, encoding: .utf8),
+              let config = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let enabled = config["enabled"] as? Bool, let connections = config["connections"] as? [[String: Any]],
+              enabled == !connections.isEmpty else { throw HostError(message: "The saved assistant settings are invalid.") }
+        return state
     }
 
     func saveAssistantState(_ state: String?) throws {
@@ -65,6 +74,14 @@ final class AssistantTicket: @unchecked Sendable {
     private var ticket: AssistantTicket?
     private var pending: CheckedContinuation<String, Error>?
     private var enabled = false
+    private(set) var suspended = false
+    var needsRefresh: Bool {
+        #if targetEnvironment(macCatalyst)
+        return suspended || MacBridge.shared.offline
+        #else
+        return suspended
+        #endif
+    }
 
     var host: HostController? {
         guard UIApplication.shared.isProtectedDataAvailable else { return nil }
@@ -83,8 +100,11 @@ final class AssistantTicket: @unchecked Sendable {
     }
 
     func activate(_ state: String?) {
+        if state != nil, !UIApplication.shared.isProtectedDataAvailable { suspend(); return }
+        suspended = false
         #if targetEnvironment(macCatalyst)
-        enabled = MacBridge.shared.activate(state)
+        guard let active = MacBridge.shared.activate(state) else { suspend(); return }
+        enabled = active
         if !enabled { cancel() }
         #else
         enabled = false
@@ -92,6 +112,16 @@ final class AssistantTicket: @unchecked Sendable {
         guard let state, let config = try? JSONSerialization.jsonObject(with: Data(state.utf8)) as? [String: Any],
               config["enabled"] as? Bool == true, let connections = config["connections"] as? [[String: Any]] else { return }
         enabled = connections.contains { $0["id"] as? String == "ios-system" }
+        #endif
+    }
+
+    func suspend() {
+        enabled = false
+        suspended = true
+        #if targetEnvironment(macCatalyst)
+        MacBridge.shared.suspend()
+        #else
+        cancel()
         #endif
     }
 

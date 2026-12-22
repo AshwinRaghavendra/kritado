@@ -1,19 +1,18 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
-  const fixture=`import {dayKey,shiftDay,makeTask} from './model.js';
-    export function trialRecords(){
-      const today=dayKey(),past=shiftDay(today,-1);
-      const task=(id,fields={})=>({kind:'task',value:makeTask(id,{id,listId:'work',...fields})});
-      return [{kind:'list',value:{id:'work',name:'Work',sort:'manual',sections:[{id:'calls',name:'Calls'}]}},
-        task('parent',{title:'Check the building materials list',due:past,created:1,steps:[{text:'Check prices',done:false}]}),
-        task('child',{parentId:'parent',created:2}),task('sibling',{planned:today,created:3}),
-        task('picked',{dailySelection:today,created:4}),task('ready',{due:today,created:5,section:'calls'}),
-        task('personal',{listId:'',due:past,created:6}),
-        ...Array.from({length:205},(_,i)=>task('Backlog '+i,{created:10+i}))];
-    }`;
-  await page.route('**/trial-workspace.js',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+  await seedWorkspace(page,({dayKey,shiftDay,makeTask})=>{
+    const today=dayKey(),past=shiftDay(today,-1);
+    const task=(id,fields={})=>({kind:'task',value:makeTask(id,{id,listId:'work',...fields})});
+    return [{kind:'list',value:{id:'work',name:'Work',sort:'manual',sections:[{id:'calls',name:'Calls'}]}},
+      task('parent',{title:'Check the building materials list',due:past,created:1,steps:[{text:'Check prices',done:false}]}),
+      task('child',{parentId:'parent',created:2}),task('sibling',{planned:today,created:3}),
+      task('picked',{dailySelection:today,created:4}),task('ready',{due:today,created:5,section:'calls'}),
+      task('personal',{listId:'',due:past,created:6}),
+      ...Array.from({length:205},(_,i)=>task('Backlog '+i,{created:10+i}))];
+  });
   await page.goto(sample);
   const loc=s=>page.locator(s),click=s=>loc(s).click();
   const menu=async action=>{await click('#day-actions summary');await click('#day-actions [data-action='+action+']');};

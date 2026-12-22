@@ -1,24 +1,17 @@
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
   const action=name=>page.locator('[data-action="'+name+'"]:visible').first();
   const more=()=>page.locator('.journal-tools summary').click();
   await page.clock.install({time:new Date('2026-12-14T09:00:00-08:00')});
-  await page.route('**/native.js',async route=>{
-    const source=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:source.replace("case 'writeDrafts':",
-      "case 'writeDrafts':if(window.rejectDraftWrites)return false;")});
-  });
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {makeJournal} from './model.js';
-    export function trialRecords(){
-      return [
-        {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true,journalPreviews:false}},
-        ...Array.from({length:63},(_,i)=>({kind:'journal',value:makeJournal('2026-12-01',{
-          id:'j:entry'+i,title:'Garden '+i,body:'Private text',tags:['garden']
-        })}))
-      ];
-    }`}));
+  await browserBridge(page,null,(command,data,next)=>command==='writeDrafts'&&window.rejectDraftWrites?false:next());
+  await seedWorkspace(page,({makeJournal})=>[
+    {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true,journalPreviews:false}},
+    ...Array.from({length:63},(_,i)=>({kind:'journal',value:makeJournal('2026-12-01',{
+      id:'j:entry'+i,title:'Garden '+i,body:'Private text',tags:['garden']
+    })}))
+  ]);
   await page.setViewportSize({width:320,height:740});
   await page.goto(new URL('./sample.html',page.url()).href);
   await page.getByRole('button',{name:'Journal',exact:true}).click();

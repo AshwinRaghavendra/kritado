@@ -1,4 +1,4 @@
-import {taskChanges,taskFileIds,stageTaskFile,taskEditTransaction,duplicateTask,alarmEdits} from './task-editor.js';
+import {taskChanges,taskFileIds,stageTaskFile,taskEditTransaction,duplicateTask,alarmEdits,taskCompletions} from './task-editor.js';
 import {listLayout,orderedLists,organizeLists,keepGroups,organizationUndo} from './list-order.js';
 import {enableTaskDrag,planTaskMove} from './task-drag.js';
 import {reviewInbox} from './inbox-review.js';
@@ -33,11 +33,11 @@ import {createJournalBooks,chapterTitle,newlyReadableChapters} from './books.js'
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, calendarIndex, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, taskMatcher, readBackup, writeBackup, daysBetween,
-  disposableOccurrence,undoTaskChange,hasTaskReference,sameValue,advanceOccurrence
+  disposableOccurrence,undoTaskChange,hasTaskReference,sameValue,advanceOccurrence,taskSearchText
 } from './model.js';
 import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor,taskDraft,taskDraftConflicts} from './drafts.js';
-import {stageBackup,readFileBackup,protectedStage,needsFileBackup} from './file-backup.js';
+import {stageBackup,readFileBackup,protectedStage,backupSnapshot} from './file-backup.js';
 import {partWriter,isStream} from './file-parts.js';
 import {attachVoicePlayer} from './voice-player.js';
 import {attachmentExport,checkedAttachment,stageAttachment,checkStaged} from './sync-files.js';
@@ -120,7 +120,7 @@ const listNotes=createListNotes({data,state,preferences,listsInOrder,put,commit,
 const planner=createPlanningPanel({tasks,lists:()=>listsInOrder().filter(l=>!l.deleted),calendarWeekStart,preferences,dialog,sheetHeader,journal,
   listReminder:listNotes.brief,
   projects:()=>projectBookIds.some(id=>data.book.has(id))});
-const sharing=createSharing({data,native,installed:installedApp,dialog,sheetHeader,closeSheet,work,notify,commit,
+const sharing=createSharing({data,native,installed:installedApp,pdfSessions:isAndroid||isIOS,dialog,sheetHeader,closeSheet,work,notify,commit,
   afterImport(format,id){
     state.mode='day';state.rail=false;
     if(format==='kritado-list'){state.scope=id;render();}
@@ -218,13 +218,23 @@ function migrateInlineDraft() {
 }
 let editor=null, draftTimer=0, storageWarning=false;
 const pendingLaunch=[];
+const unreadableShares=new Map();
+// A native inbox read can finish after its draft is dismissed, even after
+// deletion is acknowledged. Retain only recent receipt IDs for this session.
+const releasedShares=new Set();
+function markReleased(id){
+  releasedShares.add(id);
+  if(releasedShares.size>64)releasedShares.delete(releasedShares.values().next().value);
+}
+const isReceipt=event=>event.id&&['sharedContent','sharedFile','shareError'].includes(event.event);
 const calendarShares=[];
 let reviewingCalendar=null;
 let dayTimer=0, carryoverDay='', missed=[], missedRefresh=0, missedDirty=true, missedLoading=false, missedRead=0, hostReady=false;
 function draftButton() {
   const button=$('drafts-button');
-  button.hidden=!drafts.size&&!draftReadFailed&&!storageWarning;
-  button.textContent='Drafts'+(drafts.size>1?' ('+drafts.size+')':'');
+  const count=drafts.size+unreadableShares.size;
+  button.hidden=!count&&!draftReadFailed&&!storageWarning;
+  button.textContent='Drafts'+(count>1?' ('+count+')':'');
 }
 const shareReceipts=new Set();
 async function writeProtectedDrafts(){
@@ -263,6 +273,7 @@ async function openProtectedDrafts() {
     }
     clearLocalDrafts();
     draftsReady=true;draftReadFailed=false;
+    for(const id of unreadableShares.keys())if(drafts.has('share:'+id))unreadableShares.delete(id);
     if(editsWhileDraftsLocked.size){editsWhileDraftsLocked.clear();await persistDrafts();}
     return true;
   }catch{
@@ -442,11 +453,33 @@ function openDrafts() {
   const warning=draftReadFailed?'Could not open drafts on this device. Unlock the device and retry. Save current edits before closing Kritado.':
     storageWarning?'Draft recovery is full or unavailable. Save or discard a draft, then retry.':'';
   dialog(sheetHeader('Drafts')+(warning?'<p role="alert">'+warning+'</p><button class="outline" data-action="retry-drafts">Retry draft recovery</button>':'')+
-    '<ul class="detail-list">'+[...drafts].sort((a,b)=>b[1].at-a[1].at).map(([id,draft])=>
+    '<ul id="draft-list" class="detail-list">'+[...unreadableShares.values()].map(({id,message,locked})=>
+    '<li data-unreadable><span><strong>Shared item unavailable</strong><br>'+escape(message)+'</span><div class="settings-controls">'+
+    '<button type="button" class="outline" data-action="share-retry" data-id="'+escape(id)+'">Retry</button>'+
+    (locked!==false||!draftsReady||drafts.has('share:'+id)?'':'<button type="button" class="quiet danger" data-action="share-discard" data-id="'+escape(id)+'">Discard</button>')+
+    '</div></li>').join('')+[...drafts].sort((a,b)=>b[1].at-a[1].at).map(([id,draft])=>
     '<li><span><strong>'+escape(draft.label)+'</strong>'+journalDraftDetails(draft)+'</span><div class="settings-controls">'+
     '<button type="button" class="outline" data-action="open-draft" data-id="'+escape(id)+'">Open</button>'+
     '<button type="button" class="quiet danger" data-action="discard-draft" data-id="'+escape(id)+'">Discard</button></div></li>').join('')+
-    '</ul>'+(drafts.size||warning?'':'<p class="hint">No drafts.</p>'),'sheet-title');
+    '</ul>'+(drafts.size||unreadableShares.size||warning?'':'<p class="hint">No drafts.</p>'),'sheet-title');
+}
+async function recoverShare(id,discard){
+  const receipt=unreadableShares.get(id);
+  if(!receipt)return;
+  const panel=$('draft-list');
+  if(discard){
+    if(receipt.locked!==false||!draftsReady||drafts.has('share:'+id)||
+       !confirm('Permanently discard this unreadable copy? The original in the sending app will be kept.'))return;
+    if(await native('discardSharedReceipt',{id})!==true)throw Error('Could not discard this item. Retry opening it.');
+    markReleased(id);
+  }
+  const result=discard?null:await native('retryShared',{id});
+  if(result&&(!isReceipt(result)||result.id!==id))throw Error('Could not recover the shared item.');
+  unreadableShares.delete(id);
+  draftButton();
+  if(panel&&currentSheet(panel)&&result&&result.event!=='shareError')closeSheet();
+  if(result)handleLaunch(result);
+  else if(panel&&currentSheet(panel))openDrafts();
 }
 function openDraft(key) {
   if(!drafts.has(key))return;
@@ -642,7 +675,7 @@ function keepResults(trigger){
   return {...keepSheetPage(trigger),origin:sheetReturn,filter:activeFilter,limit:searchLimit,
     brief:Boolean(trigger.closest('.planning-panel')),activity,settings:activity?settingsOrigin:null};
 }
-function restoreResults(page){
+async function restoreResults(page){
   const {trigger,origin,content,limit,filter,scroll}=page;
   dialog(content);
   sheetReturn=origin;
@@ -656,8 +689,18 @@ function restoreResults(page){
     if(group&&!group.disabled){group.activityLimit=limit;group.click();}
   }else if($('planning-facts'))planner.refresh();
   else{
-    if($('search-field')){searchQuery=$('search-field').value;renderSearch(searchQuery);}
     renderJournalSearch();
+    const field=$('search-field');
+    if(field){
+      searchQuery=field.value;
+      // Large searches yield between batches. Restore focus only after the row
+      // exists, and only if the user is still waiting on this results page.
+      const pending=renderSearch(searchQuery,Boolean(trigger.closest('#search-related')));
+      const revision=relatedSearchRevision,initial=document.activeElement;
+      await pending;
+      if(!currentSheet(field)||revision!==relatedSearchRevision||
+        (document.activeElement!==initial&&document.activeElement!==$('sheet-title')))return;
+    }
   }
   const result=[...$('sheet-content').querySelectorAll('[data-action="'+CSS.escape(trigger.dataset.action)+'"]')]
     .find(el=>el.dataset.id===trigger.dataset.id&&el.getClientRects().length);
@@ -720,6 +763,18 @@ function announceError(error) {
 function savingEditor(){
   return $('sheet').open&&$('sheet-content').querySelector('form[aria-busy=true][inert]');
 }
+addEventListener('kritado-write-wait',({detail:waiting})=>{
+  const panel=$('write-wait');
+  if(!waiting){panel?.close();panel?.remove();return;}
+  if(panel)return;
+  const status=document.createElement('dialog');
+  status.id='write-wait';
+  status.setAttribute('aria-labelledby','write-status');
+  status.innerHTML='<div class="sheet-body"><h2 id="write-status">Still saving…</h2><p>Wait for Kritado to confirm the save before making more changes. If this screen stays open, restart Kritado and check your last edit before trying again.</p></div>';
+  status.oncancel=e=>e.preventDefault();
+  document.body.append(status);
+  status.showModal();
+});
 
 // These editors close after committing a single snapshot. Keep their form
 // values available to FormData but do not accept edits the save cannot include.
@@ -747,6 +802,7 @@ async function work(fn, form) {
       if(currentSheet(form)&&form.contains(focus))focus.focus({preventScroll:true});
     }
     state.busy=false;
+    completions.drain();
     resumeLaunches();
     nextCalendarShare();nextSharedCopy();
     checkDay();
@@ -2602,7 +2658,7 @@ async function openJournalAsset(id,entryId) {
   if(!entry||!mediaFileIds(entry).includes(id))throw Error('This file is unavailable in this entry.');
   const file=journalFileInfo(id,entryId);
   const viewer={file,entryId,editing:journalEditingId===entryId,saved:data.attachment.has(id),dialog,sheetHeader,escape,native};
-  if(file?.mime==='application/pdf'){showJournalViewer(viewer);return;}
+  if(file?.mime==='application/pdf'){showJournalViewer({...viewer,pdfSessions:isAndroid||isIOS});return;}
   const asset=await journalReadAsset(id,entryId);
   if(!asset)throw new Error('The file could not be found.');
   const photo=previewImage(asset), audio=previewAudio(asset);
@@ -3331,6 +3387,8 @@ function acknowledgeAndroidShare(id){
 function releaseShare(key){
   if(!key?.startsWith('share:'))return;
   const id=key.slice(6);
+  markReleased(id);
+  if(unreadableShares.delete(id))draftButton();
   const file=sharedDraftFile(drafts.get(key)?.snapshot?.values?.sharedFile?.[0]);
   if(isAndroid||file?.staged)discardSharedFile(file);
   if(isAndroid){
@@ -3417,7 +3475,10 @@ function receiveContent(event,route){
     encodeDrafts(new Map(drafts).set(key,draft));
     if(isAndroid&&event.id===id)shareReceipts.add(id);
     storeDraft(key,draft);
-    if(editor||($('sheet').open&&!welcomeIsOpen())){notify('Shared content is in Drafts.');return;}
+    if(editor||($('sheet').open&&!welcomeIsOpen())){
+      if($('draft-list'))openDrafts();
+      notify('Shared content is in Drafts.');return;
+    }
     openSharedContent(key,null,route);
   }catch(error){notify(error.message||'Could not read this share.');}
 }
@@ -4271,7 +4332,7 @@ function resetRelatedSearch(){
     message.className='group-empty';
   }
 }
-function renderSearch(query) {
+async function renderSearch(query,returningToRelated=false) {
   const panel=$('search-in-tasks');
   if(!panel||!currentSheet(panel)||panel.hidden)return;
   clearTimeout(searchTimer);
@@ -4306,13 +4367,26 @@ function renderSearch(query) {
   }
   // Typed references such as INV-2042 should only return text matches.
   const findRelated=status!=='done'&&/[a-z]{3}/i.test(term)&&!hasTaskReference(term);
-  const found=[], candidates=[], matches=taskMatcher(term);
+  const revision=relatedSearchRevision;
+  const live=()=>revision===relatedSearchRevision&&currentSheet(panel)&&!panel.hidden;
+  const found=[], candidates=[], matches=taskMatcher(term,panel.searchText??=taskSearchText());
+  let deadline=performance.now()+8,scanned=0,yielded=false;
   for(const saved of data.task.values()){
+    if(++scanned%32===0&&performance.now()>=deadline){
+      if(!yielded){
+        $('search-results').replaceChildren();
+        $('save-search').hidden=true;
+        yielded=true;
+      }
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(!live())return;
+      deadline=performance.now()+8;
+    }
     const task=localPlan(saved);
     if(task.deleted||task.skipped||!accepts(task)||(important&&!task.priority))continue;
     if(list&&(list==='inbox'?Boolean(task.listId):task.listId!==list))continue;
     if(tag&&!task.tags.some(value=>journalKey(value)===tag))continue;
-    if(!term||matches(task,listName(task.listId)))found.push(task);
+    if(!term||matches(saved,listName(task.listId)))found.push(task);
     else if(findRelated&&!task.completed)candidates.push(task);
   }
   found.sort((a,b)=>Number(!!a.completed)-Number(!!b.completed)||sortTasks(a,b));
@@ -4326,9 +4400,7 @@ function renderSearch(query) {
     message.hidden=false;
   }
   if(!candidates.length)return;
-  const revision=relatedSearchRevision;
-  const live=()=>revision===relatedSearchRevision&&currentSheet(panel)&&!panel.hidden;
-  relatedSearchTimer=setTimeout(async()=>{
+  const renderRelated=async()=>{
     try{
       const hits=await relatedTasks(term,candidates,live);
       if(!live())return;
@@ -4342,7 +4414,10 @@ function renderSearch(query) {
     }catch{
       if(live()&&!found.length)message.textContent='No text matches. Related search is unavailable.';
     }
-  },160);
+  };
+  // A related result needs to exist before its focus can be restored.
+  if(returningToRelated)return renderRelated();
+  relatedSearchTimer=setTimeout(renderRelated,160);
 }
 function stopMedia() {
   if (mediaSession?.recorder?.state==='recording') mediaSession.recorder.stop();
@@ -5263,7 +5338,7 @@ async function share(asImage,local=false) {
     const result=await native(local?'copyText':isWindows?'shareChecklist':'shareText',{text});if(result)notify(result);
   }
 }
-const recovery=localRecovery({native,hasFiles:()=>data.attachment.size>0,onFailure:notify,dialog:settingsDialog('recovery-open'),header:sheetHeader,
+const recovery=localRecovery({native,workspace:installedApp?data:null,onFailure:notify,dialog:settingsDialog('recovery-open'),header:sheetHeader,
   preview:(name,rows)=>previewRestore(name,rows,'recovery-open',true),waitForSaves:()=>journal.queue,ready:()=>state.ready&&!state.busy});
 function renderBackupDue(){
   const slot=$('backup-slot');
@@ -5330,8 +5405,7 @@ async function backupProgress(title,current,prepare){
 async function backup(password=''){
   const originForm=password?$('backup-password'):null;
   await journal.queue;
-  const stream=installedApp&&data.attachment.size&&await needsFileBackup(native);
-  const records=await native(stream?'load':'all');
+  const {stream,records,verify}=await backupSnapshot(native,installedApp?data:null);
   const rows=journalBackupRows(records,count=>confirm(count+' journal attachment'+(count===1?' is':'s are')+
     ' missing on this device. Save a recovery copy with all your writing, revisions and available files? Only the copy will omit the missing links. Cancel to sync and try again.'));
   if(!rows)return;
@@ -5342,6 +5416,7 @@ async function backup(password=''){
     if(!staged)return;
     try{
       if(!active())return;
+      verify();
       result=await native('export',{name:'kritado-'+now()+(password?'.kritado':'.json'),assetId:staged.id,draft:true});
     }finally{await native('draftFileRemove',{id:staged.id}).catch(()=>{});}
   }else{
@@ -5511,6 +5586,7 @@ function undoCapture(created,fileId){
     notify('Capture undone');
   };
 }
+const completions=taskCompletions(data.task,()=>state.ready&&!state.busy,work,toggleComplete,notify);
 async function toggleComplete(id,button){
   const t=data.task.get(id);if(!t||t.deleted||t.skipped)return;
   if(t.completed){
@@ -5530,11 +5606,12 @@ async function toggleComplete(id,button){
   }
   await advanceTask(t,false,false,button);
 }
-async function advanceTask(t,skip,fromReminder=false,button){
+async function advanceTask(t,skip,fromReminder=false,button,fromWidget){
   const cue=button&&feedback.prepareSound();
   const {after,next}=advanceOccurrence(t,data.task,skip);
   const update=put('task',after);
   if(fromReminder)update.fromReminder=true;
+  if(fromWidget)update.fromWidget=fromWidget;
   await persist([update,...(next?[put('task',next)]:[])]);
   if(button){
     const revision=renderRevision;
@@ -5770,6 +5847,7 @@ function onAction(e){
     disclosure.querySelector('summary').focus({preventScroll:true});
   }
   if(action.startsWith('sync-')){void cloudSync.action(action,stillHere);return;}
+  if(action==='complete'){completions.enqueue(id,b);return;}
   if(action.startsWith('list-note-')){void work(()=>listNotes.handle(b),b.form);return;}
   switch(action){
     case 'add':
@@ -5855,6 +5933,8 @@ function onAction(e){
     case 'remove-capture-file':
       discardSharedFile(sharedDraftFile($('capture-shared').value));$('capture-shared').value='';refreshSharedDraft();flushDrafts();return;
     case 'drafts':openDrafts();return;
+    case 'share-retry':
+    case 'share-discard':void work(()=>recoverShare(id,action==='share-discard'));return;
     case 'retry-drafts':void work(async()=>{
       if(!draftsReady){if(await openProtectedDrafts())recoverJournalDrafts();}
       else await persistDrafts();
@@ -6245,7 +6325,6 @@ function onAction(e){
         break;
       }
       case 'dismiss-missed':missedRead++;missed=await native('dismissMissed',{id});renderMissed();notify('Missed reminders dismissed');break;
-      case 'complete':await toggleComplete(id,b);break;
       case 'toggle-today':{
         const field=b.form.elements.dailySelection, today=now();
         const original=editor.source?.dailySelection||'';
@@ -7195,14 +7274,38 @@ function launchBlocked(){
   return $('journal-leave').open||($('sheet').open&&$('sheet-content').querySelector('form'));
 }
 function resumeLaunches(){
-  while(pendingLaunch.length&&!state.busy&&!launchBlocked()){
+  while(state.ready&&pendingLaunch.length&&!state.busy&&!launchBlocked()){
     handleLaunch(pendingLaunch.shift(),true);
     if(document.querySelector('dialog[open]'))break;
   }
 }
 $('sheet').addEventListener('close',()=>{if(!$('sheet').open)resumeLaunches();});
 function handleLaunch(event,replaying=false){
-  if(!state.ready){state.launch=event;return;}
+  if(isReceipt(event)&&releasedShares.has(event.id))return;
+  if(event.event==='refreshError'){notify(event.message||'Saved. Reopen Kritado to refresh the display.');return;}
+  if(!replaying&&isReceipt(event)){
+    const queued=pendingLaunch.findIndex(item=>isReceipt(item)&&item.id===event.id);
+    if(queued>=0){
+      if(pendingLaunch[queued].event==='shareError')pendingLaunch[queued]=event;
+      return;
+    }
+  }
+  if(!state.ready){
+    if(isReceipt(event))pendingLaunch.push(event);
+    else state.launch=event;
+    return;
+  }
+  if(event.event==='shareError'){
+    const message=event.message||'The shared file could not be read.';
+    if(!event.id){notify(message);return;}
+    if(drafts.has('share:'+event.id))return;
+    unreadableShares.set(event.id,{id:event.id,locked:event.locked,message});
+    draftButton();
+    if($('draft-list')&&$('sheet').open)openDrafts();
+    else notify(message+' Open Drafts to retry.');
+    return;
+  }
+  if(isReceipt(event)&&unreadableShares.delete(event.id))draftButton();
   const opensView=['today','writeJournal','quickAdd','showTask','showJournalEntry','showJournalTag','sharedFile','sharedContent','openWidget','openFocus'].includes(event.event);
   // A replayed Android receipt retries durable draft storage in place. It
   // must not wait on the very import form that is holding the receipt.
@@ -7268,6 +7371,7 @@ function handleLaunch(event,replaying=false){
   if(event.event==='resumed'){checkDay();refreshMissed();return;}
   if(event.event==='flushJournal'){flushDrafts();return;}
   if(event.event==='systemBack'){
+    if($('write-wait'))return;
     if(savingEditor())return;
     if($('backup-progress')?.open){$('backup-progress').querySelector('button').click();return;}
     if($('feature-guide').open){($('guide-back').hidden?$('guide-close'):$('guide-back')).click();return;}
@@ -7285,7 +7389,6 @@ function handleLaunch(event,replaying=false){
     else if(state.scope==='journal')journalBack();
     return;
   }
-  if(event.event==='shareError'){notify(event.message||'The shared file could not be read.');return;}
   if(event.event==='workspaceChanged'||event.event==='completeTask'||event.event==='reminderCompletions')void applyNativeChange(event);
 }
 async function applyNativeChange(event) {
@@ -7301,6 +7404,12 @@ async function applyNativeChange(event) {
           await advanceTask(task,false,true);
         }
       }catch{notify('Reminder action pending. Reopen Kritado to retry.');}
+    }
+    else if(event.fromWidget&&isWindows){
+      const {id,created,source}=event.fromWidget,task=data.task.get(id);
+      if(id!==event.id||!task||!scopedActive(task)||task.created!==created||
+        (source.startsWith('list/')&&source.slice(5)!==task.listId))return;
+      await advanceTask(task,false,false,null,event.fromWidget);
     }
     else if(scopedActive(data.task.get(event.id)||{deleted:true})) await toggleComplete(event.id);
   });
@@ -7333,6 +7442,7 @@ async function boot(){
     hostReady=true;state.launch=null;
     if(launch?.event)handleLaunch(launch);
     if(queued)handleLaunch(queued);
+    resumeLaunches();
     if(isWindows&&launch?.event!=='sharedInbox'&&queued?.event!=='sharedInbox')handleLaunch({event:'sharedInbox'});
     offerWelcome(launch,queued);
     recovery.tick();

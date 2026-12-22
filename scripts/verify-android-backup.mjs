@@ -20,6 +20,12 @@ test('Android replacement stages bounded batches before one commit and cleans up
     return call(command,data);
   },{replace:true,upsert,drop:[]}),/space/);
   assert.ok(closed&&!committed);
+  const result=await androidRestore(async(command,data)=>{
+    if(command==='backupEnd')throw Error('Cleanup unavailable');
+    if(command==='commit')return true;
+    return call(command,data);
+  },{replace:true,upsert:[],drop:[]});
+  assert.equal(result,true,'Cleanup must not report a committed restore as failed');
 });
 
 test('Android refuses incomplete snapshots and releases their temporary storage',async()=>{

@@ -97,6 +97,68 @@ namespace Kritado {
                 }
             }finally{File.Delete(file);}
         }
+        static void TestWidgetActions(Store store){
+            var task=new {id="a",title="Original",listId="work",created=42};
+            var filters=new[]{new {id="closed",name="Completed",status="done"}};
+            var initial=Map(new {upsert=new object[]{
+                new {kind="list",value=new {id="work",name="Work"}},
+                new {kind="settings",value=new {id="preferences",filters}},
+                new {kind="task",value=task}
+            },drop=new object[0]});
+            store.Commit(initial);
+            var change=store.Commit(Map(new {upsert=new[]{new {kind="settings",value=new {id="preferences",filters,fontFamily="serif"}}},drop=new object[0]}));
+            Check(!change.WidgetChanged,"A font change must not rescan task history.");
+            var widget=store.WidgetTasks("list/work");
+            var row=widget.Tasks.Single();
+            var action=new {id=row.Id,created=row.Created,source=widget.Selected,generation=1,showOverdue=true};
+            var complete=Map(new {upsert=new object[]{
+                new {kind="task",value=new {id="a",title="Original",listId="work",created=42,completed=43},fromWidget=action},
+                new {kind="task",value=new {id="next",title="Next occurrence"}}
+            },drop=new object[0]});
+            int generation=1;
+            Func<bool> apply=()=>{
+                try{store.Commit(complete,currentWidget:a=>Store.Number(a,"generation")==generation);return true;}
+                catch(ArgumentException){return false;}
+            };
+            store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="a",title="Moved",listId="",created=42}}},drop=new object[0]}));
+            Check(!apply()&&store.Load(false).Count==3,"A moved task cannot be completed from its old list.");
+            initial["replace"]=true;
+            store.Commit(initial);
+            generation++;
+            Check(!apply()&&store.Load(false).Count==3&&store.WidgetTasks("list/work").Tasks.Single().Id=="a",
+                "A replacement invalidates old controls even when IDs and creation times match. Roll back the successor and index.");
+            Store.Object(((object[])complete["upsert"])[0])["fromWidget"]=Map(new {id=row.Id,created=row.Created,source=widget.Selected,generation,showOverdue=true});
+            Check(apply()&&store.WidgetTasks("list/work").Tasks.Count==0&&store.WidgetTasks("filter/closed").Tasks.Single().Id=="a",
+                "A current widget action updates open and completed views together.");
+        }
+        static void TestQueuedReminderRead(){
+            using(var store=new Store(":memory:"))
+            using(var resume=new System.Threading.ManualResetEventSlim()){
+                var read=System.Threading.Tasks.Task.Run(()=>{
+                    resume.Wait();
+                    try{store.NextAlert();return false;}
+                    catch(ObjectDisposedException){return true;}
+                });
+                store.Dispose();
+                store.Dispose();
+                resume.Set();
+                Check(read.GetAwaiter().GetResult(),"A queued read cannot prepare a statement after Quit.");
+            }
+        }
+        static void TestSyncRevision(Store store){
+            var request=Map(new {workspace="offline",keys=new string[0],names=new string[0]});
+            var before=Map(store.SyncRead(request));
+            var save=Map(new {upsert=new[]{new {kind="task",value=new {id="a"}},new {kind="task",value=new {id="b"}}},
+                drop=new object[0],syncTxn=new {workspace="offline",rev=before["rev"],clock=1,seen="",pending="",shadows=new object[0]}});
+            var committed=store.Commit(save);
+            Check(committed.SyncRevision==Convert.ToInt64(Map(store.SyncRead(request))["rev"])&&
+                committed.SyncRevision>Convert.ToInt64(before["rev"])+1,"Return the revision advanced by both task triggers and sync metadata.");
+            Store.Object(save["syncTxn"])["rev"]=committed.SyncRevision;
+            store.Commit(Map(new {upsert=new object[0],drop=new[]{new {kind="task",id="a"}}}));
+            bool stale=false;
+            try{store.Commit(save);}catch(ArgumentException){stale=true;}
+            Check(stale&&store.Load(false).Count==1,"An intervening edit must still invalidate the confirmed revision.");
+        }
         static void TestSync(Store store){
             Check(store.SyncLinkInfo()==null,"Inspecting the link must not create it.");
             var request=Map(new {workspace="offline",keys=new[]{"journal/page"},names=new string[0]});
@@ -154,10 +216,15 @@ namespace Kritado {
             var bytes=new byte[Store.FileLimit+241];
             new Random(24).NextBytes(bytes);
             using(var input=new MemoryStream(bytes))store.StageStream(token,input);
+            bool collision=false;
+            try{using(var another=new MemoryStream(new byte[]{7}))store.StageStream(token,another);}
+            catch(IOException){collision=true;}
+            Check(collision,"A second share cannot take another staging token.");
             var part=Convert.FromBase64String(store.FilePart(token,1,true));
             Check(part.SequenceEqual(bytes.Skip(Store.PartBytes).Take(Store.PartBytes)),"The staged piece must match the input.");
             var row=new {kind="attachment",value=new {id="saved",name="data.pdf",mime="application/pdf",draftFile=token,byteLength=bytes.Length}};
             store.Commit(Map(new {replace=true,upsert=new[]{row},drop=new object[0]}));
+            store.ReleaseStagedFile(token);
             store.RemoveDraftFile(token);
             var descriptor=Store.Object(Map(store.Load(true).Single())["value"]);
             Check(!descriptor.ContainsKey("content")&&!descriptor.ContainsKey("draftFile")&&(int)descriptor["byteLength"]==bytes.Length,
@@ -185,7 +252,10 @@ namespace Kritado {
             refused=false;
             try{store.FilePart("saved",0,false);}catch(IOException){refused=true;}
             Check(refused,"Removed content must be unavailable.");
-            store.RemoveDraftFile(pending);
+            store.ReleaseStagedFile(pending);
+            refused=false;
+            try{store.FilePart(pending,0,true);}catch(IOException){refused=true;}
+            Check(refused,"Releasing an unpublished share must remove its unowned parts.");
             string name="file3-"+new string('1',64)+".bin";
             string source="K4."+Convert.ToBase64String(part);
             var wire=DriveFileBody.Upload(source,name);
@@ -265,6 +335,9 @@ namespace Kritado {
             Check(store.AssistantState()==null&&store.AssistantState(id)==null,"A restored workspace cannot inherit assistant permissions.");
         }
         static void Main(){
+            TestQueuedReminderRead();
+            using(var store=new Store(":memory:"))TestWidgetActions(store);
+            using(var store=new Store(":memory:"))TestSyncRevision(store);
             using(var store=new Store(":memory:"))TestAssistantState(store);
             using(var store=new Store(":memory:"))TestBookWidgets(store);
             using(var store=new Store(":memory:"))TestRecovery(store);
