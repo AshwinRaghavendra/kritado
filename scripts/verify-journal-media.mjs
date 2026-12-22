@@ -43,75 +43,83 @@ test('restoring an earlier placement keeps each original available to the versio
   assert.deepEqual(restored.history[0].attachments,[]);
 });
 
-test('remote deletion in either order preserves current and revision-only originals across restart',async()=>{
-  for(const first of ['journal','attachment'])for(const stream of [false,true])for(const historical of [false,true]){
-    const id=crypto.randomUUID(),file={id,name:'note.txt',mime:'text/plain'};
-    const content=Buffer.alloc(stream?partBytes+19:16,65);
-    const original=makeJournal('2026-12-12',{body:'Start\n[[file:'+id+']]\nEnd',attachments:[id],tags:['draft']});
-    const source=historical?withJournalRevision(original,{body:'Current',attachments:[]}):original;
-    const entries=new Map([[source.id,source]]),files=new Map([[id,file]]),stages=new Map();
-    const call=async(op,data)=>{
-      if(op==='asset')return {...files.get(data.id),...(stream?{byteLength:content.length}:{content:content.toString('base64')})};
-      if(op==='filePart')return content.subarray(data.index*partBytes,(data.index+1)*partBytes).toString('base64');
-      if(op==='stagePart'||op==='draftFilePut'){
-        const parts=stages.get(data.id)||[];
-        assert.equal(data.index??0,parts.length);
-        parts.push(Buffer.from(data.content,'base64'));stages.set(data.id,parts);return;
-      }
-      assert.fail(op);
-    };
-    const build=()=>new Journal(entries,(entry,staged)=>{
-      for(const item of staged){
-        assert(mediaFileIds(entry).includes(item.id));
-        const bytes=Buffer.concat(stages.get(item.id));
-        assert.deepEqual(bytes,content);
-        files.set(item.id,{...item,content:bytes.toString('base64')});
-      }
-      entries.set(entry.id,entry);
-    },()=>{},files);
-    const writer=build();
-    writer.input(source.id,source.body+' edited offline');
-    assert(!journalDraftSnapshot(writer.pending.get(source.id)).preservedHistory);
-    for(const kind of first==='journal'?['journal','attachment']:['attachment','journal']){
-      await writer.preserveDraftFiles([{kind,id:kind==='journal'?source.id:id}],call);
-      const before=entries.get(source.id);
-      if(kind==='journal'){
-        writer.recordChanged(before,null);entries.delete(source.id);
-      }else{
-        files.delete(id);
-        if(before){
-          const unlinked=historical?{...before,history:[{...before.history[0],body:'Start\n\nEnd',attachments:[]}]}:
-            {...before,body:'Start\n\nEnd',attachments:[]};
-          writer.recordChanged(before,unlinked);entries.set(source.id,unlinked);
+function mediaWorkspace(stream,historical){
+  const id=crypto.randomUUID(),file={id,name:'note.txt',mime:'text/plain'};
+  const content=Buffer.alloc(stream?partBytes+19:16,65);
+  const original=makeJournal('2026-12-12',{body:'Start\n[[file:'+id+']]\nEnd',attachments:[id],tags:['draft']});
+  const source=historical?withJournalRevision(original,{body:'Current',attachments:[]}):original;
+  const entries=new Map([[source.id,source]]),files=new Map([[id,file]]),stages=new Map();
+  const call=async(op,data)=>{
+    if(op==='asset')return {...files.get(data.id),...(stream?{byteLength:content.length}:{content:content.toString('base64')})};
+    if(op==='filePart')return content.subarray(data.index*partBytes,(data.index+1)*partBytes).toString('base64');
+    if(op==='stagePart'||op==='draftFilePut'){
+      const parts=stages.get(data.id)||[];
+      assert.equal(data.index??0,parts.length);
+      parts.push(Buffer.from(data.content,'base64'));stages.set(data.id,parts);return;
+    }
+    assert.fail(op);
+  };
+  const build=()=>new Journal(entries,(entry,staged)=>{
+    for(const item of staged){
+      assert(mediaFileIds(entry).includes(item.id));
+      const bytes=Buffer.concat(stages.get(item.id));
+      assert.deepEqual(bytes,content);
+      files.set(item.id,{...item,content:bytes.toString('base64')});
+    }
+    entries.set(entry.id,entry);
+  },()=>{},files);
+  return {build,call,entries,files,source,id,stages,content};
+}
+
+for(const order of [['journal','attachment'],['attachment','journal']]){
+  for(const stream of [false,true])for(const historical of [false,true]){
+    const medium=stream?'streamed':'inline',owner=historical?'revision':'current entry';
+    test(`recover ${medium} file from ${owner} after remote deletion of ${order.join(' then ')}`,async()=>{
+      const {build,call,entries,files,source,id,stages,content}=mediaWorkspace(stream,historical);
+      const writer=build();
+      writer.input(source.id,source.body+' edited offline');
+      assert(!journalDraftSnapshot(writer.pending.get(source.id)).preservedHistory);
+      for(const kind of order){
+        await writer.preserveDraftFiles([{kind,id:kind==='journal'?source.id:id}],call);
+        const before=entries.get(source.id);
+        if(kind==='journal'){
+          writer.recordChanged(before,null);entries.delete(source.id);
+        }else{
+          files.delete(id);
+          if(before){
+            const unlinked=historical?{...before,history:[{...before.history[0],body:'Start\n\nEnd',attachments:[]}]}:
+              {...before,body:'Start\n\nEnd',attachments:[]};
+            writer.recordChanged(before,unlinked);entries.set(source.id,unlinked);
+          }
         }
       }
-    }
-    assert.equal(stages.size,1);
-    assert.equal(writer.status(source.id),'conflict');
-    const key='journal:'+source.id;
-    const snapshot=JSON.parse(JSON.stringify({journal:journalDraftSnapshot(writer.pending.get(source.id))}));
-    const reopened=build(),draft=reopened.restoreDraft(readJournalDraft(key,snapshot));
-    assert.notEqual(draft,source.id);
-    assert.deepEqual(mediaFileIds(reopened.editing(draft)),[...stages.keys()]);
-    assert.equal(reopened.text(draft),writer.text(source.id));
-    const copy=writer.startConflictCopy(source.id,()=>assert.fail('The original is still available'));
-    const entryId=stream?draft:copy.id;
-    assert(await (stream?reopened:writer).saveDraft(entryId));
-    assert(!entries.has(source.id));
-    const rows=[{kind:'journal',value:entries.get(entryId)},...Array.from(files.values(),value=>({kind:'attachment',value}))];
-    const [restored,asset]=readBackup(writeBackup(rows));
-    assert.notEqual(asset.value.id,id);
-    const previous='Start\n[[file:'+asset.value.id+']]\nEnd';
-    assert.equal(restored.value.body,(historical?'Current':previous)+' edited offline');
-    assert.deepEqual(restored.value.attachments||[],historical?[]:[asset.value.id]);
-    if(historical){
-      assert.equal(restored.value.history[0].body,previous);
-      assert.deepEqual(restored.value.history[0].attachments,[asset.value.id]);
-    }
-    assert.deepEqual(restored.value.tags,['draft']);
-    assert.deepEqual(Buffer.from(asset.value.content,'base64'),content);
+      assert.equal(stages.size,1);
+      assert.equal(writer.status(source.id),'conflict');
+      const key='journal:'+source.id;
+      const snapshot=JSON.parse(JSON.stringify({journal:journalDraftSnapshot(writer.pending.get(source.id))}));
+      const reopened=build(),draft=reopened.restoreDraft(readJournalDraft(key,snapshot));
+      assert.notEqual(draft,source.id);
+      assert.deepEqual(mediaFileIds(reopened.editing(draft)),[...stages.keys()]);
+      assert.equal(reopened.text(draft),writer.text(source.id));
+      const copy=writer.startConflictCopy(source.id,()=>assert.fail('The original is still available'));
+      const entryId=stream?draft:copy.id;
+      assert(await (stream?reopened:writer).saveDraft(entryId));
+      assert(!entries.has(source.id));
+      const rows=[{kind:'journal',value:entries.get(entryId)},...Array.from(files.values(),value=>({kind:'attachment',value}))];
+      const [restored,asset]=readBackup(writeBackup(rows));
+      assert.notEqual(asset.value.id,id);
+      const previous='Start\n[[file:'+asset.value.id+']]\nEnd';
+      assert.equal(restored.value.body,(historical?'Current':previous)+' edited offline');
+      assert.deepEqual(restored.value.attachments||[],historical?[]:[asset.value.id]);
+      if(historical){
+        assert.equal(restored.value.history[0].body,previous);
+        assert.deepEqual(restored.value.history[0].attachments,[asset.value.id]);
+      }
+      assert.deepEqual(restored.value.tags,['draft']);
+      assert.deepEqual(Buffer.from(asset.value.content,'base64'),content);
+    });
   }
-});
+}
 
 test('unrelated conflicts keep the surviving entry’s history separate from the new copy',async()=>{
   const entry=makeJournal('2026-12-12',{body:'Old',history:[{at:1,body:'Earlier'}]});

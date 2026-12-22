@@ -1,11 +1,11 @@
 import {retiredFields,journalHistory,limitTaskHistory,MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES,validBookId,bookEntryRanks,listExtras} from './phase1.js';
-import {encodeEdits,decodeEdits,checklistConflict,chooseChecklist,mergeEdit,discardOldEdits,recoverText,sameRevision} from './sync-edits.js';
+import {encodeEdits,decodeEdits,layoutConflict,chooseLayout,mergeEdit,discardOldEdits,recoverText,sameRevision} from './sync-edits.js';
 import {uploadFile,downloadFile,manifestFor,checkManifest,UnsupportedLocalFile,RejectedAttachment} from './sync-files.js';
 import {dayKey,readBackup,migrateBookReferences,bookMigrationBatches,migrateJournalTemplates,sameValue} from './model.js';
 import {native} from './native.js';
 import {base64Bytes} from './backup.js';
 import {appleBatchCipher,withFileCipher} from './sync-crypto.js';
-import {isStream,originals} from './file-parts.js';
+import {bytesOf,isStream,originals} from './file-parts.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -17,11 +17,8 @@ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const pendingBookMigrations=new Set();
 const pendingPromptMigrations=new Set();
 export function bytes64(text){
-  if(typeof text!=='string'||!text.length||text.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(text)||
-    btoa(atob(text.slice(-4)))!==text.slice(-4))throw Error('Invalid sync encoding.');
-  const source=atob(text),bytes=new Uint8Array(source.length);
-  for(let i=0;i<source.length;i++)bytes[i]=source.charCodeAt(i);
-  return bytes;
+  try{return bytesOf(text);}
+  catch{throw Error('Invalid sync encoding.');}
 }
 
 export async function batchCipher(rawKey,workspace){
@@ -303,7 +300,7 @@ export async function pruneDeletedShadows({workspace,actor,call=native,storage=g
   return state.cleanup.after!==null;
 }
 
-function applyFields(base,change,clock,actor,skipSteps=false){
+function applyFields(base,change,clock,actor,skipField){
   const {fields,revive,links,bodyAt,members}=change;
   // Only an explicit recreation made after observing a tombstone can restore an ID.
   // Field updates can arrive before that recreation, so keep their stamps independently.
@@ -351,8 +348,8 @@ function applyFields(base,change,clock,actor,skipSteps=false){
   for(const [field,value] of Object.entries(fields)){
     if(decision&&occurrenceFields.includes(field))continue;
     if(!/^[a-zA-Z][a-zA-Z0-9]{0,48}$/.test(field)||['id','constructor','prototype','attachments','location'].includes(field))throw Error('Unsupported sync field.');
-    if(field==='steps'&&skipSteps)continue;
-    if(['steps','title','notes','body','routines','guidance'].includes(field)&&mergeEdit(base,change,field,version))continue;
+    if(field===skipField)continue;
+    if(['steps','title','notes','body','routines','guidance','sections'].includes(field)&&mergeEdit(base,change,field,version))continue;
     const stamp=base.stamps[field];
     if(later(version,stamp)){
       base.values[field]=value;base.stamps[field]=[clock,actor];
@@ -480,7 +477,8 @@ export function decodeBatch(name,changes){
     const steps=item.key.startsWith('task/')&&item.fields?.steps?.[0]?.syncEdits;
     const text=/^(task|journal)\//.test(item.key)&&item.fields?.history?.[0]?.syncEdits;
     const list=item.key.startsWith('list/')&&{
-      routines:item.fields?.routines?.[0]?.syncEdits,guidance:item.fields?.guidance?.[0]?.syncEdits
+      routines:item.fields?.routines?.[0]?.syncEdits,guidance:item.fields?.guidance?.[0]?.syncEdits,
+      sections:item.fields?.sections?.[0]?.syncEdits
     };
     validateFields(item.key,item.fields);
     decodeEdits(item,[Number(match[2]),match[1]],steps,text,list);
@@ -609,7 +607,7 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
           overlaps.set(key,{local:row.value,base:{values:{},stamps:{}}});
         }
         const overlap=overlaps.get(key),version=[clock,actor];
-        const different=checklistConflict(overlap.base,change,version);
+        const different=layoutConflict(overlap.base,change,version);
         if(different)(overlap.unresolved??=[]).push(version);
         applyFields(overlap.base,change,clock,actor,different);
       }
@@ -620,8 +618,13 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
   let deleted=0;
   for(const [key,{local,base,unresolved}] of overlaps){
     if(base.gone){deleted++;conflicts.add(key);continue;}
-    if(unresolved?.some(([n,a])=>!base.edits?.steps?.seen.some(([m,b])=>a===b&&m>=n)&&later([n,a],base.removed)))
-      throw Object.assign(Error('Sync paused. Choose Sync now on a connected device to review a checklist before connecting this copy.'),{needsDecision:true});
+    const field=key.startsWith('list/')?'sections':'steps';
+    const reset=base.edits?.sections?.root??(!base.values.sections?.length?base.stamps.sections:null);
+    if(unresolved?.some(([n,a])=>!base.edits?.[field]?.seen.some(([m,b])=>a===b&&m>=n)&&later([n,a],base.removed)&&
+      !(reset?.[0]>n))){
+      const subject=field==='sections'?'list sections':'a checklist';
+      throw Object.assign(Error('Sync paused. Choose Sync now on a connected device to review '+subject+' before connecting this copy.'),{needsDecision:true});
+    }
     const [kind,id]=key.split('/');
     const remote=shown(key,base);
     if(!complete(kind,remote))throw Error('Sync incomplete. A matching cloud record is missing details. Check the original device.');
@@ -884,9 +887,10 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   async function save(s,meta,upsert=[],drop=[]){
     if(!canApply())throw Error('Sync paused while editing. Changes are saved on this device.');
     const data={upsert,drop,syncTxn:{workspace,rev:s.rev,clock:s.clock,pending:'',seen:'',shadows:[],...meta}};
-    if(upsert.length||drop.length)await commitRecords(data);
-    else await call('commit',data);
-    revision=s.rev+1;
+    const result=await (upsert.length||drop.length?commitRecords(data):call('commit',data));
+    // Row triggers can advance the revision several times. Without an
+    // in-transaction receipt the next read must invalidate both caches.
+    revision=result?.rev;
     for(const row of [...upsert,...drop]){
       if(row.kind==='attachment'){
         if(row.value)available.add(row.value.id);
@@ -991,34 +995,36 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   const initial=await read();
   const checkExisting=!checkedTasks.has(initial.actor)&&globalThis.localStorage?.getItem(taskCheckKey)!==initial.actor;
   await flush(await compareOnLink(initial,read,save,transport,resolveConflicts));
-  async function decideChecklist(s,change,clock,actor,keys,name){
+  async function decideLayout(s,change,field,clock,actor,keys,name){
     const key=change.key,row=s.rows.find(r=>r.key===key),base=shadow(row);
-    const choice=await resolveConflicts?.({checklist:{title:base.values.title||'Task',
-      local:base.values.steps||[],cloud:change.fields.steps}});
+    const sections=field==='sections';
+    const choice=await resolveConflicts?.({[sections?'sections':'checklist']:{
+      title:sections?base.values.name||'List':base.values.title||'Task',
+      local:base.values[field]||[],cloud:change.fields[field]}});
     if(choice!=='local'&&choice!=='cloud')throw Object.assign(
-      Error('Sync paused. Choose Sync now to review two edits to the same checklist.'),{needsDecision:true});
+      Error('Sync paused. Choose Sync now to review two edits to the same '+(sections?'list.':'checklist.')),{needsDecision:true});
     const next=Math.max(s.clock,clock)+1;
-    const decision=chooseChecklist(base,change,choice,[next,s.actor],[clock,actor]);
+    const decision=chooseLayout(base,change,field,choice,[next,s.actor],[clock,actor]);
     const batch='k3-'+s.actor+'-'+next+'.bin';
     const pending=JSON.stringify({name:batch,body:await cipher.seal(batch,[decision])});
     // The choice, local content and upload queue commit against the revision
     // shown in the review. A crash cannot acknowledge a choice we never sent.
-    const upsert=row.value&&choice==='cloud'?[{kind:'task',value:{...row.value,steps:base.values.steps}}]:[];
+    const upsert=row.value&&choice==='cloud'?[{kind:sections?'list':'task',value:{...row.value,[field]:base.values[field]}}]:[];
     await save(s,{clock:next,pending,shadows:[{key,shadow:JSON.stringify(base)}]},upsert);
     let state=await read(keys,[name]);
     while(state.pending||state.dirty.length){await flush(state);state=await read(keys,[name]);}
     return state;
   }
-  let rejected=null,missing=false,retryable=null,checkHistory=false,checklistDeferred=false;
+  let rejected=null,missing=false,retryable=null,checkHistory=false,layoutDeferred=false;
   const needsRescan=()=>missing||retryable||(drive.service==='iCloud'&&rejected);
-  async function pull(incremental,reviewChecklists=false){
+  async function pull(incremental,reviewLayouts=false){
     for await(const names of drive.pages(incremental)){
       const candidates=names.filter(n=>batchName.test(n));
       const known=new Set((await read([],candidates)).seen);
       batches: for(const name of candidates){
         if(known.has(name))continue;
         const body=replay.get(name)??await drive.get(name);
-        replay.delete(name);
+        if(replay.delete(name))drive.rememberBatch?.(name,body);
         // A writer can compact a redundant batch after this page was listed.
         // A fresh listing will see the retained witnesses. Never mark a missing item seen.
         if(body===null){missing=true;continue;}
@@ -1036,16 +1042,18 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
         if(s.seen.length)continue;
         // Out-of-order delivery may hide a later decision. Allow a full pass
         // before asking. Keep ambiguous rows unseen until an explicit choice.
-        if(reviewChecklists)for(const change of changes)if(change.fields?.steps&&
-          checklistConflict(shadow(s.rows.find(r=>r.key===change.key)),change,[clock,actor]))
-          s=await decideChecklist(s,change,clock,actor,keys,name);
+        if(reviewLayouts)for(const change of changes)if(change.fields?.steps||change.fields?.sections){
+          const field=layoutConflict(shadow(s.rows.find(r=>r.key===change.key)),change,[clock,actor]);
+          if(field)s=await decideLayout(s,change,field,clock,actor,keys,name);
+        }
         const rows=new Map(s.rows.map(row=>[row.key,row])),upsert=[],drop=[],shadows=[],received=[];
         let incomplete=false;
         for(const change of changes){
           const key=change.key,row=rows.get(key),base=shadow(row),[kind,id]=key.split('/');
-          if(checklistConflict(base,change,[clock,actor])){
-            incomplete=true;checklistDeferred=true;
-            retryable??=Error('Sync incomplete. Two checklist edits need review. Choose Sync now.');
+          const conflict=layoutConflict(base,change,[clock,actor]);
+          if(conflict){
+            incomplete=true;layoutDeferred=true;
+            retryable??=Error('Sync incomplete. Two '+(conflict==='sections'?'section':'checklist')+' edits need review. Choose Sync now.');
             continue;
           }
           if(kind==='settings'&&change.fields?.journalTemplates?.length)pendingPromptMigrations.add(workspace);
@@ -1173,14 +1181,14 @@ export async function syncTasks({workspace,drive,cipher,textOnly=false,call=nati
   if(needsRescan()){
     async function rescan(review){
       drive.retryListing?.();
-      missing=false;retryable=null;checklistDeferred=false;
+      missing=false;retryable=null;layoutDeferred=false;
       if(drive.service==='iCloud')rejected=null;
       await pull(false,review);
     }
     // CloudKit pauses at the first incomplete page. A later page can contain
     // a decision from another device, so read through it before prompting.
     await rescan(drive.service!=='iCloud');
-    if(checklistDeferred&&drive.service==='iCloud')await rescan(true);
+    if(layoutDeferred&&drive.service==='iCloud')await rescan(true);
     if(missing)rejected??=Error('Sync incomplete. A cloud change is still unavailable. Choose Sync now to retry.');
     if(retryable)rejected??=retryable;
   }

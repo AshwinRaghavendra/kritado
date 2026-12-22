@@ -1,3 +1,4 @@
+import {syncStore} from './sync-store.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {googleDrive} from '../../app/google-drive.js';
@@ -11,8 +12,8 @@ export function driveFixture(){
   const faults={lost:false,expire:false,account:'tester',failRemove:'',beforeCreate:null,confirm:null,partsPage:null};
   const requests=[];
   function device(namespace=prefix,choose=null){
-    const reservations=new Map(),actor=crypto.randomUUID(),seen=new Set(),values=new Map(),shadows=new Map(),dirty=new Set();
-    let pending='',clock=0,offline=false;
+    const reservations=new Map(),store=syncStore(),{values,call}=store;
+    let offline=false;
     const service=async(command,d)=>{
       assert.equal(command,'googleDriveRequest');
       if(offline)throw Error('offline');
@@ -61,19 +62,11 @@ export function driveFixture(){
       }
     };
     const drive=googleDrive(service,namespace,{getItem:k=>reservations.get(k),setItem:(k,v)=>reservations.set(k,v),removeItem:k=>reservations.delete(k)},choose);
-    const call=async(cmd,d)=>{
-      if(cmd==='load')return [...values.values()].map(value=>({kind:'task',value}));
-      if(cmd==='syncRead')return {actor,clock,rev:0,pending,dirty:[...dirty],seen:d.names.filter(n=>seen.has(n)),rows:[...new Set([...d.keys,...dirty])].map(key=>({key,value:values.get(key),shadow:shadows.get(key)}))};
-      assert.equal(cmd,'commit');const t=d.syncTxn;clock=t.clock;pending=t.pending;if(t.seen)seen.add(t.seen);
-      for(const r of t.shadows){shadows.set(r.key,r.shadow);if(!t.keepDirty)dirty.delete(r.key);}
-      for(const r of d.drop)values.delete(r.kind+'/'+r.id);
-      for(const r of d.upsert)values.set(r.kind+'/'+r.value.id,r.value);
-    };
     let cloud;
     return {drive,values,service,call,get bound(){return cloud.bound;},
       async sync(options){cloud??=await openCloud(drive);await syncTasks({...cloud,call,...options});},
       clean(){return compactSync({...cloud,call},Infinity,true);},
-      edit(t){values.set('task/'+t.id,t);dirty.add('task/'+t.id);},setOffline(value){offline=value;}};
+      edit(t){store.edit('task/'+t.id,t);},setOffline(value){offline=value;}};
   }
   return {device,objects,events,writes,prefix,faults,requests};
 }

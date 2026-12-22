@@ -6,13 +6,6 @@ import UIKit
 import Vision
 import WebKit
 
-extension HostController {
-    func drainShares() {
-        do { for item in try ShareInbox.pending() { deliverLaunch(item) } }
-        catch { deliverLaunch(["event":"shareError","message":error.localizedDescription]) }
-    }
-}
-
 @MainActor
 final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, @preconcurrency EKEventEditViewDelegate {
     typealias Reply = (Result<Any, Error>) -> Void
@@ -21,6 +14,7 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     private weak var owner: UIViewController?
     private let workspace: Workspace
     private var active: (controller: UIViewController, reply: Reply)?
+    private weak var printFormatter: UIPrintFormatter?
     private var exportFolder: URL?
     private var importLimit = ShareInbox.fileLimit
     private var importPurpose = ""
@@ -28,6 +22,17 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     init(owner: UIViewController, workspace: Workspace) {
         self.owner = owner
         self.workspace = workspace
+    }
+
+    func invalidate() {
+        owner = nil
+        if let printFormatter, UIPrintInteractionController.shared.printFormatter === printFormatter {
+            UIPrintInteractionController.shared.dismiss(animated: false)
+            UIPrintInteractionController.shared.printFormatter = nil
+        }
+        guard let controller = active?.controller else { return }
+        _ = takeReply(for: controller)
+        controller.dismiss(animated: false)
     }
 
     private func present(_ controller: UIViewController, reply: @escaping Reply) throws {
@@ -287,9 +292,11 @@ final class Integrations: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
         let info = UIPrintInfo.printInfo()
         info.jobName = journal ? "Kritado journal" : "Kritado checklist"
         printer.printInfo = info
-        printer.printFormatter = web.viewPrintFormatter()
-        let complete: UIPrintInteractionController.CompletionHandler = { controller, _, _ in
-            controller.printFormatter = nil
+        let formatter = web.viewPrintFormatter()
+        printFormatter = formatter
+        printer.printFormatter = formatter
+        let complete: UIPrintInteractionController.CompletionHandler = { [weak formatter] controller, _, _ in
+            if controller.printFormatter === formatter { controller.printFormatter = nil }
         }
         if UIDevice.current.userInterfaceIdiom == .pad {
             let anchor = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)

@@ -10,14 +10,15 @@ namespace Kritado {
         private readonly FlowLayoutPanel body=new FlowLayoutPanel();
         private readonly AppFonts fonts;
         private readonly Action add;
-        private readonly Action<string> complete,open;
+        private readonly Action<Store.Reminder,string,int> complete;
+        private readonly Action<string> open;
         private readonly ComboBox sources=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Widget source",Width=285};
         private readonly CheckBox overdue=new CheckBox{Text="Show overdue tasks",AutoSize=true,Visible=false};
         private readonly FlowLayoutPanel rows=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=290,AutoSize=true};
         private string signature;
         private bool hasSource;
 
-        internal ChecklistWindow(AppFonts fonts,Action add,Action<string> complete,Action<string> open,Action<string> changeSource,Action openSource,
+        internal ChecklistWindow(AppFonts fonts,Action add,Action<Store.Reminder,string,int> complete,Action<string> open,Action<string> changeSource,Action openSource,
             bool showOverdue,Action<bool> changeOverdue) {
             this.fonts=fonts;
             this.add=add;this.complete=complete;this.open=open;
@@ -48,7 +49,8 @@ namespace Kritado {
             sources.Items.Clear();
             while(rows.Controls.Count>0)rows.Controls[0].Dispose();
         }
-        internal void ShowTasks(Store.WidgetData data) {
+        internal void BeginRefresh(){rows.Enabled=false;}
+        internal void ShowTasks(Store.WidgetData data,int generation) {
             string next=String.Join("\n",data.Sources.ConvertAll(x=>x.Key+"\u0000"+x.Label));
             if(next!=signature){
                 sources.BeginUpdate();
@@ -66,12 +68,16 @@ namespace Kritado {
                 while(rows.Controls.Count>0)rows.Controls[0].Dispose();
                 if(tasks.Count==0)rows.Controls.Add(new Label{Text=!hasSource?"Choose a list":data.Selected=="today"?"No open tasks for today.":"No matching tasks.",AutoSize=true,Margin=new Padding(4,12,0,0)});
                 foreach(var task in tasks) {
-                    var button=Button(task.Title,()=>{if(task.Completed)open(task.Id);else complete(task.Id);},
+                    var button=Button(task.Title,()=>{
+                        if(!rows.Enabled)return;
+                        if(task.Completed)open(task.Id);else complete(task,data.Selected,generation);
+                    },
                         task.Completed?WidgetMark.Complete:WidgetMark.Incomplete);
                     button.Font=fonts.ForText(task.Title);
                     button.AccessibleName=(task.Completed?"Open ":"Complete ")+task.Title;
                     rows.Controls.Add(button);
                 }
+                rows.Enabled=true;
             }finally{body.ResumeLayout();}
         }
         private static Button Button(string title,Action run,WidgetMark mark=WidgetMark.None) {

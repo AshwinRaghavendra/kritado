@@ -99,9 +99,9 @@ namespace Kritado {
         private readonly StickyJournalWindows stickyNotes;
         private DateTime widgetAsOf,widgetRefreshAt;
         private readonly string widgetPreference;
-        private string widgetSource="today";
-        private bool widgetShowOverdue=true;
-        private volatile int widgetRevision;
+        private volatile string widgetSource="today";
+        private volatile bool widgetShowOverdue=true;
+        private volatile int widgetRevision,widgetGeneration;
         private const int Hotkey=29;
 
         private readonly ReminderWake scheduledWake;
@@ -116,6 +116,7 @@ namespace Kritado {
         private readonly System.Threading.SemaphoreSlim recoveryGate=new System.Threading.SemaphoreSlim(1,1);
         private readonly System.Threading.SemaphoreSlim previewGate=new System.Threading.SemaphoreSlim(2,2);
         private readonly System.Threading.SemaphoreSlim reminderGate=new System.Threading.SemaphoreSlim(1,1);
+        private Task reminderRead=Task.FromResult(false);
         private bool signingIn;
         private readonly AppFonts appFonts;
         internal Planner(string profile,string launch,string taskId,AppFonts fonts,bool wake){
@@ -167,19 +168,24 @@ namespace Kritado {
                 EnsureWorkspace();
             };
             FormClosing+=(s,e)=>{
-                if(e.CloseReason==CloseReason.UserClosing&&!exiting){e.Cancel=true;Hide();}
-                else if(working&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;
-                else if(!wakeScheduled&&store.WakeEnabled()){
+                if(e.CloseReason==CloseReason.UserClosing&&!exiting){e.Cancel=true;Hide();return;}
+                if(working&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;exiting=false;return;}
+                exiting=true;
+                timer.Stop();
+                // Only the worker touches SQLite. Never block on the UI continuation or its gate.
+                try{reminderRead.GetAwaiter().GetResult();}
+                catch(Exception error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
+                if(!wakeScheduled&&store.WakeEnabled()){
                     try{scheduledWake.Schedule(store.NextAlert());wakeScheduled=true;}
                     catch(Exception error){
                         System.Diagnostics.Trace.WriteLine(error.GetType().Name);
-                        if(e.CloseReason==CloseReason.UserClosing&&MessageBox.Show(this,"Windows could not schedule reminders after Quit. Quit anyway?","Kritado",MessageBoxButtons.YesNo)!=DialogResult.Yes){e.Cancel=true;exiting=false;}
+                        if(e.CloseReason==CloseReason.UserClosing&&MessageBox.Show(this,"Windows could not schedule reminders after Quit. Quit anyway?","Kritado",MessageBoxButtons.YesNo)!=DialogResult.Yes){e.Cancel=true;exiting=false;timer.Start();}
                     }
                 }
             };
             FormClosed+=(s,e)=>{
                 assistants.Dispose();
-                timer.Stop();widgetTimer.Dispose();if(checklist!=null)checklist.Dispose();if(reminderWindow!=null)reminderWindow.Dispose();
+                timer.Dispose();if(checklist!=null)checklist.Dispose();widgetTimer.Dispose();if(reminderWindow!=null)reminderWindow.Dispose();
                 stickyNotes.Dispose();
                 if(checklistShare!=null)checklistShare.Dispose();
                 tray.Dispose();store.Dispose();
@@ -304,31 +310,42 @@ namespace Kritado {
                 else {checklist.Show();RefreshWidget();}
                 return;
             }
-            checklist=new ChecklistWindow(appFonts,()=>{Reveal();Emit(new{@event="quickAdd"});},id=>Emit(new{@event="completeTask",id=id}),
+            checklist=new ChecklistWindow(appFonts,()=>{Reveal();Emit(new{@event="quickAdd"});},
+                (task,source,generation)=>Emit(new{@event="completeTask",id=task.Id,
+                    fromWidget=new{id=task.Id,created=task.Created,source,generation,showOverdue=widgetShowOverdue}}),
                 id=>{Reveal();Emit(new{@event="showTask",id=id});},ChangeWidgetSource,
                 ()=>{Reveal();Emit(new{@event="openWidget",source=widgetSource});},widgetShowOverdue,
                 show=>{widgetShowOverdue=show;ChangeWidgetSource(widgetSource);}){Font=Font,Icon=Icon};
-            checklist.VisibleChanged+=(s,e)=>{if(!checklist.Visible)widgetTimer.Stop();};
+            checklist.VisibleChanged+=(s,e)=>{if(!checklist.Visible){widgetGeneration++;widgetRevision++;widgetTimer.Stop();}};
             checklist.Show();RefreshWidget();
         }
         private void ChangeWidgetSource(string source){
+            widgetGeneration++;
             widgetSource=source;
             try{File.WriteAllText(widgetPreference,source+(widgetShowOverdue?"":Environment.NewLine+"hide-overdue"));}
             catch(IOException){System.Diagnostics.Trace.WriteLine("Could not write widget preference.");}
+            catch(UnauthorizedAccessException){System.Diagnostics.Trace.WriteLine("Could not write widget preference.");}
             RefreshWidget();
         }
-        private async void RefreshWidget(){
-            if(checklist!=null&&!checklist.IsDisposed&&checklist.Visible){
+        private bool CurrentWidget(Dictionary<string,object> action){
+            return Store.Number(action,"generation")==widgetGeneration&&Store.Read(action,"source")==widgetSource&&
+                Store.Flag(action,"showOverdue")==widgetShowOverdue;
+        }
+        private async void RefreshWidget(bool defer=false){
+            if(!exiting&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible){
+                int revision=++widgetRevision;
                 try{
                     widgetTimer.Stop();
+                    checklist.BeginRefresh();
+                    // Collapse bursts of local changes and sync batches into one query.
+                    if(defer){widgetTimer.Interval=120;widgetTimer.Start();return;}
                     widgetAsOf=DateTime.Now;
                     widgetRefreshAt=widgetAsOf.Date.AddDays(1);
-                    int revision=++widgetRevision;
                     string selected=widgetSource;
                     bool showOverdue=widgetShowOverdue;
                     var rows=await Task.Run(()=>store.WidgetTasks(selected,showOverdue,()=>widgetRevision!=revision));
-                    if(revision==widgetRevision&&!IsDisposed&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible){
-                        checklist.ShowTasks(rows);
+                    if(revision==widgetRevision&&!exiting&&!IsDisposed&&checklist!=null&&!checklist.IsDisposed&&checklist.Visible){
+                        checklist.ShowTasks(rows,widgetGeneration);
                         widgetRefreshAt=rows.RefreshAt;
                         // A separate one-shot timer leaves the next reminder wake-up untouched.
                         double delay=(widgetRefreshAt-DateTime.Now).TotalMilliseconds+100;
@@ -336,32 +353,39 @@ namespace Kritado {
                         widgetTimer.Start();
                     }
                 }
-                catch(IOException error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
+                catch(Exception error){
+                    if(!exiting&&revision==widgetRevision)ReportRefreshError(error);
+                }
             }
         }
+        private Task<T> ReadReminder<T>(Func<T> read){
+            var worker=Task.Run(read);
+            reminderRead=worker;
+            return worker;
+        }
         private async void CheckReminders(object sender,EventArgs e){
-            if(checking)return;checking=true;
+            if(checking||exiting||IsDisposed)return;checking=true;
             // Keep presentation ordered with commits. Otherwise an already read
             // title could surface just after a privacy change or replacement.
             await reminderGate.WaitAsync();
             try{
-                if(IsDisposed)return;
+                if(exiting||IsDisposed)return;
                 // Catch a clock change or resume from sleep before the widget timer fires.
                 var now=DateTime.Now;
                 if(now<widgetAsOf||now>=widgetRefreshAt)RefreshWidget();
 #if TESTING
                 if(!presentTestReminders){timer.Interval=60000;return;}
 #endif
-                string focus=await Task.Run(()=>store.TakeFocusAlert());
-                if(IsDisposed)return;
+                string focus=await ReadReminder(store.TakeFocusAlert);
+                if(exiting||IsDisposed)return;
                 if(focus!=null){keepAlertUntil=DateTime.Now.AddSeconds(30);latestFocus=true;tray.ShowBalloonTip(7000,focus,"Kritado",ToolTipIcon.Info);return;}
                 if(reminderWindow!=null&&!reminderWindow.IsDisposed)return;
-                var reminders=await Task.Run(()=>store.TakeDue());
-                if(IsDisposed)return;
+                var reminders=await ReadReminder(store.TakeDue);
+                if(exiting||IsDisposed)return;
                 if(reminders==null){
                     if(wakeOnly&&DateTime.Now>=keepAlertUntil){exiting=true;Close();return;}
-                    var next=await Task.Run(()=>store.NextAlert());
-                    if(!IsDisposed)timer.Interval=next.HasValue?(int)Math.Min(60000,Math.Max(1000,(next.Value.ToUniversalTime()-DateTime.UtcNow).TotalMilliseconds+150)):60000;
+                    var next=await ReadReminder(store.NextAlert);
+                    if(!exiting&&!IsDisposed)timer.Interval=next.HasValue?(int)Math.Min(60000,Math.Max(1000,(next.Value.ToUniversalTime()-DateTime.UtcNow).TotalMilliseconds+150)):60000;
                     return;
                 }
                 timer.Interval=3000;
@@ -380,13 +404,38 @@ namespace Kritado {
             }catch(Exception error){System.Diagnostics.Trace.WriteLine(error.GetType().Name);}
             finally{reminderGate.Release();checking=false;}
         }
+        private void ReportRefreshError(Exception error){
+            System.Diagnostics.Trace.WriteLine(error.GetType().Name);
+            try{Emit(new{@event="refreshError",message="A desktop view could not refresh. Reopen Kritado to update it."});}
+            catch(Exception delivery){System.Diagnostics.Trace.WriteLine(delivery.GetType().Name);}
+        }
+        private void RefreshAfterCommit(Store.CommitResult result,Dictionary<string,object> data){
+            // A failed view must not prevent the others from dropping stale or private content.
+            Action<Action> refresh=action=>{try{action();}catch(Exception error){ReportRefreshError(error);}};
+            var changed=result.Changed;
+            bool replace=Store.Flag(data,"replace");
+            if(replace){
+                widgetGeneration++;
+                refresh(assistants.Reset);
+                if(checklist!=null&&!checklist.IsDisposed)refresh(checklist.ClearPreview);
+            }
+            if(changed.Contains("task")||changed.Contains("settings")){
+                if(reminderWindow!=null&&!reminderWindow.IsDisposed)refresh(()=>reminderWindow.Reconcile(store,replace));
+                refresh(()=>timer.Interval=1000);
+            }
+            if(replace&&widgetSource!="today")refresh(()=>ChangeWidgetSource("missing"));
+            else if(result.WidgetChanged)RefreshWidget(true);
+            if(changed.Contains("journal"))refresh(()=>stickyNotes.Update(data));
+            if(changed.Contains("settings"))refresh(ApplyTypography);
+        }
         private async void OnMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
             if(e.Source!=Origin||e.WebMessageAsJson.Length>Store.MessageLimit)return;
-            int id=0;bool ownsQueue=false;
+            int id=0;bool ownsQueue=false,committed=false;
             try{
                 var request=Store.Object(Store.Json().DeserializeObject(e.WebMessageAsJson));
                 id=Convert.ToInt32(request["id"]);
                 if(id<=0)return;
+                if(exiting)throw new IOException("Kritado is closing. Retry if you cancel Quit.");
                 var data=Store.Object(request["data"]);
                 string command=Store.Read(request,"command");
                 if(command=="assistantReply"){
@@ -506,23 +555,18 @@ namespace Kritado {
                     case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id")));break;
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
                     case "commit":
-                        HashSet<string> changed;
                         await reminderGate.WaitAsync();
                         try{
                             assistants.ValidateCommit(data);
-                            changed=await Task.Run(()=>store.Commit(data,()=>assistants.ValidateCommit(data)));
-                            if(Store.Flag(data,"replace"))assistants.Reset();
-                            if(reminderWindow!=null&&!reminderWindow.IsDisposed&&(changed.Contains("task")||changed.Contains("settings")))
-                                reminderWindow.Reconcile(store,Store.Flag(data,"replace"));
+                            var saved=await Task.Run(()=>store.Commit(data,()=>assistants.ValidateCommit(data),CurrentWidget));
+                            committed=true;
+                            value=saved.SyncRevision.HasValue?(object)new{rev=saved.SyncRevision.Value}:true;
+                            // Once SQLite commits, a failed delivery leaves the caller to reconcile
+                            // its timeout. Never send a negative acknowledgement for that write.
+                            try{Reply(new{id=id,ok=true,value=value});}
+                            finally{RefreshAfterCommit(saved,data);}
                         }finally{reminderGate.Release();}
-                        if(changed.Contains("journal"))stickyNotes.Update(data);
-                        bool reminderChange=changed.Contains("task")||changed.Contains("settings");
-                        if(changed.Contains("settings"))ApplyTypography();
-                        if(Store.Flag(data,"replace")&&checklist!=null&&!checklist.IsDisposed)checklist.ClearPreview();
-                        if(Store.Flag(data,"replace")&&widgetSource!="today")ChangeWidgetSource("missing");
-                        else if(reminderChange||changed.Contains("list"))RefreshWidget();
-                        if(reminderChange)timer.Interval=1000;
-                        value=true;break;
+                        return;
                     case "stickyStyle":value=stickyNotes.Style(data);break;
                     case "journalWidgetTag":value=await Task.Run(()=>store.JournalWidgetTag());break;
                     case "setJournalWidgetTag":{
@@ -564,6 +608,8 @@ namespace Kritado {
                     case "readSharedCopy":value=await Task.Run(()=>IncomingShare.ReadCopy(workspaceProfile,Store.Read(data,"id")));break;
                     case "discardSharedCopy":IncomingShare.DiscardCopy(workspaceProfile,Store.Read(data,"id"));value=true;break;
                     case "sharedInbox":value=await Task.Run(()=>new List<object>(IncomingShare.Pending(workspaceProfile)));break;
+                    case "retryShared":value=await Task.Run(()=>IncomingShare.Recover(workspaceProfile,Store.Read(data,"id")));break;
+                    case "discardSharedReceipt":await Task.Run(()=>IncomingShare.DiscardUnreadable(workspaceProfile,Store.Read(data,"id"),store));value=true;break;
                     case "readSharedFile":value=await Task.Run(()=>IncomingShare.Content(workspaceProfile,Store.Read(data,"id")));break;
                     case "recognizeImage":value=await Task.Run(()=>ImageText.Recognize(store,workspaceProfile,data));break;
                     case "discardShared":IncomingShare.Discard(workspaceProfile,Store.Read(data,"id"));value=true;break;
@@ -593,7 +639,7 @@ namespace Kritado {
                 }
             }catch(Exception error){
                 System.Diagnostics.Trace.WriteLine(error.GetType().Name);
-                if(id>0)Reply(new{id=id,ok=false,error=error is ArgumentException||error is IOException?error.Message:"The local operation could not be completed."});
+                if(id>0&&!committed)Reply(new{id=id,ok=false,error=error is ArgumentException||error is IOException?error.Message:"The local operation could not be completed."});
             }finally{if(ownsQueue)working=false;}
         }
         private void ShareChecklist(Dictionary<string,object> data){

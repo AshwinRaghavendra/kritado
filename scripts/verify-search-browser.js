@@ -1,19 +1,16 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
   let home='both';
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {makeJournal,makeTask} from './model.js';
-    export function trialRecords(){
-      return [
-        {kind:'settings',value:{id:'preferences',home:'${home}',welcomeSeen:true,journalPreviews:false}},
-        {kind:'task',value:makeTask('Garden supplies',{id:'supplies',tags:['garden']})},
-        {kind:'journal',value:makeJournal('2026-12-01',{id:'j:chapter',title:'Garden chapter',body:'Private garden text',tags:['garden'],bookOnly:true})},
-        {kind:'journal',value:makeJournal('2026-12-01',{id:'j:garden',title:'My garden',body:'Private text',tags:['garden']})},
-        {kind:'journal',value:makeJournal('2026-11-15',{id:'j:walk',title:'Garden walk',body:'Private text',tags:['walk']})}
-      ];
-    }`}));
+  await seedWorkspace(page,({makeJournal,makeTask},{home})=>[
+    {kind:'settings',value:{id:'preferences',home,welcomeSeen:true,journalPreviews:false}},
+    {kind:'task',value:makeTask('Garden supplies',{id:'supplies',tags:['garden']})},
+    {kind:'journal',value:makeJournal('2026-12-01',{id:'j:chapter',title:'Garden chapter',body:'Private garden text',tags:['garden'],bookOnly:true})},
+    {kind:'journal',value:makeJournal('2026-12-01',{id:'j:garden',title:'My garden',body:'Private text',tags:['garden']})},
+    {kind:'journal',value:makeJournal('2026-11-15',{id:'j:walk',title:'Garden walk',body:'Private text',tags:['walk']})}
+  ],()=>({home}));
   const el=selector=>page.locator(selector);
   const action=name=>el('[data-action="'+name+'"]:visible').first();
   const both=el('[data-action=search-scope][data-id=both]');
@@ -88,7 +85,14 @@ export default async page=>{
     await el('#search-in-'+home+' input[type=search]').first().fill('missing');
     await page.getByText(home==='journal'?'0 entries':'No matching tasks.',{exact:true}).first().waitFor();
     assert.equal(await el('[data-action=search-elsewhere]').count(),0);
-    if(home==='journal'){
+    if(home==='tasks'){
+      // Only the related search can match. Returning must wait for its own rows.
+      await el('#search-field').fill('garden supplies shopping');
+      const related=el('#search-related .task-body[data-id="supplies"]');
+      await related.click();
+      await el('#task-form [data-action=cancel]').click();
+      await el('#search-related .task-body[data-id="supplies"]:focus').waitFor();
+    }else{
       await el('#journal-query').fill('Private');
       await el('#journal-search-results [data-id="j:walk"]').waitFor();
       assert.equal(await el('#journal-search-results .journal-result').count(),2);

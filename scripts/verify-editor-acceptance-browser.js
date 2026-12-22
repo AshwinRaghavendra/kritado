@@ -1,11 +1,12 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
   const sample=new URL('./sample.html',page.url()).href;
-  await page.route('**/native.js',async route=>{
-    const js=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:js.replace('isAndroid=false','isAndroid=true').replace('switch(command){',
-      "switch(command){case 'pick':if(data.purpose==='backup')return {name:'Empty.json',content:btoa(JSON.stringify({format:'kritado',version:1,records:[]}))};return {name:'Receipt.txt',mime:'text/plain',content:btoa('Train fare')};")});
+  await browserBridge(page,'isAndroid',(command,data,next)=>{
+    if(command!=='pick')return next();
+    if(data.purpose==='backup')return {name:'Empty.json',content:btoa(JSON.stringify({format:'kritado',version:1,records:[]}))};
+    return {name:'Receipt.txt',mime:'text/plain',content:btoa('Train fare')};
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto(sample);

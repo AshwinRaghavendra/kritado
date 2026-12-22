@@ -3,6 +3,7 @@ import Darwin
 
 struct ShareInboxError: LocalizedError {
     let message: String
+    var retryable = false
     var errorDescription: String? { message }
 }
 
@@ -32,11 +33,14 @@ enum ShareInbox {
     static func openRegularFile(_ url: URL) throws -> (handle: FileHandle, size: Int) {
         guard url.isFileURL, !url.path.utf8.contains(0) else { throw ShareInboxError(message: "Choose a local file.") }
         let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { throw ShareInboxError(message: "Could not open the selected file.") }
+        guard descriptor >= 0 else {
+            throw ShareInboxError(message: "Could not open the selected file.", retryable: errno != ENOENT && errno != ELOOP)
+        }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_size > 0 else {
+        let status = fstat(descriptor, &info)
+        guard status == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_size > 0 else {
             Darwin.close(descriptor)
-            throw ShareInboxError(message: "Choose a regular file that isn’t empty.")
+            throw ShareInboxError(message: "Choose a regular file that isn’t empty.", retryable: status != 0)
         }
         return (FileHandle(fileDescriptor: descriptor, closeOnDealloc: true), Int(info.st_size))
     }
@@ -124,24 +128,45 @@ enum ShareInbox {
         let receipts = urls.filter { UUID(uuidString: $0.lastPathComponent)?.uuidString.lowercased() == $0.lastPathComponent }
             .map { (url: $0, created: (try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) }
             .sorted { ($0.created, $0.url.lastPathComponent) < ($1.created, $1.url.lastPathComponent) }
-        return receipts.prefix(16).map { receipt in
-            do {
-                let bytes = try readFile(receipt.url.appendingPathComponent("metadata.json"), limit: metadataLimit)
-                guard let fields = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                      fields["id"] as? String == receipt.url.lastPathComponent, fields["event"] as? String == "sharedContent" else {
-                    throw ShareInboxError(message: "The shared draft could not be read.")
-                }
-                return fields
-            } catch {
-                return ["event": "shareError", "message": error.localizedDescription]
+        return receipts.prefix(16).compactMap { recover(at: $0.url) }
+    }
+    static func recover(_ id: String) throws -> [String: Any]? {
+        recover(at: try path(id))
+    }
+    private static func recover(at url: URL) -> [String: Any]? {
+        let id = url.lastPathComponent
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                throw ShareInboxError(message: "Invalid shared item.")
             }
+            let bytes = try readFile(url.appendingPathComponent("metadata.json"), limit: metadataLimit)
+            guard let fields = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  fields["id"] as? String == id, fields["event"] as? String == "sharedContent",
+                  fields["file"] == nil || (fields["file"] as? [String: Any])?["id"] as? String == id else {
+                throw ShareInboxError(message: "Invalid shared item.")
+            }
+            return fields
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+        catch {
+            let locked = (error as? ShareInboxError)?.retryable ?? true
+            return ["event": "shareError", "id": id, "locked": locked,
+                    "message": locked ? "Unlock this device and retry the shared item." : "Could not recover this shared item."]
         }
+    }
+    static func discardUnreadable(_ id: String) throws {
+        guard let item = try recover(id) else { return }
+        guard item["event"] as? String == "shareError", item["locked"] as? Bool == false else {
+            throw ShareInboxError(message: "Retry the shared item before discarding it.")
+        }
+        try discard(id)
     }
     static func attachmentURL(_ id: String) throws -> URL {
         try path(id).appendingPathComponent("attachment")
     }
     static func discard(_ id: String) throws {
         let url = try path(id)
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { return }
     }
 }

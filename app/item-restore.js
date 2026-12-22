@@ -1,5 +1,5 @@
 import {$,escape,formError} from './ui.js';
-import {canParent} from './phase1.js';
+import {canParent,journalHistory,MAX_JOURNAL_BODY} from './phase1.js';
 import {checkedAttachment} from './sync-files.js';
 import {readPart,partChars,isStream} from './file-parts.js';
 
@@ -29,8 +29,11 @@ export async function recoverItem({kind,value},files,data,mode,readFile,native){
   if(mode==='restore'&&existing||mode==='replace'&&!existing)throw Error('This item changed. Review the available choices again.');
   const id=mode==='copy'?(kind==='journal'?'j:':'')+crypto.randomUUID():value.id;
   const item={...value,id,deleted:0},upsert=[];
+  // A peer can retire the original while offline. A copied journal must
+  // own new manifests, even when their content-addressed parts are identical.
+  const independent=kind==='journal'&&mode==='copy';
   const remap=new Map(),used=new Set(),byName=new Map();
-  for(const id of existing?mediaFileIds(existing):[]){
+  for(const id of existing&&!independent?mediaFileIds(existing):[]){
     const name=data.attachment.get(id)?.name;
     if(!byName.has(name))byName.set(name,[]);
     byName.get(name).push(id);
@@ -39,7 +42,7 @@ export async function recoverItem({kind,value},files,data,mode,readFile,native){
     if(!files.has(oldId))throw Error('An attachment is missing from this backup.');
     const source=files.get(oldId);
     const file=source.draftFile?source:checkedAttachment(source);
-    const candidates=new Set([oldId,...(byName.get(file.name)||[])]);
+    const candidates=independent?[]:new Set([oldId,...(byName.get(file.name)||[])]);
     for(const candidate of candidates){
       const meta=data.attachment.get(candidate);
       if(!meta||meta.name!==file.name||meta.mime!==file.mime||used.has(candidate))continue;
@@ -48,7 +51,7 @@ export async function recoverItem({kind,value},files,data,mode,readFile,native){
       }
     }
     if(remap.has(oldId))continue;
-    const fileId=data.attachment.has(oldId)?crypto.randomUUID():oldId;
+    const fileId=independent||data.attachment.has(oldId)?crypto.randomUUID():oldId;
     upsert.push({kind:'attachment',value:{...file,id:fileId}});remap.set(oldId,fileId);
   }
   if(value.attachments)item.attachments=value.attachments.map(id=>remap.get(id));
@@ -60,6 +63,8 @@ export async function recoverItem({kind,value},files,data,mode,readFile,native){
     item.body=remapBody(value);
     if(value.history)item.history=value.history.map(version=>({...version,body:remapBody(version),
       ...(version.attachments?{attachments:version.attachments.map(id=>remap.get(id))}:{})}));
+    if(item.body.length>MAX_JOURNAL_BODY||item.history&&journalHistory(item.history).length!==item.history.length)
+      throw Error('The recovered entry and its history exceed the journal length limit. Keep the original backup.');
   }
   if(kind==='task'){
     const list=data.list.get(item.listId);

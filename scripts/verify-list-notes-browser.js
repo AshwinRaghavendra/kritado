@@ -1,3 +1,4 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 function records({makeTask,makeJournal,dayKey,bookRecord}){
@@ -15,9 +16,7 @@ function records({makeTask,makeJournal,dayKey,bookRecord}){
 }
 
 export default async page=>{
-  const fixture="import {makeTask,makeJournal,dayKey} from './model.js';import {bookRecord} from './phase1.js';"+
-    records.toString()+";export const trialRecords=()=>records({makeTask,makeJournal,dayKey,bookRecord});";
-  await page.route('**/trial-workspace.js',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+  await seedWorkspace(page,records);
   await page.goto(new URL('./sample.html',page.url()).href);
   const el=s=>page.locator(s);
   const tap=s=>el(s).click();

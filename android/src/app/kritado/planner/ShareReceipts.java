@@ -53,15 +53,49 @@ final class ShareReceipts {
         Arrays.sort(files,java.util.Comparator.comparingLong(File::lastModified));
         return files;
     }
-    static synchronized JSONObject read(Context app,String id)throws Exception{
+    private static boolean locked(Context app){
+        return !app.getSystemService(android.os.UserManager.class).isUserUnlocked()
+            ||app.getSystemService(android.app.KeyguardManager.class).isDeviceLocked();
+    }
+    static JSONObject failure(String id,boolean locked)throws org.json.JSONException{
+        return new JSONObject().put("event","shareError").put("id",id).put("locked",locked)
+            .put("message",locked?"Unlock this device and retry the shared item.":"Could not recover this shared item.");
+    }
+    static synchronized JSONObject recover(Context app,String id)throws org.json.JSONException{
         File file=path(app,id);
-        if(!file.isFile())return null;
-        if(file.length()<28||file.length()>CAPACITY)throw new IOException("Invalid pending share.");
-        byte[] data=Files.readAllBytes(file.toPath());
-        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE,DeviceKey.aesGcm(KEY,false),new GCMParameterSpec(128,data,0,12));
-        cipher.updateAAD(id.getBytes(StandardCharsets.US_ASCII));
-        return new JSONObject(new String(cipher.doFinal(data,12,data.length-12),StandardCharsets.UTF_8));
+        if(locked(app))return failure(id,true);
+        if(Files.notExists(file.toPath()))return null;
+        try{
+            long length=Files.size(file.toPath());
+            if(length<28||length>CAPACITY)return failure(id,false);
+            byte[] data=Files.readAllBytes(file.toPath());
+            Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE,DeviceKey.aesGcm(KEY,false),new GCMParameterSpec(128,data,0,12));
+            cipher.updateAAD(id.getBytes(StandardCharsets.US_ASCII));
+            JSONObject event=new JSONObject(new String(cipher.doFinal(data,12,data.length-12),StandardCharsets.UTF_8));
+            if(!"sharedContent".equals(event.optString("event"))||!id.equals(event.optString("id"))
+                ||event.has("file")&&!id.equals(event.getJSONObject("file").optString("id")))return failure(id,false);
+            return event;
+        }catch(org.json.JSONException|javax.crypto.BadPaddingException|javax.crypto.IllegalBlockSizeException
+            |android.security.keystore.KeyPermanentlyInvalidatedException|DeviceKey.Missing invalid){
+            return failure(id,locked(app));
+        }catch(Exception unavailable){
+            // A storage or transient Keystore failure does not prove corruption.
+            return failure(id,true);
+        }
+    }
+    static void discardUnreadable(Context app,String id)throws Exception{
+        String drafts=LocalDrafts.read(app);
+        if(drafts!=null&&drafts.contains(id))throw new IOException("Review the saved draft before discarding this item.");
+        synchronized(ShareReceipts.class){
+            JSONObject event=recover(app,id);
+            if(event==null)return;
+            if(!"shareError".equals(event.optString("event"))||event.optBoolean("locked")||locked(app))
+                throw new IOException("Retry the shared item before discarding it.");
+            handled(app,id);
+        }
+        try{IncomingShare.discardFiles(app,id);}
+        catch(IOException|RuntimeException deferred){android.util.Log.w("Kritado","Shared file cleanup deferred.");}
     }
     static synchronized void handled(Context app,String id)throws IOException{
         Files.deleteIfExists(path(app,id).toPath());

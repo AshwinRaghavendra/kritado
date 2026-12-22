@@ -1,6 +1,6 @@
+import {seedWorkspace} from './browser-bridge.js';
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
-  const workspaceRoute='**/trial-workspace.js';
   const guide=page.locator('#feature-guide');
   const topic=id=>guide.locator('[data-lesson="'+id+'"]');
   const back=guide.locator('#guide-back');
@@ -10,7 +10,7 @@ export default async page=>{
   const rows=()=>page.evaluate(async()=>(await import('./native.js')).native('load'));
   const check=(value,message)=>{if(!value)throw Error(message);};
   const testedLessons=new Set();
-  await page.route(workspaceRoute,route=>route.fulfill({contentType:'text/javascript',body:'export const trialRecords=()=>[];'}));
+  const restoreSample=await seedWorkspace(page);
   try{
     await page.setViewportSize({width:320,height:720});
     for(const home of ['tasks','journal','both']){
@@ -85,6 +85,6 @@ export default async page=>{
     check(JSON.stringify(await rows())===JSON.stringify(before),'Reading settings tutorial changed data');
     return 'Passed first launch in all three workspaces, every browser lesson at 320px, search, focus, Back and Settings replay.';
   }finally{
-    await page.unroute(workspaceRoute);
+    await restoreSample();
   }
 }

@@ -1,18 +1,17 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
-  const fixture=`import {makeTask} from './model.js';
-    export function trialRecords(){
-      const task=(id,fields={})=>({kind:'task',value:makeTask(id,{id,listId:'work',section:'calls',...fields})});
-      return [{kind:'list',value:{id:'work',name:'Work',sort:'manual',sections:[
-        {id:'calls',name:'Calls & follow-ups'},{id:'later',name:'Later'},{id:'ideas',name:'Ideas'}]}},
-        {kind:'list',value:{id:'plain',name:'Other',sections:[]}},
-        task('client'),task('supplier'),task('team',{steps:[{text:'Check agenda',done:false}]}),
-        ...Array.from({length:4},(_,i)=>task('member'+i,{parentId:'team',section:i?'later':''})),
-        task('invoice',{section:'later'}),task('receipt',{section:'later'}),
-        task('closed',{completed:1}),task('deleted',{deleted:1}),task('skipped',{skipped:1})];
-    }`;
-  await page.route('**/trial-workspace.js',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+  await seedWorkspace(page,({makeTask})=>{
+    const task=(id,fields={})=>({kind:'task',value:makeTask(id,{id,listId:'work',section:'calls',...fields})});
+    return [{kind:'list',value:{id:'work',name:'Work',sort:'manual',sections:[
+      {id:'calls',name:'Calls & follow-ups'},{id:'later',name:'Later'},{id:'ideas',name:'Ideas'}]}},
+      {kind:'list',value:{id:'plain',name:'Other',sections:[]}},
+      task('client'),task('supplier'),task('team',{steps:[{text:'Check agenda',done:false}]}),
+      ...Array.from({length:4},(_,i)=>task('member'+i,{parentId:'team',section:i?'later':''})),
+      task('invoice',{section:'later'}),task('receipt',{section:'later'}),
+      task('closed',{completed:1}),task('deleted',{deleted:1}),task('skipped',{skipped:1})];
+  });
   await page.goto(new URL('./sample.html',page.url()).href);
   const loc=s=>page.locator(s),click=s=>loc(s).click();
   const list='#rail [data-action=scope][data-id=work]',toggle='#rail [data-action=toggle-sections][data-id=work]';

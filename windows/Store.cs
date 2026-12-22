@@ -35,6 +35,8 @@ namespace Kritado {
                 Query("PRAGMA secure_delete=ON");
                 Execute("PRAGMA temp_store=MEMORY");
                 Initialize();
+                // Per connection only. Never write widget eligibility or task text to a disk index.
+                Execute("CREATE TEMP TABLE widget_state(id TEXT PRIMARY KEY,state INTEGER NOT NULL)");
             }catch{
                 Native.sqlite3_close(db);
                 throw;
@@ -122,11 +124,11 @@ namespace Kritado {
         private Dictionary<string,object> DecodeRecord(string value){
             return Object(json.DeserializeObject(LocalProtection.Decrypt(value)));
         }
-        internal string ReadDrafts(){
+        internal string ReadDrafts(bool expire=true){
             lock(mutex){
                 var rows=Query("SELECT value FROM local_state WHERE name='drafts'");
                 string value=rows.Count==0?null:LocalProtection.Decrypt(rows[0][0]);
-                ExpireFileParts(value??"[]");
+                if(expire)ExpireFileParts(value??"[]");
                 return value;
             }
         }
@@ -214,8 +216,15 @@ namespace Kritado {
                 }catch{Execute("ROLLBACK");throw;}
             }
         }
-        internal HashSet<string> Commit(Dictionary<string,object> d,Action validateAssistant=null) {
-            var changed=Flag(d,"replace")?new HashSet<string>(Kinds):new HashSet<string>();
+        internal sealed class CommitResult {
+            internal readonly HashSet<string> Changed=new HashSet<string>();
+            internal long? SyncRevision;
+            internal bool WidgetChanged;
+        }
+        internal CommitResult Commit(Dictionary<string,object> d,Action validateAssistant=null,Func<Dictionary<string,object>,bool> currentWidget=null) {
+            var result=new CommitResult();
+            var changed=result.Changed;
+            if(Flag(d,"replace"))changed.UnionWith(Kinds);
             var upserts=(IList)d["upsert"];var drops=(IList)d["drop"];
             if(upserts.Count>100000||drops.Count>100000)throw new ArgumentException("Too many records.");
             lock(mutex) {
@@ -230,6 +239,7 @@ namespace Kritado {
                     if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect cloud sync before replacing this workspace.");
                     if(Flag(d,"replace")){
                         Execute("DELETE FROM attachment_files WHERE owner IS NOT NULL");
+                        Execute("DELETE FROM widget_state");
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
                         Execute("DELETE FROM reminder_completions");
                         Execute("DELETE FROM journal_pins");
@@ -245,11 +255,15 @@ namespace Kritado {
                             if(type=="attachment")Execute("DELETE FROM attachment_files WHERE owner=?",key);
                             if(type=="journal")UnpinJournal(key);
                             if(type=="task"){
+                                Execute("DELETE FROM widget_state WHERE id=?",key);
                                 Execute("DELETE FROM alarms WHERE taskId=?",key);
                                 Execute("DELETE FROM reminder_completions WHERE taskId=?",key);
                             }
+                            if(type=="settings")result.WidgetChanged=true;
                         }
                     }
+                    Dictionary<string,object> widgetAction=null;
+                    using(var status=new Statement(this,"INSERT OR REPLACE INTO widget_state VALUES(?,?)"))
                     using(var save = new Statement(this,"INSERT OR REPLACE INTO records(kind,id,payload,content,reminder,contentSize) VALUES(?,?,?,?,?,?)")) {
                         foreach(object item in upserts) {
                             var row=Object(item);var val=Object(row["value"]);
@@ -257,8 +271,15 @@ namespace Kritado {
                             // Sync may have replaced the occurrence since the web view read the queue.
                             if(Flag(row,"fromReminder")&&(kind!="task"||Number(val,"completed")==0||PendingCompletion()!=id))
                                 throw new ArgumentException("This task changed outside the reminder. Review the current task.");
+                            if(row.ContainsKey("fromWidget")){
+                                if(widgetAction!=null||kind!="task"||Flag(d,"replace")||Number(val,"completed")==0)
+                                    throw new ArgumentException("Invalid widget action.");
+                                widgetAction=Object(row["fromWidget"]);
+                                if(!CurrentWidgetTask(id,widgetAction))throw new ArgumentException("This task changed. Review the current widget.");
+                            }
                             changed.Add(kind);
                             if(kind=="task")val.Remove("location");
+                            if(kind=="settings"&&id=="preferences"&&WidgetPreferencesChanged(val))result.WidgetChanged=true;
                             if(kind=="journal"&&HideFromWidgets(val))UnpinJournal(id);
                             string content=null,reminder=null;
                             long contentSize=0;
@@ -270,20 +291,29 @@ namespace Kritado {
                                 DateTime.TryParseExact(stamp,"yyyy-MM-dd'T'HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out unused))reminder=stamp;
                             save.Run(kind,id,LocalProtection.Encrypt(payload),LocalProtection.Encrypt(content),reminder,
                                 contentSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                            if(kind=="task")IndexAlarms(id,val);
+                            if(kind=="task"){
+                                IndexAlarms(id,val);
+                                status.Run(id,WidgetState(val));
+                            }
                         }
                     }
                     if(Flag(d,"replace")){
                         WriteDrafts(d.ContainsKey("drafts")?Read(d,"drafts"):"[]");
                         Execute("DELETE FROM draft_files");
                     }
-                    if(txn!=null)SyncUpdate(txn);
+                    result.WidgetChanged|=changed.Contains("task")||changed.Contains("list");
+                    if(txn!=null){
+                        SyncUpdate(txn);
+                        result.SyncRevision=Int64.Parse(Query("SELECT rev FROM sync_control")[0][0],System.Globalization.CultureInfo.InvariantCulture);
+                    }
                     if(!Flag(d,"replace")&&d.ContainsKey("assistantState"))WriteAssistantState(Read(d,"assistantState"));
                     if(validateAssistant!=null)validateAssistant();
+                    if(widgetAction!=null&&(currentWidget==null||!currentWidget(widgetAction)))
+                        throw new ArgumentException("The widget changed. Review the current widget.");
                     Execute("COMMIT");
                 } catch { Execute("ROLLBACK");throw; }
             }
-            return changed;
+            return result;
         }
         internal List<object> Load(bool withContent) {
             lock(mutex) {
@@ -412,9 +442,21 @@ namespace Kritado {
                 return rows.Count>0?Read(DecodeRecord(rows[0][0]),"fontFamily"):"";
             }
         }
-        private List<WidgetSource> WidgetSources(Dictionary<string,string> lists){
+        private Dictionary<string,object> WidgetPreferences(){
             var settings=Query("SELECT payload FROM records WHERE kind='settings' AND id='preferences'");
-            var preferences=settings.Count>0?DecodeRecord(settings[0][0]):new Dictionary<string,object>();
+            return settings.Count>0?DecodeRecord(settings[0][0]):new Dictionary<string,object>();
+        }
+        private bool WidgetPreferencesChanged(Dictionary<string,object> next){
+            var old=WidgetPreferences();
+            object a,b;
+            old.TryGetValue("filters",out a);
+            next.TryGetValue("filters",out b);
+            return Read(old,"carry")!=Read(next,"carry")||json.Serialize(a)!=json.Serialize(b);
+        }
+        private List<WidgetSource> WidgetSources(Dictionary<string,string> lists){
+            foreach(var row in Query("SELECT id,payload FROM records WHERE kind='list' ORDER BY id"))
+                lists[row[0]]=Read(DecodeRecord(row[1]),"name");
+            var preferences=WidgetPreferences();
             var sources=new List<WidgetSource>{new WidgetSource("today","Today",carryPlans:Read(preferences,"carry")!="hide")};
             foreach(var entry in lists)sources.Add(new WidgetSource("list/"+entry.Key,"List · "+entry.Value,entry.Key));
             object raw;
@@ -430,14 +472,29 @@ namespace Kritado {
             }
             return sources;
         }
+        private static string WidgetState(Dictionary<string,object> task){
+            return Number(task,"deleted")!=0||Number(task,"skipped")!=0?"-1":Number(task,"completed")!=0?"1":"0";
+        }
+        // Re-read the current task and filter inside the write transaction. The page may have
+        // been waiting on a sync, a list move, a deadline or a workspace replacement.
+        private bool CurrentWidgetTask(string id,Dictionary<string,object> action){
+            if(Read(action,"id")!=id)return false;
+            var rows=Query("SELECT payload FROM records WHERE kind='task' AND id=?",id);
+            if(rows.Count==0)return false;
+            var task=DecodeRecord(rows[0][0]);
+            if(!Open(task)||Number(task,"created")!=Number(action,"created"))return false;
+            var lists=new Dictionary<string,string>();
+            var source=WidgetSources(lists).Find(option=>option.Key==Read(action,"source"));
+            var now=DateTime.Now;
+            string minute=Minute(now);
+            return source!=null&&source.Matches(task,lists,minute.Substring(0,10),minute.Substring(11),
+                Minute(now.AddDays(7)).Substring(0,10),false,Flag(action,"showOverdue"));
+        }
         internal WidgetData WidgetTasks(string sourceKey,bool showOverdue=true,Func<bool> cancelled=null) {
             var lists=new Dictionary<string,string>();
             List<WidgetSource> sources;
             lock(mutex) {
                 if(disposed)throw new IOException("The workspace has closed.");
-                foreach(var row in Query("SELECT id,payload FROM records WHERE kind='list' ORDER BY id")){
-                    lists[row[0]]=Read(DecodeRecord(row[1]),"name");
-                }
                 sources=WidgetSources(lists);
             }
             var source=sources.Find(option=>option.Key==sourceKey);
@@ -456,14 +513,19 @@ namespace Kritado {
                 List<string[]> rows;
                 lock(mutex){
                     if(disposed||cancelled!=null&&cancelled())return result;
-                    rows=Query("SELECT id,payload FROM records WHERE kind='task' AND id>? ORDER BY id LIMIT 64",last);
+                    rows=Query(@"SELECT r.id,r.payload,w.state FROM records r LEFT JOIN widget_state w ON w.id=r.id
+                        WHERE r.kind='task' AND r.id>? AND (w.state IS NULL OR w.state BETWEEN ? AND ?)
+                        ORDER BY r.id LIMIT 64",last,source.IncludesOpen?"0":"1",source.IncludesDone?"1":"0");
                 }
                 if(rows.Count==0)break;
+                var uncached=new List<string[]>();
                 foreach(var row in rows){
                     last=row[0];
                     var task=Object(reader.DeserializeObject(LocalProtection.Decrypt(row[1])));
-                    if(Number(task,"deleted")!=0||Number(task,"skipped")!=0)continue;
-                    bool done=Number(task,"completed")!=0;
+                    string state=row[2]??WidgetState(task);
+                    if(row[2]==null)uncached.Add(new[]{last,state});
+                    if(state=="-1")continue;
+                    bool done=state=="1";
                     if(!source.Matches(task,lists,today,time,nextWeek,done,showOverdue))continue;
                     var item=new Reminder{Id=Read(task,"id"),Title=Read(task,"title"),Completed=done,Priority=Flag(task,"priority"),
                         Due=Read(task,"due"),DueTime=Read(task,"dueTime"),Created=Number(task,"created"),Picked=source.Key=="today"&&Read(task,"dailySelection")==today};
@@ -471,6 +533,12 @@ namespace Kritado {
                     if(index<0&&tasks.Count<rowLimit)tasks.Add(item);
                     else if(index>=0)tasks.Insert(index,item);
                     if(tasks.Count>rowLimit)tasks.RemoveAt(rowLimit);
+                }
+                // A write during decryption installs the newer state first. Never replace it.
+                if(uncached.Count>0)lock(mutex){
+                    if(disposed||cancelled!=null&&cancelled())return result;
+                    using(var insert=new Statement(this,"INSERT OR IGNORE INTO widget_state VALUES(?,?)"))
+                        foreach(var entry in uncached)insert.Run(entry);
                 }
             }
             // A visible deadline becomes overdue at the start of the following minute.
@@ -624,13 +692,22 @@ namespace Kritado {
             if(rc!=0)throw new IOException("Local storage could not complete the operation (SQLite "+rc+").");
         }
         private bool disposed;
-        public void Dispose(){lock(mutex){disposed=true;Native.sqlite3_close(db);}}
+        public void Dispose(){
+            lock(mutex){
+                if(disposed)return;
+                disposed=true;
+                Native.sqlite3_close(db);
+            }
+        }
 
         private sealed class Statement : IDisposable {
             private readonly Store owner;private readonly IntPtr statement;
             internal Statement(Store owner,string sql){
                 this.owner=owner;IntPtr s;
-                owner.Check(Native.sqlite3_prepare_v2(owner.db,Utf8(sql),-1,out s,IntPtr.Zero));statement=s;
+                lock(owner.mutex){
+                    if(owner.disposed)throw new ObjectDisposedException("Workspace");
+                    owner.Check(Native.sqlite3_prepare_v2(owner.db,Utf8(sql),-1,out s,IntPtr.Zero));statement=s;
+                }
             }
             private void Bind(string[] values){
                 Native.sqlite3_reset(statement);

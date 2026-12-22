@@ -44,11 +44,24 @@ export default async page=>{
   await el('#search-field').fill('garden');
   await tap('#search-filters summary');
   await el('#filter-form [name=filterStatus]').selectOption('open');
-  await tap('#search-results .task-body');
-  await tap('#task-form [data-action=cancel]');
+  const result=el('#search-results .task-body').first();
+  const opened=await result.getAttribute('data-id');
+  await result.click();
+  // Force the search to yield between batches, even on a fast CI machine.
+  await page.evaluate(()=>{
+    let tick=performance.now();
+    performance.now=()=>tick+=10;
+  });
+  try{
+    await tap('#task-form [data-action=cancel]');
+    const focused=el('#search-results .task-body:focus');
+    await focused.waitFor();
+    assert.equal(await focused.getAttribute('data-id'),opened);
+  }finally{
+    await page.evaluate(()=>{delete performance.now;});
+  }
   assert.equal(await el('#search-field').inputValue(),'garden');
   assert.equal(await el('#filter-form [name=filterStatus]').inputValue(),'open');
-  assert(await el('#search-results .task-body:focus').isVisible());
   await tap('#filter-form .clear-search');
   assert.equal(await el('#filter-form [name=filterStatus]').inputValue(),'all');
   assert.equal(await el('#search-field').inputValue(),'garden');

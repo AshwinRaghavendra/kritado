@@ -181,6 +181,9 @@ final class IncomingShare {
     }
     static void discard(Context app,String id) throws IOException {
         ShareReceipts.handled(app,id);
+        discardFiles(app,id);
+    }
+    static void discardFiles(Context app,String id) throws IOException {
         AttachmentParts.discard(app,id);
         java.nio.file.Files.deleteIfExists(file(app,id).toPath());
     }

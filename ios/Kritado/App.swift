@@ -26,14 +26,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         }
     }
 
-    #if targetEnvironment(macCatalyst)
     func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) {
-        MacBridge.shared.cancel()
+        AssistantBridge.shared.suspend()
+        for scene in application.connectedScenes {
+            ((scene.delegate as? SceneDelegate)?.window?.rootViewController as? HostController)?.closePDF()
+        }
     }
-    #endif
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
         for scene in application.connectedScenes {
             (scene.delegate as? SceneDelegate)?.openPendingSticky()
+            ((scene.delegate as? SceneDelegate)?.window?.rootViewController as? HostController)?.resumeProtectedData()
         }
         if (try? StickyPreview.file()) != nil {
             WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind)
@@ -71,16 +73,32 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.deliverLaunch(["event": "showJournalEntry", "id": id])
         return true
     }
-    #if targetEnvironment(macCatalyst)
-    func sceneDidEnterBackground(_ scene: UIScene) { MacBridge.shared.cancel() }
-    func sceneDidDisconnect(_ scene: UIScene) { MacBridge.shared.cancel() }
-    #else
-    func sceneWillResignActive(_ scene: UIScene) { AssistantBridge.shared.cancel() }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        (window?.rootViewController as? HostController)?.closePDF()
+        #if targetEnvironment(macCatalyst)
+        MacBridge.shared.cancel()
+        #endif
+    }
+    func sceneDidDisconnect(_ scene: UIScene) { sceneDidEnterBackground(scene) }
+    #if !targetEnvironment(macCatalyst)
+    private let privacyCover = UIView()
+    func sceneWillResignActive(_ scene: UIScene) {
+        if let window {
+            privacyCover.frame = window.bounds
+            privacyCover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            privacyCover.backgroundColor = .systemBackground
+            window.addSubview(privacyCover)
+        }
+        AssistantBridge.shared.cancel()
+    }
     #endif
     func sceneDidBecomeActive(_ scene: UIScene) {
+        #if !targetEnvironment(macCatalyst)
+        privacyCover.removeFromSuperview()
+        #endif
         (window?.rootViewController as? HostController)?.refreshReminders()
         if let host = window?.rootViewController as? HostController, host.webReady {
-            host.drainShares()
+            host.resumeProtectedData()
             host.deliverLaunch(["event": "resumed"])
         }
     }
@@ -176,10 +194,87 @@ private final class WorkspaceBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
+private final class PDFPreview {
+    private static let queue = DispatchQueue(label: "Kritado.pdfPreview", qos: .userInitiated)
+    let id: String
+    let session: String?
+    private let source: Task<PDFSource, Error>
+    private let lock = NSLock()
+    private var closed = false
+    private var pdf: PDFDocument? // Only accessed on the serial renderer queue.
+
+    init(id: String, session: String?, workspace: Workspace) {
+        self.id = id
+        self.session = session
+        source = Task { try await workspace.pdfSource(id: id) }
+    }
+
+    func close() {
+        lock.withLock { closed = true }
+        source.cancel()
+    }
+
+    func page(_ page: Int, edge: Int) async throws -> [String: Any] {
+        let original = try await source.value
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async {
+                continuation.resume(with: Result {
+                    guard !self.lock.withLock({ self.closed }) else { throw CancellationError() }
+                    return try self.render(original, page: page, edge: edge)
+                })
+            }
+        }
+    }
+
+    private func render(_ original: PDFSource, page: Int, edge: Int) throws -> [String: Any] {
+        if pdf == nil {
+            pdf = original.file.flatMap { PDFDocument(url: $0) } ?? original.data.flatMap { PDFDocument(data: $0) }
+        }
+        guard let pdf, !pdf.isLocked, page < pdf.pageCount, let sheet = pdf.page(at: page) else {
+            throw HostError(message: "This PDF page could not be opened.")
+        }
+        let size = sheet.bounds(for: .cropBox).size
+        guard size.width.isFinite, size.height.isFinite, min(size.width,size.height) > 0 else {
+            throw HostError(message: "Invalid PDF page size.")
+        }
+        let scale = CGFloat(edge) / max(size.width,size.height)
+        let target = CGSize(width: max(1,size.width*scale), height: max(1,size.height*scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: target, format: format).image { context in
+            UIColor.white.setFill(); context.fill(CGRect(origin: .zero, size: target))
+            let cg = context.cgContext
+            cg.translateBy(x: 0, y: target.height); cg.scaleBy(x: 1, y: -1)
+            if let ref = sheet.pageRef {
+                cg.concatenate(ref.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: target), rotate: 0, preserveAspectRatio: true))
+                cg.drawPDFPage(ref)
+            }
+        }
+        guard let result = image.jpegData(compressionQuality: 0.88)?.base64EncodedString() else {
+            throw HostError(message: "Cannot preview this PDF.")
+        }
+        return ["pages": pdf.pageCount, "image": result]
+    }
+}
+
 final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private static let logger = Logger(subsystem: "app.kritado.planner", category: "WebView")
     private static let workspaceURL = URL(string: "kritado://app/index.html")!
-    private static let pdfQueue = DispatchQueue(label: "Kritado.pdfPreview", qos: .userInitiated)
+    private var previewPDF: PDFPreview?
+    private var pdfThumbnails = [ObjectIdentifier: PDFPreview]()
+    private var pdfGeneration = UUID()
+    func closePDF(session: String? = nil) {
+        if let session {
+            guard previewPDF?.session == session else { return }
+        } else {
+            pdfGeneration = UUID()
+            for thumbnail in pdfThumbnails.values { thumbnail.close() }
+            pdfThumbnails.removeAll()
+        }
+        previewPDF?.close()
+        previewPDF = nil
+    }
     private static let recoveryQueue = DispatchQueue(label: "Kritado.recovery", qos: .utility)
     private var web: WKWebView!
     private var loadFailure: UIStackView?
@@ -190,6 +285,84 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private lazy var reminders = Reminders(workspace: workspace)
     private(set) var webReady = false
     private var pendingLaunch: [String: Any]?
+    private struct Request {
+        let document: UUID
+        let number: Int
+    }
+    private var document = UUID()
+    private var draining = false
+    private var drainAgain = false
+    private var inboxRevision = UUID()
+    private var cancelPanel: (() -> Void)?
+
+    // The next document can start its request counter at one even if a
+    // callback from the terminated WebKit process is still in flight.
+    private func invalidateDocument() {
+        document = UUID()
+        webReady = false
+        cancelPanel?()
+        integrations.invalidate()
+        integrations = Integrations(owner: self, workspace: workspace)
+        microsoft.cancel()
+        microsoft = MicrosoftConnection(owner: self)
+        closePDF()
+        #if targetEnvironment(macCatalyst)
+        MacBridge.shared.cancel()
+        #else
+        AssistantBridge.shared.cancel()
+        #endif
+    }
+
+    private func assistantSettings(for generation: UUID) async throws -> String? {
+        let bridge = AssistantBridge.shared
+        do {
+            let state = try await workspace.perform { try $0.readAssistantState() }
+            guard generation == document else { throw CancellationError() }
+            guard UIApplication.shared.isProtectedDataAvailable else {
+                throw HostError(message: "Unlock this device to use assistant access.")
+            }
+            bridge.activate(state)
+            guard !bridge.suspended else { throw HostError(message: "The saved assistant settings are invalid.") }
+            return state
+        } catch {
+            if generation == document && !bridge.suspended { bridge.suspend() }
+            throw error
+        }
+    }
+
+    func resumeProtectedData() {
+        guard webReady, UIApplication.shared.isProtectedDataAvailable, view.window?.windowScene?.activationState != .background else { return }
+        if AssistantBridge.shared.needsRefresh {
+            let generation = document
+            Task { _ = try? await assistantSettings(for: generation) }
+        }
+        drainShares()
+    }
+
+    private func drainShares() {
+        guard webReady, UIApplication.shared.isProtectedDataAvailable else { return }
+        guard !draining else { drainAgain = true; return }
+        draining = true
+        let generation = document
+        let revision = inboxRevision
+        Task {
+            defer {
+                draining = false
+                if drainAgain { drainAgain = false; drainShares() }
+            }
+            do {
+                let items = try await Task.detached { try ShareInbox.pending() }.value
+                guard generation == document, webReady, UIApplication.shared.isProtectedDataAvailable else { return }
+                // A discard can finish while the old directory snapshot is being read.
+                guard revision == inboxRevision else { drainAgain = true; return }
+                for item in items { deliverLaunch(item) }
+            } catch {
+                if generation == document && webReady {
+                    deliverLaunch(["event":"shareError","message":"Could not check shared items. Unlock this device and reopen Kritado."])
+                }
+            }
+        }
+    }
 
     func deliverLaunch(_ event: [String: Any]) {
         guard webReady else { pendingLaunch = event; return }
@@ -253,6 +426,10 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         web.load(URLRequest(url: Self.workspaceURL))
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        invalidateDocument()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loadFailure?.removeFromSuperview()
         loadFailure = nil
@@ -275,7 +452,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func showLoadFailure(_ error: Error) {
         let failure = error as NSError
         guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
-        webReady = false
+        invalidateDocument()
         Self.logger.error("Workspace page failed to load: \(failure.domain, privacy: .public) (\(failure.code))")
         guard loadFailure == nil else { return }
         let message = UILabel()
@@ -314,10 +491,19 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
               message.frameInfo.securityOrigin.protocol == "kritado", message.frameInfo.securityOrigin.host == "app",
               let body = message.body as? [String: Any], let id = body["id"] as? Int, let command = body["command"] as? String else { return }
         let data = body["data"] as? [String: Any] ?? [:]
-        Task { await handle(command, id: id, data: data) }
+        let request = Request(document: document, number: id)
+        let generation = pdfGeneration
+        Task {
+            if command == "pdfPage", generation != pdfGeneration {
+                reply(request, error: "PDF preview closed.")
+                return
+            }
+            await handle(command, id: request, data: data)
+        }
     }
 
-    private func handle(_ command: String, id: Int, data: [String: Any]) async {
+    private func handle(_ command: String, id: Request, data: [String: Any]) async {
+        guard id.document == document else { return }
         do {
             if command == "oneDriveCapability" || command == "microsoftTodoCapability" {
                 reply(id, value: true)
@@ -370,8 +556,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 value = try await workspace.perform { try $0.setStickyNote(id: noteID, enabled: enabled) }
             case "assistantInfo":
-                let state = try await workspace.perform { try $0.readAssistantState() }
-                AssistantBridge.shared.activate(state)
+                let state = try await assistantSettings(for: id.document)
                 #if targetEnvironment(macCatalyst)
                 value = MacBridge.shared.info(state)
                 #else
@@ -396,13 +581,16 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 value = true
             case "commit":
                 let ticket = try AssistantBridge.shared.authorize(data)
-                let refresh = try await workspace.perform { store in
+                if data["replace"] as? Bool == true { closePDF() }
+                let revision = try await workspace.perform { store in
                     try store.commit(data, assistant: ticket)
-                    return Store.affectsReminders(data)
                 }
                 if data["replace"] as? Bool == true { AssistantBridge.shared.activate(nil) }
-                if refresh { reminders.schedule(replacing: data["replace"] as? Bool == true) }
-                value = true
+                if previewPDF != nil || !pdfThumbnails.isEmpty, data["replace"] as? Bool == true || ["upsert","drop"].contains(where: { key in
+                    (data[key] as? [[String: Any]] ?? []).contains { $0["kind"] as? String == "attachment" }
+                }) { closePDF() }
+                if Store.affectsReminders(data) { reminders.schedule(replacing: data["replace"] as? Bool == true) }
+                if let revision { value = ["rev": revision] } else { value = true }
             case "archiveBegin", "archivePart", "archiveEnd":
                 value = try await archive.run(command, data)
             case "backupSeal", "backupOpen":
@@ -460,8 +648,8 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 guard let drafts = data["drafts"] as? String else { throw HostError(message: "Invalid drafts.") }
                 try await workspace.perform { try $0.writeDrafts(drafts) }; value = true
             case "ready":
-                let settings = try? await workspace.perform { try $0.readAssistantState() }
-                AssistantBridge.shared.activate(settings)
+                _ = try? await assistantSettings(for: id.document)
+                guard id.document == document else { return }
                 webReady = true
                 value = pendingLaunch as Any? ?? NSNull()
                 pendingLaunch = nil
@@ -471,7 +659,9 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 Task {
                     do { reply(id, value: try await ICloud.perform(action, data)) }
                     catch {
-                        reply(id, value: ["failure": ICloud.message(error), "invalidObject": error is ICloud.ObjectError, "retryAfter": (error as? CKError)?.retryAfterSeconds ?? 0])
+                        reply(id, value: ["failure": ICloud.message(error), "invalidObject": error is ICloud.ObjectError,
+                                          "quotaExceeded": (error as? CKError)?.code == .quotaExceeded,
+                                          "retryAfter": (error as? CKError)?.retryAfterSeconds ?? 0])
                     }
                 }
                 return
@@ -510,44 +700,39 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let file = try await workspace.previewFile(id: key, draft: data["draft"] as? Bool == true)
                 defer { try? FileManager.default.removeItem(at: file) }
                 value = try await CaptureReader.shared.preview(file, edge: edge)
+            case "pdfClose":
+                if let session = data["session"] as? String { closePDF(session: session) }
+                value = true
             case "pdfPage":
                 let fileID = data["id"] as? String ?? ""
-                guard let page = data["page"] as? Int, page >= 0,
+                let session = data["session"] as? String
+                guard UIApplication.shared.isProtectedDataAvailable, view.window?.windowScene?.activationState != .background,
+                      session == nil || UUID(uuidString: session ?? "") != nil, let page = data["page"] as? Int, page >= 0,
                       let edge = data["edge"] as? Int, (64...1600).contains(edge) else {
+                    if let session { closePDF(session: session) }
                     throw HostError(message: "Invalid PDF page request.")
                 }
-                let source = try await workspace.pdfSource(id: fileID)
-                Self.pdfQueue.async {
-                    defer { if let file = source.file { try? FileManager.default.removeItem(at: file) } }
-                    guard let pdf = source.file.flatMap({ PDFDocument(url: $0) }) ?? source.data.flatMap({ PDFDocument(data: $0) }),
-                          !pdf.isLocked, page < pdf.pageCount, let sheet = pdf.page(at: page) else {
-                        DispatchQueue.main.async { self.reply(id, error: "This PDF page could not be opened.") }; return
-                    }
-                    let size = sheet.bounds(for: .cropBox).size
-                    guard size.width.isFinite, size.height.isFinite, min(size.width,size.height) > 0 else {
-                        DispatchQueue.main.async { self.reply(id, error: "Invalid PDF page size.") }; return
-                    }
-                    let scale = CGFloat(edge) / max(size.width,size.height)
-                    let target = CGSize(width: max(1,size.width*scale), height: max(1,size.height*scale))
-                    let format = UIGraphicsImageRendererFormat()
-                    format.scale = 1
-                    format.opaque = true
-                    let image = UIGraphicsImageRenderer(size: target, format: format).image { context in
-                        UIColor.white.setFill(); context.fill(CGRect(origin: .zero, size: target))
-                        let cg = context.cgContext
-                        cg.translateBy(x: 0, y: target.height); cg.scaleBy(x: 1, y: -1)
-                        if let ref = sheet.pageRef {
-                            cg.concatenate(ref.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: target), rotate: 0, preserveAspectRatio: true))
-                            cg.drawPDFPage(ref)
-                        }
-                    }
-                    let result = image.jpegData(compressionQuality: 0.88)?.base64EncodedString()
-                    DispatchQueue.main.async {
-                        if let result { self.reply(id,value: ["pages":pdf.pageCount,"image":result]) }
-                        else { self.reply(id,error:"Cannot preview this PDF.") }
-                    }
+                let preview: PDFPreview
+                if let current = previewPDF, current.id == fileID, current.session == session {
+                    preview = current
+                } else {
+                    preview = PDFPreview(id: fileID, session: session, workspace: workspace)
+                    if session != nil {
+                        previewPDF?.close()
+                        previewPDF = preview
+                    } else { pdfThumbnails[ObjectIdentifier(preview)] = preview }
                 }
-                return
+                defer { pdfThumbnails.removeValue(forKey: ObjectIdentifier(preview)) }
+                do {
+                    value = try await preview.page(page, edge: edge)
+                    guard previewPDF === preview || pdfThumbnails[ObjectIdentifier(preview)] === preview,
+                          UIApplication.shared.isProtectedDataAvailable, view.window?.windowScene?.activationState != .background else {
+                        throw CancellationError()
+                    }
+                } catch {
+                    if previewPDF === preview { closePDF(session: session) }
+                    throw error
+                }
             case "attachmentSize": value = try await workspace.perform { try $0.attachmentSize() }
             case "appearance":
                 if let background = data["background"] as? String { applyAppearance(background, dark: data["dark"] as? Bool == true) }
@@ -588,7 +773,29 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let url = try ShareInbox.attachmentURL(data["id"] as? String ?? "")
                 let file = try await workspace.importFile(ShareInbox.openRegularFile(url), purpose: "attachment", limit: ShareInbox.fileLimit)
                 if let content = file["content"] as? String { value = content } else { value = file }
-            case "discardShared": try ShareInbox.discard(data["id"] as? String ?? ""); value = true
+            case "retryShared", "discardSharedReceipt":
+                guard let receipt = data["id"] as? String else { throw HostError(message: "Invalid shared item.") }
+                guard UIApplication.shared.isProtectedDataAvailable else {
+                    throw HostError(message: "Unlock this device to retry the shared item.")
+                }
+                if command == "retryShared" {
+                    let event = try await Task.detached { try ShareInbox.recover(receipt) }.value
+                    value = event as Any? ?? NSNull()
+                } else {
+                    try await workspace.perform { store in
+                        guard (try store.readDrafts() as? String)?.contains(receipt) != true else {
+                            throw HostError(message: "Review the saved draft before discarding this item.")
+                        }
+                        try ShareInbox.discardUnreadable(receipt)
+                    }
+                    inboxRevision = UUID()
+                    value = true
+                }
+            case "discardShared":
+                let receipt = data["id"] as? String ?? ""
+                try await Task.detached { try ShareInbox.discard(receipt) }.value
+                inboxRevision = UUID()
+                value = true
             case "printChecklist":
                 try integrations.printPage(web, journal: data["journal"] as? Bool == true)
                 value = true
@@ -610,24 +817,35 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         setNeedsStatusBarAppearanceUpdate()
     }
 
+    private func presentPanel<T>(_ alert: UIAlertController, button: String, cancel: T,
+                                 accept: @escaping () -> T, completion: @escaping (T) -> Void) {
+        var pending = true
+        let finish: (T) -> Void = { [weak self] value in
+            guard pending else { return }
+            pending = false
+            self?.cancelPanel = nil
+            completion(value)
+        }
+        cancelPanel = { [weak alert] in alert?.dismiss(animated: false); finish(cancel) }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in finish(cancel) })
+        alert.addAction(UIAlertAction(title: button, style: .default) { _ in finish(accept()) })
+        present(alert, animated: true)
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         guard frame.isMainFrame, presentedViewController == nil else { completionHandler(false); return }
         let alert = UIAlertController(title: "Kritado", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: "Continue", style: .default) { _ in completionHandler(true) })
-        present(alert, animated: true)
+        presentPanel(alert, button: "Continue", cancel: false, accept: { true }, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
         guard frame.isMainFrame, presentedViewController == nil else { completionHandler(nil); return }
         let alert = UIAlertController(title: prompt, message: nil, preferredStyle: .alert)
         alert.addTextField { $0.text = defaultText }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in completionHandler(alert?.textFields?.first?.text) })
-        present(alert, animated: true)
+        presentPanel(alert, button: "OK", cancel: nil, accept: { [weak alert] in alert?.textFields?.first?.text }, completion: completionHandler)
     }
 
-    private func response(_ id: Int) -> Integrations.Reply {
+    private func response(_ id: Request) -> Integrations.Reply {
         { [weak self] result in
             switch result {
             case .success(let value): self?.reply(id, value: value)
@@ -636,8 +854,9 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
-    private func reply(_ id: Int, value: Any = NSNull(), error: String? = nil) {
-        var payload: [String: Any] = ["id": id, "ok": error == nil, "value": value]
+    private func reply(_ id: Request, value: Any = NSNull(), error: String? = nil) {
+        guard id.document == document else { return }
+        var payload: [String: Any] = ["id": id.number, "ok": error == nil, "value": value]
         if let error { payload["error"] = error }
         web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('kritado-ios-reply', {detail: reply}))", arguments: ["reply": payload], in: nil, in: .page, completionHandler: nil)
     }

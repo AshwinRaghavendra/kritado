@@ -1,6 +1,6 @@
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
-  const workspaceRoute='**/trial-workspace.js';
   const sheet=page.locator('#sheet'),font=sheet.locator('#preference-fontFamily');
   const settings=()=>page.locator('[data-action=settings]:visible').first().click();
   const panel=name=>sheet.locator('.settings-section[data-panel="'+name+'"]>summary').click();
@@ -30,7 +30,7 @@ export default async page=>{
     }
     await settingsIndex();
   }
-  await page.route(workspaceRoute,route=>route.fulfill({contentType:'text/javascript',body:'export const trialRecords=()=>[];'}));
+  const restoreSample=await seedWorkspace(page);
   try{
     await page.setViewportSize({width:320,height:720});
     await page.goto(sample);
@@ -142,10 +142,7 @@ export default async page=>{
     check(await sheet.getByText(/Install Kritado to sync across devices/).isVisible(),'Demo did not explain how to sync');
     check(await sheet.locator('[data-action=sync-connect]').count()===0,'Sample must not offer sign-in');
     // Repeat with an installed host so the real settings and their explanations stay covered.
-    await page.route('**/native.js',async route=>{
-      const js=await (await route.fetch()).text();
-      await route.fulfill({contentType:'text/javascript',body:js.replace('isAndroid=false','isAndroid=true')});
-    });
+    await browserBridge(page,'isAndroid');
     await page.reload();
     await sheet.locator('[data-action=welcome-finish]').click();
     await sheet.waitFor({state:'hidden'});
@@ -170,6 +167,6 @@ export default async page=>{
     check(/UTF-8/i.test(await description(files)),'Missing always-visible attachment policy guidance');
     return 'Verified always-visible Settings and workspace sync help, workspace filtering, font picker navigation, phone and desktop layouts, Save and Cancel.';
   }finally{
-    await page.unroute(workspaceRoute);
+    await restoreSample();
   }
 }

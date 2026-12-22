@@ -63,9 +63,13 @@ namespace Kritado {
             }
         }
 
+        internal void ReleaseStagedFile(string token){
+            lock(mutex)if(!disposed)Execute("DELETE FROM attachment_files WHERE token=? AND owner IS NULL",DraftFileId(token));
+        }
         internal void StageStream(string token,Stream source){
             long size=source.Length;
             if(size<=0)throw new IOException("The file is empty.");
+            bool started=false;
             try{
                 byte[] part=new byte[PartBytes];
                 for(long index=0,left=size;left>0;index++,left-=part.Length){
@@ -76,10 +80,12 @@ namespace Kritado {
                         n+=got;
                     }
                     AppendPart(token,index,part);
+                    started=true;
                 }
                 if(source.ReadByte()!=-1)throw new IOException("The file changed while reading.");
             }catch{
-                try{lock(mutex)if(!disposed)RemoveDraftFile(token);}
+                // A failed initial INSERT may mean this token belongs to another draft.
+                try{if(started)ReleaseStagedFile(token);}
                 catch(IOException){/* Expiry also handles abandoned writes after a disk-full error. */}
                 throw;
             }

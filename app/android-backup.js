@@ -5,7 +5,8 @@ const pageSize=384*1024;
 async function withTransfer(call,purpose,work){
   const token=await call('backupBegin',{purpose});
   try{return await work(token);}
-  finally{await call('backupEnd',{token});}
+  // A cleanup failure must not turn an already committed restore into a failed save.
+  finally{try{await call('backupEnd',{token});}catch{/* Cleanup cannot undo a completed transfer. */}}
 }
 
 export async function androidSnapshot(call){

@@ -1,3 +1,4 @@
+import {seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
@@ -12,22 +13,20 @@ export default async page=>{
   };
   let home='both';
   await page.clock.install({time:new Date('2026-12-05T14:00:00-08:00')});
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {dayKey,shiftDay,makeTask,makeJournal} from './model.js';
-    export function trialRecords(){
-      const day=dayKey(),tomorrow=shiftDay(day,1);
-      const task=(title,opts)=>({kind:'task',value:makeTask(title,opts)});
-      const entry=(id,title,extra={})=>({kind:'journal',value:makeJournal(extra.day||day,{id:'j:'+id,title,body:'Diary text',...extra})});
-      return [{kind:'settings',value:{id:'preferences',home:'${home}',welcomeSeen:true,journalPreviews:false}},
-        task('Confirm the new appointment',{due:day,dailySelection:day}),
-        task('Replace the porch light',{planned:day,duration:20}),
-        task('Return library books',{due:tomorrow}),
-        task('Water the herbs',{completed:Date.now(),focusMinutes:10}),
-        entry('lunch','Lunch with friends'),entry('note','',{body:'Private untitled passage'}),
-        entry('evening','Evening walk'),entry('four','A quiet morning'),
-        entry('year','Last year',{day:'2025-12-05'}),
-        entry('hidden','Private chapter',{bookOnly:true}),entry('older','Past chapter',{day:'2025-12-05',bookOnly:true})];
-    }`}));
+  const restoreSample=await seedWorkspace(page,({dayKey,shiftDay,makeTask,makeJournal},{home})=>{
+    const day=dayKey(),tomorrow=shiftDay(day,1);
+    const task=(title,opts)=>({kind:'task',value:makeTask(title,opts)});
+    const entry=(id,title,extra={})=>({kind:'journal',value:makeJournal(extra.day||day,{id:'j:'+id,title,body:'Diary text',...extra})});
+    return [{kind:'settings',value:{id:'preferences',home,welcomeSeen:true,journalPreviews:false}},
+      task('Confirm the new appointment',{due:day,dailySelection:day}),
+      task('Replace the porch light',{planned:day,duration:20}),
+      task('Return library books',{due:tomorrow}),
+      task('Water the herbs',{completed:Date.now(),focusMinutes:10}),
+      entry('lunch','Lunch with friends'),entry('note','',{body:'Private untitled passage'}),
+      entry('evening','Evening walk'),entry('four','A quiet morning'),
+      entry('year','Last year',{day:'2025-12-05'}),
+      entry('hidden','Private chapter',{bookOnly:true}),entry('older','Past chapter',{day:'2025-12-05',bookOnly:true})];
+  },()=>({home}));
   await page.setViewportSize({width:360,height:760});
   await page.goto(sample);
   await open();
@@ -101,5 +100,5 @@ export default async page=>{
   await loc('#task-form').waitFor();
   await page.keyboard.press('Escape');
   await loc('#brief-content').waitFor();
-  await page.unroute('**/trial-workspace.js');
+  await restoreSample();
 }

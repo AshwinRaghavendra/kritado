@@ -2,8 +2,8 @@ import {boundedText} from './phase1.js';
 import {mediaParts} from './journal-media.js';
 import {recordedAt} from './record-time.js';
 
-const escapes={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
-export const journalEscape=value=>String(value??'').replace(/[&<>"']/g,char=>escapes[char]);
+import {escape as journalEscape} from './ui.js';
+export {journalEscape};
 
 function inline(text) {
   const tokens=/\\[\\*_>#.-]|\*\*[^*\n]+\*\*|\*[^*\n]+\*/g;

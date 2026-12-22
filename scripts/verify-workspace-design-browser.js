@@ -1,3 +1,4 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
@@ -11,10 +12,9 @@ export default async function run(page){
   };
   const close=()=>page.keyboard.press('Escape');
   // Exercise a slow device without depending on the speed of the test host.
-  await page.route('**/native.js',async route=>{
-    const bridge=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:bridge.replace("case 'commit':{",
-      "case 'commit':{if(window.holdWrite)await new Promise((ok,no)=>window.finishWrite=fail=>fail?no(Error('Write failed')):ok());")});
+  await browserBridge(page,null,async(command,data,next)=>{
+    if(command==='commit'&&window.holdWrite)await new Promise((ok,no)=>window.finishWrite=fail=>fail?no(Error('Write failed')):ok());
+    return next();
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto(new URL('./sample.html',page.url()).href);

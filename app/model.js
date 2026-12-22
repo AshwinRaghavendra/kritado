@@ -98,7 +98,7 @@ export function undoTaskChange(before,after,current) {
 // Earlier workspace formats omit empty optional fields, and native stores may reorder keys.
 export function disposableOccurrence(expected,tasks,journals) {
   const current=tasks.get(expected.id);
-  const defaults={dailySelection:'',calendarStart:null,completedLocal:null};
+  const defaults={dailySelection:'',calendarStart:null,calendarAlarms:null,completedLocal:null};
   if(!current||!sameValue({...defaults,...current},{...defaults,...expected}))return false;
   for(const task of tasks.values())if(task.parentId===current.id)return false;
   for(const entry of journals.values())if(entry.taskIds?.includes(current.id))return false;
@@ -375,18 +375,37 @@ export const hasTaskReference = query => /\p{N}/u.test(query);
 export function matches(task, query, listName = '') {
   return taskMatcher(query)(task,listName);
 }
-export function taskMatcher(query) {
-  const terms = normalize(query.trim()).split(/\s+/).map(value=>({value,reference:hasTaskReference(value)}));
-  return (task,listName='')=>matchesTerms(task,listName,terms);
+// Only the search sheet reuses this cache. Workspace edits replace the row,
+// and a list rename invalidates its entry even if the task stayed the same.
+export function taskSearchText(){
+  const cache=new WeakMap();
+  let remaining=2*1024*1024;
+  return (task,listName)=>{
+    const hit=cache.get(task);
+    if(hit?.listName===listName)return hit.text;
+    const text=normalizedTask(task,listName);
+    if(text.length<=remaining&&text.length<=4096){
+      cache.set(task,{listName,text});
+      remaining-=text.length;
+    }
+    return text;
+  };
 }
-function matchesTerms(task,listName,terms) {
-  const text = normalize([task.title, listName, task.notes, ...task.tags, ...task.steps.map(s => s.text)].join(' '));
+function normalizedTask(task,listName){
+  return normalize([task.title, listName, task.notes, ...task.tags, ...task.steps.map(s => s.text)].join(' '));
+}
+export function taskMatcher(query,readText=normalizedTask) {
+  const terms = normalize(query.trim()).split(/\s+/).map(value=>({value,reference:hasTaskReference(value)}));
+  return (task,listName='')=>matchesTerms(readText(task,listName),terms);
+}
+function matchesTerms(text,terms) {
   let words, identifiers;
   return terms.every(({value:term,reference}) => {
     if(reference){
+      if(!text.includes(term))return false;
+      if(!/^[\p{L}\p{M}\p{N}_-]+$/u.test(term))return true;
       identifiers??=new Set(text.match(/[\p{L}\p{M}\p{N}_-]+/gu));
-      if(/^[\p{L}\p{M}\p{N}_-]+$/u.test(term))return identifiers.has(term);
-      return text.includes(term);
+      return identifiers.has(term);
     }
     if(text.includes(term))return true;
     if(term.length<=3)return false;

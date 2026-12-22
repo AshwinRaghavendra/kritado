@@ -8,6 +8,16 @@ struct HostError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// The protected file stays available for PDFKit's lazy reads. The final
+// renderer or cancelled load releases it even when a view disappears mid-page.
+final class PDFSource: Sendable {
+    let data: Data?
+    let file: URL?
+    init(data: Data) { self.data = data; file = nil }
+    init(file: URL) { self.file = file; data = nil }
+    deinit { if let file { try? FileManager.default.removeItem(at: file) } }
+}
+
 // A single owner keeps SQLite statements and transactions ordered, including
 // widget writes and reminder reads. Large imports and decoding run off UIKit.
 actor Workspace {
@@ -96,13 +106,17 @@ actor Workspace {
         }
     }
 
-    func pdfSource(id: String) async throws -> (data: Data?, file: URL?) {
+    func pdfSource(id: String) async throws -> PDFSource {
         let stream = try perform { try $0.syncRows("SELECT draft IS NOT NULL FROM file_streams WHERE asset=? OR draft=? ORDER BY draft IS NOT NULL LIMIT 1", [id, id]).first }
         if let stream {
             let draft = stream[0] == "1"
             let header = try perform { try $0.filePart(id: id, index: 0, draft: draft) }
             guard header.starts(with: "%PDF-".utf8) else { throw HostError(message: "Invalid PDF file.") }
-            return (nil, try await previewFile(id: id, draft: draft))
+            let source = PDFSource(file: try await previewFile(id: id, draft: draft))
+            if let file = source.file {
+                try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+            }
+            return source
         }
         let text = try perform { store in
             let saved = try store.asset(id: id)
@@ -111,7 +125,7 @@ actor Workspace {
         guard text.utf8.count <= 6_990_508, let bytes = Data(base64Encoded: text), bytes.starts(with: "%PDF-".utf8) else {
             throw HostError(message: "Invalid PDF file.")
         }
-        return (bytes, nil)
+        return PDFSource(data: bytes)
     }
 }
 
@@ -563,7 +577,7 @@ final class Store {
         return enabled
     }
 
-    func commit(_ data: [String: Any], assistant: AssistantTicket? = nil) throws {
+    func commit(_ data: [String: Any], assistant: AssistantTicket? = nil) throws -> Int64? {
         guard let upsert = data["upsert"] as? [[String: Any]], let drop = data["drop"] as? [[String: Any]], upsert.count <= 100000, drop.count <= 100000 else { throw HostError(message: "Invalid workspace commit.") }
         let replace = data["replace"] as? Bool == true
         let journalsChanged = replace || upsert.contains { $0["kind"] as? String == "journal" } || drop.contains { $0["kind"] as? String == "journal" }
@@ -658,6 +672,13 @@ final class Store {
             if let sync { try updateSync(sync) }
             if replace { try saveAssistantState(nil) }
             else if let state = data["assistantState"] as? String { try saveAssistantState(state) }
+            var revision: Int64?
+            if sync != nil {
+                guard let value = try syncRows("SELECT rev FROM sync_control").first?.first, let rev = Int64(value) else {
+                    throw HostError(message: "Sync state changed. Retry.")
+                }
+                revision = rev
+            }
             if let id = data["assistantTicket"] as? String, assistant?.valid(id) != true {
                 throw HostError(message: "Request expired.")
             }
@@ -665,6 +686,7 @@ final class Store {
             if reloadLists { reloadListWidgets() }
             if reloadSticky { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.kind) }
             if reloadTag { WidgetCenter.shared.reloadTimelines(ofKind: StickyPreview.tagKind) }
+            return revision
         } catch {
             try? execute("ROLLBACK")
             throw error

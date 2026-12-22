@@ -21,17 +21,19 @@ namespace Kritado {
             terms=Normalize(query).Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
         }
         public override string ToString(){return Label;}
+        internal bool IncludesOpen {get{return status!="done";}}
+        internal bool IncludesDone {get{return minutes<=0&&status!="open"&&status!="planned"&&status!="waiting"&&status!="suggested";}}
         internal bool Matches(Dictionary<string,object> task,Dictionary<string,string> lists,string day,string time,string nextWeek,bool completed,bool showOverdue) {
-            if((status=="open"&&completed)||(status=="done"&&!completed)||important&&!Store.Flag(task,"priority"))return false;
+            if(!(completed?IncludesDone:IncludesOpen)||important&&!Store.Flag(task,"priority"))return false;
             string id=Store.Read(task,"listId");
             if(listId!=""&&(listId=="inbox"?id!="":listId!=id))return false;
             string due=Store.Read(task,"due"), planned=CalendarTimes.PlannedDay(task);
             string checkBack=Store.Read(task,"checkBack");
             double duration=Store.Number(task,"duration");
-            if(minutes>0&&(completed||(duration>0?duration>minutes:!includeUnknown)))return false;
-            if(status=="waiting"&&(completed||checkBack==""))return false;
-            if(status=="planned"&&(completed||planned==""&&due==""))return false;
-            if(status=="suggested"&&(completed||Store.Read(task,"dailySelection")==day||Store.Read(task,"dismissedDay")==day||
+            if(minutes>0&&(duration>0?duration>minutes:!includeUnknown))return false;
+            if(status=="waiting"&&checkBack=="")return false;
+            if(status=="planned"&&planned==""&&due=="")return false;
+            if(status=="suggested"&&(Store.Read(task,"dailySelection")==day||Store.Read(task,"dismissedDay")==day||
                 String.CompareOrdinal(planned,day)>=0||!(due!=""&&String.CompareOrdinal(due,nextWeek)<=0||due==""&&planned==""||planned!=""&&carryPlans)))return false;
             if(today){
                 if(!showOverdue&&due!=""){

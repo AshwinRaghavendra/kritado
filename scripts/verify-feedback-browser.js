@@ -1,3 +1,4 @@
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async page=>{
@@ -27,16 +28,13 @@ export default async page=>{
     };
     document.addEventListener('animationstart',e=>window.effects.push(e.animationName));
   });
-  await page.route('**/trial-workspace.js',route=>route.fulfill({contentType:'text/javascript',body:`
-    import {dayKey,makeTask} from './model.js';
-    export const trialRecords=()=>[
-      {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}},
-      {kind:'task',value:makeTask('Pack a lunch',{id:'pack',planned:dayKey()})}
-    ];`}));
-  await page.route('**/native.js',async route=>{
-    const response=await route.fetch();
-    const body=(await response.text()).replace("case 'commit':{","case 'commit':{if(window.failWrite)throw Error('Write rejected');");
-    await route.fulfill({response,body});
+  await seedWorkspace(page,({dayKey,makeTask})=>[
+    {kind:'settings',value:{id:'preferences',home:'both',welcomeSeen:true}},
+    {kind:'task',value:makeTask('Pack a lunch',{id:'pack',planned:dayKey()})}
+  ]);
+  await browserBridge(page,null,(command,data,next)=>{
+    if(command==='commit'&&window.failWrite)throw Error('Write rejected');
+    return next();
   });
   await page.setViewportSize({width:320,height:680});
   await page.goto(sample);

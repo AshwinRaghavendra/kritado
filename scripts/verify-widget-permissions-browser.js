@@ -1,19 +1,16 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
   // A refused launcher request must not change what existing sticky notes reveal.
-  await page.route('**/native.js',async route=>{
-    const source=await (await route.fetch()).text();
-    const mock=source.replace('isAndroid=false','isAndroid=true').replace('switch(command){',[
-      'window.pinRequests ??= [];',
-      'if(command==="widget"){window.pinRequests.push(data);return "Pin cancelled";}',
-      'if(command==="stickyStyle"){',
-      '  if(Object.keys(data).length)window.pinRequests.push({changed:data});',
-      '  return {paper:"sky",titleOnly:true};',
-      '}',
-      'switch(command){'
-    ].join('\n'));
-    await route.fulfill({contentType:'text/javascript',body:mock});
+  await browserBridge(page,'isAndroid',(command,data,next)=>{
+    window.pinRequests??=[];
+    if(command==='widget'){window.pinRequests.push(data);return 'Pin cancelled';}
+    if(command==='stickyStyle'){
+      if(Object.keys(data).length)window.pinRequests.push({changed:data});
+      return {paper:'sky',titleOnly:true};
+    }
+    return next();
   });
   await page.setViewportSize({width:360,height:740});
   await page.goto(new URL('./sample.html#weekend-project',page.url()).href);

@@ -1,15 +1,17 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
   // Native-only actions change the location of Writing tools and the width of Calendar.
-  await page.route('**/native.js',async route=>{
-    const source=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:source.replace('isAndroid=false','isAndroid=true')});
-  });
+  await browserBridge(page,'isAndroid');
   const resize=(width,height)=>page.setViewportSize({width,height});
   const el=selector=>page.locator(selector).first();
   const tap=selector=>el(selector+':visible').click();
   const close=()=>page.keyboard.press('Escape');
+  const useLargeText=()=>page.evaluate(async()=>{
+    Object.assign(document.documentElement.dataset,{font:'noto',text:'large'});
+    await document.fonts.ready;
+  });
   const checkMenu=async selector=>{
     const menu=el(selector);
     await menu.waitFor();
@@ -45,10 +47,7 @@ export default async function run(page){
   await tap('[data-action=tasks-home]');
   await tap('#rail-list-rows .scope');
   await resize(320,340);
-  await page.evaluate(async()=>{
-    Object.assign(document.documentElement.dataset,{font:'noto',text:'large'});
-    await document.fonts.ready;
-  });
+  await useLargeText();
   // Inspect the first frame before the asynchronous details toggle can mask a jump.
   const firstFrame=await el('#day-actions').evaluate(async menu=>{
     menu.open=true;
@@ -90,10 +89,7 @@ export default async function run(page){
   assert.equal(await entry.inputValue(),'Leave the notes for Friday.');
   // Large type stacks status under Save. The keyboard leaves little vertical space.
   await resize(320,360);
-  await page.evaluate(async()=>{
-    Object.assign(document.documentElement.dataset,{font:'noto',text:'large'});
-    await document.fonts.ready;
-  });
+  await useLargeText();
   const layout=await el('.writing-entry .journal-card').evaluate(card=>{
     const status=card.querySelector('.journal-status');
     return {

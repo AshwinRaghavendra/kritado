@@ -106,7 +106,7 @@ export function base64Bytes(bytes){
 }
 
 // Device-specific schedule. The hosts keep verified files outside the workspace database.
-export function localRecovery({native,hasFiles=()=>false,dialog,header,preview,waitForSaves,ready,onFailure}){
+export function localRecovery({native,workspace,dialog,header,preview,waitForSaves,ready,onFailure}){
   const scheduleKey='kritado.recovery.days',checkKey='kritado.recovery.checked';
   const schedules=new Map([[0,'Off'],[1,'Daily'],[7,'Weekly'],[30,'Every 30 days']]);
   let operation=null,retryAfter=0,lastError='';
@@ -117,15 +117,14 @@ export function localRecovery({native,hasFiles=()=>false,dialog,header,preview,w
     if(operation)return operation;
     operation=(async()=>{
       await waitForSaves();
-      const {needsFileBackup,stageBackup}=await import('./file-backup.js');
-      const stream=hasFiles()&&await needsFileBackup(native);
-      const records=await native(stream?'load':'all');
+      const {backupSnapshot,stageBackup}=await import('./file-backup.js');
+      const {records,stream,verify}=await backupSnapshot(native,workspace);
       records.sort((a,b)=>a.kind.localeCompare(b.kind)||a.value.id.localeCompare(b.value.id));
       // Identical workspaces produce identical bytes, so an unchanged day does not evict history.
       let id;
       if(stream){
         const staged=await stageBackup(native,'',records);
-        try{id=await invoke('save',{assetId:staged.id});}
+        try{verify();id=await invoke('save',{assetId:staged.id});}
         finally{await native('draftFileRemove',{id:staged.id}).catch(()=>{});}
       }else id=await invoke('save',{text:await recoveryText(records)});
       localStorage.setItem(checkKey,String(Date.now()));lastError='';retryAfter=0;

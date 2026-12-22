@@ -1,3 +1,4 @@
+import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
@@ -5,16 +6,13 @@ export default async function run(page){
   await page.setViewportSize({width:360,height:780});
   // Test the real share, review, draft and save path with a deterministic
   // native reader. The fixture contains no copied mail or personal data.
-  await page.route('**/native.js',async route=>{
-    const js=await (await route.fetch()).text();
-    await route.fulfill({contentType:'text/javascript',body:js.replace('isAndroid=false','isAndroid=true').replace('switch(command){',[
-      "if(command==='recognizeImage'){window.lastScan=data;return window.scanResult;}",
-      "if(command==='pick'&&data.purpose==='captureImage')return window.picked;",
-      "if(command==='filePart'&&data.draft&&data.index===0&&data.id===window.picked?.id)return window.header;",
-      "if(command==='draftFileRemove'){window.retired=data.id;return true;}",
-      "if(command==='discardShared'||command==='shareHandled')return true;",
-      'switch(command){'
-    ].join('\n'))});
+  await browserBridge(page,'isAndroid',(command,data,next)=>{
+    if(command==='recognizeImage'){window.lastScan=data;return window.scanResult;}
+    if(command==='pick'&&data.purpose==='captureImage')return window.picked;
+    if(command==='filePart'&&data.draft&&data.index===0&&data.id===window.picked?.id)return window.header;
+    if(command==='draftFileRemove'){window.retired=data.id;return true;}
+    if(command==='discardShared'||command==='shareHandled')return true;
+    return next();
   });
   await page.goto(sample);
   await page.locator('#agenda-content .task-body').first().waitFor();

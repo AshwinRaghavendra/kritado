@@ -53,6 +53,9 @@ final class WidgetSource {
             nextWeek=now.toLocalDate().plusDays(7).toString();
         }
     }
+    boolean includesCompleted(){
+        return minutes<=0&&!"open".equals(status)&&!"waiting".equals(status)&&!"planned".equals(status)&&!"suggested".equals(status);
+    }
     boolean matches(JSONObject task,Map<String,String> lists,Minute now,boolean showOverdue){
         if(this==MISSING)return false;
         String today=now.today,nextWeek=now.nextWeek;
