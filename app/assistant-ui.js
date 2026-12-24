@@ -1,5 +1,5 @@
 import schema from './assistant-schema.js';
-import {createAssistants,accessState,ordinary,removeGrant,listFor,projectEntries} from './assistant.js';
+import {createAssistants,accessState,ordinary,removeGrant,listFor,projectEntries,listIds,bookIds} from './assistant.js';
 import {$,escape,fmt,previewSlice} from './ui.js';
 
 const action=(key,label,id='',style='quiet')=>'<button type="button" class="'+style+'" data-assistant="'+key+'" data-key="'+escape(id)+'">'+escape(label)+'</button>';
@@ -15,7 +15,7 @@ function clientConfig({command,mac},grant,format){
   if(format==='Codex')return '[mcp_servers.'+name+']\ncommand = '+quote(command)+'\nargs = '+quote(args);
   if(format==='Claude Code'||format==='CLI'){
     const exe="'"+command.replaceAll("'",mac?"'\\''":"''")+"'";
-    const check=grant.listId?'tasks today':grant.bookId?'projects list':'books list';
+    const check=listIds(grant).length?'tasks today':bookIds(grant).length?'projects list':'books list';
     return format==='CLI'?(mac?'':'& ')+exe+' '+check+' --connection '+id+' --json':
       'claude mcp add --transport stdio --scope user '+name+' -- '+exe+' '+args.join(' ');
   }
@@ -23,37 +23,130 @@ function clientConfig({command,mac},grant,format){
   const group=format==='VS Code'?'servers':'mcpServers';
   return JSON.stringify({[group]:{[name]:format==='VS Code'?{type:'stdio',...server}:server}},null,2);
 }
-function permissionForm(data,info){
+function scopePicker(name,title,items,hint){
+  return '<fieldset class="assistant-scope" data-scope-name="'+name+'">'+
+    '<legend>'+title+'</legend><div class="scope-tools">'+
+    '<span role="status"></span><button type="button" class="quiet" data-select>Select all</button>'+
+    '<button type="button" class="quiet" data-clear>Clear</button></div>'+
+    (items.length>6?'<input type="search" aria-label="Filter '+title.toLowerCase()+'" placeholder="Filter '+title.toLowerCase()+'">':'')+
+    '<div class="scope-items">'+items.map(item=>'<label class="check-label"><input name="'+name+'" type="checkbox" value="'+escape(item.id)+'"'+(item.unavailable?' data-unavailable':'')+'>'+
+    '<span>'+escape(item.name)+'</span></label>').join('')+'</div>'+
+    '<p class="hint" data-empty hidden>No matches</p>'+note(hint)+'</fieldset>';
+}
+
+function permissionForm(data,info,existing){
   const recipient=info.systemId==='android-system'
     ?'Apps authorized by Android to use AppFunctions':info.system||'The program you pair';
-  const lists=[{id:'inbox',name:'Inbox'},...[...data.list.values()].filter(l=>listFor(data,l.id))];
+  const lists=[{id:'inbox',name:'Inbox'},...[...data.list.values()].filter(l=>listFor(data,l.id))
+    .map(l=>({id:l.id,name:l.group?l.group+' / '+l.name:l.name}))];
+  // Keep missing selections on unrelated edits. Dropping one could silently
+  // make the last remaining list the destination for unqualified requests.
+  const missing=listIds(existing||{}).filter(id=>!listFor(data,id)).map(id=>({
+    id,unavailable:true,name:id===existing.defaultListId?'Unavailable list (default)':'Unavailable list'
+  }));
   const books=[...data.book.values()];
   const entries=[...data.journal.values()].filter(ordinary).sort((a,b)=>b.updated-a.updated)
     .map(e=>({id:e.id,name:e.day+' · '+(e.title||previewSlice(e.body,0,60)||'Untitled')}));
   return '<form id="assistant-permissions" class="assistant-panel">'+
-    (info.system?note('This permission applies to '+info.system+' on this device.'):
-      '<div><label>Connection name<input spellcheck="false" autocorrect="off" autocapitalize="none" required name="label" maxlength="48" placeholder="e.g. Codex"></label>'+note('Shown on updates and in recent changes. Use a different name for each client.')+'</div>')+
-    choose('listId','Task list',lists,'Read tasks, notes and steps in this list.')+
-    '<div data-if="listId" hidden>'+toggle('add','Add tasks','Create tasks in this list, including reminders you request.')+
-    toggle('edit','Plan and complete','Reschedule plans and complete tasks, including repeating ones.')+'</div>'+
-    (books.length?choose('bookId','Project book',books,'Read all book-only entries here, including future ones synced from other devices. Ordinary entries stay private.')+
-      '<div data-if="bookId" hidden>'+toggle('log','Save updates','Keep short updates in a daily book-only chapter.')+
-      choose('requestsListId','Questions for me',lists,'Create a task here for each new question. This grants no other access to the list.')+
-      toggle('muted','Hide from Daily brief','Leave this book out of the optional project summary.')+'</div>':
-      note('To share project updates, first create a book in Journal.'))+
-    '<details><summary>Personal journal</summary><div class="assistant-panel">'+
+    (existing?'<div><h3>'+escape(existing.label)+'</h3>'+note('Saving changes updates access immediately for this connection.')+'</div>':
+      info.system?note('Access applies to '+info.system+' on this device.'):
+      '<label>Connection name<input spellcheck="false" autocorrect="off" autocapitalize="none" required name="label" maxlength="48" placeholder="e.g. Codex"></label>')+
+    note('Choose one or more. Select all includes only current lists or books. New ones stay private.')+
+    scopePicker('listIds','Task lists',[...lists,...missing],'Read tasks, notes and checklist steps in the selected lists.')+
+    (missing.length?note('Unavailable lists cannot receive tasks. Uncheck to remove them. If one list remains, new tasks go there.'):'')+
+    '<div data-if="listIds" hidden>'+toggle('add','Add tasks','Create tasks and requested reminders in these lists.')+
+    '<label data-default hidden>Default list for new tasks<select name="defaultListId"></select></label>'+
+    toggle('edit','Plan and complete','Reschedule and complete tasks, including repeating ones.')+'</div>'+
+    (books.length?scopePicker('bookIds','Project books',books,'Read current and future book-only chapters in these books. Personal timeline entries stay private.')+
+      '<div data-if="bookIds" hidden>'+toggle('log','Save updates','Write updates to a daily book-only chapter in each selected project.')+
+      choose('requestsListId','Questions for me',lists,'Create follow-up tasks here for any selected project. This alone grants no read access.')+
+      toggle('muted','Hide from Daily brief','Exclude these books from Project updates.')+'</div>':
+      note('Create a book in Journal to share project updates.'))+
+    '<details'+(existing&&(existing.capture||existing.search||existing.entryId)?' open':'')+'><summary>Personal journal</summary><div class="assistant-panel">'+
     toggle('capture','Add entries','Save new writing without reading your journal.')+
     toggle('search','Search titles','Return matching titles and dates from your personal timeline.')+
     choose('entryId','Read one entry',entries,'Share the current text and future edits of this entry only.')+
     (books.length?'<div data-if="entryId" hidden>'+choose('filingBookId','File this entry',books,'Allow adding the selected entry to this book. It stays in your timeline.')+'</div>':'')+
-    '</div></details>'+note(recipient+' may send the task or journal content you share to a third-party AI provider. Allowed changes take effect without asking each time. Disconnect here to stop access.')+
-    '<div class="form-actions">'+action('cancel','Cancel')+'<button class="primary" type="submit" data-assistant="connect">Connect</button></div></form>';
+    '</div></details>'+note(recipient+' may send shared content to a third-party AI provider. Allowed changes take effect without asking each time. Disconnect here to stop access.')+
+    '<div class="form-actions">'+action('cancel','Cancel')+'<button class="primary" type="submit" data-assistant="connect">'+
+    (existing?'Save changes':'Connect')+'</button></div></form>';
+}
+
+function prepareScopes(form,info,grant={}){
+  const f=form.elements;
+  for(const name of ['capture','search','add','edit','log','muted'])if(f[name])f[name].checked=grant[name]===true;
+  for(const name of ['entryId','filingBookId','requestsListId'])if(f[name])f[name].value=grant[name]||'';
+  const picks=name=>[...form.querySelectorAll('input[name="'+name+'"]:checked')];
+  function update(){
+    for(const scope of form.querySelectorAll('.assistant-scope')){
+      const name=scope.dataset.scopeName;
+      const count=picks(name).length;
+      scope.querySelector('[role=status]').textContent=count+' of '+scope.querySelectorAll('input[type=checkbox]').length+' selected';
+      scope.querySelector('[data-clear]').disabled=!count;
+      const options=form.querySelector('[data-if="'+name+'"]');
+      options.hidden=!count;
+      if(!count)for(const input of options.querySelectorAll('input,select')){
+        if(input.type==='checkbox')input.checked=false;
+        else input.value='';
+      }
+    }
+    const selected=picks('listIds');
+    const needsDefault=selected.length>1&&f.add.checked;
+    const dest=f.defaultListId, prior=dest.value;
+    dest.parentElement.hidden=!needsDefault;
+    dest.required=needsDefault&&info.systemId==='ios-system';
+    dest.replaceChildren(new Option(dest.required?'Choose a list for Siri':'Require a list each time',''));
+    if(needsDefault)for(const item of selected){
+      if(!item.hasAttribute('data-unavailable')||item.value===grant.defaultListId)
+        dest.add(new Option(item.parentElement.textContent,item.value));
+    }
+    dest.value=selected.some(item=>item.value===prior)?prior:'';
+    if(f.filingBookId)form.querySelector('[data-if="entryId"]').hidden=!f.entryId.value;
+  }
+  for(const scope of form.querySelectorAll('.assistant-scope')){
+    const selected=new Set(scope.dataset.scopeName==='listIds'?listIds(grant):bookIds(grant));
+    const items=[...scope.querySelectorAll('input[type=checkbox]')];
+    for(const item of items)item.checked=selected.has(item.value);
+    const search=scope.querySelector('input[type=search]'),select=scope.querySelector('[data-select]');
+    if(search){
+      // Return in a filter must never submit a permission change.
+      search.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing)event.preventDefault();};
+      search.oninput=()=>{
+        const term=search.value.trim().toLowerCase();
+        for(const item of items)item.parentElement.hidden=!item.parentElement.textContent.toLowerCase().includes(term);
+        select.textContent=term?'Select matches':'Select all';
+        select.disabled=!items.some(item=>!item.parentElement.hidden);
+        scope.querySelector('[data-empty]').hidden=!select.disabled;
+      };
+    }
+    select.onclick=()=>{
+      for(const item of items)if(!item.parentElement.hidden&&!item.hasAttribute('data-unavailable'))item.checked=true;
+      update();
+    };
+    scope.querySelector('[data-clear]').onclick=()=>{
+      for(const item of items)item.checked=false;
+      update();
+    };
+  }
+  form.onchange=event=>{
+    if(event.target===f.entryId&&f.filingBookId)f.filingBookId.value='';
+    update();
+  };
+  update();
+  if(grant.defaultListId&&picks('listIds').some(item=>item.value===grant.defaultListId))f.defaultListId.value=grant.defaultListId;
 }
 function describe(g,data){
-  const tasks=g.listId&&listFor(data,g.listId);
-  const labels=[];
-  if(g.listId)labels.push('Tasks · '+(tasks?.name||'Unavailable')+' ('+['read',g.add&&'add',g.edit&&'plan and complete'].filter(Boolean).join(', ')+')');
-  if(g.bookId)labels.push('Book · '+(data.book.get(g.bookId)?.name||'Unavailable')+(g.log?' (read and update)':' (read)')+(g.muted?' · hidden in brief':''));
+  const tasks=listIds(g).map(id=>listFor(data,id)?.name||'Unavailable');
+  const books=bookIds(g).map(id=>data.book.get(id)?.name||'Unavailable');
+  const labels=[],details=[];
+  function names(items,kind){
+    if(items.length<=6)return items.join(', ');
+    details.push('<details><summary>View '+kind+'</summary>'+note(items.join(', '))+'</details>');
+    return items.length+' '+kind;
+  }
+  if(tasks.length)labels.push('Tasks · '+names(tasks,'lists')+' ('+['read',g.add&&'add',g.edit&&'plan and complete'].filter(Boolean).join(', ')+')');
+  if(g.add&&g.defaultListId)labels.push('New tasks → '+(listFor(data,g.defaultListId)?.name||'Unavailable'));
+  if(books.length)labels.push('Books · '+names(books,'books')+(g.log?' (read and update)':' (read)')+(g.muted?' · hidden in brief':''));
   if(g.requestsListId)labels.push('Questions → '+(listFor(data,g.requestsListId)?.name||'Unavailable'));
   if(g.capture)labels.push('Add journal entries');
   if(g.search)labels.push('Search personal titles');
@@ -62,7 +155,7 @@ function describe(g,data){
     labels.push('Read · '+(ordinary(entry)?entry.title||entry.day:'Unavailable'));
     if(g.filingBookId)labels.push('File in · '+(data.book.get(g.filingBookId)?.name||'Unavailable'));
   }
-  return labels.map(note).join('');
+  return labels.map(note).join('')+details.join('');
 }
 
 // Resolve labels only while showing this panel. Receipts never store extra content.
@@ -76,7 +169,7 @@ function receiptItem(data,grant,receipt){
     const entry=data.journal.get(id);
     if(!entry||entry.deleted)return;
     const date=fmt(entry.day,{month:'short',day:'numeric',year:'numeric'});
-    const book=data.book.get(tool==='log_update'?grant?.bookId:grant?.filingBookId);
+    const book=data.book.get(receipt.bookId||(tool==='log_update'?grant?.bookId:grant?.filingBookId));
     if(tool!=='create_journal_entry'&&book&&Object.hasOwn(book.entries,id)){
       label=book.name+' · '+date;
       if(entry.bookOnly){route='brief-book';bookId=book.id;}
@@ -96,7 +189,9 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
   const service=createAssistants({schema,data,native,commit,busy,carry});
   const read=()=>native('assistantInfo');
   async function save(state){
-    await native('assistantConfigure',{state:JSON.stringify(state)});
+    const serialized=JSON.stringify(state);
+    if(serialized.length>1024*1024)throw Error('Too many shared items. Choose fewer lists or books.');
+    await native('assistantConfigure',{state:serialized});
     refresh(state);
   }
   async function show(keepHistory=false){
@@ -104,7 +199,7 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
     if(!info.available||!$('sheet').open)return;
     const connected=state.connections.length>0, canAdd=info.system?!connected:state.connections.length<12;
     const connections=state.connections.map(g=>'<section><h3>'+escape(g.label)+'</h3>'+describe(g,data)+
-      (!info.system?action('config','Set up client',g.id):'')+action('remove','Disconnect',g.id)+'</section>').join('');
+      action('edit','Edit access',g.id,'outline')+(!info.system?action('config','Set up client',g.id):'')+action('remove','Disconnect',g.id)+'</section>').join('');
     const changes=state.receipts.map(r=>{
       const g=state.connections.find(c=>c.id===r.connectionId);
       const item=receiptItem(data,g,r), change=changeLabels[r.tool]||'Change';
@@ -133,33 +228,49 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
       if(!button)return;
       const {assistant:key,key:id}=button.dataset;
       if(key==='connect')return;
-      if(key==='enable'||key==='add'){
-        showDetail(permissionForm(data,info));
+      if(key==='enable'||key==='add'||key==='edit'){
+        const existing=state.connections.find(g=>g.id===id);
+        if(key==='edit'&&!existing)return;
+        showDetail(permissionForm(data,info,existing));
         const form=$('assistant-permissions');
-        form.onchange=()=>{
-          for(const block of form.querySelectorAll('[data-if]'))block.hidden=!form.elements[block.dataset.if].value;
-        };
+        prepareScopes(form,info,existing);
         form.onsubmit=event=>{
           event.preventDefault();
-          const f=form.elements, label=info.system||f.label.value.trim();
+          const f=form.elements, label=existing?.label||info.system||f.label.value.trim();
           if(/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(label)){
             notify('Use a name without hidden characters or line breaks.');return;
           }
-          if(!label||state.connections.some(g=>g.label===label)){
+          if(!label||state.connections.some(g=>g.label===label&&g.id!==id)){
             notify('Choose a unique connection name.');return;
           }
-          const grant={id:info.systemId||crypto.randomUUID(),label,listId:f.listId.value,
-            capture:f.capture.checked,search:f.search.checked,entryId:f.entryId.value,bookId:f.bookId?.value||''};
-          if(grant.listId)Object.assign(grant,{add:f.add.checked,edit:f.edit.checked});
-          if(grant.bookId)Object.assign(grant,{log:f.log.checked,requestsListId:f.requestsListId.value,muted:f.muted.checked});
+          const values=new FormData(form);
+          const grant={id:existing?.id||info.systemId||crypto.randomUUID(),label,
+            listIds:values.getAll('listIds'),bookIds:values.getAll('bookIds'),
+            capture:f.capture.checked,search:f.search.checked,entryId:f.entryId.value};
+          if(grant.listIds.length){
+            Object.assign(grant,{add:f.add.checked,edit:f.edit.checked});
+            if(grant.add&&grant.listIds.length>1&&f.defaultListId.value)grant.defaultListId=f.defaultListId.value;
+          }
+          if(grant.bookIds.length)Object.assign(grant,{log:f.log.checked,requestsListId:f.requestsListId.value,muted:f.muted.checked});
           if(grant.entryId)grant.filingBookId=f.filingBookId?.value||'';
-          if(!grant.listId&&!grant.bookId&&!grant.entryId&&!grant.search&&!grant.capture){notify('Choose at least one permission.');return;}
+          if(!grant.listIds.length&&!grant.bookIds.length&&!grant.entryId&&!grant.search&&!grant.capture){
+            notify(existing?'Keep at least one permission or disconnect this client.':'Choose at least one permission.');return;
+          }
           void work(async()=>{
             const latest=accessState(await read());
             if(JSON.stringify(state.connections)!==JSON.stringify(latest.connections))return show();
-            await save({...latest,enabled:true,connections:[...latest.connections,grant]});
+            const connections=existing?latest.connections.map(g=>g.id===id?grant:g):[...latest.connections,grant];
+            const shared=new Set(connections.flatMap(bookIds));
+            const heads=Object.fromEntries(Object.entries(latest.heads||{}).filter(([key])=>shared.has(key)));
+            // Snapshot the old destination before replacing a legacy grant.
+            const receipts=latest.receipts.map(r=>{
+              if(!existing||r.connectionId!==id||r.bookId)return r;
+              const bookId=r.tool==='log_update'?existing.bookId:r.tool==='add_entry_to_book'?existing.filingBookId:null;
+              return bookId?{...r,bookId}:r;
+            });
+            await save({...latest,enabled:true,connections,heads,receipts});
             await show();
-          });
+          },form);
         };
         return;
       }

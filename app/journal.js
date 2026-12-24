@@ -46,12 +46,14 @@ function replaceMedia(entry,changes){
 // A recovery export must never change the library or retract a pending link.
 export function journalBackupRows(records,approve){
   const files=new Set(records.filter(row=>row.kind==='attachment').map(row=>row.value.id));
-  const missing=new Map();
+  const missing=new Map(),affected=[];
   for(const {kind,value} of records)if(kind==='journal'){
-    for(const id of mediaFileIds(value))if(!files.has(id))missing.set(id,null);
+    const ids=mediaFileIds(value).filter(id=>!files.has(id));
+    if(ids.length)affected.push(value);
+    for(const id of ids)missing.set(id,null);
   }
   if(!missing.size)return records;
-  if(!approve(missing.size))return null;
+  if(!approve(missing.size,affected))return null;
   return records.map(row=>{
     if(row.kind!=='journal'||!mediaFileIds(row.value).some(id=>missing.has(id)))return row;
     return {...row,value:replaceMedia(row.value,missing)};

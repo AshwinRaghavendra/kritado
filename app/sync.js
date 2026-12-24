@@ -651,22 +651,23 @@ async function compareOnLink(initial,read,save,transport,resolveConflicts){
   if(choice!=='cloud'&&choice!=='local'){
     throw Object.assign(Error('Sync paused. Choose Sync now to resolve differences between this device and the cloud.'),{needsDecision:true});
   }
-  let state=await read();
-  if(state.rev!==initial.rev)throw changedDuringLink();
-  // Keep the clock at zero until every comparison is durable. Interrupted setup
-  // will compare again. Local choices are ordinary dirty edits relative to the
-  // reconstructed base. Cloud choices are applied by the ordinary download pass.
+  // A metadata-only commit advances the revision once. Any other write between
+  // pages invalidates the review, even if it edited a page already saved.
+  // Only the final page advances the clock and makes the decision durable.
+  let expected=initial.rev;
   const staged=[...overlaps];
   for(let i=0;i<staged.length;i+=20){
     const page=staged.slice(i,i+20);
-    state=await read(page.map(([key])=>key));
-    if(page.some(([key,{local}])=>!sameValue(local,state.rows.find(row=>row.key===key)?.value)))
+    const state=await read(page.map(([key])=>key));
+    if(state.actor!==initial.actor||state.rev!==expected||
+      page.some(([key,{local}])=>!sameValue(local,state.rows.find(row=>row.key===key)?.value)))
       throw changedDuringLink();
     const shadows=page.map(([key,{base}])=>{
       if(choice==='cloud'&&conflicts.has(key)&&key.startsWith('attachment/'))base.fetchFile=true;
       return {key,shadow:JSON.stringify(base)};
     });
     await save(state,{shadows,keepDirty:choice==='local',clock:i+page.length===staged.length?high:0});
+    expected++;
   }
   return read();
 }
@@ -864,8 +865,8 @@ async function synchronize({workspace,drive,cipher,textOnly=false,call=native,co
   // verified IDs only within this sync and invalidate on external edits.
   const available=new Set();
   let owners,revision;
-  async function read(keys=[],names=[],dirtyAfter=''){
-    const state=await call('syncRead',{workspace,keys,names,dirtyAfter});
+  async function read(keys=[],names=[],dirtyAfter='',beginSync=false){
+    const state=await call('syncRead',{workspace,keys,names,dirtyAfter,beginSync});
     if(state.rev!==revision){
       available.clear();owners=null;revision=state.rev;
     }
@@ -1085,7 +1086,9 @@ async function synchronize({workspace,drive,cipher,textOnly=false,call=native,co
     }
     await send();
   }
-  const initial=await read();
+  // Restore the entire comparison set before paging. A previous cloud choice
+  // may have cleared all but a handful of dirty keys before an interruption.
+  const initial=await read([],[],'',!uploadOnly);
   drive.begin?.(initial.actor);
   const checkExisting=!checkedTasks.has(initial.actor)&&globalThis.localStorage?.getItem(taskCheckKey)!==initial.actor;
   if(uploadOnly){

@@ -122,6 +122,13 @@ Kritado syncs tasks, lists, journal entries, books, templates, supported attachm
 
 If the only complete copy is in the earlier cloud workspace, use a compatible earlier installation to retrieve it and save a protected backup first. Keep that installation separate. Do not point an older version at an upgraded database.
 
+### Missing journal files during the update
+
+1. Check the affected entries and their history. Cancel and try to recover the originals from another device or backup first. If a download is unfinished, complete it before continuing.
+2. If the originals are unavailable, you can save a recovery copy with your writing, revisions and available files. It omits missing links and leaves your saved entries unchanged. **A recovery copy cannot authorize the storage update.**
+3. **Removing unavailable links changes your saved entries and their history on this device.** During **Back up and update storage**, a separate prompt can offer to remove those links once downloads are complete. Cancel to leave your journal unchanged. Confirm only if you accept losing those links. The recovery copy cannot restore the missing files.
+4. After removal, enter your passphrase again and save a new, complete protected backup. Only then confirm the storage update. Verify your files before connecting.
+
 ### Choose files and a provider
 
 1. Update Kritado on every device. Save any open edits and back up each workspace separately before merging them.

@@ -15,12 +15,14 @@ Choose the method that matches what you want to keep.
 
 ## Keep devices in sync
 
+**Moving from an earlier version?** [Check the upgrade steps first](guide/data.md#move-from-build-62-or-an-earlier-cloud-workspace). Check each device for unsent edits and local files. Start on the device with the complete library. Choose **Settings → Workspace sync → Back up and update storage** if offered. Keep the protected backup and check your files before creating a new cloud workspace. Older cloud files remain separate.
+
 1. Update Kritado on **every device** that uses the workspace. Save any unfinished edits. Back up any existing work you want to preserve before combining two libraries.
 2. In **Settings → Workspace sync**, use **Connect OneDrive** with the same personal Microsoft account for iPhone, iPad, Windows and Android. For Apple devices only, you can use **Connect iCloud** with the same Apple Account. Availability depends on the installed build. Google Drive is available on supported Windows and Android builds.
 3. When creating a workspace, choose **Include supported attachments** to sync photos, recordings and PDFs. **UTF-8 text attachments only** keeps other files on their original device. This choice applies to all devices using that workspace.
 4. On the first device, choose **Sync now** and wait for sync to finish. Connect the second device to the same cloud service and account. Kritado merges its existing data with the synced workspace. Check a recent task, a book’s reading order and an attachment on the second device before you stop using the first.
 
-Keep the app open and online for transfers. After an interruption, reopen it and choose **Sync now**. If sync pauses after you rearrange lists or attach a large file, update Kritado on all devices before confirming the prompt. Choose **Cancel** to keep those changes on this device for now.
+Keep the app open and online for transfers. After an interrupted transfer in the new workspace, reopen it and choose **Sync now**.
 
 Your cloud account holds the encrypted workspace and its recovery key. Protect access to that account. Deletions sync too. A separate protected backup preserves a point in time.
 

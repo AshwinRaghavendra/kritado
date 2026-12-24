@@ -11,7 +11,7 @@ Use a signed Mac Catalyst build of Kritado and its separately signed local helpe
 - Keep Kritado visible and unlocked. A disabled connection must never reopen the app. Reject requests if the app is busy or the request is canceled, stale, unpaired or unauthorized. Turning off access or replacing the workspace revokes permissions. To reconnect, grant access again.
 - The signed app and helper share a dedicated App Group for one local Unix socket. They store a random key in a separate Keychain access group. The helper has no workspace, widget, cloud or share-container access. The key never appears in the config, terminal arguments, logs, sync or backups. Apple device permissions and the login account are part of the trust boundary. Only use trusted clients and local executables.
 - The helper uses the same 17 tools, validation, write IDs, pagination and structured results as the Windows MCP and CLI helper. Kritado handles permissions, writes, receipts, Undo and Daily brief through the same code it uses for other assistant requests. A client can forward data to an external model. Start with a dedicated book and read access only.
-- The signed Mac integration still needs testing. Windows and Android require no new permissions or Mac installation.
+- On a signed Catalyst development build, Codex CLI read two selected task lists and two project books on one connection. Removing one of each denied subsequent requests immediately, with no client setup changes. A separate single-book check covered a two-page chapter, restart, a write and identical retry, Undo and revocation.
 
 ## Build on a Mac
 
@@ -39,6 +39,7 @@ The script prepares the shared interface and builds the self-contained .NET help
 2. Copy the generated server block into your private [Codex MCP configuration](https://developers.openai.com/codex/mcp/) at `~/.codex/config.toml`. Preserve existing servers. The block contains an absolute executable path and a connection ID. Do not commit it. Moving the app requires updating the path.
 3. Close Settings and leave Kritado visible. Run `codex mcp list` and start a fresh Codex session. Ask “Use Kritado to list my connected projects. Make no changes.” Discovery alone cannot confirm pairing.
 4. Inspect the first request in Kritado. Approve the request only if the path matches the program you just launched. A changed path requires disconnecting and pairing again. Give the terminal CLI a separate grant if testing it directly.
+5. To change what that same program can access, choose **Edit access**, adjust **Task lists** and **Project books**, then choose **Save changes**. Permissions apply immediately on this Mac. Keep the existing connection ID and server configuration.
 
 **Privacy**
 
@@ -48,7 +49,7 @@ Kritado checks the executable path. Its approval applies across terminal session
 
 - Test pairing with a standard home folder, then repeat with a long account name or one containing multibyte characters. The dedicated App Group socket uses the one-character filename `k`. Its absolute path must fit 103 UTF-8 bytes. A longer path must produce a distinct path-length message before a grant is saved. Use a shorter home path for development. Existing grants must still be removable when the helper cannot start.
 - Decline the first prompt. No content should appear. Retry, approve and verify that only Workshop is visible. A task search and personal journal search must be denied. Try the same connection ID from another executable and expect rejection.
-- Disconnect. Create a new connection with a disposable task list, permission to add tasks and permission to save updates to Workshop. Replace the old config block. Add a task, retry with the identical UUID and inputs and verify one task. Log a project update. Check the book, Daily brief, personal timeline and **Recent changes → Undo**.
+- Edit the same connection to add two disposable task lists and another project book. Confirm that the existing client sees only the selected items. Choose a default list, allow task creation and enable updates. Add a task without a list, retry with the identical UUID and inputs and verify one task in the default list. Log a project update. Check the book, Daily brief, personal timeline and **Recent changes → Undo**. Remove the extra book and confirm the client loses access.
 - Close and reopen Kritado. Confirm that the paired client still works. Verify that Kritado denies requests when the window is hidden, the Mac is locked, the app is closed or all access is off. Check that a pending prompt closes if you quit the client or let the request time out. Verify there is no late write. For a lost reply, check the request ID before retrying.
 - In the disposable workspace, restore a test backup and confirm the old connection no longer works. Remove the temporary MCP block. Verify the iPhone simulator still builds independently without the Mac helper.
 

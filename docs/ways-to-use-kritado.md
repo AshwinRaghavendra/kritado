@@ -57,7 +57,7 @@ In a text-only workspace, photos and other unsupported media remain on the origi
 
 Kritado keeps the original file. There’s no fixed attachment size or workspace quota. You need space on your device and, if you sync files, in your cloud storage. Each device downloads synced files for offline use. Large transfers can take time. If a transfer stops, reconnect and run **Sync now**.
 
-Update Kritado on all your devices before syncing large attachments, rearranging lists or moving a workspace backup. If sync pauses in an older workspace, finish updating Kritado on each device, then choose **Sync now** and confirm. Use a protected workspace backup to move the entire library. Sharing a book or an entry includes only what you choose to share.
+Before [moving from an older workspace](guide/data.md#move-from-build-62-or-an-earlier-cloud-workspace), check every device for unsent edits and files that stayed local. On the device with the complete library, choose **Settings → Workspace sync → Back up and update storage** if offered. Keep your protected backup and verify your files before creating a separate cloud workspace. Wait for **Synced** before connecting the other updated devices. Sharing a book or an entry includes only what you choose to share.
 
 In a journal entry, choose **Edit → Insert** to add a photo or PDF where you are writing. Choose **Save** to keep the changes. To find it later, choose **Journal → More (···) → Attachment gallery**. For a voice recording, tap to listen. If playback is unavailable, use **Save file** to open the original in another app.
 

@@ -83,6 +83,14 @@ namespace Kritado {
                         Execute("COMMIT");
                         return page;
                     }
+                    long revision=Int64.Parse(c[2]);
+                    // Undo provisional comparison pages before paging the dirty queue.
+                    if(Flag(request,"beginSync")&&c[3]=="0"&&String.IsNullOrEmpty(c[4])&&revision>0&&
+                        Query("SELECT 1 FROM sync_rows WHERE value IS NOT NULL AND EXISTS(SELECT 1 FROM sync_rows WHERE dirty=1) LIMIT 1").Count!=0){
+                        Execute("UPDATE sync_rows SET value=NULL,dirty=1 WHERE value IS NOT NULL");
+                        Execute("UPDATE sync_control SET rev=rev+1");
+                        revision++;
+                    }
                     var excluded=Query("SELECT payload FROM records WHERE kind='attachment' AND id=(SELECT id FROM sync_excluded LIMIT 1)");
                     string excludedFile=excluded.Count==0?"":Read(DecodeRecord(excluded[0][0]),"name");
                     if(excluded.Count!=0&&String.IsNullOrWhiteSpace(excludedFile))excludedFile="Unnamed attachment";
@@ -115,7 +123,7 @@ namespace Kritado {
                         if(!Regex.IsMatch(name,SyncBatchFile))throw new ArgumentException("Invalid sync batch name.");
                         if(Query("SELECT 1 FROM sync_seen WHERE name=?",name).Count!=0)seen.Add(name);
                     }
-                    var result=new {actor=c[1],rev=Int64.Parse(c[2]),clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen,excludedFile=excludedFile};
+                    var result=new {actor=c[1],rev=revision,clock=Int64.Parse(c[3]),pending=LocalProtection.Decrypt(c[4]),dirty=dirty,rows=rows,seen=seen,excludedFile=excludedFile};
                     Execute("COMMIT");
                     return result;
                 }catch{Execute("ROLLBACK");throw;}

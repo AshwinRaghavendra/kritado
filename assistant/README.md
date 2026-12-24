@@ -6,7 +6,7 @@ The running Kritado app owns the workspace. The helper carries one request at a 
 
 ## Mac development
 
-Follow [Codex on Mac](../docs/mac-bridge.md) to build the Catalyst app and its embedded helper. The Mac build needs native verification. The helper must stay in its signed bundle. Keep the app open during use.
+Follow [Codex on Mac](../docs/mac-bridge.md) to build the Catalyst app and its embedded helper and repeat the signed development checks. The helper must stay in its signed bundle. Keep the app open during use.
 
 ## Windows development check
 
@@ -30,7 +30,7 @@ Keep the app open and close Settings. Ask Codex to list shared projects or searc
 
 ### Contribute a compatibility report
 
-Use a new test profile and fictional data. Grant one task list and a dedicated project book. Leave personal journal access off. Try a task search, one write, a retry with the same request ID, a project update and a personal journal search. Verify the task appears once, the update stays in the book, and journal search is denied. Disconnect and check that another read is refused.
+Use a new test profile and fictional data. Grant two task lists and two dedicated project books. Leave personal journal access off. Check that task search covers both lists and that choosing one list limits the results. Create a new list and book and verify neither appears until you grant access. Try a write with a specific list ID, retry the same request ID, then save a project update. Verify the task appears once, the update stays in the selected book, and personal journal search is denied. Revoke one list and book, then disconnect and check that further reads are refused.
 
 Report the client and OS versions, Kritado commit, steps and results in a [GitHub issue](https://github.com/AshwinRaghavendra/kritado/issues/new). Omit logs, client configuration, identifiers and personal content. Report unexpected access [privately](../SECURITY.md).
 
@@ -38,14 +38,20 @@ Report the client and OS versions, Kritado commit, steps and results in a [GitHu
 
 Create a connection in the open, unlocked desktop app. Use the executable and connection ID from its settings. For MCP, launch the executable directly with the arguments `mcp`, `--connection`, and the ID as separate strings. Tool discovery reads only the embedded [catalog](tools.json). The first tool call triggers an in-app check of the calling program. If you do not recognize that program, decline and disconnect it. Never add a password, pairing key or provider token to client configuration.
 
-The examples below use PowerShell. Replace the executable path and connection ID with the ones for your own test profile. The first operation reads tasks. The last one creates a task if the connection permits it.
+Use `lists list` to find the IDs of the selected task lists. Both `tasks today` and `tasks search` cover all shared lists unless you pass `--list-id`. Results include the list ID, so duplicate titles are safe to distinguish. Inbox uses the ID `inbox`. Task access applies equally to every selected list. A task moved outside those lists becomes inaccessible.
+
+For `tasks add`, choose an explicit destination when several lists are shared. Omit the list ID only if exactly one list is selected or the user has chosen a default. An unavailable destination stops the write. Use `projects list` for book IDs. Each project request and chapter continuation must specify the intended book. All selected books use the same update permission and the same optional task list for questions. Personal journal access remains separate.
+
+The examples below use PowerShell. Replace the executable path, connection ID and list ID with values from your test profile. The last command creates one task if the connection permits it.
 
 ```powershell
 $helper = '.\dist\Kritado-Windows-test\assistant\Kritado.Assistant.exe'
 $id = '<connection UUID>'
-& $helper tasks today --connection $id --json
+& $helper lists list --connection $id --json
+$list = '<selected list ID>'
+& $helper tasks today --connection $id --list-id $list --json
 $request = [guid]::NewGuid().ToString('D')
-@{requestId=$request; title='Check the draft'} | ConvertTo-Json -Compress | & $helper tasks add --connection $id --stdin --json
+@{requestId=$request; title='Check the draft'; listId=$list} | ConvertTo-Json -Compress | & $helper tasks add --connection $id --stdin --json
 ```
 
 - Run `--help` for commands and fields. A field such as `listId` accepts `--list-id` or `--listId`. The CLI prints JSON. `--json` keeps it on one line. A nonzero exit indicates a failure.

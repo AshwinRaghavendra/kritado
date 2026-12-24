@@ -114,3 +114,35 @@ test('recover a protected backup item, preserve unrelated work and isolate colli
     data.journal.set(entry.id,recovery[0].value);
   }
 });
+
+test('item recovery can replace an unreadable original without masking a failed backup read',async()=>{
+  const meta={id:'old',name:'notes.txt',mime:'text/plain',byteLength:5};
+  const saved={...meta,draftFile:'stage'};
+  const files=new Map([[meta.id,saved]]);
+  const entry=makeJournal(day,{title:'Notes',attachments:[meta.id],body:'[[file:old]]',
+    history:[{at:1,body:'Earlier\n[[file:old]]',attachments:[meta.id]}]});
+  const selected={kind:'journal',value:entry};
+  const data={task:new Map(),journal:new Map([[entry.id,entry]]),attachment:new Map([[meta.id,meta]])};
+  const read=async()=>meta,broken=async()=>{throw Error('Damaged original');};
+  for(const mode of ['replace','copy']){
+    for(const local of [read,broken]){
+      const [file,row]=await recoverItem(selected,files,data,mode,local,broken);
+      assert.equal(file.recovering,true);
+      assert.equal(file.value.draftFile,'stage');
+      assert.notEqual(file.value.id,meta.id);
+      assert.equal(row.value.id===entry.id,mode==='replace');
+      for(const part of [row.value,...row.value.history]){
+        assert.deepEqual(part.attachments,[file.value.id]);
+        assert.ok(part.body.includes('[[file:'+file.value.id+']]'));
+      }
+    }
+  }
+  assert.deepEqual(entry.attachments,['old']);
+  const readBackupPart=async(cmd,{draft})=>{
+    if(draft)throw Error('Damaged backup');
+    return btoa('hello');
+  };
+  await assert.rejects(recoverItem(selected,files,data,'replace',read,readBackupPart),/Damaged backup/);
+  const cancel=async()=>{throw new DOMException('Cancelled','AbortError');};
+  await assert.rejects(recoverItem(selected,files,data,'replace',read,cancel),{name:'AbortError'});
+});

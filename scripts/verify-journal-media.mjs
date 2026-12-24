@@ -163,7 +163,11 @@ test('legacy recovery exports preserve text and earlier revisions while leaving 
   const before=structuredClone(rows);
   assert.throws(()=>writeBackup(rows),/missing a journal attachment/);
   assert.equal(journalBackupRows(rows,()=>false),null);
-  const recovered=journalBackupRows(rows,count=>{assert.equal(count,2);return true;});
+  const recovered=journalBackupRows(rows,(count,affected)=>{
+    assert.equal(count,2);
+    assert.deepEqual(affected,[entry]);
+    return true;
+  });
   assert.deepEqual(rows,before);
   const [restored,asset,task]=readBackup(writeBackup(recovered));
   assert.equal(restored.value.body,'Latest\n');

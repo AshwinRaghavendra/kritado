@@ -237,27 +237,20 @@ struct JournalTagWidget: Widget {
     }
 }
 
-struct TaskListChoice: AppEntity {
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Task list"
-    static let defaultQuery = TaskListQuery()
-    let id: String
-    let title: String
-    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
-    init(_ list: StickyPreview.TaskList) { id = list.id; title = list.title }
-}
-
-struct TaskListQuery: EntityQuery {
-    func suggestedEntities() async throws -> [TaskListChoice] {
-        StickyPreview.taskLists().map(TaskListChoice.init)
-    }
-    func entities(for identifiers: [String]) async throws -> [TaskListChoice] {
-        identifiers.compactMap { StickyPreview.taskLists(id: $0).first.map(TaskListChoice.init) }
+// Store only a stable list ID in the widget configuration. A displayed
+// choice never grants access. Every timeline rechecks the preview store.
+struct TaskListOptions: DynamicOptionsProvider {
+    func results() async throws -> IntentItemCollection<String> {
+        let items = StickyPreview.taskLists().map { list in
+            IntentItem(list.id, title: "\(list.title)")
+        }
+        return IntentItemCollection(sections: [IntentItemSection(items: items)])
     }
 }
 
 struct TaskListIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Task list"
-    @Parameter(title: "List") var list: TaskListChoice?
+    @Parameter(title: "List", optionsProvider: TaskListOptions()) var list: String?
 }
 
 private struct TaskListEntry: TimelineEntry {
@@ -276,7 +269,7 @@ private struct TaskListProvider: AppIntentTimelineProvider {
     }
     private func entry(for configuration: TaskListIntent) -> TaskListEntry {
         // WidgetKit may clear a selection when the configured list is revoked.
-        TaskListEntry(list: configuration.list.flatMap { StickyPreview.taskLists(id: $0.id).first })
+        TaskListEntry(list: configuration.list.flatMap { StickyPreview.taskLists(id: $0).first })
     }
 }
 

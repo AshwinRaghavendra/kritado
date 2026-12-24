@@ -279,6 +279,15 @@ namespace Kritado {
             Check(store.SyncLinkInfo()=="offline","Expected the bound workspace.");
             var shadows=new[]{new {key="journal/page",shadow="base"}};
             store.Commit(Map(new {upsert=new object[0],drop=new object[0],syncTxn=new {
+                workspace="offline",rev=state["rev"],clock=0,seen="",pending="",shadows}}));
+            var interrupted=Map(store.SyncRead(request));
+            Check(((object[])interrupted["dirty"]).Single().Equals("attachment/image"),"An ordinary page read must preserve staged comparisons.");
+            request["beginSync"]=true;
+            state=Map(store.SyncRead(request));
+            request.Remove("beginSync");
+            Check(((object[])state["dirty"]).Length==2&&Convert.ToInt64(state["rev"])>Convert.ToInt64(interrupted["rev"])&&
+                ((object[])state["rows"]).Select(Store.Object).All(row=>row["shadow"]==null),"Retry the whole interrupted comparison before paging.");
+            store.Commit(Map(new {upsert=new object[0],drop=new object[0],syncTxn=new {
                 workspace="offline",rev=state["rev"],clock=0,seen="",pending="",shadows,keepDirty=true,blocked="attachment/image"}}));
             state=Map(store.SyncRead(request));
             Check(((object[])state["dirty"]).Single().Equals("journal/page"),"Relinking must keep the journal dirty.");
@@ -294,7 +303,9 @@ namespace Kritado {
             state=Map(store.SyncRead(request));
             Check(((object[])state["dirty"]).Length==0,"keepDirty must leave a previously clean row clean.");
             store.Commit(Map(new {upsert=new[]{new {kind="attachment",value=new {id="image",name="fixed.png",content="AQ=="}}},drop=new object[0]}));
+            request["beginSync"]=true;
             state=Map(store.SyncRead(request));
+            request.Remove("beginSync");
             page=((object[])state["rows"]).Select(Store.Object).Single(row=>row["key"].Equals("journal/page"));
             Check(((object[])state["dirty"]).Length==2&&((object[])page["blockedLinks"]).Length==0&&page["shadow"].Equals("updated"),
                 "Replacing an excluded attachment must queue owners again without replacing their bases.");

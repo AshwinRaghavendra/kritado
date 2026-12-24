@@ -63,7 +63,7 @@ In **Journal → Books**, arrange entries in reading order without changing thei
 | Google Drive | Available in Windows builds configured for Google sign-in and Android builds with Google Play services. Connect the same Google account on both devices. Older store versions may offer only OneDrive. |
 | iCloud | On supported versions of Kritado, use the same Apple Account to sync between iPhone and iPad. |
 
-Update Kritado on every device before connecting to a new workspace. If sync pauses after you reorder lists or add a large file in an older workspace, update Kritado on every device, then choose **Settings → Workspace sync → Sync now** and confirm. If you cancel, the changes stay on this device.
+Moving from an older workspace? Check every device for unsent edits and files stored only there. Start on the device with the complete library. In **Settings → Workspace sync**, choose **Back up and update storage** if offered. [Set up the new workspace](docs/guide/data.md#move-from-build-62-or-an-earlier-cloud-workspace) on that device first. Older cloud files stay separate. Wait for **Synced** before connecting the other updated devices.
 
 **Recovery points** keep up to three distinct copies on this device, including attachments. Save a **protected backup** elsewhere in case you lose the device. To restore a single task or journal entry, preview a copy and choose **Recover one item**. On iPhone or iPad you can save backups in iCloud Drive using Files. [Transfer and recovery](docs/iphone-sync-and-restore.md)
 
