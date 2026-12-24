@@ -16,23 +16,20 @@ export default async function run(page){
   const form=page.locator('#task-form'),id=await form.getAttribute('data-id');
   const saved=()=>page.evaluate(async id=>(await (await import('./native.js')).native('load')).find(r=>r.kind==='task'&&r.value.id===id).value,id);
   const initial=await saved(), notes='Bring the printed tickets';
-  const title=form.locator('#task-title'),body=form.locator('[name=notes]');
+  const title=form.locator('#task-title'),body=form.locator('.rich-input'),source=form.locator('[name=notes]');
   for(const field of [title,body])assert.equal(await field.getAttribute('spellcheck'),'true');
   assert.equal(await form.locator('[name=tags]').getAttribute('spellcheck'),'false');
   // Accepting a candidate in an input method must not submit the task.
   assert.ok(await title.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',
     {key:'Enter',bubbles:true,cancelable:true,isComposing:true}))));
-  const before=await body.inputValue();
+  const before=await source.inputValue();
   await body.selectText();await body.press('x');
-  await body.press('ControlOrMeta+z');assert.equal(await body.inputValue(),before);
-  await body.press('ControlOrMeta+Shift+z');assert.equal(await body.inputValue(),'x');
-  const files=form.getByText('Files and task actions',{exact:true});
-  async function showFiles(){
-    if(!await action(form,'attach').isVisible())await files.click();
-  }
+  await body.press('ControlOrMeta+z');assert.equal(await source.inputValue(),before);
+  await body.press('ControlOrMeta+Shift+z');assert.equal(await source.inputValue(),'x');
   async function edit(){
-    await form.locator('[name=notes]').fill(notes);
-    await showFiles();await action(form,'attach').click();
+    await body.fill(notes);
+    assert(await action(form,'attach').isVisible());
+    await action(form,'attach').click();
     await form.getByText('Receipt.txt · Added to draft',{exact:true}).waitFor();
     assert.deepEqual(await saved(),initial);
   }
@@ -56,7 +53,7 @@ export default async function run(page){
   // Closing the sheet keeps an editable local draft.
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await form.waitFor({state:'hidden'});
-  await first.click();await showFiles();
+  await first.click();
   await form.getByText('Receipt.txt · Added to draft',{exact:true}).waitFor();
   assert.equal(await form.locator('[name=notes]').inputValue(),notes);
   await form.getByRole('button',{name:'Save changes'}).click();
@@ -66,12 +63,12 @@ export default async function run(page){
   assert.equal(committed.history[0].notes,initial.notes);
   const fileId=committed.attachments.at(-1);
   assert.equal(await page.evaluate(async id=>(await (await import('./native.js')).native('asset',{id})).content,fileId),Buffer.from('Train fare').toString('base64'));
-  await first.click();await showFiles();
+  await first.click();
   await action(form,'attachment-remove').and(form.locator('[data-id="'+fileId+'"]')).click();
   await form.getByRole('button',{name:'Cancel',exact:true}).click();
   assert.deepEqual(await saved(),committed);
   await first.click();
-  await form.locator('[name=notes]').fill('Keep this draft before restoring');
+  await body.fill('Keep this draft before restoring');
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.locator('[data-action=settings]:visible').first().click();
   const sheet=page.locator('#sheet');

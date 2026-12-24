@@ -21,6 +21,8 @@ namespace Kritado {
 
         internal Store(string file) {
             workspaceFolder=file==":memory:"?null:Path.GetDirectoryName(file);
+            blockFolder=file==":memory:"?Path.Combine(Path.GetTempPath(),"Kritado-test-"+Guid.NewGuid().ToString("N")):
+                Path.GetFullPath(file)+".attachments";
             IntPtr handle;
             int rc = Native.sqlite3_open_v2(Utf8(file),out handle,2|4|0x10000,IntPtr.Zero);
             db=handle;
@@ -35,6 +37,7 @@ namespace Kritado {
                 Query("PRAGMA secure_delete=ON");
                 Execute("PRAGMA temp_store=MEMORY");
                 Initialize();
+                RecoverBlockCleanup();
                 // Per connection only. Never write widget eligibility or task text to a disk index.
                 Execute("CREATE TEMP TABLE widget_state(id TEXT PRIMARY KEY,state INTEGER NOT NULL)");
             }catch{
@@ -62,23 +65,9 @@ namespace Kritado {
                 Execute("CREATE TABLE IF NOT EXISTS draft_files(id TEXT PRIMARY KEY,content TEXT NOT NULL,size INTEGER NOT NULL,touched INTEGER NOT NULL)");
                 InitializeFileParts();
                 Execute("CREATE TABLE IF NOT EXISTS journal_pins(id TEXT PRIMARY KEY NOT NULL)");
-                Execute("CREATE TABLE IF NOT EXISTS sync_control(singleton INTEGER PRIMARY KEY,workspace TEXT NOT NULL,actor TEXT NOT NULL,rev INTEGER DEFAULT 0,clock INTEGER DEFAULT 0,pending TEXT)");
-                Execute("CREATE TABLE IF NOT EXISTS sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
-                Execute("CREATE TABLE IF NOT EXISTS sync_dirty(k TEXT PRIMARY KEY)");
-                Execute("CREATE TABLE IF NOT EXISTS sync_seen(name TEXT PRIMARY KEY)");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_insert AFTER INSERT ON records WHEN NEW.kind IN ('task','list') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_delete AFTER DELETE ON records WHEN OLD.kind IN ('task','list') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
-                Execute("CREATE TABLE IF NOT EXISTS sync_scope(workspace TEXT PRIMARY KEY)");
-                Execute("CREATE TABLE IF NOT EXISTS sync_chunks(name TEXT PRIMARY KEY,body TEXT NOT NULL)");
-                Execute("CREATE TABLE IF NOT EXISTS sync_excluded(id TEXT PRIMARY KEY)");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_recheck_insert AFTER INSERT ON records WHEN NEW.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=NEW.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=NEW.id; END");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_recheck_delete AFTER DELETE ON records WHEN OLD.kind='attachment' AND EXISTS(SELECT 1 FROM sync_excluded WHERE id=OLD.id) BEGIN INSERT OR IGNORE INTO sync_dirty SELECT kind||'/'||id FROM records WHERE kind IN ('task','journal'); DELETE FROM sync_excluded WHERE id=OLD.id; END");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_insert AFTER INSERT ON records WHEN NEW.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_workspace_delete AFTER DELETE ON records WHEN OLD.kind IN ('journal','attachment','settings','template') AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(OLD.kind||'/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_book_insert AFTER INSERT ON records WHEN NEW.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||NEW.id); UPDATE sync_control SET rev=rev+1; END");
-                Execute("CREATE TRIGGER IF NOT EXISTS sync_book_delete AFTER DELETE ON records WHEN OLD.kind='book' AND EXISTS(SELECT 1 FROM sync_control) BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES('book/'||OLD.id); UPDATE sync_control SET rev=rev+1; END");
+                InitializeSync();
                 version=Int32.Parse(Query("PRAGMA user_version")[0][0]);
-                if(version<0||version>5)throw new IOException("This workspace needs a newer version of Kritado.");
+                if(version<0||version>6)throw new IOException("This workspace needs a newer version of Kritado.");
                 if(version==0)
                     Execute("INSERT OR IGNORE INTO alarms(taskId,at,snoozed) SELECT id,reminder,0 FROM records WHERE reminder IS NOT NULL");
                 if(version<2){
@@ -232,13 +221,14 @@ namespace Kritado {
                 try {
                     object rawTxn;var txn=d.TryGetValue("syncTxn",out rawTxn)?Object(rawTxn):null;
                     if(txn!=null){
+                        RequireCurrentSync();
                         var control=Query("SELECT actor FROM sync_control WHERE rev=? AND workspace=?",Convert.ToString(txn["rev"]),Read(txn,"workspace"));
                         if(control.Count==0||txn.ContainsKey("cleanupActor")&&Read(txn,"cleanupActor")!=control[0][0])
                             throw new ArgumentException("Sync state changed. Retry.");
                     }
                     if(Flag(d,"replace")&&Query("SELECT 1 FROM sync_control").Count!=0)throw new ArgumentException("Disconnect cloud sync before replacing this workspace.");
                     if(Flag(d,"replace")){
-                        Execute("DELETE FROM attachment_files WHERE owner IS NOT NULL");
+                        ForgetSavedAttachments(null);
                         Execute("DELETE FROM widget_state");
                         Execute("DELETE FROM records");Execute("DELETE FROM alarms");Execute("DELETE FROM delivered");
                         Execute("DELETE FROM reminder_completions");
@@ -252,7 +242,7 @@ namespace Kritado {
                             string type=Kind(Read(row,"kind")), key=Id(Read(row,"id"));
                             changed.Add(type);
                             delete.Run(type,key);
-                            if(type=="attachment")Execute("DELETE FROM attachment_files WHERE owner=?",key);
+                            if(type=="attachment")ForgetSavedAttachments(key);
                             if(type=="journal")UnpinJournal(key);
                             if(type=="task"){
                                 Execute("DELETE FROM widget_state WHERE id=?",key);
@@ -281,15 +271,15 @@ namespace Kritado {
                             if(kind=="task")val.Remove("location");
                             if(kind=="settings"&&id=="preferences"&&WidgetPreferencesChanged(val))result.WidgetChanged=true;
                             if(kind=="journal"&&HideFromWidgets(val))UnpinJournal(id);
-                            string content=null,reminder=null;
+                            string reminder=null;
                             long contentSize=0;
-                            if(kind=="attachment")contentSize=InstallAttachment(id,val,out content);
+                            if(kind=="attachment")contentSize=InstallAttachment(id,val);
                             string payload=json.Serialize(val);
                             if(payload.Length>(kind=="journal"?760000:240000))throw new ArgumentException("One record is too long.");
                             string stamp=Read(val,"reminder");DateTime unused;
                             if(kind=="task"&&Number(val,"completed")==0&&Number(val,"deleted")==0&&
                                 DateTime.TryParseExact(stamp,"yyyy-MM-dd'T'HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out unused))reminder=stamp;
-                            save.Run(kind,id,LocalProtection.Encrypt(payload),LocalProtection.Encrypt(content),reminder,
+                            save.Run(kind,id,LocalProtection.Encrypt(payload),null,reminder,
                                 contentSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
                             if(kind=="task"){
                                 IndexAlarms(id,val);
@@ -312,6 +302,7 @@ namespace Kritado {
                         throw new ArgumentException("The widget changed. Review the current widget.");
                     Execute("COMMIT");
                 } catch { Execute("ROLLBACK");throw; }
+                finally { FinishBlockCleanup(); }
             }
             return result;
         }
@@ -320,7 +311,7 @@ namespace Kritado {
                 var items=new List<object>();
                 foreach(var row in Query("SELECT kind,payload"+(withContent?",content":"")+" FROM records")){
                     var value=DecodeRecord(row[1]);
-                    if(withContent&&row[2]!=null)value["content"]=LocalProtection.Decrypt(row[2]);
+                    if(withContent&&row[0]=="attachment")LoadInlineContent(value,row[2]);
                     items.Add(new {kind=row[0],value=value});
                 }
                 return items;
@@ -344,12 +335,14 @@ namespace Kritado {
             }
             return rows;
         }
-        internal object Asset(string id) {
+        internal object Asset(string id,bool stream=false) {
             lock(mutex){
                 var rows=Query("SELECT payload,content FROM records WHERE kind='attachment' AND id=?",Id(id));
                 if(rows.Count==0)return null;
                 var value=DecodeRecord(rows[0][0]);
-                if(rows[0][1]!=null)value["content"]=LocalProtection.Decrypt(rows[0][1]);
+                if(stream){
+                    using(var input=OpenAttachment(id,false))value["byteLength"]=input.Length;
+                }else LoadInlineContent(value,rows[0][1]);
                 return value;
             }
         }
@@ -697,6 +690,7 @@ namespace Kritado {
                 if(disposed)return;
                 disposed=true;
                 Native.sqlite3_close(db);
+                if(workspaceFolder==null)RemoveTestBlocks();
             }
         }
 

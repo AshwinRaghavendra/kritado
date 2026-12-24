@@ -163,7 +163,7 @@ export default async page=>{
     await sheet.getByRole('heading',{name:'Workspace sync',exact:true}).waitFor();
     const cadence=sheet.getByRole('combobox',{name:'Sync on this device',exact:true});
     const files=sheet.getByRole('combobox',{name:'Files for a new workspace',exact:true});
-    check(/15 seconds/i.test(await description(cadence)),'Missing always-visible sync cadence guidance');
+    check(/2 to 15 seconds/i.test(await description(cadence)),'Missing always-visible adaptive sync guidance');
     check(/UTF-8/i.test(await description(files)),'Missing always-visible attachment policy guidance');
     return 'Verified always-visible Settings and workspace sync help, workspace filtering, font picker navigation, phone and desktop layouts, Save and Cancel.';
   }finally{

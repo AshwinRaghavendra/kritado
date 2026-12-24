@@ -28,6 +28,28 @@ test('Android replacement stages bounded batches before one commit and cleans up
   assert.equal(result,true,'Cleanup must not report a committed restore as failed');
 });
 
+test('Android metadata loads stay inline or drain a consistent snapshot in bounded pages',async()=>{
+  const task={kind:'task',value:{id:'a',title:'Read'}};
+  const file={kind:'attachment',value:{id:'b',byteLength:777777777}};
+  assert.deepEqual(await androidSnapshot(async(command,data)=>{
+    assert.equal(command,'backupSnapshot');assert.equal(data.metadataOnly,true);
+    return [task];
+  },true),[task]);
+  let page=0,closed=false;
+  const rows=await androidSnapshot(async(command,data)=>{
+    if(command==='backupSnapshot'){
+      assert.equal(data.metadataOnly,true);
+      return {token:'metadata',count:2};
+    }
+    assert.equal(data.token,'metadata');
+    if(command==='backupRows')return [page++?file:task];
+    assert.equal(command,'backupEnd');closed=true;
+  },true);
+  assert.deepEqual(rows,[task,file]);
+  assert.equal(page,2);
+  assert.ok(closed);
+});
+
 test('Android refuses incomplete snapshots and releases their temporary storage',async()=>{
   let closed=false;
   await assert.rejects(androidSnapshot(async command=>{

@@ -5,7 +5,11 @@ import assert from 'node:assert/strict';
 // Drive namespace and uses the production workspace, encryption and file code.
 globalThis.chrome={webview:{addEventListener(){}}};
 const {driveFixture}=await import('./fixtures/drive.mjs');
-const {openCloud}=await import('../app/onedrive.js');
+const {openFastCloud}=await import('../app/onedrive.js');
+async function openCloud(store){
+  const session=await openFastCloud(store,null,false,()=>true);
+  return {...session,store};
+}
 const {makeTask}=await import('../app/model.js');
 const {uploadFile,downloadFile}=await import('../app/sync-files.js');
 
@@ -15,7 +19,7 @@ for(const populated of [false,true]){
     if(populated)b.edit(makeTask('Already saved',{id:'existing',notes:'Preserve this note'}));
     faults.beforeCreate=()=>b.sync();
     await a.sync();
-    assert.equal(objects.filter(f=>f.name.endsWith('workspace-v2.bin')).length,2);
+    assert.equal(objects.filter(f=>f.name.endsWith('workspace-v3.bin')).length,2);
     assert.equal(a.bound.id,b.bound.id);
     a.edit(makeTask('After setup',{id:'after'}));
     await a.sync();await b.sync();
@@ -57,23 +61,38 @@ function media(cloud,size=5*1024*1024){
     if(command==='filePart')return staged.get(d.id)?.[d.index];
     return null;
   }};
-  return {asset,staged,send:()=>uploadFile(asset.id,transport),read:meta=>downloadFile(asset.id,meta,transport)};
+  return {asset,staged,async send(){
+    const parts=cloud.drive.parts(transport.call);
+    try{
+      const meta=await uploadFile(asset.id,{...transport,parts});
+      await parts.flush();
+      return {meta,blobs:parts.blobs};
+    }finally{await parts.drain();}
+  },async read({meta,blobs}){
+    // Install the authentic group index exactly as a fresh peer would.
+    const logical='k3-'+crypto.randomUUID()+'-1.bin';
+    await cloud.drive.publish(await cloud.drive.prepare([[logical,[{key:'attachment/'+asset.id,fields:meta}]]],blobs,true));
+    for await(const page of cloud.drive.pages(false)){
+      if(page.includes(logical))return downloadFile(asset.id,meta,transport);
+    }
+    assert.fail('Manifest missing');
+  }};
 }
 
-test('5 MiB upload queries names once, verifies receipts and a fresh receiver verifies all 14 chunks',async t=>{
+test('5 MiB of compressible text packs 14 parts into one verified group and restores',async t=>{
   const {device,requests}=driveFixture(),cloud=await openCloud(device().drive);
   const file=media(cloud);
   requests.length=0;
   const meta=await file.send();
-  assert.equal(meta.file.parts.length,14);
+  assert.equal(meta.meta.file.parts.length,14);
   assert.equal(requests.filter(op=>op==='reserve').length,1);
-  assert.equal(requests.filter(op=>op==='create').length,14);
+  assert.equal(requests.filter(op=>op==='create').length,1);
   t.diagnostic(requests.length+' requests for 14 distinct parts');
   assert.equal(requests.filter(op=>op==='list').length,2,'One marker lookup and one batch lookup');
   assert.equal(requests.filter(op=>op==='read').length,2,'Only the marker is read before and after uploading');
   requests.length=0;
   await file.send();
-  assert.equal(requests.filter(op=>op==='read').length,16,'Check every reused part across all pages');
+  assert.equal(requests.filter(op=>op==='read').length,3,'Verify every frame in the reused group');
   assert.ok(!requests.includes('create')&&!requests.includes('reserve'));
   const reader=media(await openCloud(device().drive));
   const saved=await reader.read(meta);
@@ -104,7 +123,9 @@ test('missing checksum or size falls back to readback and text index pages use t
   }
   faults.confirm=null;
   requests.length=0;
-  await cloud.drive.create('file3-'+'a'.repeat(64)+'.bin',Buffer.from('encrypted index').toString('base64'));
+  const parts=cloud.drive.parts(async()=>null);
+  await parts.add('file3-'+'a'.repeat(64)+'.bin',Buffer.alloc(36).toString('base64'),null,'index');
+  await parts.flush();await parts.drain();
   assert.equal(requests.filter(op=>op==='read').length,2);
 });
 
@@ -120,7 +141,7 @@ test('retry after a lost response verifies the reserved ID on conflict even if t
   await file.send();
   assert.ok(requests.includes('create')&&!requests.includes('reserve'));
   assert.equal(requests.filter(op=>op==='read').length,3);
-  assert.equal(objects.filter(f=>f.name.includes('file3-')).length,1);
+  assert.equal(objects.filter(f=>f.name.endsWith('.kblob')).length,1);
 });
 
 test('concurrent chunk uploads with different ciphertext are authenticated before reuse',async()=>{
@@ -128,7 +149,7 @@ test('concurrent chunk uploads with different ciphertext are authenticated befor
   const a=media(await openCloud(device().drive),512),b=media(await openCloud(device().drive),512);
   faults.beforeCreate=()=>b.send();
   const meta=await a.send();
-  const copies=objects.filter(f=>f.name.includes('file3-'));
+  const copies=objects.filter(f=>f.name.endsWith('.kblob'));
   assert.equal(copies.length,2);
   assert.notEqual(copies[0].body,copies[1].body);
   await b.send();
@@ -143,9 +164,9 @@ test('an interrupted upload retries without duplicating chunks or publishing aft
   faults.lost=true;
   await assert.rejects(file.send(),/lost/);
   await file.send();
-  assert.equal(objects.filter(f=>f.name.includes('file3-')).length,1);
-  const ticket=await cloud.drive.prepareReset(cloud.bound);
-  faults.beforeCreate=async()=>{while(!await cloud.drive.resumeReset(ticket)){}};
+  assert.equal(objects.filter(f=>f.name.endsWith('.kblob')).length,1);
+  const ticket=await cloud.store.prepareReset(cloud.bound);
+  faults.beforeCreate=async()=>{while(!await cloud.store.resumeReset(ticket)){}};
   await assert.rejects(media(cloud,513).send(),/reset while this device was uploading/);
   assert.equal(objects.length,0);
 });

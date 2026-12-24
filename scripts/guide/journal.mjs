@@ -4,7 +4,6 @@ export default async function({page,open,shot}){
   const button=name=>page.getByRole('button',{name,exact:true}).first().click();
   const action=name=>page.locator('[data-action="'+name+'"]:visible').first().click();
   const more=()=>page.locator('.journal-tools > summary').click();
-  const tools=()=>page.locator('#journal-writing-actions > summary').click();
   const journal=async(size='phone')=>{await open(size);await button('Journal');};
   const garden=async(size)=>{
     await journal(size);
@@ -27,9 +26,10 @@ export default async function({page,open,shot}){
   await shot('timeline');
   await action('start-writing');
   await page.locator('.journal-title-field').fill('Potting the mint');
-  await page.locator('.journal-text').fill('The mint has new roots. I found a clay pot with plenty of drainage.\n\nSet it beside the thyme.');
-  await tools();
-  await page.locator('.journal-editor-tools summary').click();
+  await page.locator('.journal-writing-field .rich-input').fill('The mint has new roots. I found a clay pot with plenty of drainage.\n\nSet it beside the thyme.');
+  await page.getByRole('textbox',{name:'Entry body'}).press('Control+Home');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await page.locator('[data-rich=bold]').click();
   await shot('writing-tools');
 
   await journal();
@@ -50,7 +50,7 @@ export default async function({page,open,shot}){
   await page.locator('.journal-reading').getByText('Find a clay pot for the mint.').selectText();
   await page.locator('.journal-selection-task').waitFor();
   await shot('selected-task');
-  await page.locator('.journal-selection-task').click();
+  await action('journal-create-task');
   await page.locator('#journal-task-form [name=list]').selectOption('projects');
   await page.locator('#journal-task-form [name=planned]').fill('2026-12-19');
   await button('Create task');
@@ -64,15 +64,13 @@ export default async function({page,open,shot}){
 
   await garden();
   await action('journal-edit');
-  await tools();
   await action('journal-link-task');
   await page.locator('#journal-task-query').fill('potting');
   await shot('link-task');
   await page.locator('#journal-task-picker button').click();
   await page.clock.setFixedTime(new Date('2026-12-18T11:45:00-08:00'));
-  await page.locator('.journal-text').fill('The afternoon light reaches the window box. The thyme can go there.\n\nFind a clay pot for the mint.\nMeasure space for the can.');
+  await page.locator('.journal-writing-field .rich-input').fill('The afternoon light reaches the window box. The thyme can go there.\n\nFind a clay pot for the mint.\nMeasure space for the can.');
   await action('journal-save');
-  await action('journal-entry-menu');
   await action('journal-history');
   await page.locator('[data-version="1"] summary').click();
   await shot('version-history');
@@ -110,7 +108,7 @@ export default async function({page,open,shot}){
   await page.locator('.book-chapter').nth(1).waitFor();
 
   await book('phone');
-  await button('Reorder');
+  await button('Manage pages');
   await shot('reorder');
   await button('Done');
   await page.locator('.book-chapter[data-id="j:trial-cuttings"]').click();
@@ -174,7 +172,6 @@ export default async function({page,open,shot}){
   await action('journal-add-file');
   await shot('insert');
   await open('phone');await button('Calendar');
-  await page.locator('#calendar-task-actions summary').click();
   await page.locator('#calendar-import').click();
   await page.locator('#calendar-import-options').waitFor();
   await shot('import-events');
@@ -184,12 +181,11 @@ export default async function({page,open,shot}){
 
   device='Windows';
   await garden('desktop');
-  await action('journal-entry-menu');
   await action('journal-sticky');
   await page.locator('#title-only').check();
   await shot('sticky-note');
   await open('desktop');await button('Calendar');
-  await page.locator('.selected-agenda [data-id=soil]').click();
+  await page.locator('.selected-agenda [data-action=task][data-id=soil]').click();
   await page.locator('#task-schedule > summary').click();
   await action('calendar-handoff');
   await page.locator('#event-form [name=alert]').selectOption('15');

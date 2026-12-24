@@ -5,6 +5,47 @@ export function deadlineOrder(a,b) {
     a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 }
 
+// Today assigns one row to each task. Its filters can overlap (a pick may also be due).
+export function selectDay(rows,date,options={},filter='all') {
+  const day=tasksForDay(rows,date,options);
+  // Calendar puts picks before deadlines. Export follows that same order.
+  const order=options.today?dayOrder:['picks','due','planned','reminders','checkBacks'];
+  const open=order.flatMap(reason=>day[reason]);
+  const {overdue,due}=day;
+  const groups={overdue,due:[...overdue.filter(t=>t.due===date),...due],picks:open.filter(t=>t.dailySelection===date)};
+  return {day,open,groups,matching:groups[filter]||open};
+}
+
+export function listOrder(sort,today){
+  if(sort==='manual')return manualSort;
+  if(sort==='title')return nameSort;
+  if(sort==='created')return (a,b)=>b.created-a.created||a.id.localeCompare(b.id);
+  if(sort==='today')return (a,b)=>Number(b.dailySelection===today)-Number(a.dailySelection===today)||sortTasks(a,b);
+  if(sort==='due')return deadlineOrder;
+  return sortTasks;
+}
+export const manualSort = (a,b) => (a.rank || Number.MAX_SAFE_INTEGER) - (b.rank || Number.MAX_SAFE_INTEGER) || a.created - b.created || a.id.localeCompare(b.id);
+export const nameSort = (a,b) => a.title.localeCompare(b.title);
+
+export function orderedList(rows,list,today) {
+  const groups=new Map([['',0],...(list?.sections||[]).map((s,i)=>[s.id,i+1])]);
+  const order=listOrder(list?.sort,today);
+  const {parents,children}=listHierarchy(rows);
+  const roots=rows.filter(t=>!parents.has(t.id)).sort((a,b)=>Number(!!a.completed)-Number(!!b.completed)||
+    (a.completed&&b.completed?b.completed-a.completed:0)||(groups.get(a.section)||0)-(groups.get(b.section)||0)||order(a,b));
+  const ordered=[],pending=roots.reverse();
+  while(pending.length){
+    const row=pending.pop();ordered.push(row);
+    for(const child of (children.get(row.id)||[]).sort(order).reverse())pending.push(child);
+  }
+  return {ordered,parents};
+}
+// Keep the grouped Today screen and its exported selection in the same order.
+export function byListOrder(rows,lists) {
+  const positions=new Map(lists.map((list,index)=>[list.id,index]));
+  return rows.sort((a,b)=>(positions.get(a.listId)??-1)-(positions.get(b.listId)??-1));
+}
+
 // Build the tree from this list's rows. A closed, moved or missing parent cannot hide open work.
 export function listHierarchy(rows) {
   const byId=new Map(rows.map(task=>[task.id,task])), parents=new Map(), children=new Map();
@@ -37,7 +78,7 @@ export function listHierarchy(rows) {
 // differs. Follow the same tree for filtering and counts, including collapsed rows.
 export function listSummary(rows,lists){
   const counts=new Map(), sections=new Map(), membership=new Map();
-  let noDate=0;
+  let noDate=0, waiting=0;
   for(const list of lists.values()){
     if(list.sections?.length)sections.set(list.id,new Map([['',0],...list.sections.map(s=>[s.id,0])]));
   }
@@ -52,6 +93,7 @@ export function listSummary(rows,lists){
     if(scopedActive(task)){
       counts.set(task.listId,(counts.get(task.listId)||0)+1);
       if(!task.planned&&!task.due)noDate++;
+      if(task.checkBack)waiting++;
     }
     if(sections.has(task.listId)&&!task.deleted)nested.push(task);
   }
@@ -66,7 +108,7 @@ export function listSummary(rows,lists){
       for(const child of children.get(task.id)||[])pending.push(child);
     }
   }
-  return {counts,noDate,sections,membership,hierarchy};
+  return {counts,noDate,waiting,sections,membership,hierarchy};
 }
 
 export function repeatSeries(task){

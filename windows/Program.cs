@@ -511,6 +511,11 @@ namespace Kritado {
                     case "pendingReminderCompletion":value=await Task.Run(()=>store.PendingCompletion());break;
                     case "oneDriveRead":value=oneDrive.Read();break;
                     case "oneDriveSave":oneDrive.Save(Store.Read(data,"value"));value=true;break;
+                    case "syncFileInfo":value=await Task.Run(()=>store.SyncFileInfo(data));break;
+                    case "syncFileCheck":value=await Task.Run(()=>store.SyncFileCheck(data));break;
+                    case "syncBlobPack":value=await Task.Run(()=>store.SyncBlobPack(data));break;
+                    case "syncBlobRead":value=await Task.Run(()=>store.SyncBlobRead(data));break;
+                    case "syncBlobDrop":BlobTransfer.Drop(Store.Read(data,"body"));value=true;break;
                     case "syncChunk":value=await Task.Run(()=>store.SyncChunk(data));break;
                     case "syncLinkInfo":value=await Task.Run(()=>store.SyncLinkInfo());break;
                     case "syncRead":value=await Task.Run(()=>store.SyncRead(data));break;
@@ -552,8 +557,9 @@ namespace Kritado {
                         try{value=await Task.Run(()=>ImageText.Preview(store,data));}
                         finally{previewGate.Release();}
                         break;
-                    case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id")));break;
+                    case "asset":value=await Task.Run(()=>store.Asset(Store.Read(data,"id"),Store.Flag(data,"stream")));break;
                     case "attachmentSize":value=await Task.Run(()=>store.AttachmentSize());break;
+                    case "storageUpgrade":value=await Task.Run(()=>store.StorageUpgrade(Store.Flag(data,"apply")));break;
                     case "commit":
                         await reminderGate.WaitAsync();
                         try{

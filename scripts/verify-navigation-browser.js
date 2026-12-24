@@ -88,10 +88,11 @@ export default async page=>{
   assert(await el('#journal-library').isVisible());
   assert(!await el('.journal-tools[open]').count());
   await tap('.nav-add');
-  await el('.journal-text:visible').first().waitFor();
-  await tap('#journal-writing-actions summary');
+  await el('.journal-writing-field .rich-input:visible').first().waitFor();
+  await tap('.writing-bar [data-rich=emoji]');
+  await el('.writing-picker').waitFor();
   await escape();
-  assert(await el('.journal-text:visible').first().isVisible());
+  assert(await el('.journal-writing-field .rich-input:visible').first().isVisible());
   await escape();
   await tap('.nav-item[data-action=tasks-home]');
   assert(await el('.tasks-heading h1').isVisible());
@@ -110,8 +111,11 @@ export default async page=>{
   const history=el('.agenda-history');
   await history.waitFor();
   assert.equal(await history.getAttribute('open'),null);
+  assert.equal(await history.locator('.task-body').count(),0,'Closed history built hidden rows');
   await tap('.agenda-history summary');
+  const next=await history.locator('[data-action=more]').getAttribute('data-next-task');
   await tap('.agenda-history [data-action=more]');
+  assert.equal(await history.locator('.task-body:focus').getAttribute('data-id'),next);
   assert(await el('.agenda-history[open] .task-body').count()>50);
   await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
   await tap('.nav-item[data-action=workspace-today]');

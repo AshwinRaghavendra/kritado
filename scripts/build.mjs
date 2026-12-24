@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, existsSync, cpSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter,join,relative,sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {windowsReferences} from './windows-sdk.mjs';
 import {androidSdk, javaHome} from './android-tools.mjs';
 import { createHash } from 'node:crypto';
 import { installAndroidBrand } from './brand.mjs';
@@ -103,16 +104,6 @@ function windows(stage) {
     '/reference:'+join(framework,'WPF','WindowsBase.dll'),'/reference:'+join(framework,'WPF','PresentationCore.dll'),join(root,'scripts','BrandIcon.cs')]);
   if(layout)ensure(join(bin,'Assets'));
   run(renderer,[brand,icon,...(layout?[join(bin,'Assets')]:[])]);
-  const sdk=process.env.WindowsSdkDir||join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Windows Kits','10');
-  const newest=(folder,suffix)=>existsSync(folder)?readdirSync(folder).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))
-    .map(entry=>join(folder,entry,suffix)).find(existsSync):null;
-  const references=join(sdk,'References');
-  const contracts=['Windows.Foundation.FoundationContract','Windows.Foundation.UniversalApiContract'].map(name=>{
-    const versions=existsSync(references)?readdirSync(references).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})):[];
-    return versions.map(version=>newest(join(references,version,name),name+'.winmd')).find(Boolean);
-  });
-  const winmd=newest(join(sdk,'UnionMetadata'),'Windows.winmd');
-  if(!winmd||contracts.some(ref=>!ref))throw new Error('Install the Windows 10 or 11 SDK with Windows Runtime metadata to build Kritado.');
   const googleResources=[];
   const returnPage=join(stage,'google-sign-in.html');
   writeFileSync(returnPage,readFileSync(join(root,'windows','google-sign-in.html'),'utf8').replace('@MARK@',()=>readFileSync(brand,'utf8')));
@@ -131,7 +122,7 @@ function windows(stage) {
     '/nologo','/target:winexe','/platform:x64','/optimize+', '/out:'+join(bin,'Kritado.exe'),
     '/win32icon:'+icon,'/resource:'+webManifest+',kritado.web-assets',
     ...googleResources,'/reference:System.Web.dll',...(testing?['/define:TESTING']:[]),
-    '/reference:'+winmd,...contracts.map(ref=>'/reference:'+ref),...['System.Runtime','System.Runtime.InteropServices.WindowsRuntime','System.Runtime.WindowsRuntime'].map(name=>'/reference:'+join(framework,name+'.dll')),
+    ...windowsReferences(framework),
     ...['WindowsBase','PresentationCore','PresentationFramework'].map(name=>'/reference:'+join(framework,'WPF',name+'.dll')),
     '/reference:'+join(framework,'WPF','System.Speech.dll'),'/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Security.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
     '/reference:System.Net.Http.dll','/reference:'+join(bin,'Microsoft.Identity.Client.dll'),'/reference:'+join(bin,'Microsoft.Identity.Client.Broker.dll'),

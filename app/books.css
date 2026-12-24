@@ -10,6 +10,8 @@
   color:var(--ink); background:transparent; outline:0; font-size:1rem;
 }
 .book-search input::placeholder { color:var(--muted); opacity:1; }
+.book-spread .book-search { padding-inline:.5rem; gap:.35rem; }
+.book-spread .book-search input::placeholder { font-size:.92em; }
 #book-results { margin:.4rem 0; }
 #journal-books .book-back { max-width:100%; text-align:start; overflow-wrap:anywhere; }
 #journal-books :is(.book-chapter,.book-shelf-row):hover { background:var(--hover); }
@@ -18,9 +20,53 @@
 }
 #journal-books .book-chapter { padding-inline:.45rem; }
 #journal-books .book-chapter:focus-visible { outline-offset:-2px; }
+.content-match .chapter-meta::after { content:" · Content match"; color:var(--accent); }
+.journal-label .visibility-label {
+  color:var(--accent); background:var(--selected); padding-inline:.5rem; gap:.25rem;
+  min-height:36px; font-size:inherit; font-weight:inherit; vertical-align:middle;
+}
+.visibility-label .ui-icon { width:1em; height:1em; }
+@media(pointer:coarse),(max-width:690px) {
+  .journal-label .visibility-label { min-height:44px; }
+}
+
+/* The sidebar and reading panes use the whole window. Comfortable width
+   limits long lines of prose. Full width releases that limit for editing. */
+.pane-controls,#rail>[data-resize] { display:none; }
+@media(min-width:691px) {
+  .shell { grid-template-columns:var(--book-rail-width,240px) minmax(0,1fr); }
+  .shell.pane-rail { grid-template-columns:minmax(0,1fr); }
+  .shell.pane-rail #rail { display:none; }
+  .shell.pane-rail .mobile-settings { display:inline-flex; }
+  .shell #workspace { --page-width:clamp(812px,64vw,1360px); }
+  .shell #workspace:has(#calendar:not([hidden])) { --page-width:clamp(1056px,78vw,1640px); }
+  .shell #workspace>.topbar {
+    max-width:none; padding-inline:clamp(8px,1.5vw,28px); container-type:inline-size;
+  }
+  .pane-controls { display:flex; align-items:center; gap:2px; }
+  .pane-controls .quiet { min-height:44px; min-width:44px; gap:.4rem; font-size:.86rem; }
+  .pane-controls .quiet[aria-pressed=true] { color:var(--accent); background:var(--selected); }
+  .pane-controls :is([data-pane=shelf],[data-pane=pages]) { display:none; }
+  #rail>[data-resize] { position:absolute; inset-block:0; inset-inline-end:-6px; width:12px; }
+  #journal-books { max-width:clamp(44rem,54vw,68rem); }
+  #journal-pane.editing-entry { max-width:82ch; }
+  #journal-library .journal-preview { max-width:96ch; }
+  .shell.pane-expand #workspace { --page-width:100%; --page-gutter:clamp(12px,1.5vw,28px); }
+  .shell.pane-expand :is(.workspace-inner,#journal-books,#journal-pane.editing-entry,#journal-library .journal-preview) { max-width:none; }
+  @container(max-width:630px) {
+    .top-actions .search-open { width:44px; padding:0; justify-content:center; }
+    .top-actions .search-open :is(span,kbd) { display:none; }
+    .pane-controls .quiet { padding-inline:5px; }
+  }
+}
+@media(min-width:1200px) {
+  .task-editor .sheet-body { max-width:clamp(704px,54vw,1040px); }
+  dialog:has(#settings-path) { width:clamp(480px,38vw,680px); }
+  #sheet:has(#search-panels) { max-width:clamp(630px,52vw,960px); }
+}
 
 #workspace:has(#journal-pane.book-spread:not([hidden])) {
-  --page-width:1600px; --page-gutter:clamp(12px,1.5vw,28px);
+  --page-width:100%; --page-gutter:clamp(12px,1.5vw,28px);
 }
 #workspace:has(#journal-pane.book-spread:not([hidden])) .workspace-inner { padding-block:0; }
 #workspace:has(#journal-pane.book-spread:not([hidden])) .view-title { display:none; }
@@ -33,16 +79,29 @@
 }
 .book-spread #journal-books>div {
   height:100%; display:grid;
-  grid-template-columns:var(--book-shelf-width,200px) 12px var(--book-pages-width,260px) 12px;
+  grid-template-columns:var(--shelf-span,var(--book-shelf-width,200px)) var(--shelf-grip,12px)
+    var(--pages-span,var(--book-pages-width,260px)) var(--pages-grip,12px);
   grid-template-rows:minmax(0,1fr);
 }
+.shell:has(#journal-pane.book-spread:not([hidden])) .pane-controls :is([data-pane=shelf],[data-pane=pages]) { display:inline-flex; }
+.pane-controls [aria-expanded=false] { color:var(--accent); background:var(--selected); }
+.book-spread #book-shelf { grid-column:1; }
+.book-spread [data-resize=shelf] { grid-column:2; }
+.book-spread #book-contents { grid-column:3; }
+.book-spread [data-resize=pages] { grid-column:4; }
+.shell.pane-shelf .book-spread { --shelf-span:0px; --shelf-grip:0px; }
+.shell.pane-pages .book-spread { --pages-span:0px; --pages-grip:0px; }
+.shell.pane-shelf .book-spread #journal-books :is(#book-shelf,[data-resize=shelf]),
+.shell.pane-pages .book-spread #journal-books :is(#book-contents,[data-resize=pages]) { display:none; }
 .book-spread #journal-rollover { grid-column:2; grid-row:1; }
 .book-spread .journal-reader-actions { grid-column:2; grid-row:2; padding-block:.5rem; }
 .book-spread #journal-day { grid-column:2; grid-row:3; padding-bottom:.75rem; }
 .book-spread :is(.journal-reader-actions,#journal-day) {
-  width:100%; min-width:0; max-width:72ch; margin-inline:auto; padding-inline-start:var(--page-gutter);
+  width:100%; min-width:0; margin-inline:auto; padding-inline-start:var(--page-gutter);
 }
-.book-spread.book-focused :is(.journal-reader-actions,#journal-day) { padding-inline-start:0; }
+.shell:not(.pane-expand) .book-spread :is(.journal-reader-actions,#journal-day) { max-width:86ch; }
+.book-spread.book-focused :is(.journal-reader-actions,#journal-day),
+.shell.pane-shelf.pane-pages .book-spread :is(.journal-reader-actions,#journal-day) { padding-inline-start:0; }
 .shell:has(#journal-pane.book-focused:not([hidden])) { display:block; }
 .shell:has(#journal-pane.book-focused:not([hidden])) :is(.rail,.topbar) { display:none; }
 .book-spread #journal-day .journal-page-scroll { padding-inline:3px; }
@@ -72,25 +131,27 @@
 .book-spread .book-chapters li:has(.book-moves) { flex-direction:column; align-items:stretch; }
 .book-spread .book-moves { justify-content:flex-end; padding-inline-start:0; }
 .book-spread .book-remove { min-width:0; }
-.book-spread #book-contents .settings-controls {
-  flex:none; gap:0 .65rem; border-top:1px solid var(--line); margin-top:.5rem;
-}
-.book-spread #book-contents .settings-controls button {
-  padding-inline:0; font-size:.85rem; min-height:40px; text-align:start; white-space:normal;
-}
-.book-spread #book-contents .settings-controls .danger { color:var(--danger); }
-.book-options summary { min-height:44px; line-height:1.4; padding-block:.75rem; cursor:pointer; font-size:.85rem; color:var(--muted); }
-.book-options[open] { flex-basis:100%; }
-.book-options button { display:flex; text-align:start; white-space:normal; }
-.book-spread #journal-books [data-resize] {
+.book-header { align-items:center; gap:0 .5rem; }
+.book-header h1 { flex:1; }
+.book-commands { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:0 .8rem; }
+.book-commands .quiet { font-size:.86rem; gap:.25rem; }
+.book-commands [data-book-action=share] { color:var(--accent); }
+.book-options { margin-inline-start:auto; }
+.book-options summary { display:flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; cursor:pointer; color:var(--muted); }
+#journal-books .book-options summary::after { display:none; }
+.book-options[open] { flex-basis:100%; border-bottom:1px solid var(--line); }
+.book-options[open] summary { float:right; }
+.book-options button { margin-inline-end:1rem; text-align:start; }
+.book-spread #journal-books [data-resize],#rail>[data-resize=rail] {
   display:grid; place-items:center; cursor:col-resize; touch-action:none; user-select:none;
   background:linear-gradient(var(--line),var(--line)) center / 1px 100% no-repeat;
 }
-.book-spread [data-resize]::before {
+@media(max-width:690px) { #rail>[data-resize=rail] { display:none; } }
+.shell [data-resize]::before {
   content:""; height:2.5rem; width:3px; background:var(--stroke); border-radius:4px;
 }
-.book-spread [data-resize]:is(:hover,:focus-visible)::before { background:var(--accent); }
+.shell [data-resize]:is(:hover,:focus-visible)::before { background:var(--accent); }
 @media(forced-colors:active) {
   #journal-books [aria-current] { outline:2px solid Highlight; outline-offset:-3px; }
-  .book-spread [data-resize]::before { border-inline:1px solid ButtonText; }
+  .shell [data-resize]::before { border-inline:1px solid ButtonText; }
 }

@@ -65,7 +65,8 @@ export default async page=>{
     return [
       ...Array.from({length:52},(_,i)=>({kind:'task',value:makeTask('Plan '+i,{
         id:'row'+i,planned:day,agendaOrderDay:day,agendaRank:1+Math.floor(i/2),created:1+i})})),
-      {kind:'task',value:makeTask('Priority',{id:'pick',planned:day,dailySelection:day})},
+      {kind:'task',value:makeTask('Priority',{id:'pick',priority:true,planned:day,dailySelection:day})},
+      ...Array.from({length:21},(_,i)=>({kind:'task',value:makeTask('Child '+i,{id:'child'+i,parentId:'pick',created:100+i})})),
       {kind:'attachment',value:{id:'old',name:'Notes <1>.txt',mime:'text/plain'}},
       {kind:'attachment',value:{id:'new',name:'Notes 2.pdf',mime:'application/pdf'}},
       {kind:'journal',value:makeJournal(day,{id:'j:history',body:'New version',attachments:['new'],
@@ -95,7 +96,6 @@ export default async page=>{
   [expected[48],expected[49]]=[expected[49],expected[48]];
   assert.deepEqual(await visible(),expected);
   await launch({event:'showJournalEntry',id:'j:history'});
-  await click('[data-action=journal-entry-menu]:visible');
   await click('[data-action=journal-history]:visible');
   const earlier=page.locator('.journal-history [data-version="1"]');
   await earlier.locator('summary').click();
@@ -106,4 +106,10 @@ export default async page=>{
   const entry=await page.evaluate(async()=>(await import('./workspace.js')).data.journal.get('j:history'));
   assert.deepEqual(entry.attachments,['old']);
   assert.deepEqual(entry.history[0].attachments,['new']);
+  await click('#rail [data-action=scope][data-id=inbox]');
+  await click('#agenda [data-action=expand-steps][data-id=pick]');
+  const more=first('#agenda [data-action=more-subtasks]');
+  assert.equal(await more.evaluate(el=>el.previousElementSibling.querySelector('.task-body')?.dataset.id),'child19');
+  await more.press('Enter');
+  assert.equal(await first('#agenda .task-body:focus').getAttribute('data-id'),'child20');
 }

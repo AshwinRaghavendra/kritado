@@ -2,7 +2,7 @@ import {syncStore} from './sync-store.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {googleDrive} from '../../app/google-drive.js';
-import {openCloud} from '../../app/onedrive.js';
+import {openFastCloud} from '../../app/onedrive.js';
 import {syncTasks,compactSync} from '../../app/sync.js';
 
 // One isolated account per scenario. The fake models Drive's non-unique names,
@@ -28,7 +28,7 @@ export function driveFixture(){
           const matches=objects.filter(f=>!names.length||names.includes(f.name)),start=Number(d.token)||0,end=start+4;
           const files=matches.slice(start,end).map(({body,...file})=>file);
           const page={files,nextPageToken:end<matches.length?String(end):undefined};
-          if(names.some(n=>n.includes('file3-'))&&faults.partsPage)faults.partsPage(page);
+          if(names.some(n=>n.includes('file3-')||n.endsWith('.kblob'))&&faults.partsPage)faults.partsPage(page);
           return result(page);
         }
         case 'read':{
@@ -64,7 +64,10 @@ export function driveFixture(){
     const drive=googleDrive(service,namespace,{getItem:k=>reservations.get(k),setItem:(k,v)=>reservations.set(k,v),removeItem:k=>reservations.delete(k)},choose);
     let cloud;
     return {drive,values,service,call,get bound(){return cloud.bound;},
-      async sync(options){cloud??=await openCloud(drive);await syncTasks({...cloud,call,...options});},
+      async sync(options){
+        cloud??=await openFastCloud(drive,null,false,()=>true);
+        await syncTasks({...cloud,call,...options});
+      },
       clean(){return compactSync({...cloud,call},Infinity,true);},
       edit(t){store.edit('task/'+t.id,t);},setOffline(value){offline=value;}};
   }

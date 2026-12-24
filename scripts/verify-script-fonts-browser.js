@@ -11,7 +11,7 @@ export default async function run(page){
   await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
   await page.getByRole('button',{name:'Journal',exact:true}).first().click();
   await page.locator('.nav-add[data-action=start-writing]:visible').click();
-  const editor=page.locator('.journal-text');
+  const editor=page.locator('.journal-writing-field .rich-input');
   await editor.fill('Morning notes');
   assert.ok(await editor.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',
     {key:'k',ctrlKey:true,bubbles:true,cancelable:true}))),

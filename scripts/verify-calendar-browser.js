@@ -44,6 +44,10 @@ export default async page=>{
   check(await range('month').getAttribute('aria-pressed')==='true','Month opened Day on tap');
   const preview=page.locator('.selected-agenda');
   check(await preview.locator('.task-line .calendar-clock br').count()===1,'Missing plan time or deadline');
+  await preview.getByRole('button',{name:'Complete Check the alarm'}).click();
+  // A future plan leaves this date and counts as completed today.
+  await preview.locator('.task-line').waitFor({state:'hidden'});
+  await page.locator('#toast-undo').click();
   await preview.locator('.task-line').click();await page.locator('#task-form').waitFor();
   await page.keyboard.press('Escape');await chosen(picked);
   check(await page.locator('#calendar-write').isVisible(),'Writing must be reachable next to task creation');
@@ -53,9 +57,17 @@ export default async page=>{
   await preview.locator('.journal-line').click();
   check(await page.locator('#calendar-day-stream .stream-title[data-action=journal-view-entry]').evaluate(el=>el===document.activeElement),'Journal count did not take focus to the journal section');
   await page.keyboard.press('Escape');await chosen(picked);
-  await openDay.click();await page.keyboard.press('Escape');await chosen(picked);
+  await openDay.click();
+  await page.locator('#calendar-task-actions summary').click();
+  check(await page.locator('#calendar-task-actions [data-action=share]').isVisible(),'Combined day should offer sharing');
+  await page.locator('#calendar-task-actions [data-action=bulk]').click();
+  await page.locator('#bulk-form').getByText('Check the alarm',{exact:false}).first().waitFor();
+  check(!/Old deadline/.test(await page.locator('#bulk-form').innerText()),'Combined day added a task from a different date');
+  await page.keyboard.press('Escape');await page.keyboard.press('Escape');await chosen(picked);
   await cell('2026-12-31').click();
-  await pageDate('next','2027-01-31');await pageDate('next','2027-02-28');
+  await page.keyboard.press('PageDown');await chosen('2027-01-31');
+  check(await cell('2027-01-31').evaluate(el=>el===document.activeElement),'Paging lost the selected date');
+  await pageDate('next','2027-02-28');
   await pageDate('next','2027-03-31');await pageDate('previous','2027-02-28');
   await cell('2027-02-28').click();await pageDate('previous','2027-01-28');
   await pageDate('today',current);
@@ -84,6 +96,8 @@ export default async page=>{
   check(await cell('2026-12-16').locator('.icon-calendar-clock').count()===1,'Forecast day looks empty');
   check(await page.locator('.calendar-agenda').count()===2,'Week should only list days with actual work or entries');
   await cell(current).focus();
+  await page.keyboard.press('PageUp');await selectedInWeek('2026-12-07');
+  await page.keyboard.press('PageDown');await selectedInWeek(current);
   await page.keyboard.press('ArrowDown');await selectedInWeek('2026-12-21');
   await page.keyboard.press('ArrowUp');await selectedInWeek(current);
   await page.keyboard.press('ArrowRight');await selectedInWeek('2026-12-15');
@@ -156,17 +170,20 @@ export default async page=>{
     await page.keyboard.press('Escape');await chosen(picked);
   }
   await page.locator('#period-review').click();
+  await page.locator('#journal-review [data-action=activity]').click();
+  await page.locator('#activity-report').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#journal-review').waitFor();
   await page.locator('.mobile-nav [data-action=tasks-home]').click();
   await page.locator('#capture-bar .nav-add').click();
   check(await page.locator('#capture-list').inputValue()==='work','Tasks home ignored Quick Add default list');
   busyDay=false;
 
-  // A native picker resolves after the Calendar overflow menu has closed.
+  // The native picker opens from the visible import command in Month.
   const ics=['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:calendar-check',
     'DTSTART:20261217T093000','SUMMARY:Studio tour','END:VEVENT','END:VCALENDAR'].join('\r\n');
   await browserBridge(page,'isAndroid',(command,data,next,file)=>command==='pick'?file:next(),{name:'studio.ics',text:ics});
   await calendar();
-  await page.locator('#calendar-task-actions summary').click();
   await page.locator('#calendar-import').click();
   await page.locator('#calendar-import-options').getByText('Studio tour',{exact:false}).first().waitFor();
 
@@ -193,7 +210,6 @@ export default async page=>{
     Object.defineProperty(crypto,'subtle',{value:undefined});
     window.released=[];
   });
-  await page.locator('#calendar-task-actions summary').click();
   await page.locator('#calendar-import').click();
   await page.locator('#sheet [data-action=confirm-tasks]').click();
   await page.locator('#sheet').waitFor({state:'hidden'});

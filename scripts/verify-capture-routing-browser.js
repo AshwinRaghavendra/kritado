@@ -13,7 +13,11 @@ export default async page=>{
   await click('.rail-add');
   assert.equal(await first('#capture-plan').inputValue(),'2030-02-01');
   await first('#capture-title').fill('Buy bread');
+  await page.setViewportSize({width:320,height:380});
+  const add=await first('#capture-form [type=submit]').boundingBox();
+  assert.ok(add.y>=0&&add.y+add.height<=380,'Add task should fit above the keyboard');
   await submit();
+  await page.setViewportSize({width:1280,height:800});
   assert.equal((await saved('Buy bread')).planned,'2030-02-01');
   await page.keyboard.press('n');
   assert.equal(await first('#capture-plan').inputValue(),'2030-02-01');
@@ -71,4 +75,40 @@ export default async page=>{
   await submit();
   assert.equal((await saved('Read at 9am')).reminder,'');
   assert.equal((await saved('Walk')).reminder,'2030-02-02T09:00');
+
+  await click('#mobile-inline .expand-capture');
+  await title.fill('Exercise daily tomorrow at 9am');
+  const reminder=first('#capture-reminder'),repeat=first('#capture-repeat');
+  assert.equal(await repeat.inputValue(),'daily');
+  assert.equal(await reminder.inputValue(),'2030-02-02T09:00');
+  await repeat.selectOption('weekly');await reminder.fill('2030-02-02T12:30');
+  await title.fill('Exercise outside daily tomorrow at 9am');
+  await submit();
+  const exercise=await saved('Exercise outside');
+  assert.equal(exercise.repeat,'weekly');
+  assert.equal(exercise.reminder,'2030-02-02T12:30');
+
+  await click('#mobile-inline .expand-capture');
+  await title.fill('Pick up chalk tomorrow at 3pm weekly\nBuy oranges tomorrow at 4pm daily');
+  const mode=first('#capture-reminder-mode');
+  assert.equal(await mode.inputValue(),'line');
+  assert.equal(await repeat.inputValue(),'');
+  assert(await reminder.isHidden());
+  assert.equal(await first('#capture-when').textContent(),'Use each line');
+  assert.match(await preview.innerText(),/3:00.*Weekly[\s\S]*4:00.*Daily/);
+  await mode.selectOption('none');
+  await repeat.selectOption('none');
+  assert.doesNotMatch(await preview.innerText(),/Reminder ·|Repeat ·/);
+  await mode.selectOption('set');
+  assert(!await first('#capture-form').evaluate(form=>form.checkValidity()));
+  await reminder.fill('2030-02-02T16:20');
+  assert.equal((await preview.innerText()).match(/4:20/g).length,2);
+  await mode.selectOption('line');await repeat.selectOption('');
+  assert.match(await preview.innerText(),/3:00.*Weekly[\s\S]*4:00.*Daily/);
+  await mode.selectOption('none');await repeat.selectOption('none');
+  await submit();
+  for(const name of ['Pick up chalk','Buy oranges']){
+    const task=await saved(name);
+    assert.deepEqual([task.planned,task.reminder,task.repeat],['2030-02-02','','none']);
+  }
 }

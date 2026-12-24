@@ -9,7 +9,8 @@ export function openPdf(native,id,reuse){
 export function showJournalViewer({file,entryId,photo,editing,saved,dialog,sheetHeader,escape,native,pdfSessions}){
   const pdf=file.mime==='application/pdf';
   dialog(sheetHeader(file.name)+'<section class="journal-viewer"><div class="reader-tools">'+
-    (pdf?'<button type="button" class="quiet" data-turn="-1" aria-label="Previous page">‹</button><span class="reader-status" role="status"></span><button type="button" class="quiet" data-turn="1" aria-label="Next page">›</button>':'')+
+    (pdf?'<button type="button" class="quiet" data-turn="-1" aria-label="Previous page">‹</button><span class="reader-status" role="status" aria-atomic="true"></span><button type="button" class="quiet" data-turn="1" aria-label="Next page">›</button>'+
+      '<button type="button" class="quiet" data-retry hidden>Retry preview</button>':'')+
     '<button type="button" class="quiet" data-zoom aria-label="Zoom in">Zoom in</button></div>'+
     '<div class="reader-scroll" tabindex="0" aria-label="Attachment preview"><img alt="'+escape(file.name)+'" hidden></div>'+
     '<footer class="form-actions">'+(editing?'<button type="button" class="quiet danger" data-action="journal-remove-file" data-id="'+escape(file.id)+'" data-entry="'+escape(entryId)+'">Remove attachment</button>':'')+
@@ -31,28 +32,56 @@ export function showJournalViewer({file,entryId,photo,editing,saved,dialog,sheet
     observer.observe(viewer.parentElement,{childList:true});
     sheet.addEventListener('close',release);
   }
-  const turns=[...viewer.querySelectorAll('[data-turn]')],status=viewer.querySelector('.reader-status');
+  const turns=[...viewer.querySelectorAll('[data-turn]')],status=viewer.querySelector('.reader-status'),retry=viewer.querySelector('[data-retry]');
+  let loading=false;
+  function pagination(){
+    turns.forEach((button,index)=>{
+      const unavailable=loading||!count||(index===0?page===0:page+1>=count);
+      button.setAttribute('aria-disabled',String(unavailable));
+      // Disabling a focused button during every page turn strands the
+      // keyboard user on the document. Keep the current control focusable.
+      button.disabled=unavailable&&button!==document.activeElement;
+    });
+  }
+  function turn(delta){
+    if(loading||page+delta<0||page+delta>=count)return;
+    page+=delta;void show();
+  }
   async function show(){
     const seq=++request;
     const zoomButton=viewer.querySelector('[data-zoom]');
     zoomButton.textContent=zoom?'Fit page':'Zoom in';zoomButton.setAttribute('aria-label',zoomButton.textContent);
     scroll.classList.toggle('zoomed',zoom);
     if(!pdf){img.src=photo;img.hidden=false;return;}
-    turns.forEach(b=>b.disabled=true);status.textContent='Opening page…';
+    loading=true;pagination();
+    scroll.setAttribute('aria-busy','true');status.textContent='Opening page…';
     try{
       const value=await reader.page(page,zoom?1600:1000);
       if(!viewer.isConnected||!viewer.closest('dialog').open||seq!==request)return;
       count=value.pages;img.src='data:image/jpeg;base64,'+value.image;img.hidden=false;
       status.textContent='Page '+(page+1)+' of '+count;
-      turns[0].disabled=page===0;turns[1].disabled=page+1>=count;
+      img.alt=file.name+', '+status.textContent;
+      if(document.activeElement===retry)scroll.focus({preventScroll:true});
+      retry.hidden=true;
       scroll.scrollTo(0,0);
     }catch{
       if(seq!==request)return;
       img.hidden=true;status.textContent='Preview unavailable. The PDF may still be syncing, or it may be locked or damaged.';
-      if(count){turns[0].disabled=page===0;turns[1].disabled=page+1>=count;}
+      retry.hidden=false;
+    }finally{
+      if(seq===request){loading=false;scroll.setAttribute('aria-busy','false');pagination();}
     }
   }
   viewer.querySelector('[data-zoom]').onclick=()=>{zoom=!zoom;void show();};
-  turns.forEach(b=>b.onclick=()=>{page+=Number(b.dataset.turn);void show();});
+  turns.forEach(b=>b.onclick=()=>turn(Number(b.dataset.turn)));
+  if(pdf){
+    retry.onclick=()=>{if(!loading)void show();};
+    viewer.addEventListener('keydown',event=>{
+      if(zoom||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      const delta={ArrowLeft:-1,ArrowRight:1,PageUp:-1,PageDown:1}[event.key];
+      if(!delta)return;
+      event.preventDefault();event.stopPropagation();turn(delta);
+    });
+  }
   void show();
 }

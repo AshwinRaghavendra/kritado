@@ -70,6 +70,7 @@ export function readJournalDraft(key,draft) {
   try {
     const metadata=value.metadata||{};
     for(const [key,items] of Object.entries(metadata)){
+      if(key==='day'&&typeof items==='string'&&validDay(items))continue;
       const limits={tags:12,attachments:Infinity,taskIds:50}, max=Object.hasOwn(limits,key)?limits[key]:0;
       if(!max||!Array.isArray(items)||items.length>max||items.some(item=>typeof item!=='string'||
         (key==='tags'?item.length>32:!/^[A-Za-z0-9:_-]{1,100}$/.test(item))))return null;
@@ -117,7 +118,7 @@ export function readEditor(form) {
 // Recover only changed fields. A date and its time, and a list and its
 // section, must stay together. Attachment and subtask changes are operations
 // against the current record, never a replacement snapshot.
-const groups=[['planned','plannedTime'],['due','dueTime'],['list','section'],
+const groups=[['planned','plannedTime'],['due','dueTime'],['list','section'],['notes','notesFormatted'],
   ['repeat','repeatFrom','repeatDays','repeatUntil','repeatCount','repeatPaused','interval','missed']];
 const same=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
 

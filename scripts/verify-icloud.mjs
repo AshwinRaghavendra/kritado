@@ -4,7 +4,7 @@ import {syncStore} from './fixtures/sync-store.mjs';
 import assert from 'node:assert/strict';
 globalThis.chrome={webview:{addEventListener(){}}};
 const {iCloudDrive}=await import('../app/icloud.js');
-const {openCloud}=await import('../app/onedrive.js');
+const {openFastCloud}=await import('../app/onedrive.js');
 const {syncTasks}=await import('../app/sync.js');
 
 function replica(zone){
@@ -18,15 +18,14 @@ function replica(zone){
       if(data.account&&data.account!==account)return {failure:'Account changed'};
       if(data.action==='identity')return account;
       if(data.action==='get'){
-        if(data.name.startsWith('k3-'))zone.reads?.push(data.name);
-        if(data.name.startsWith('snapshot1-')&&objects.has(data.name)){
+        if(zone.failRead===data.name)return {failure:'Account changed'};
+        if(data.name.endsWith('.kpack')&&objects.has(data.name)){
           snapshots++;
           if(damaged)return 'damaged snapshot';
         }
         return objects.get(data.name)??null;
       }
       if(data.action==='create'){
-        if(data.name.startsWith('snapshot1-')&&zone.snapshotFault)return zone.snapshotFault(data);
         if(quota)return {failure:'iCloud storage is full',retryAfter:60,quotaExceeded:true};
         if(objects.has(data.name))return false;
         objects.set(data.name,data.body);feed.push(data.name);return true;
@@ -53,43 +52,29 @@ function replica(zone){
       store.edit(key,fields===null?null:{...values.get(key),id:key.split('/')[1],...fields});
     },
     async connect(bound){
-      const cloud=await openCloud(drive,bound);
+      const cloud=await openFastCloud(drive,bound,false,()=>true);
       drive.bind(cloud.workspace);
       return {bound:cloud.bound,sync:options=>syncTasks({...cloud,call:request,...options})};
     }};
 }
-// Snapshot quota is optional only after all names have durable receipts.
-// Neither an account failure nor an unconfirmed write can advance the token.
-test('iCloud advances the change token only after durable receipts, even under snapshot quota pressure',async()=>{
-  let attempts=0;
-  const full=()=>{attempts++;return {failure:'iCloud storage is full',quotaExceeded:true};};
-  const zone={objects:new Map(),feed:[],snapshotFault:full,reads:[]};
+test('iCloud waits for every page to apply before advancing a change token',async()=>{
+  const zone={objects:new Map(),feed:[]};
   const writer=replica(zone),source=await writer.connect();
   for(let i=0;i<5;i++){
     writer.edit({title:'Entry '+i},'task/entry'+i);await source.sync();
   }
   assert.equal(zone.feed.length,6);
-  const interrupted=replica(zone),link=await interrupted.connect();
-  zone.snapshotFault=()=>({failure:'Account changed'});
-  await assert.rejects(link.sync(),/Account changed/);assert.equal(interrupted.cursor,null);
-  zone.snapshotFault=()=>undefined;
-  await assert.rejects(link.sync(),/did not confirm/);assert.equal(interrupted.cursor,null);
-  zone.snapshotFault=full;
-  for(const peer of [interrupted,replica(zone)]){
-    const connection=peer===interrupted?link:await peer.connect();
-    attempts=0;zone.reads.length=0;
-    await connection.sync();
-    assert(attempts>0);assert.equal(peer.cursor,'6');
-    assert.equal(peer.values.get('task/entry4').title,'Entry 4');
-    assert.equal(peer.values.size,5);
-    assert.equal(zone.reads.length,5,'Use the page bodies once, including for the optional snapshot');
-    assert.equal(new Set(zone.reads).size,5);
-  }
-  const joining=replica(zone),relink=await joining.connect();
-  joining.edit({title:'Existing local task'},'task/local');
-  zone.reads.length=0;await relink.sync();
-  assert.equal(zone.reads.length,6,'Reuse authenticated first-link batches for the snapshot');
-  assert.equal(new Set(zone.reads).size,6);
+  const peer=replica(zone),link=await peer.connect();
+  zone.failRead=zone.feed.at(-1);
+  await assert.rejects(link.sync(),/Account changed/);
+  assert.equal(peer.cursor,null);
+  assert(peer.values.size>0&&peer.values.size<5);
+  zone.failRead=null;
+  await link.sync();
+  assert.equal(peer.cursor,'6');
+  assert.equal(peer.values.get('task/entry4').title,'Entry 4');
+  assert.equal(peer.values.size,5);
+  assert.equal(zone.objects.size,6,'Readers must not create secondary snapshots');
 });
 
 test('iCloud replicas merge offline edits and recover snapshots, files and cursors without crossing accounts',async()=>{
@@ -116,15 +101,17 @@ test('iCloud replicas merge offline edits and recover snapshots, files and curso
   zone.quota=false;await p.sync();zone.expire=ipad.cursor;await q.sync();
   assert.equal(ipad.values.get('task/sample').notes,'after quota failure');
   zone.damaged=true;
-  const recovered=replica(zone);await (await recovered.connect()).sync();
+  const recovered=replica(zone),recover=await recovered.connect();
+  await assert.rejects(recover.sync());
+  assert.equal(recovered.cursor,null);
+  zone.damaged=false;await recover.sync();
   assert.deepEqual(recovered.values.get('task/sample'),phone.values.get('task/sample'));
-  zone.damaged=false;
   const book='b:'+crypto.randomUUID(),entry='j:desk',content=btoa('Inventory for the new desk.');
   phone.edit({name:'Desk projects',entries:{[entry]:1024}},'book/'+book);
   phone.edit({day:'2026-12-07',type:'entry',body:'Setup',created:1,updated:2,deleted:0,attachments:['inventory']},'journal/'+entry);
   phone.edit({name:'inventory.txt',mime:'text/plain',content},'attachment/inventory');
   await p.sync();
-  const chunk=[...objects.keys()].find(n=>n.startsWith('file3-')),sealed=objects.get(chunk);
+  const chunk=[...objects.keys()].find(n=>n.endsWith('.kblob')),sealed=objects.get(chunk);
   // Each page holds three changes. A rejected early file must not hide later
   // independent edits, checkpoint past the file, or report success.
   for(let i=0;i<3;i++){

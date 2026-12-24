@@ -28,8 +28,14 @@ export default async page=>{
     await loc('#form-error').waitFor();
     assert.match(await loc('#form-error').innerText(),/already has a section/);
     await loc('#section-name').fill('Finishing touches');
+    await page.evaluate(()=>{
+      window.agendaUpdates=0;
+      window.monitor=new MutationObserver(records=>window.agendaUpdates+=records.length);
+      window.monitor.observe(document.querySelector('#agenda-content'),{childList:true});
+    });
     await tap('#section-form [type=submit]');
     await loc('#sheet').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>{window.monitor.disconnect();return window.agendaUpdates;}),1);
     assert.equal(await loc('#calendar-heading h1').innerText(),'Finishing touches');
     assert.equal(await loc('#add-section').isVisible(),false);
     await fits();

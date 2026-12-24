@@ -23,10 +23,10 @@ export default async function run(page){
   const open=()=>page.locator('#agenda-content [data-action=task][data-id="'+id+'"]').first().click();
   const save=()=>form.getByRole('button',{name:'Save changes'}).click();
   const close=()=>page.locator('#sheet [data-action=close]').first().click();
-  const notes=form.locator('[name=notes]');
+  const notes=form.locator('[name=notes]'),body=form.locator('.rich-input');
   const read=()=>page.evaluate(async id=>(await (await import('./native.js')).native('load')).find(row=>row.kind==='task'&&row.value.id===id).value,id);
   const before=await read();
-  await notes.fill('Bring a torch');
+  await body.fill('Bring a torch');
   await close();
   const star=page.locator('#agenda-content [data-action=star][data-id="'+id+'"]').first();
   assert((await star.getAttribute('aria-label')).includes(before.title));
@@ -36,18 +36,17 @@ export default async function run(page){
   await save();
   assert.equal((await read()).priority,!before.priority);
   await open();
-  await form.locator('summary').filter({hasText:'Organize'}).first().click();
   await form.locator('[name=priority]').click();
-  await form.getByText('Files and task actions',{exact:true}).click();
-  await form.getByText('Recent edits',{exact:true}).click();
+  await form.locator('summary').filter({hasText:'Recent edits'}).click();
   page.once('dialog',dialog=>dialog.accept());
   await form.locator('[data-action=restore-edit]').first().click();
   assert.equal(await notes.inputValue(),before.notes);
+  assert.equal(await body.innerText(),before.notes);
   assert.equal((await read()).notes,'Bring a torch');
   await save();
   assert.equal((await read()).priority,before.priority);
 
-  await open();await notes.fill('My draft');await close();
+  await open();await body.fill('My draft');await close();
   await page.evaluate(async id=>{
     const {data,commitWorkspace}=await import('./workspace.js');
     await commitWorkspace([{kind:'task',value:{...data.task.get(id),notes:'Edited elsewhere'}}],[],()=>{});
@@ -59,9 +58,10 @@ export default async function run(page){
   await form.getByRole('button',{name:'Use saved values for these fields'}).click();
   assert.equal(await notes.inputValue(),'Edited elsewhere');
   await close();
+  assert.equal(await body.innerText(),'Edited elsewhere');
 
   // Another device can remove a task while this editor has a local draft.
-  await open();await notes.fill('Keep these unsaved instructions');await close();
+  await open();await body.fill('Keep these unsaved instructions');await close();
   await page.evaluate(async id=>{
     const {commitWorkspace}=await import('./workspace.js');
     await commitWorkspace([],[{kind:'task',id}],()=>{});

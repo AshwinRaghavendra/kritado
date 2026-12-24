@@ -63,26 +63,26 @@ export default async page=>{
   check((await rowIds()).sort().join('|')==='earlier-today|evening-deadline|picked-due-today','Incorrect calendar-day deadlines');
   await page.clock.fastForward(62*60*1000);
   await counts([58,3,4]);
-  await page.getByRole('button',{name:'Complete Earlier today',exact:true}).click();
+  const nextDue=(await rowIds()).find(id=>id!=='earlier-today');
+  await page.getByRole('button',{name:'Complete Earlier today',exact:true}).press('Enter');
   await counts([57,2,3]);
   check(!(await rowIds()).includes('earlier-today'),'Completed task still in filter');
+  check(await page.evaluate(()=>document.activeElement.dataset.id)===nextDue,'Completion moved focus out of the filtered group');
 
-  await page.locator('#day-actions > summary').click();
-  await page.locator('#day-actions [data-action=group-today]').click();
+  await page.locator('#calendar-heading [data-action=group-today]').click();
   check(await page.locator('#agenda-content h3').first().innerText()==='Work','Filtered list grouping lost');
+  check(!await page.locator('.agenda-summary').count(),'Filtered list mentioned unrelated missed plans');
   await filter('all').click();
   check((await page.locator('.agenda-summary').innerText()).includes('1 missed plan'),'Grouping hid the missed plans total');
   for(const width of [320,1280]){
     await resizeToday(width);
-    await page.locator('#day-actions > summary').click();
-    const group=page.locator('#day-actions [data-action=group-today]');
+    const group=page.locator('#calendar-heading [data-action=group-today]');
     const checkmark=await group.locator('.ui-icon').boundingBox();
     const button=await group.boundingBox();
     check(checkmark&&Math.abs(checkmark.y+checkmark.height/2-button.y-button.height/2)<2,'Group by list checkmark missing or on a separate line at '+width+'px');
-    await page.keyboard.press('Escape');
   }
-  await panel.getByRole('button',{name:'Daily brief'}).click();
-  await page.locator('#planning-tools > summary').click();
+  await page.locator('[data-action=fit-today]').click();
+  check(await page.locator('#planning-minutes').inputValue()==='15','Quick time filter should open with 15 minutes');
   const progress=page.locator('#planning-progress');
   check((await progress.innerText()).includes('15m estimated'),'Planner lost remaining estimates');
   await page.locator('#planning-minutes').fill('10');
@@ -103,9 +103,9 @@ export default async page=>{
   await page.locator('#period-review').click();
   check((await review.innerText()).includes('20 focus minutes'),'Review missed completed focus time');
   await review.locator('[data-id=weekly]').click();
-  check((await review.innerText()).includes('1-day streak'),'Weekly review lost habits');
+  check((await review.innerText()).includes('1 of 1 scheduled'),'Weekly review lost habits');
   await review.locator('[data-action=journal-review-write]').click();
-  await page.locator('.journal-text:visible').first().waitFor();
+  await page.locator('.journal-text + .rich-input:visible').first().waitFor();
   await page.keyboard.press('Escape');
   await review.waitFor();
   check(await review.locator('[data-id=weekly]').getAttribute('aria-pressed')==='true','Leaving the reflection lost the selected week');
@@ -137,6 +137,15 @@ export default async page=>{
   await page.locator('#welcome-flow [data-action=welcome-finish]').click();
   await counts([0,0,0]);await filter('picks').click();
   check((await rowIds()).length===0,'Empty Today showed tasks');
+  await page.locator('[data-action=choose-picks]').click();
+  check(await page.locator('#planning-tools[open]').isVisible(),'Empty picks should open planning directly');
+  await page.locator('[data-action=focus]:visible').click();
+  await page.locator('#focus-form [type=submit]').click();
+  await page.locator('#sheet [data-action=close]').click();
+  await page.locator('#focus-timer').click();
+  await page.locator('[data-action=focus-stop]').click();
+  await page.locator('#focus-timer').waitFor({state:'detached'});
+  await page.keyboard.press('Escape');
   await filter('all').click();
   check(await panel.getByRole('button',{name:'Daily brief'}).isVisible(),'Empty Today lost its picker');
   return 'Verified first-viewport counts, overlapping deadlines and picks, grouping, completion, keyboard filters, direct picking and scope changes.';

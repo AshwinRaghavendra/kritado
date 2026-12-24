@@ -21,14 +21,14 @@ export const journalLessons = [
   {
     id: 'journal-drafts', title: 'Keep a draft or undo an accidental edit',
     steps: [
-      'To pause, choose Cancel → Keep as draft. Open Drafts on this device or choose Resume draft on the entry to pick up where you left off. Demo drafts last until you close or reload the tab.',
+      'To pause, choose Back → Keep as draft. Open Drafts on this device or choose Resume draft on the entry to pick up where you left off. Demo drafts last until you close or reload the tab.',
       'Choose Keep editing to stay in the editor or Discard changes to remove unsaved edits. If a save fails, keep the editor open and choose Retry save.'
     ]
   },
   {
     id: 'journal-history', title: 'Read or restore an earlier version',
     steps: [
-      'Open a saved entry and choose Entry options (···) → Version history. Expand an earlier version to compare the writing and see which files a restore would add or remove.',
+      'Open a saved entry and choose History beside the date. Expand an earlier version to compare the writing and see which files a restore would add or remove.',
       'Choose Restore this version. Kritado keeps the version it replaces in history. If you have an unfinished draft, check the confirmation before discarding it.'
     ]
   },
@@ -40,16 +40,16 @@ export const journalLessons = [
     ]
   },
   {
-    id: 'journal-format', title: 'Format and preview an entry',
+    id: 'journal-format', title: 'Format an entry as you write',
     steps: [
-      'In the editor, select a phrase and open Writing tools → Format. Choose Bold or Italic. For a whole line, try a heading, bulleted list, numbered list or quote.',
-      'Choose Writing tools → Preview to see the finished page. Close the preview to keep writing, then choose Save.'
+      'Select text and choose bold, italic or underline on the toolbar. On a phone, swipe the toolbar for lists, links, emoji and undo.',
+      'Press Ctrl+B, Ctrl+I, Ctrl+U or Ctrl+K for bold, italic, underline or links. Ctrl+S saves as you write. Use Command in place of Ctrl on Apple devices.'
     ]
   },
   {
     id: 'journal-templates', title: 'Start with a prompt or make a template',
     steps: [
-      'Open Journal → More (···) → Templates. Choose Use beside a template such as Meeting notes. To add prompts to a draft, choose Writing tools → Use a template while editing.',
+      'Open Journal → More (···) → Templates. Choose Use beside a template such as Meeting notes. To add prompts to a draft, choose Templates while editing.',
       'Under Examples, choose Customize to adapt the prompts, or choose New template to write your own. Saved templates appear first. Use Edit to change or delete one.',
       'To turn a saved entry into a template, choose Entry options → Save as template. Replace personal details with prompts before saving.'
     ]
@@ -59,15 +59,15 @@ export const journalLessons = [
     steps: [
       'Timeline groups entries by day. Tap a date heading to open that day in Calendar, or use the calendar icon beside Books to browse dates. Choose Back to timeline to return to your place.',
       'In Calendar, select a date and choose Write entry to write for that day. On a saved entry, open Entry options (···) to see the original time and time zone.',
-      'To move an entry to a different day, open Entry options, set Entry date and choose Change date. Kritado keeps the original time you recorded it.'
+      'To move an entry to a different day, choose Edit, select the date above the title and choose Save. Kritado keeps the original time you recorded it.'
     ]
   },
   {
     id: 'journal-tags', title: 'Tag entries and revisit earlier years',
     steps: [
-      'In an entry, choose Edit → Writing tools → Tags. Type a tag such as garden, or separate several tags with commas. Choose Apply tags, then Save.',
+      'In an entry, choose Edit → Tags. Type a tag such as garden, or separate several tags with commas. Choose Apply tags, then Save.',
       'Select #garden on a saved entry to see other entries with that tag. Clear the filter to search more widely, or close Search to return to your entry.',
-      'In Timeline, choose More (···) → On this day to see entries from the same date in earlier years. Filter them by tag or choose Clear filters to see all entries.'
+      'In Timeline, choose Filters → On this day to see entries from the same date in earlier years. Filter them by tag or choose Clear filters to see all entries.'
     ]
   },
   {
@@ -81,7 +81,7 @@ export const journalLessons = [
     id: 'journal-brief', title: 'Save a daily brief or write a reflection',
     steps: [
       'Open Daily brief in Today. If you use only Journal, look beside Books. The brief excludes book-only entries.',
-      'Choose Use full brief to include every item in the current view, even in collapsed groups. Edit the text and choose Save. To start with a blank page, choose Write a reflection. For another date, open Calendar, select the date and choose Review.'
+      'Choose Preview entry to check the text, then Create journal entry from brief to include every item in the current view, even in collapsed groups. Edit the text and choose Save. To start with a blank page, choose Write a reflection. For another date, open Calendar, select the date and choose Review.'
     ]
   },
   {
@@ -90,18 +90,18 @@ export const journalLessons = [
       'Open Journal → Books → New book. Enter a name, such as Kitchen herbs, and choose Create book.',
       'If you sync, update Kritado on every device before using book-only entries.',
       'In a book, choose Write entry to create a chapter that stays out of your timeline. To use existing entries, choose Add entries. Select Keep in books only to hide them from your timeline too.',
-      'Choose Reorder, set the reading order and choose Done. Use Search page titles to find a chapter, or read in order with Previous and Next.',
-      'In a wide window, your books, pages and open entry sit side by side. Drag a divider to resize a pane. Select a page title and press ↑ or ↓ to change pages. Choose Focus mode to read, then Show navigation to bring the panes back.',
+      'Choose Manage pages, set the reading order and choose Done. Search this book checks titles, text and tags, including book-only pages. Previous and Next follow reading order.',
+      'In a wide window, use the top bar to show or hide each pane or use full width. Drag a divider to resize a pane or double-click it to reset. Select a title and press ↑ or ↓ to change pages. Focus mode hides all navigation.',
       'On your phone, tap a title to read it. Contents returns to your filtered list. Choose Continue reading to pick up where you left off on this device.',
-      'Choose Book options → Export book as Markdown to save the chapters in order with the original line breaks.'
+      'At the top of the book, choose Share book for an editable copy or Export Markdown for the text in reading order.'
     ]
   },
   {
     id: 'journal-book-membership', title: 'Use the same entry in two books',
     steps: [
       'Open a chapter and choose Entry options → Add to book. Select another book or create one. Each book keeps its own reading order.',
-      'Edits appear in every book that includes the entry. Entry options → Keep in books only hides the entry from Timeline, Calendar, search, widgets, list pins and Daily brief. Choose Show in journal to restore its original date and existing pins.',
-      'To remove a chapter, choose Reorder, then Remove from book. For a book with one chapter, start with Manage entry. Choose Book options → Delete book to remove the entire book. Your entries and attachments stay in Kritado either way.',
+      'Edits appear in every book with this page. Select In journal → Keep in books only to hide it from Timeline, Calendar, general search, widgets, pins and Daily brief. Choose Book only → Show in journal to restore it.',
+      'Choose Manage pages → Remove from book to remove a chapter. Choose Book options → Delete book to remove the entire book. Your entries and attachments stay in Kritado either way.',
       'If you remove a book-only entry from its last book, find it in Books → Unfiled. Open it to add it to another book or show it in your journal.'
     ]
   },
@@ -116,9 +116,9 @@ export const journalLessons = [
   {
     id: 'journal-media', title: 'Add attachments and browse the gallery', requires: ['native'],
     steps: [
-      'While editing, place the cursor between paragraphs. Choose Insert, add a photo or PDF and save. To move the attachment, put the cursor in the new spot and choose Insert → Place at cursor.',
+      'While editing, place the cursor between paragraphs. Choose Insert, add a photo or PDF and save. To move the attachment, put the cursor in the new spot and choose Move to cursor beside the file.',
       'Leave room on your device for the original file and recovery points. If you sync files, check the available space in your cloud account and on your other devices too.',
-      'In Timeline, choose More (···) → Attachment gallery. Select a photo to zoom in, a PDF to read it or a recording to play it. Select the entry title to read the full entry. Choose Clear filters to see all entries.',
+      'In Timeline, choose Filters → Attachment gallery. Select a photo to zoom in, a PDF to read it or a recording to play it. Select the entry title to read the full entry. Choose Clear filters to see all entries.',
       'Open a photo or PDF and choose Save original to keep a separate copy. If a recording won’t play, choose Save file and open it in another app.',
       'In Find entries, open Filters and choose Photo, PDF or Voice recording under Contains. To detach a file, edit the entry, open the attachment, choose Remove attachment, then Save.',
       'To recover an entry with its files, open Settings → Backups and imports → Recovery points. Choose a date, select Recover one item and preview the entry.'
@@ -134,7 +134,7 @@ export const journalLessons = [
   {
     id: 'journal-export', title: 'Export a selection of journal entries',
     steps: [
-      'Open Journal → More (···) → Export journal and set From and Through to the dates you want.',
+      'Open Journal → More (···) → Export journal and choose a day, month, all dates or a custom range. Review the count. Book-only pages are excluded. Choose Export a book to include them separately.',
       'Choose Plain text for text without formatting, Markdown to keep formatting or Web page for HTML. Choose Save export. Anyone with the file can read the entries.'
     ]
   },
@@ -149,7 +149,7 @@ export const journalLessons = [
     id: 'journal-task-links', title: 'Connect a journal entry to a task or list', requires: ['tasks'],
     steps: [
       'Open an entry shown in Timeline and choose Entry options → Pin to list. Select a list and choose Pin entry or Replace pin. The pin opens the original entry. Book-only chapters stay in Books.',
-      'Choose Writing tools → Link task. Select a task and save the entry. Open it under Linked tasks, then choose Return to open entry on the task. A book-only chapter links to its tasks, but tasks hide the chapter.',
+      'Choose Link task. Select a task and save the entry. Open it under Linked tasks, then choose Return to open entry on the task. A book-only chapter links to its tasks, but tasks hide the chapter.',
       'Select a sentence in a saved entry and choose Create task beside the selection. Review the title, list and plan date, then choose Create task. Your original words stay in the entry, with the linked task below.',
       'To create several tasks at once, select the lines you want in a saved entry and choose Entry options → Create tasks from lines. Review the titles and lists, then choose Create linked tasks.',
       'In a saved task, choose Write update. Check Journal date, record what happened and choose Save update. To export updates with journal entries, select Include dated task notes in Export journal.'
@@ -159,7 +159,7 @@ export const journalLessons = [
     id: 'journal-day-review', title: 'Review your tasks alongside your writing', requires: ['tasks'],
     steps: [
       'In Calendar, choose Tasks + Journal. In Week or Month, select a date to preview it. Choose Write entry to write about that day, or Open day to see tasks followed by entries.',
-      'To include the tasks you finished that day, edit the entry and choose Writing tools → Insert completed tasks.',
+      'To include the tasks you finished that day, edit the entry and choose Insert completed tasks.',
       'Choose Review → Day or Week to see what you finished and what’s still open. Choose Write a reflection to record what happened, then Back to calendar to return to the selected date.'
     ]
   }

@@ -57,7 +57,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
             .setData(Uri.parse("kritado://local/"+action+"/"+id+"/"+token));
         return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
-    private static synchronized void applyAction(Context app,String type,String id,Intent intent) throws org.json.JSONException {
+    private static synchronized void applyAction(Context app,String type,String id,Intent intent) throws Exception {
         Store store=Store.get(app);
         if(WIDGET_COMPLETE.equals(type)){
             int widgetId=intent.getIntExtra("widgetId",0);

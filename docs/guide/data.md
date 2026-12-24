@@ -24,7 +24,7 @@ Open **Settings → Backups and imports**. The top of the page shows when you la
 
 ![Installed layout preview with backup reminders, protected and readable copies, exports, restore and recovery points](../screenshots/settings/backups.png)
 
-A workspace backup includes saved tasks, lists, notes, journal entries, books, templates, settings and attachments available on this device. It may contain private text and older versions. It excludes local drafts, sign-in credentials and assistant permissions. A backup can hold up to 100,000 records, including tasks and files.
+A workspace backup includes saved tasks, lists, notes, journal entries, books, templates, settings and attachments available on this device. It may contain private text and older versions. It excludes local drafts, sign-in credentials and assistant permissions. A backup can hold up to 100,000 records, including tasks and files. Restoring those records requires up to 256 MiB of space for the unpacked record data, with a limit of 16 MiB per record. Attachment content stored in separate file blocks is outside those limits and needs additional disk space.
 
 ### Protect a portable copy
 
@@ -110,6 +110,18 @@ Kritado recovers only the selected item and the files it needs. If the original 
 
 Kritado syncs tasks, lists, journal entries, books, templates, supported attachments and settings such as appearance, planning preferences and quiet hours. Tasks and journal entries can sync even when you hide them. Drafts, sign-in credentials, active focus timers, assistant permissions, widget choices and recovery points stay on each device. Set reminder title privacy, completion feedback and sync frequency separately on each device.
 
+### Move from build 62 or an earlier cloud workspace
+
+**Keep the original device and your backups until you have checked the new workspace.** This version uses a separate cloud format. A protected `.kritado` backup transfers saved content. It cannot recover edits that exist only on another device or in the old cloud workspace.
+
+1. Before updating, finish syncing on the earlier version. Check each device for unsent changes and files that stayed local. Stop editing on older installations. If different devices have unique changes, save a separate protected backup from each before choosing a complete copy.
+2. Start on the device that has all your saved content. In **Settings → Workspace sync**, choose **Back up and update storage** if offered. Save the protected file outside the sync folder. Keep the passphrase separately. Confirm only when you have the backup and the original files. Let Kritado finish verifying the files.
+3. If you are moving to an empty device, use **Settings → Backups and imports → Restore backup** to open the protected file. Check its preview and follow the replacement steps above. **Replacing the workspace removes local items missing from the backup.** You can skip restore if the complete workspace is already on this device.
+4. Connect to the provider and confirm creation of a new workspace. The older cloud files stay in place for recovery. Earlier installations can still write to their own copy. Those changes will not appear here.
+5. Wait for **Synced** on the first device. Update the others and join the new workspace on the same account. If asked to add items found only on another device, check the preview before continuing. This can bring back items you previously removed. Choose **Pause sync** if you need to investigate.
+
+If the only complete copy is in the earlier cloud workspace, use a compatible earlier installation to retrieve it and save a protected backup first. Keep that installation separate. Do not point an older version at an upgraded database.
+
 ### Choose files and a provider
 
 1. Update Kritado on every device. Save any open edits and back up each workspace separately before merging them.
@@ -136,19 +148,21 @@ If **Choose a Google Drive workspace** appears, check the cloud file counts. Cho
 
 To sync an iPhone or iPad with another supported Apple device, sign in to the same Apple Account on both devices. Choose **Connect iCloud**, review the merge and confirm. After a device restore, **Reconnect iCloud** resumes the original workspace with that account. Workspace sync uses the app’s private iCloud database. Saving a backup in Files or enabling iCloud Backup is a separate operation.
 
-If your devices don’t support the same provider, use a protected backup for a one-time transfer. If an older connection offers **Enable full workspace sync**, check which saved areas will be included and back them up before continuing.
+If your devices don’t support the same provider, use a protected backup for a one-time transfer. If an earlier connection is paused, follow the upgrade steps above.
 
 ### Set how often to sync
 
 In **Workspace sync → Sync on this device**, changes take effect immediately. Automatic checks run while Kritado is open, visible and online.
 
-- **After changes · check every 15 seconds** sends saved edits promptly and checks for other changes every 15 seconds.
+The interval sets when Kritado checks for changes. A transfer in progress continues between checks. During a larger sync, **Workspace sync** shows the number of records and files processed in each direction. The file size shown is the approximate size of the originals. If two files share content, Kritado can reuse parts it has already sent.
+
+- **Automatic · after changes and every 2–15 seconds** sends saved edits promptly. While active, Kritado checks for other changes every two seconds. It slows down to five seconds, then fifteen when idle. Incoming changes wait while you edit.
 - **Every minute** and **Every 5 minutes** check for changes less often.
 - **Only when I choose Sync now** turns off automatic sync. Choose **Sync now** before switching devices and again on the next device.
 
 Offline changes stay on the device. Reopen Kritado online and choose **Sync now** after an interruption. If asked, finish editing or save a journal draft first. If Kritado shows a delay, wait until it ends before trying again. Free space on the device or in the cloud account if a transfer stalls. If a file stays local, check **Workspace files**, the file format and its extension.
 
-If sync pauses after you move lists or attach a large file, the workspace may need an update. Update Kritado on every device, choose **Sync now** and confirm the update prompt. **Cancel** keeps those changes local for now.
+You may see text before all its files arrive. Wait for **Synced** before relying on this device for a backup. If a transfer stops, keep the original files, check the connection and choose **Sync now**.
 
 ### Sync reusable checklists and reminders
 
@@ -161,6 +175,7 @@ If you check different steps of the same reusable checklist on two devices offli
 **Warning. Resolving a conflict may overwrite edits on other devices.** If either copy has work you need, choose **Pause sync** first. Save a separate protected backup on each affected device. Choose **Sync paused · Review changes** above your workspace or **Sync now** in Workspace sync to return to the decision. The notice stays until sync succeeds or you disconnect.
 
 1. In **Which edits should stay?**, check the total number of conflicts and deletions. The preview shows up to five conflicts, but your choice applies to all of them.
+   Your choice only resolves conflicting copies. Items found on just one device or in the cloud still sync, including items in Trash.
 2. Choose **Keep this device’s versions** to use the local copies, or **Use cloud versions** to use the remote copies. **Use cloud versions and deletions** also applies the listed cloud deletions to this device.
 3. For **Choose a checklist**, expand **Version A** and **Version B** and compare step text and completion marks. **Keep A** uses the local checklist. **Keep B** uses the incoming checklist. The choice applies to that task’s steps on both devices and leaves other task details intact.
 4. Sync each device again. Open an affected item and check the result before resuming edits.
@@ -201,7 +216,7 @@ On OneDrive and Google Drive, **Clean up sync history** checks for redundant cha
 
 - **Settings → Backups and imports → Export task CSV** saves Title, List, Notes, Planned, Due date, Due time, Reminder, Important, Tags and Completed. It excludes skipped tasks and Trash. Kritado adds an apostrophe before some values that a spreadsheet might treat as formulas.
 - **Export tasks with notes → File format** offers **Plain text (.txt)** for a text editor or **Markdown (.md)** for headings and checklists. Choose **Save export**. The document includes saved tasks outside Trash, their notes, steps and attachment names. Use a workspace backup for the files themselves.
-- For one task, open **Files and task actions → Export saved task**, choose the format and select **Save export**.
+- For one task, open **More task actions → Export saved task**, choose the format and select **Save export**.
 
 ![File format picker for exporting task notes as plain text or Markdown](../screenshots/settings/format.png)
 

@@ -1,6 +1,6 @@
 import {backupKey,base64Bytes} from './backup.js';
 import {bytesOf,partBytes,originals,isStream,partWriter,readPart,packPart,unpackPart} from './file-parts.js';
-import {hasBookOnlyEntries,validateStagedBackup} from './model.js';
+import {backupReader,hasBookOnlyEntries,validateStagedBackup} from './model.js';
 import {checkedAttachment,checkStaged} from './sync-files.js';
 
 // Readable v3 is JSON with one record (or Base64 file part) per line. Protected
@@ -12,6 +12,8 @@ const withBooks='{"v":3,"format":"kritado","bookOnly":true,"records":[';
 const magic=Uint8Array.of(75,82,73,84,65,68,79,3);
 const encode=text=>new TextEncoder().encode(text);
 const invalid=()=>Error('Incomplete or invalid Kritado backup.');
+// Includes the optional leading comma, independent of frame boundaries.
+const lineLimit=5*1024*1024;
 const discard=(call,id)=>call('draftFileRemove',{id}).catch(()=>{});
 
 export async function backupSnapshot(call,workspace){
@@ -37,17 +39,18 @@ export async function backupSnapshot(call,workspace){
         deadline=performance.now()+8;
       }
     }
-    if(stream||size>limit){
-      const verify=()=>{
-        if(records.length!==Object.values(workspace).reduce((n,map)=>n+map.size,0)||
-           records.some(({kind,value})=>workspace[kind].get(value.id)!==value))
-          throw Error('Your workspace changed during backup. Please try again.');
-      };
-      verify();
-      return {records,stream:true,verify};
-    }
+    // The save picker can stay open while a new edit arrives, even for a small backup.
+    const verify=()=>{
+      if(records.length!==Object.values(workspace).reduce((n,map)=>n+map.size,0)||
+         records.some(({kind,value})=>workspace[kind].get(value.id)!==value))
+        throw Error('Your workspace changed during backup. Please try again.');
+    };
+    const useStream=stream||size>limit;
+    const snapshot=useStream?records:await call('all');
+    verify();
+    return {records:snapshot,stream:useStream,verify};
   }
-  return {records:await call('all'),stream:false};
+  return {records:await call('all'),stream:false,verify(){}};
 }
 
 function cipherParams(header,index){
@@ -105,14 +108,16 @@ export async function stageBackup(call,password,records,active=()=>true){
     async function row(value,weight=1){
       if(!active(done/Math.max(1,total)))throw Error('Backup cancelled.');
       done+=weight;
-      await sink.write(encode(comma+JSON.stringify(value)+'\n'));comma=',';
+      const line=comma+JSON.stringify(value);
+      if(line.length>lineLimit)throw Error('One record is too large to restore from this backup.');
+      await sink.write(encode(line+'\n'));comma=',';
     }
     for(const record of records){
       if(record.kind!=='attachment'){await row(record);continue;}
-      const file=await call('asset',{id:record.value.id});
+      let file=await call('asset',{id:record.value.id});
       if(!file||file.id!==record.value.id||file.name!==record.value.name||file.mime!==record.value.mime)throw Error('An attachment changed. Retry the backup.');
       if(!isStream(file)){
-        try{checkedAttachment(file);}
+        try{file=checkedAttachment(file);}
         catch{throw Error('Cannot include “'+file.name+'” in this backup. Save the original and replace the unsupported file first.');}
       }
       const {id,name,mime}=file;
@@ -180,15 +185,16 @@ async function* plaintext(call,file,password,active){
 }
 
 export async function readFileBackup(call,file,password='',active=()=>true){
-  const records=[],stages=new Map(),decoder=new TextDecoder('utf-8',{fatal:true});
+  const stages=new Map(),reader=backupReader(stages),decoder=new TextDecoder('utf-8',{fatal:true});
   let line='',started=false,ended=false,hasRows=false,current=null;
   try{
     for await(const bytes of plaintext(call,file,password,active)){
       if(!active())throw Error('Restore preview cancelled.');
       const lines=(line+decoder.decode(bytes,{stream:true})).split('\n');
       line=lines.pop();
-      if(line.length>5*1024*1024)throw invalid();
+      if(line.length>lineLimit)throw invalid();
       for(const raw of lines){
+        if(raw.length>lineLimit)throw invalid();
         if(!started){if(raw!==first&&raw!==withBooks)throw invalid();started=true;continue;}
         if(ended)throw invalid();
         if(raw===']}'){if(current)throw invalid();ended=true;continue;}
@@ -208,23 +214,26 @@ export async function readFileBackup(call,file,password='',active=()=>true){
               if(!active())throw Error('Restore preview cancelled.');
               return call(...args);
             });
+            // Early v3 exports retained the generic type of older inline files.
+            // Use the inferred type only after checking the name and staged bytes.
+            if(info.mime==='application/octet-stream')info.mime=checked.mime;
             stages.set(info.id,{...checked,id:info.id,draftFile:stage.id});
             current=null;
+            reader.add({kind:'attachment',value:info});
           }
         }else{
-          if(!row?.value||records.length>=100000)throw invalid();
-          records.push(row);
+          if(!row?.value)throw invalid();
           if(row.kind==='attachment'){
             const info=row.value;
             if(!Number.isSafeInteger(info.byteLength)||info.byteLength<=0||stages.has(info.id))throw invalid();
             current={info,remaining:info.byteLength,writer:partWriter(call)};
-          }
+          }else reader.add(row);
         }
       }
     }
     if(!ended||line||decoder.decode())throw invalid();
     if(!active(1))throw Error('Restore preview cancelled.');
-    return validateStagedBackup(records,stages);
+    return reader.finish();
   }catch(error){
     if(current)await current.writer.discard();
     for(const stage of stages.values())await discard(call,stage.draftFile);

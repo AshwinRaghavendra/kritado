@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspace,client,pair,reconnect,replayNewestFirst,bothOrders} from './fixtures/sync-peers.mjs';
+import {packedSession,workspace,client,pair,reconnect,replayNewestFirst,bothOrders} from './fixtures/sync-peers.mjs';
 const {compactSync}=await import('../app/sync.js');
 const {makeJournal,makeTask,readBackup,writeBackup,MAX_FILE}=await import('../app/model.js');
 const {duplicateTask}=await import('../app/task-editor.js');
@@ -23,18 +23,16 @@ bothOrders('Offline task copies keep files after the original is deleted',async 
   a.edit(key,copy);
   b.edit('task/bill',{...task,attachments:[]});
   for(const file of files)b.edit('attachment/'+file.id,null);
-  const create=cloud.drive.create;
-  cloud.drive.create=(name,...args)=>{
-    assert(!name.startsWith('file3-'),'a copy uses the verified chunks');
-    return create(name,...args);
-  };
+  const originalBlobs=[...cloud.files.keys()].filter(k=>k.endsWith('.kblob'));
+  assert.equal(originalBlobs.length,1,'the two original files share one group');
   if(!reverse){
     await assert.rejects(a.sync({drive:{...cloud.drive,create(){throw Error('Interrupted');}}}),/Interrupted/);
     readBackup(writeBackup(a.records()));
   }
   await reconnect(a,b,reverse);
-  await compactSync({...cloud,call:b.call},Infinity,true);
+  await compactSync({...packedSession(cloud),call:b.call},true);
   const fresh=await replayNewestFirst(cloud);await stale.sync();
+  for(const name of originalBlobs)assert.ok(cloud.files.has(name),'the original group remains intact');
   const ids=a.values.get(key).attachments;
   assert.equal(ids.length,2);
   assert(ids.every(id=>!task.attachments.includes(id)));
@@ -118,7 +116,7 @@ for(const streamed of [false,true])bothOrders((streamed?'Streamed':'Inline')+' j
     history:[{at:1,body:'Earlier '+body(file.id),attachments:[file.id]}]});
   const original='journal/'+journal.id;
   b.edit('attachment/'+file.id,file);b.edit(original,journal);await b.sync();await a.sync();
-  const chunks=()=>[...cloud.files.keys()].filter(k=>k.startsWith('file3-'));
+  const chunks=()=>[...cloud.files.keys()].filter(k=>k.endsWith('.kblob'));
   const before=chunks();
   const restore=async peer=>streamed?readFileBackup(peer.call,await stageBackup(peer.call,'',peer.records())):
     readBackup(writeBackup(peer.records()));
@@ -131,7 +129,7 @@ for(const streamed of [false,true])bothOrders((streamed?'Streamed':'Inline')+' j
   assert.notEqual(id,file.id);assert.notEqual(copy.id,journal.id);
   b.edit(original,null);b.edit('attachment/'+file.id,null);b.files.delete(file.id);
   await reconnect(a,b,reverse);
-  await compactSync({...cloud,call:b.call},Infinity,true);
+  await compactSync({...packedSession(cloud),call:b.call},true);
   assert.deepEqual(chunks(),before);
   const fresh=await replayNewestFirst(cloud,streamingClient);
   for(const peer of [a,b,fresh]){

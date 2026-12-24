@@ -1,5 +1,6 @@
 // This boundary projects saved content. Never return raw records, local settings or drafts.
-import {advanceOccurrence,dayKey,disposableOccurrence,localPlan,makeJournal,makeTask,moveOccurrence,quickCapture,sameValue,validDay} from './model.js';
+import {advanceOccurrence,dayKey,disposableOccurrence,localPlan,makeJournal,makeTask,quickCapture,sameValue,validDay} from './model.js';
+import {planTask,undoPlan} from './task-editor.js';
 import {MAX_JOURNAL_BODY,localMoment} from './phase1.js';
 import {tasksForDay,scopedActive,dayOrder} from './agenda.js';
 import {appendedBook} from './books.js';
@@ -172,7 +173,7 @@ async function taskOperation(data,grant,tool,args,date,carry){
   }
   requireAccess(grant.edit&&!isRequest(task.id));
   requireAccess(!task.completed&&args.revision===revision,'conflict');
-  if(tool==='plan_task')return update('task',moveOccurrence(task,args.day));
+  if(tool==='plan_task')return update('task',planTask(task,args.day));
   requireAccess(tool==='complete_task');
   const {after,next}=advanceOccurrence(task,data.task,false,date.getTime());
   return {id:after.id,upsert:[row('task',after),...(next?[row('task',next)]:[])]};
@@ -261,7 +262,11 @@ export function createAssistants({data,schema,commit,native,busy=()=>false,carry
     const {before,after}=undo.get(key),restore=[],drop=[];
     for(const [index,{kind,value}] of after.entries()){
       requireAccess(sameValue(data[kind].get(value.id),value),'conflict');
-      if(before[index])restore.push(row(kind,before[index]));
+      if(receipt.tool==='plan_task'){
+        const restored=undoPlan(before[index],value,value);
+        requireAccess(restored,'conflict');
+        restore.push(row(kind,restored));
+      }else if(before[index])restore.push(row(kind,before[index]));
       else{
         if(kind==='task')requireAccess(disposableOccurrence(value,data.task,data.journal)&&
           ![...data.task.values()].some(t=>t.nextId===value.id&&!after.some(a=>a.kind==='task'&&a.value.id===t.id)),'conflict');

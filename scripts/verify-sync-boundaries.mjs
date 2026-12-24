@@ -5,8 +5,8 @@ import test from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 
 let reply;
-let incoming=false,commitReached,commitReply,remainingRead,remainingReply;
-let connection=JSON.stringify({fullWorkspace:true,brokerAccount:'fixture'}),failDisconnect=false;
+let incoming=false,commitReached,commitReply,remainingRead,remainingReply,throttle=0;
+let connection,failDisconnect=false;
 const confirmed=new Set();
 const transport=[];
 globalThis.chrome={webview:{
@@ -15,18 +15,20 @@ globalThis.chrome={webview:{
     transport.push(command);
     let value;
     if(command==='googleDriveCapability')value=false;
+    else if(command==='storageUpgrade')value={needed:false};
     else if(command==='syncLinkInfo')value=null;
     else if(command==='oneDriveRead')value=connection;
     else if(command==='oneDriveSave')connection=data.value;
     else if(command==='oneDriveSignIn')value={access_token:'fixture',expires_in:3600};
     else if(command==='oneDriveHttp'){
       const url=new URL(data.url);
-      if(incoming&&url.pathname.endsWith('/children')){
-        value={status:200,body:JSON.stringify({value:[name,validName].map(name=>({name}))})};
-      }else if(incoming&&url.pathname.endsWith('/'+name+':/content')){
-        value={status:200,body:uiEnvelope};
-      }else if(incoming&&url.pathname.endsWith('/'+validName+':/content')){
-        remainingReply=()=>reply({data:{id,ok:true,value:{status:200,body:taskEnvelope}}});
+      if(throttle)value={status:throttle,retryAfter:'45',body:''};
+      else if(incoming&&url.pathname.endsWith('/children')){
+        value={status:200,body:JSON.stringify({value:[firstPack,laterPack].map(({name})=>({name}))})};
+      }else if(incoming&&url.pathname.endsWith('/'+firstPack.name+':/content')){
+        value={status:200,body:firstPack.body};
+      }else if(incoming&&url.pathname.endsWith('/'+laterPack.name+':/content')){
+        remainingReply=()=>reply({data:{id,ok:true,value:{status:200,body:laterPack.body}}});
         remainingRead();return;
       }else{
         const body=url.pathname.endsWith('/children')?{value:[]}:url.pathname.endsWith(':/content')?marker:folder;
@@ -43,13 +45,16 @@ globalThis.chrome={webview:{
     queueMicrotask(()=>reply({data:{id,ok:true,value}}));
   }
 }};
-const {graphDrive,openCloud,compatibleWriter}=await import('../app/onedrive.js');
+const {graphDrive,openFastCloud}=await import('../app/onedrive.js');
 const {checkedAttachment,attachmentExport,uploadFile,downloadFile}=await import('../app/sync-files.js');
 const {batchCipher,bytes64,decodeBatch,syncTasks}=await import('../app/sync.js');
 const {oneDriveSettings}=await import('../app/sync-ui.js');
+const {packedSession}=await import('../app/sync-pack.js');
 const actor=crypto.randomUUID(),name='k3-'+actor+'-1.bin';
-const marker={format:'kritado-sync-2',id:crypto.randomUUID(),key:Buffer.alloc(32,9).toString('base64')};
+const marker={format:'kritado-sync-7',id:crypto.randomUUID(),key:Buffer.alloc(32,9).toString('base64')};
 const folder={id:'a!9',parentReference:{driveId:'drive'},cTag:'fixture'};
+connection=JSON.stringify({fullWorkspace:true,brokerAccount:'fixture',bound:{id:marker.id,protocol:7,
+  folder:folder.parentReference.driveId+'/'+folder.id,keyHash:createHash('sha256').update(Buffer.from(marker.key,'base64')).digest('base64')}});
 const cipher=await batchCipher(marker.key,marker.id);
 const task={key:'task/one',fields:{notes:'Résumé 📘'}};
 
@@ -136,7 +141,9 @@ function reader(){
   }};
 }
 const taskEnvelope=await cipher.seal(validName,[{key:'task/two',fields:{title:'Later task'}}]);
-const uiEnvelope=await cipher.seal(name,[{key:'task/one',fields:{title:'First task'}}]);
+const packed=packedSession({workspace:marker.id,cipher,drive:{}}).drive;
+const firstPack=await packed.prepare([[name,[{key:'task/one',fields:{title:'First task'}}]]],[],true);
+const laterPack=await packed.prepare([[validName,[{key:'task/two',fields:{title:'Later task'}}]]],[],false);
 
 test('Missing listed batches retry even when the folder tag is unchanged',async()=>{
   const recovered=reader();
@@ -144,13 +151,13 @@ test('Missing listed batches retry even when the folder tag is unchanged',async(
   const recoveringDrive=graphDrive('',{access_token:'fixture',expires_in:3600},()=>{},async(_,d)=>{
     const path=new URL(d.url).pathname;
     if(path.endsWith('/children')){
-      listings++;return {status:200,body:JSON.stringify({value:[{name:validName}]})};
+      listings++;return {status:200,body:JSON.stringify({value:[{name:laterPack.name}]})};
     }
-    if(path.endsWith(':/content'))return {status:available?200:404,body:available?taskEnvelope:''};
+    if(path.endsWith(':/content'))return {status:available?200:404,body:available?laterPack.body:''};
     return {status:200,body:JSON.stringify(folder)};
   });
-  await recoveringDrive.identity();
-  const recovery={workspace:marker.id,cipher,drive:recoveringDrive,call:recovered.call};
+  recoveringDrive.usePacks?.();await recoveringDrive.identity();
+  const recovery={...packedSession({workspace:marker.id,cipher,drive:recoveringDrive}),call:recovered.call};
   await assert.rejects(syncTasks(recovery),/Sync incomplete/);assert.equal(recovered.seen.size,0);
   assert.equal(listings,2,'Retry a missing listed batch once before reporting incomplete.');
   available=true;
@@ -211,90 +218,76 @@ test('Graph rejects unrelated pages, filenames and invalid workspace markers',as
   await assert.rejects(async()=>{for await(const _ of drive.pages());},/Invalid OneDrive page/);
   assert.equal(sent.length,3);
   await assert.rejects(drive.create('arbitrary.txt','value'),/Invalid OneDrive filename/);
-  await assert.rejects(openCloud({identity:async()=> 'drive/folder',get:async()=>JSON.stringify({...marker,key:'broken'})}),/Invalid OneDrive workspace/);
+  await assert.rejects(openFastCloud({identity:async()=> 'drive/folder',get:async()=>JSON.stringify({...marker,key:'broken'})}),/Invalid OneDrive workspace/);
 });
 
-async function textWorkspace(){
+function textWorkspace(){
   const remote=new Map();
   const strictFolder={identity:async()=>'fixture/strict',get:async n=>remote.get(n)??null,
     async *pages(){yield [...remote.keys()];},create:async(n,body)=>{assert(!remote.has(n));remote.set(n,body);}};
-  const first=await openCloud(strictFolder,null,true),second=await openCloud(strictFolder);
-  const markerName='kritado-workspace-v2.bin',header=JSON.parse(remote.get(markerName));
-  return {strictFolder,first,second,remote,markerName,header};
+  return {strictFolder,remote};
 }
 
-test('Workspace upgrades require consent only for incompatible changes',async()=>{
-  const {first,second,header}=await textWorkspace();
-  assert(first.textOnly&&second.bound.textOnly);
-  assert.equal(header.format,'kritado-sync-text-5');
-  assert.equal(compatibleWriter(first,()=>assert.fail(),'6'),first.cipher);
-  for(const change of [{key:'list/xyz',fields:{pinnedEntry:'j:123'}},{key:'settings/preferences',fields:{listGroups:null}}]){
-    const current=compatibleWriter(first,()=>false,'5');
-    assert.throws(()=>current.seal(name,[change]),e=>e.needsDecision===true);
-    await current.seal(name,[task]);
-  }
-  for(const format of ['kritado-sync-2','kritado-sync-text-1','kritado-sync-4','kritado-sync-text-4']){
-    let allowed=false,requests=0;
-    const writer=compatibleWriter({...first,format},()=>{requests++;return allowed;});
-    const small=await writer.sealPart(filename,'YWJj',{});
-    assert.equal(small.startsWith('K4.'),format.endsWith('-4'));
-    assert.equal(await first.cipher.open(filename,small),'YWJj');
-    await writer.seal(name,[task]);
-    assert.equal(requests,0);
-    const reorder=()=>writer.seal(name,[{key:'list/xyz',fields:{railRank:1}}]);
-    assert.throws(reorder,e=>e.needsDecision===true);
-    const large=()=>writer.beforeFile({byteLength:6*1024*1024});
-    if(format.endsWith('-4'))large();
-    else assert.throws(large,e=>e.needsDecision===true);
-    allowed=true;
-    await reorder();
-    const approved=requests;
-    large();
-    await reorder();
-    assert.equal(requests,approved);
-    assert((await writer.sealPart(filename,'YWJj',{})).startsWith('K4.'));
-  }
+test('Only an explicit reseed opens a new generation beside a legacy workspace',async()=>{
+  const {strictFolder,remote}=textWorkspace(),markerName='kritado-workspace-v2.bin';
+  const legacy=JSON.stringify({...marker,format:'kritado-sync-text-5'});
+  remote.set(markerName,legacy);
+  await assert.rejects(openFastCloud(strictFolder,null,true),/cancelled/);
+  assert.equal(remote.size,1);
+  const current=await openFastCloud(strictFolder,null,true,({legacy})=>legacy);
+  assert.equal(current.bound.protocol,7);
+  assert.equal(current.bound.textOnly,true);
+  assert.equal(remote.get(markerName),legacy);
+  assert.equal(remote.size,2);
+  await assert.rejects(openFastCloud(strictFolder,{...current.bound,textOnly:false}),/policy changed/);
+  assert.deepEqual((await openFastCloud(strictFolder,current.bound)).bound,current.bound);
 });
 
 test('Text-only sync preserves UTF-8 and enforces media policy and recovery keys on reconnect',async()=>{
-  const {strictFolder,first,second,remote,markerName,header}=await textWorkspace();
+  const {strictFolder,remote}=textWorkspace(),markerName='kritado-workspace-v3.bin';
+  const first=await openFastCloud(strictFolder,null,true,()=>true),second=await openFastCloud(strictFolder);
+  const header=JSON.parse(remote.get(markerName));
   const context={...first,onProgress(){},call:async cmd=>cmd==='asset'?asset('sample.pdf','application/pdf','%PDF-1.7\n%%EOF'):null};
   await assert.rejects(uploadFile(key,context),/unsupported attachment/);
   assert.equal(remote.size,1);
-  const textManifest=await uploadFile(key,{...context,call:async cmd=>cmd==='asset'?asset('entry.md','text/plain','Café ☕'):null});
+  const parts=first.drive.parts(async()=>null);
+  const textManifest=await uploadFile(key,{...context,parts,call:async cmd=>cmd==='asset'?asset('entry.md','text/plain','Café ☕'):null});
+  await parts.flush();await parts.drain();
+  await first.drive.publish(await first.drive.prepare([[name,[{key:'attachment/'+key,fields:textManifest}]]],parts.blobs,true));
   const received=await downloadFile(key,textManifest,{...context,...second,call:async()=>null});
   assert.equal(Buffer.from(received.content,'base64').toString(),'Café ☕');
   await assert.rejects(downloadFile(key,{...textManifest,name:'doc.pdf',mime:'application/pdf'},{...context,drive:{get(){assert.fail('Received binary content in text-only workspace');}}}),/refused/);
 
-  // Legacy connections have no key hash. Reopening verifies the uploaded file instead.
-  remote.set(markerName,JSON.stringify({...header,format:'kritado-sync-2'}));
-  await assert.rejects(openCloud(strictFolder,second.bound),/policy changed/);
-  await assert.rejects(openCloud(strictFolder,null,true),/workspace allows media/);
+  // Reopening without a key hash must verify authenticated metadata first.
+  remote.set(markerName,JSON.stringify({...header,format:'kritado-sync-7'}));
+  await assert.rejects(openFastCloud(strictFolder,second.bound),/policy changed/);
+  await assert.rejects(openFastCloud(strictFolder,null,true),/workspace allows media/);
   const replacement={...header,key:Buffer.alloc(32,7).toString('base64')};
   remote.set(markerName,JSON.stringify(replacement));
-  await assert.rejects(openCloud(strictFolder,second.bound),/recovery key/);
+  await assert.rejects(openFastCloud(strictFolder,second.bound),/recovery key/);
   const legacyBound={...second.bound};delete legacyBound.keyHash;
-  await assert.rejects(openCloud(strictFolder,legacyBound),/recovery key/);
-  await assert.rejects(openCloud(strictFolder),/recovery key/);
+  await assert.rejects(openFastCloud(strictFolder,legacyBound),/recovery key/);
+  await assert.rejects(openFastCloud(strictFolder),/recovery key/);
   remote.set(markerName,JSON.stringify(header));
-  assert.deepEqual((await openCloud(strictFolder,legacyBound)).bound,second.bound);
-  const restoringFolder={...strictFolder,async *pages(){yield [name,...remote.keys()];},
-    get:n=>n===name?'damaged':strictFolder.get(n)};
-  assert.deepEqual((await openCloud(restoringFolder)).bound,second.bound);
-  const vanished={...strictFolder,async *pages(){yield [name];}};
-  await assert.rejects(openCloud(vanished),/files changed/);
+  assert.deepEqual((await openFastCloud(strictFolder,legacyBound)).bound,second.bound);
+  const delta=i=>'d-'+header.id+'-'+actor+'-'+i+'.klog';
+  const restoringFolder={...strictFolder,async *pages(){yield [delta(1),...remote.keys()];},
+    get:n=>n===delta(1)?'damaged':strictFolder.get(n)};
+  assert.deepEqual((await openFastCloud(restoringFolder)).bound,second.bound);
+  const vanished={...strictFolder,async *pages(){yield [delta(1)];}};
+  await assert.rejects(openFastCloud(vanished),/files changed/);
   let verificationReads=0;
   const unavailable={...strictFolder,
-    async *pages(){yield Array.from({length:24},(_,i)=>'k3-'+actor+'-'+(i+1)+'.bin');},
+    async *pages(){yield Array.from({length:24},(_,i)=>delta(i+1));},
     async get(n){if(n===markerName)return remote.get(n);verificationReads++;return null;}
   };
-  await assert.rejects(openCloud(unavailable),/download limit/);
+  await assert.rejects(openFastCloud(unavailable),/download limit/);
   assert.equal(verificationReads,16);
 });
 
 test('Sync scheduling, editing during incoming commits and interrupted disconnect',async t=>{
   const wall=Date.now;
-  const globals=['localStorage','document','addEventListener','confirm','setTimeout','clearTimeout'];
+  const globals=['localStorage','document','navigator','addEventListener','confirm','setTimeout','clearTimeout'];
   const descriptors=globals.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]);
   t.after(()=>{
     Date.now=wall;
@@ -304,6 +297,7 @@ test('Sync scheduling, editing during incoming commits and interrupted disconnec
     }
   });
   const store=new Map(),listeners=new EventTarget();
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:true}});
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
     getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)
   }});
@@ -336,11 +330,26 @@ test('Sync scheduling, editing during incoming commits and interrupted disconnec
   panel.schedule();listeners.dispatchEvent(new Event('focus'));assert.equal(jobs.size,0);
   await panel.action('sync-now');assert.match(status.textContent,/Synced/);assert.equal(jobs.size,0);
   change('automatic');assert.equal(store.get('kritado.sync.cadence'),'automatic');
-  await advance(0,15000);
-  panel.schedule();clock+=500;panel.schedule();assert.deepEqual(delays(),[1000]);
-  await advance(1000,15000);
+  await advance(0,2000);
+  panel.schedule();clock+=50;panel.schedule();assert.deepEqual(delays(),[150]);
+  await advance(150,2000);
+  panel.schedule(true);assert.deepEqual(delays(),[500]);
+  await advance(500,2000);
+  await advance(30000,5000);
+  await advance(90000,15000);
   document.hidden=true;document.dispatchEvent(new Event('visibilitychange'));panel.schedule();assert.equal(jobs.size,0);
-  document.hidden=false;document.dispatchEvent(new Event('visibilitychange'));await advance(0,15000);
+  document.hidden=false;document.dispatchEvent(new Event('visibilitychange'));await advance(0,2000);
+  navigator.onLine=false;listeners.dispatchEvent(new Event('offline'));panel.schedule();assert.equal(jobs.size,0);
+  navigator.onLine=true;listeners.dispatchEvent(new Event('online'));await advance(0,2000);
+  for(const statusCode of [429,503]){
+    throttle=statusCode;
+    await advance(delays()[0],45000);
+    panel.schedule();listeners.dispatchEvent(new Event('focus'));assert.deepEqual(delays(),[45000]);
+    const beforeRetry=transport.length;
+    await panel.action('sync-now');assert.equal(transport.length,beforeRetry);
+    throttle=0;
+    await advance(45000,5000);
+  }
   change('minute');await advance(0,60000);
   change('five');await advance(0,300000);
   change('manual');assert.equal(jobs.size,0);assert(transport.includes('oneDriveHttp'));
@@ -366,6 +375,6 @@ test('Sync scheduling, editing during incoming commits and interrupted disconnec
   await panel.action('sync-connect');assert.equal(transport.length,before);
   const restarted=oneDriveSettings({dialog(){},header(){return '';},escape:s=>s,canApply:()=>true,onApplied(){assert.fail();}});
   await restarted.action('sync-open');
-  assert.deepEqual(transport.slice(before),['googleDriveCapability','oneDriveRead','syncDisconnect','oneDriveSave']);
+  assert.deepEqual(transport.slice(before),['googleDriveCapability','storageUpgrade','oneDriveRead','syncDisconnect','oneDriveSave']);
   assert.equal(connection,'');assert.equal(jobs.size,0);assert.equal(status.textContent,'Sync is off.');
 });

@@ -9,8 +9,10 @@ async function withTransfer(call,purpose,work){
   finally{try{await call('backupEnd',{token});}catch{/* Cleanup cannot undo a completed transfer. */}}
 }
 
-export async function androidSnapshot(call){
-  const {token,count}=await call('backupSnapshot',{});
+export async function androidSnapshot(call,metadataOnly=false){
+  const snapshot=await call('backupSnapshot',{metadataOnly});
+  if(metadataOnly&&Array.isArray(snapshot))return snapshot;
+  const {token,count}=snapshot;
   const rows=[];
   try{
     while(rows.length<count){

@@ -23,7 +23,7 @@ test('Google Drive converges offline edits, compacts and isolates a reset from s
   }
   assert.equal(writes.length,new Set(writes).size);
   assert.ok(objects.every(f=>!f.body.includes('appointment')));
-  const marker=objects.find(f=>f.name.endsWith('kritado-workspace-v2.bin'));
+  const marker=objects.find(f=>f.name.endsWith('kritado-workspace-v3.bin'));
   objects.push({...marker,id:crypto.randomUUID()});
   await windows.sync(); // Identical marker copies are safe.
   assert.equal(windows.values.get(key).notes,'Morning appointment');
@@ -47,10 +47,11 @@ test('Google Drive converges offline edits, compacts and isolates a reset from s
 
   const ticket=await windows.drive.prepareReset(windows.bound);
   const stem=prefix+'g-'+ticket.generation+'-';
-  const chunk=stem+'file3-'+'a'.repeat(64)+'.bin';
+  const blob=hash=>stem+'p-'+ticket.generation+'-'+hash+'.kblob';
+  const chunk=blob('a'.repeat(64));
   const others=['qa-'+crypto.randomUUID()+'-g-'+ticket.generation+'-'+chunk.slice(stem.length),
     prefix+'g-'+crypto.randomUUID()+'-'+chunk.slice(stem.length),stem+'unrelated.txt'];
-  const extraChunks=Array.from({length:102},(_,i)=>stem+'file3-'+i.toString(16).padStart(64,'0')+'.bin');
+  const extraChunks=Array.from({length:102},(_,i)=>blob(i.toString(16).padStart(64,'0')));
   for(const name of [chunk,...extraChunks,...others])objects.push({name,id:crypto.randomUUID(),body:'opaque'});
   const beforeReset=structuredClone(objects);
   faults.account='other-account';
@@ -65,7 +66,7 @@ test('Google Drive converges offline edits, compacts and isolates a reset from s
   assert.equal(android.values.get(key).notes,'Keep offline edit');
 
   assert.equal(await windows.drive.resumeReset(ticket),false);
-  assert(objects.some(f=>f.name.startsWith(stem)&&f.name.endsWith('.bin')));
+  assert(objects.some(f=>f.name.startsWith(stem)&&f.name.endsWith('.kblob')));
   // Two deletion pages, then an empty page confirms completion.
   assert.equal(await windows.drive.resumeReset(ticket),false);
   assert.equal(await windows.drive.resumeReset(ticket),true);

@@ -34,7 +34,7 @@ export default async page=>{
   await page.setViewportSize({width:360,height:760});
   await page.goto(sample);
   await support();
-  await click('[data-action=assistant-access]');
+  await click('[data-action=assistant-access]:visible');
   await click('[data-assistant=enable]');
   const form=page.locator('#assistant-permissions');
   const consent=form.locator('p.hint').filter({hasText:'third-party AI provider'});
@@ -57,8 +57,8 @@ export default async page=>{
   // never shell source or an extra argument, even with spaces or apostrophes.
   const mac="/Users/Alex's Projects/Kritado.app/Contents/Helpers/KritadoBridge.app/Contents/MacOS/kritado";
   await page.evaluate(command=>window.assistantHost={mac:true,command},mac);
-  await support();
-  await click('[data-action=assistant-access]');
+  await click('[data-action=settings]:visible');
+  await click('#connected-assistants');
   await click('[data-assistant=add]');
   await form.locator('[name=label]').fill('Dev\u200dTeam');
   await form.locator('[name=bookId]').selectOption(id);
@@ -107,7 +107,7 @@ export default async page=>{
   await click('[data-action=brief-book]');
   await page.locator('#journal-books').getByText(/Updates ·/).first().waitFor();
   await support();
-  await click('[data-action=assistant-access]');
+  await click('[data-action=assistant-access]:visible');
   await click('#assistant-panel details>summary');
   await click('[data-assistant=undo]');
   await page.getByText('Undone',{exact:false}).first().waitFor({state:'attached'});
@@ -121,7 +121,7 @@ export default async page=>{
     await click('#sheet [data-action=close]');
     await page.evaluate(host=>window.assistantHost=host,{system,systemId});
     await support();
-    await click('[data-action=assistant-access]');
+    await click('[data-action=assistant-access]:visible');
     await click('[data-assistant=enable]');
     assert(await consent.isVisible());
     assert((await consent.innerText()).startsWith(recipient));

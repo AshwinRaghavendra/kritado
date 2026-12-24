@@ -1,7 +1,7 @@
 import {$,escape,formError} from './ui.js';
 import {dayKey,validDay} from './model.js';
 import {mediaParts} from './journal-media.js';
-import {journalBodyHtml} from './journal-format.js';
+import {journalBodyHtml,textCopy} from './journal-format.js';
 import {COPY_LIMIT,copyTypes,importRecords,markdownBook,pack,parseCopy,readableCopy,validateCopy} from './shared-copy.js';
 import {cleanImage,pageNumbers} from './share-media.js';
 import {openPdf} from './journal-viewer.js';
@@ -66,7 +66,7 @@ function journalRow(entry,files,selection){
   return {title:selection?'':entry.title||'',parts,day:entry.day,formatted:entry.formatted===true,tags:entry.tags||[],chosenTags:new Set()};
 }
 function taskRow(task,sections){
-  return {title:task.title,section:sections.find(s=>s.id===task.section)?.name||'',steps:task.steps.map(s=>s.text),notes:task.notes||'',due:task.due||'',dueTime:task.dueTime||''};
+  return {title:task.title,section:sections.find(s=>s.id===task.section)?.name||'',steps:task.steps.map(s=>s.text),notes:task.notesFormatted?textCopy(task.notes):task.notes||'',due:task.due||'',dueTime:task.dueTime||''};
 }
 function taskCopySummary(tasks){
   const count=(n,label)=>n?n+' '+label+(n===1?'':'s'):'';
@@ -114,7 +114,7 @@ function fieldChange(item,el){
   else item[key]=el.type==='checkbox'?el.checked:el.value;
 }
 
-export function createSharing({data,native,installed,pdfSessions,dialog,sheetHeader,closeSheet,work,notify,commit,afterImport}){
+export function createSharing({data,native,installed,pdfSessions,dialog,sheetHeader,closeSheet,work,notify,persist,render,afterImport}){
   function panel(title,html){
     dialog(sheetHeader(title)+'<div id="copy-panel" class="copy-panel">'+html+formError()+'</div>');
     return $('copy-panel');
@@ -361,8 +361,9 @@ export function createSharing({data,native,installed,pdfSessions,dialog,sheetHea
         const day=single?root.querySelector('[data-override]').value:root.querySelector('[data-day]')?.value||dayKey();
         if(doc.chapters&&indices.some(i=>!validDay(doc.chapters[i].day||day)))throw Error('Choose a valid entry date.');
         const result=importRecords(doc,indices,root.querySelector('[data-field=name]').value.trim(),day);
-        await commit(result.rows);
+        await persist(result.rows);
         if(isOpen(root)){closeSheet();afterImport(doc.format,result.id);}
+        else render();
         notify('Imported '+copyTypes[doc.format].label);
       });
     };

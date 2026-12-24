@@ -20,11 +20,11 @@ Select a count to see the matching tasks. Choose **Show all** to return to the w
 - **Due today** includes all open tasks due today, even those whose deadlines have passed.
 - **My picks** includes tasks you chose to work on today. A task can also count toward **Overdue** or **Due today**.
 
-Each task appears once in the full view, even if it contributes to several counts. Below the deadlines you’ll find picks, plans, reminders, follow-ups and missed plans. Choose **List actions → Group by list** to group tasks from the same list together. Choose it again to return to the usual groups.
+Each task appears once in the full view, even if it contributes to several counts. Below the deadlines you’ll find picks, plans, reminders, follow-ups and missed plans. Choose **Group by list** to group tasks from the same list together. Choose it again to return to the usual groups.
 
 ### Star, pick or plan a task
 
-- **Star** a task to mark it as important. On a desktop, point to the task and select the star. On a phone, tap the title, expand **Organize**, select **Mark important** and choose **Save changes**. Clear the star when the priority changes.
+- **Star** a task to mark it as important. On a desktop, point to the task and select the star. On a phone, tap the title, select the star beside the title and choose **Save changes**. Clear the star when the priority changes.
 - Choose **Schedule → Add to My picks** or **Remove from My picks**, then **Save changes**. **Cancel** discards the pick along with other edits. The task can still appear in **Today** if it’s due or planned for today.
 - **Schedule → Set plan date to today** changes the day you intend to work on the task. Choose **Save changes**. The task will appear in **Today** even if you haven’t added it to **My picks**.
 
@@ -39,11 +39,11 @@ Open **Today → Daily brief**. If you see **Show all**, choose that first. The 
 - Choose **Keep the mint in its own pot** to open **Weekend project**. Choose **Not today** beside the reminder to hide it for today and keep it in the list.
 - Select a task under **Needs attention** to review a deadline, follow-up or missed plan. Choose **Show more** to expand a long group.
 - Check **On your list** for planned work, picks and reminders. **Coming up** shows other deadlines in the next seven days.
-- With **Tasks + Journal**, open a related entry, choose **Write a reflection** or choose **Use full brief** to include every item in the selected scope. **Show more** only changes the preview. Review and save the draft in [Journal](journal.md).
+- With **Tasks + Journal**, open a related entry, choose **Write a reflection** or check **Preview entry** and choose **Create journal entry from brief** to include every item in the selected scope. **Show more** only changes the preview. Review and save the draft in [Journal](journal.md).
 
 ### Review suggestions
 
-1. Expand **Plan the rest of your day**. Choose a **List** or leave **All lists** selected.
+1. Expand **Plan the rest of your day**. Choose a **List** or leave **All lists** selected. You can also open **Choose tasks for Today** directly from an empty **My picks**.
 2. Check the reason beneath each suggestion. Kritado might suggest a task with a deadline, an important task without a date or an unfinished plan. Open **Browse undated work** for other ideas.
 3. Choose **Pick for Today** to add one. **Not today** skips that suggestion for the day and keeps the task and deadline intact. Choose **Undo** to reverse the last decision.
 4. Expand **Today’s picks**, **Overdue and next 7 days** or **Completed this week** to check your choices. **Find more tasks** opens Search with the list selection.
@@ -53,7 +53,7 @@ Open **Today → Daily brief**. If you see **Show all**, choose that first. The 
 ### Find something you can finish in 20 minutes
 
 1. Open a task, expand **Schedule**, enter `20` in **Estimate (minutes)** and choose **Save changes**.
-2. Return to **Daily brief → Plan the rest of your day**. Enter `20` in **Minutes available**. The limit applies to each task, so two 15-minute tasks would both appear.
+2. Return to **Daily brief → Plan the rest of your day**. Enter `20` in **Minutes available**. The limit applies to each task, so two 15-minute tasks would both appear. If a task fits in 15 minutes, Today offers **What can I do in 15 minutes?**.
 3. Select **Include tasks without estimates** to widen the results. Choose **Open in Search → Save this search** to keep the filter, or clear the minutes to return to suggestions.
 
 ## Add tasks quickly
@@ -80,18 +80,19 @@ Try `Call tomorrow at 9am #ask` in **Home**. The preview shows the title **Call*
 Choose the arrow beside **Add a task** to open your draft in **New task**. On a desktop, you can also choose **New task** or press **N** in a task view when no text field or dialog is open. Starting a task from **Today** plans it for today by default, whichever route you use.
 
 1. Paste one title per line or press **Shift+Enter** for a new line. **Enter** submits the form. You can add up to 200 tasks with up to 500 characters per title.
-2. Check the numbered preview. For example, type `Call tomorrow at 9am @Home #errands` and then `Buy milk` on a new line. The call keeps its own reminder, list and tag. Milk uses the defaults. To keep all words as typed without recognizing fields, turn off recognition under **More options** for this capture.
-3. Choosing **List** or **Plan for** sets that field for every line. Select **Use each line’s list and date** to restore the individual choices. **Section** applies only to tasks in that list. **Due** applies to every task. Clear the planned date with **×** to leave all tasks unscheduled.
+2. Check the numbered preview. For example, type `Call tomorrow at 9am @Home #errands` and then `Buy milk` on a new line. The call keeps its own reminder, list and tag. Milk uses the defaults. To keep all words as typed without recognizing fields, turn off recognition under **Text recognition** for this capture.
+3. Choosing **List** or **Plan for** sets that field for every line. Select **Use each line’s list and date** to restore individual choices. **Section** applies only to tasks in that list. **Due** applies to every task. Clear the planned date with **×** to leave all tasks unscheduled.
+   With text recognition on, **Use each line** keeps the reminders and repeats in the preview. Under **Reminders**, choose **Set for all** and pick one date and time, or choose **No reminders**. Under **Repeat**, choose a frequency or **Never**. Choose **Use each line** in either field to restore just that part of the schedule.
 4. Check the count and choose **Add 3 tasks** for the example below. **View tasks** lets you review the saved batch, and **Undo** removes the batch if it hasn’t changed.
 
 ![New task with three titles going to Inbox and More options expanded to show title recognition and Paste link](../screenshots/tasks/new-task.png)
 
 ### Start from a link or a shortcut
 
-- In **New task → More options → Paste link**, enter an HTTPS address. Leave the title blank to use the site name. Check the list and plan, then choose **Add task**. The address goes into **Notes**.
+- In **New task → Paste link**, enter an HTTPS address. Leave the title blank to use the site name. Check the list and plan, then choose **Add task**. The address goes into **Notes**.
 - On Windows, right-click Kritado on the taskbar and choose **Quick Add**. **Ctrl+Shift+N** also works when the global shortcut is available.
 - On Android, long-press the Kritado icon and choose **Quick Add**, or add **Kritado Quick Add** to Quick Settings. On iPhone or iPad, use the **Add task** widget.
-- For a spoken title, choose **More options → Dictate offline** on supported Windows or Android devices. On iPhone or iPad, use the keyboard microphone.
+- For a spoken title, choose **Dictate offline** on supported Windows or Android devices. On iPhone or iPad, use the keyboard microphone.
 
 ## Turn a message or screenshot into a task
 
@@ -112,7 +113,7 @@ If **Similar task** appears, check the existing date. For a rescheduled appointm
 ### Read a screenshot, email or file
 
 - In the installed app, choose **New task → Scan screenshot** and select an image. Kritado reads the text on your device. Check **Text from image**, then review the dates as you would for a pasted message. If the text is too small to read, crop the image or paste the text instead.
-- To open a saved message, choose **New task → More options → Open email or text file** and pick an `.eml` or plain text file.
+- To open a saved message, choose **New task → Open email or text** and pick an `.eml` or plain text file.
 - On a phone, choose **Share → Kritado** in the other app, then open Kritado. If you installed Kritado from the Microsoft Store, choose it in the Windows Share dialog. In the portable Windows app, drop text, a link or a supported message file onto the window.
 - For a scheduled task, review **Include text in notes**, **Attach original image**, the location and any meeting link before saving. Leave sensitive details out. **Review in Calendar after saving** starts a separate [calendar event](calendar.md) that you finish saving in the calendar app.
 
@@ -135,7 +136,7 @@ Choose **×** to close an unfinished task or edit and keep a draft on this devic
 
 [Sort a pair of ideas in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#inbox)
 
-Open **Inbox → List actions → Review Inbox**. Start with the oldest open task. In the demo, try moving **Ask Maya for the name of the nursery** to **Weekend project**. The screenshot shows the same steps for a different task.
+Open **Inbox → Review Inbox**. Start with the oldest open task. In the demo, try moving **Ask Maya for the name of the nursery** to **Weekend project**. The screenshot shows the same steps for a different task.
 
 ![Review Inbox with Weekend project selected as the destination for a clay pot task](../screenshots/tasks/review-inbox.png)
 
@@ -150,7 +151,7 @@ Select a task’s title to open it. Selecting the circle marks it complete. Expa
 1. Choose a day under **Plan for** and, if needed, set **Start time**. For **Collect potting soil**, plan a trip at 2:30 p.m.
 2. Set **Due** to the day the task must be finished. If the shop closes at 4 p.m., set **Due time** to match. You can set a planned date or a due date independently.
 3. Enter the expected length in **Estimate (minutes)**. The example uses 20 minutes.
-4. Set **Remind me** for 15 minutes before departure. Choose **Add reminder** for a second alert before closing time. You can add up to four extra reminders.
+4. Set **Remind me** for 15 minutes before departure. Choose **Add reminder** for a second alert before closing time. You can add up to four extra reminders. If an alert falls inside quiet hours or a pause, check the notice below the fields. Pausing reminders also pauses automatic moves of unfinished plans.
 5. Choose **Save changes**. Reopen **Schedule** to verify the summary or change an alert. To clear a date, clear its associated time as well.
 
 ![Desktop schedule for a 20-minute trip starting at half past two with a four o'clock deadline and two reminders](../screenshots/tasks/schedule.png)
@@ -165,9 +166,9 @@ In **Settings → Planning → Unfinished plans**, choose **Show in Missed plans
 
 ### Follow up when someone owes you a reply
 
-1. Open the task and set **Schedule → Check back on** to the first day you intend to follow up. Choose **Save changes**.
+1. Open the task and set **Schedule → Waiting for reply** to the first day you intend to follow up. Choose **Save changes**.
 2. The task appears in **Today** starting on that date. Its deadline stays the same. To see pending replies sooner, open **Search → Filters → Status → Waiting for reply**.
-3. When the reply arrives, clear **Check back on** and save, or complete the task. Set **Remind me** separately if you need an alert at a specific time.
+3. When the reply arrives, clear **Waiting for reply** and save, or complete the task. Set **Remind me** separately if you need an alert at a specific time.
 
 ### Respond to an alert or investigate a missed one
 
@@ -192,16 +193,16 @@ In **Settings → Planning → Unfinished plans**, choose **Show in Missed plans
 
 [Edit a daily routine in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#repeat)
 
-Save your edits, then open **Schedule → Repeat** on the current task in the series.
+Save your edits, then open **Repeat** on the current task in the series.
 
 - **Skip** shows the date it will skip. Check it before continuing. Skipping advances the series without marking the task complete. You’ll find the skipped task under **Skipped** in its list. Choose **Undo** immediately if you skipped it by mistake.
 - **Reschedule repeat** opens **New date** and **Apply to**. Choose **This occurrence** to keep later dates on the original schedule. Choose a date before the next occurrence. Use **This and future occurrences** to change the schedule going forward.
 - Review **Move reminders by the same number of days** and the preview before choosing **Reschedule**. If the task has a planned date and a deadline, the new date becomes the deadline. Kritado shifts the planned date by the same number of days.
-- **Pause repeat** stops the next occurrence from being created. Clear it and save before completing or skipping if you want the series to continue. To stop repeating, choose **Never** and save.
+- **Pause repeat** stops the next occurrence from being created. Clear it and save before completing or skipping if you want the series to continue. If you already completed a paused task, clear **Pause repeat**, save and select its checked circle under **Completed** to reopen it. The next occurrence is created when you complete it again. To stop repeating, choose **Never** and save.
 
 ### Track a habit
 
-Open **Organize → Track as a habit** on a repeating task and choose **Save changes**. Mark each occurrence complete on the day you do it. In **Calendar**, select a date and choose **Review → Week**. **Habits** shows how many days you completed the habit that week and the streak of consecutive days. Two completions on one day count as one habit day.
+Choose **Track as a habit** below **Repeat** and save. Reopen the task and choose **Weekly progress**. For other weeks, select a date in **Calendar** and choose **Review → Week**. A Monday and Friday habit has two scheduled days in a full week. The current week only counts dates through today.
 
 ## Break work into steps and subtasks
 
@@ -217,7 +218,7 @@ Open **Organize → Track as a habit** on a repeating task and choose **Save cha
 
 ### Give a subtask its own dates and notes
 
-1. Open the parent task, expand **Organize → Subtasks** and choose **Add subtask**. Enter its title and confirm. Repeat for other subtasks, then choose **Save changes**.
+1. Open the parent task, expand **Subtasks** and choose **Add subtask**. Enter its title and confirm. Repeat for other subtasks, then choose **Save changes**.
 2. Select the progress count beside the parent task to see its subtasks. Select a subtask’s title to add notes, a plan, a deadline or a reminder. Select its circle to complete it independently.
 3. To make it stand alone, open the subtask, choose **Organize → Detach from parent**, check the list and section, then save.
 
@@ -231,20 +232,20 @@ Select the title to open task details. Select the count and arrow beside it to e
 
 ### Format instructions, tag a task or write an update
 
-- Open a task and type instructions in **Notes**. Select text and open **Format notes** to add bold or italic text, a heading, a quote or a list. Check the preview and choose **Save changes**.
-- In **Organize → Tags**, enter comma-separated labels such as `garden, weekend`. Save and reopen the task to choose a tag and find other tasks with it.
+- Open a task and type instructions in **Notes**. Select text and use the formatting bar to add bold or italic text, a heading, a quote or a list. Choose **Save changes**.
+- In **Tags**, enter comma-separated labels such as `garden, weekend`. Save and reopen the task to choose a tag and find other tasks with it.
 - With **Tasks + Journal**, choose **Write update** on the saved task. Check **Journal date**, enter what happened and choose **Save update**. The dated entry appears as a link on the task. Open it and choose **Back to task** to return.
 
 ### Attach a file, photo or recording
 
-1. In the installed app, expand **Files and task actions**. Choose **Attach file** for a document or **Choose photo** for an existing image.
+1. In the installed app, find **Attachments** below **Notes**. Choose **Attach file** for a document or **Choose photo** for an existing image.
 2. On supported Windows or Android devices, choose **Record voice note** or **Take photo**. Allow microphone or camera access if prompted. Finish with **Save voice note** or **Take and attach photo**.
 3. Check the filename marked **Added to draft**, then choose **Save changes**. Allow space for the file on each device that syncs the workspace.
 4. Reopen the saved task and choose a filename. Supported images and audio open in a preview with **Save file** to export a copy. Other files open the export prompt. To remove an attachment, first save any copy you need, then choose **×** beside the file and save the task.
 
 ### Recover an earlier title, note or schedule
 
-1. Open **Files and task actions → Recent edits**. Look for the earlier version by date, time and note preview. Kritado keeps up to six changes to the title, notes, plan, deadline, times or estimate, depending on space.
+1. Open **Recent edits**. Look for the earlier version by date, time and note preview. Kritado keeps up to six changes to the title, notes, plan, deadline, times or estimate, depending on space.
 2. Choose **Copy note** to reuse wording. For a **Partial note**, **Copy partial note** copies the available text and **Restore title and dates** keeps the current note.
 3. Choose **Restore details** to put the older title, note and schedule fields in your draft. Confirm, check the draft and choose **Save changes**. Review reminders separately.
 
@@ -252,7 +253,7 @@ Select the title to open task details. Select the count and arrow beside it to e
 
 ### Duplicate or link to a task
 
-- Choose **Files and task actions → Duplicate** to create a separate task immediately. Its checklist starts unchecked. Review the copied dates, alerts, repeat rule and attachments, then edit the title and choose **Save changes**.
+- Choose **More task actions → Duplicate** to create a separate task immediately. Its checklist starts unchecked. Review the copied dates, alerts, repeat rule and attachments, then edit the title and choose **Save changes**.
 - On Android or Windows, **Copy task link** gives you a shortcut to the saved task on a device where it already exists. On Windows, **Enable task links on Windows** registers this installation to open those links. To send someone an editable copy, use **Share tasks**.
 
 ## Organize lists, groups and sections
@@ -284,9 +285,9 @@ Open **A plan for the balcony** to read the journal entry behind the project. Re
 
 Open **List actions → Edit list**. Add a short **Purpose** to show what belongs on the list. Try a color to preview the background tint. Choose **Save list** or **Cancel**.
 
-Open the full list and choose **List actions → List notes & checklists**.
+Open the full list and choose **Add to list**.
 
-- **Pin journal entry** links to one saved entry. Choose an entry by title or date and confirm. Open the pin to edit the original, or use its pencil to replace or remove the link. Book-only entries stay in Books. With journal previews off, the pin hides the title and text.
+- **Pin journal entry** links to one saved entry. Select it by title or date and confirm. The list shows its title and excerpt even when journal previews are off. Open the pin to read the original or use the pencil to change or remove the link. Book-only entries stay in Books.
 - **Add to Keep in mind** adds a line without a checkbox, deadline or alert. Select the line to edit it. Collapse the heading to hide the lines.
 - **New reusable checklist** takes one item per line. Check items off as you go. Choose **Reset** to reuse it or **Undo** to bring the checks back.
 
@@ -307,7 +308,7 @@ Sections organize tasks within a list. In **Weekend project**, **Planting** cont
 
 ![Add section on a phone with Watering entered under Weekend project and Create section ready](../screenshots/tasks/new-section.png)
 
-Open **List actions → Edit list** to rename sections or move a section up. Clear a section's name to remove it. Its tasks stay in the list under **No section**. Choose **Save list**. Each list can have up to 20 sections.
+Choose **Manage section** beside the heading to rename, reorder or remove a section. Use the up and down arrows or choose **Remove**, then **Save sections**. Tasks from removed sections stay in the list. Each list can have up to 20 sections.
 
 ### Sort, copy or remove a list
 
@@ -321,9 +322,9 @@ Open **List actions → Edit list** to rename sections or move a section up. Cle
 
 [Select tasks in a project in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#bulk)
 
-1. In **Today**, **Inbox**, a list or a section, choose **List actions → Select tasks**. An active Today filter limits the selection. Choose **Show all** first for the entire day.
+1. In **Today**, **Inbox**, a list or a section, choose **Select tasks**. An active Today filter limits the selection. Choose **Show all** first for the entire day.
 2. Select the tasks and subtasks you want to change. Choose **Show more tasks** if you can’t see them all.
-3. Under **Change**, choose **Plan for a date**, **Pick for Today**, **Move to list**, **Complete** or **Move to Trash**. Supply the date or destination if requested. Moving to a different list clears the old section.
+3. Choose **Plan**, **Pick for Today**, **Move**, **Complete** or **Move to Trash**. Supply the date or destination if requested. Moving to a different list clears the old section.
 4. Verify the selected count before choosing **Apply to selected**. Use **Undo** immediately to reverse a mistake.
 
 ![Select tasks with two checked items from different sections set to be planned for December 18](../screenshots/tasks/bulk.png)
@@ -340,11 +341,11 @@ Open **List actions → Edit list** to rename sections or move a section up. Cle
 
 ![Task templates showing the Template library, three examples with Use and options menus, and New template](../screenshots/tasks/templates.png)
 
-From a saved task, choose **Files and task actions → Save as template** and give it a name. It keeps the title, notes, tags and unchecked steps. For future changes, open the template's **… → Edit**. Editing or deleting a template leaves earlier tasks intact.
+From a saved task, choose **More task actions → Save as template** and give it a name. It keeps the title, notes, tags and unchecked steps. For future changes, open the template's **… → Edit**. Editing or deleting a template leaves earlier tasks intact.
 
 ### Start from a list template
 
-- Open **Templates → Template library → Lists** or choose **Browse list templates** in **New list**. Choose **Grocery checklist** to create **Groceries** with Produce and Pantry sections, or **Weekly chores** for three repeating tasks. When you select a personal template, enter a name for the new list.
+- Open **Templates → Template library → Lists** or choose **List templates** in **New list**. Choose **Grocery checklist** to create **Groceries** with Produce and Pantry sections, or **Weekly chores** for three repeating tasks. When you select a personal template, enter a name for the new list.
 - To reuse an existing list, open **List actions → List templates → Save current list as template**. The template includes all sections and up to 50 open tasks, along with their steps, notes, tags and subtask relationships. Check the dates after creating the new list. Repeating tasks start with a plan for today.
 - To update a personal list template, save under the same name and confirm the update. Use a different name to keep both versions. **Rename** and **Delete** appear beside personal list templates.
 
@@ -384,7 +385,7 @@ For English searches, look for **Related tasks** below the direct matches. If yo
 
 1. Save any task edits, reopen the task and choose **Focus**. To start without a task, open **Today → Daily brief → Focus** and leave **No task** selected.
 2. Enter a value from 1 to 180 in **Minutes**, check **Task**, then choose **Start focus**. In the example, set aside 15 minutes to choose plants.
-3. You can close the timer and keep working. Return through **Daily brief → View timer**. Choose **Finish session** to record whole minutes spent on the selected task, up to the time you set.
+3. You can close the timer and keep working. Select the countdown in the top bar or return through **Daily brief → View timer**. Choose **Finish session** to record whole minutes spent on the selected task, up to the time you set.
 4. Choose **Start 5-minute break** for a separate timer. When you complete the task, its focus minutes count toward the daily brief and weekly review.
 
 ![Focus on a phone set to 15 minutes for choosing window box plants with Start focus and Start 5-minute break](../screenshots/tasks/focus.png)
@@ -414,7 +415,7 @@ To receive a copy, choose **Import editable list** under **Tasks** or in the sid
 
 ### Include notes in a readable export
 
-For one task, save your edits and choose **Files and task actions → Export saved task**. Choose **Plain text** or **Markdown**, then **Save export**. For all tasks, open **Settings → Backups and imports → Export tasks with notes**. Choose **Export task CSV** for a spreadsheet. See [Backups and imports](data.md) to bring in text, CSV or Microsoft To Do lists.
+For one task, save your edits and choose **More task actions → Export saved task**. Choose **Plain text** or **Markdown**, then **Save export**. For all tasks, open **Settings → Backups and imports → Export tasks with notes**. Choose **Export task CSV** for a spreadsheet. See [Backups and imports](data.md) to bring in text, CSV or Microsoft To Do lists.
 
 ## Complete, restore or delete a task
 
@@ -436,9 +437,9 @@ Completing a repeating task can create the next task in the series. If you reope
 
 [Recover the spare tray in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#trash)
 
-1. Open the saved task and choose **Files and task actions → Move to Trash**. Choose **Undo** while the confirmation is visible to bring it back.
+1. Open the saved task and choose **Move to Trash**. Choose **Undo** while the confirmation is visible to bring it back.
 2. Later, open **More views → Trash**. Select **Tasks** if the view also offers **Journal**.
-3. Choose the restore arrow beside the title, or open the task and choose **Files and task actions → Restore task**. Look for the restored task in its list or under **Completed**.
+3. Choose the restore arrow beside the title, or open the task and choose **Restore task**. Look for the restored task in its list or under **Completed**.
 
 ![Task in Trash showing Restore task and the separate Delete permanently control for the borrowed drill](../screenshots/tasks/restore.png)
 
@@ -448,4 +449,4 @@ Completing a repeating task can create the next task in the series. If you reope
 
 1. Keep a [backup](data.md) or save the details and files you need first.
 2. Open the task in **Trash** and verify its title and contents.
-3. Open **Files and task actions → Delete permanently**. Confirm only if you intend to remove that task for good.
+3. Open **Delete permanently**. Confirm only if you intend to remove that task for good.

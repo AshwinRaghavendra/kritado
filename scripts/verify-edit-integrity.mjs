@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Journal,journalHasContent,withJournalRevision} from '../app/journal.js';
 import {encodeDrafts,journalDraftSnapshot,parseDrafts,readJournalDraft,retainedOnRestore} from '../app/drafts.js';
-import {makeTask,makeJournal,nextOccurrence,disposableOccurrence,undoTaskChange,readBackup,writeBackup,migrateBookReferences,bookMigrationBatches} from '../app/model.js';
+import {makeTask,makeJournal,nextOccurrence,disposableOccurrence,occurrenceLinks,undoTaskChange,readBackup,writeBackup,migrateBookReferences,bookMigrationBatches} from '../app/model.js';
 import {MAX_JOURNAL_BODY,MAX_BOOK_ENTRIES} from '../app/phase1.js';
-import {journalArticle,journalBodyHtml,journalEscape,journalHtml} from '../app/journal-format.js';
+import {displayText,journalArticle,journalBodyHtml,journalEscape,journalHtml,webAddress} from '../app/journal-format.js';
 import {journalText} from '../app/handoff.js';
 
 const stamp=Date.UTC(2026,10,1), day='2026-11-01';
@@ -41,6 +41,31 @@ function storedDraft(editor,id){
   return readJournalDraft(key,parseDrafts(encodeDrafts(new Map([[key,draft]]))).get(key));
 }
 
+test('a new writing date survives local draft recovery and keeps the recording instant',async()=>{
+  const record=makeJournal(day,{title:'Original',body:'Walk by the river',created:stamp});
+  const records=new Map([[record.id,record]]),editor=openJournal(records);
+  assert.equal(editor.setMetadata(record.id,'day','2026-02-30'),false);
+  assert(editor.setMetadata(record.id,'day','2026-11-02'));
+  const resumed=openJournal(records);
+  assert(resumed.restoreDraft(storedDraft(editor,record.id)));
+  assert.equal(records.get(record.id).day,day);
+  assert(await resumed.saveDraft(record.id));
+  assert.equal(records.get(record.id).day,'2026-11-02');
+  assert.equal(records.get(record.id).created,stamp);
+});
+
+test('visual notes preserve their format on backup, and existing literal notes stay plain',()=>{
+  const tasks=[makeTask('Presentation',{notes:'**Bring** ++notes++',notesFormatted:true}),
+    makeTask('Literal',{notes:'2*3*4 and C++ and C++'})];
+  const restored=readBackup(writeBackup(tasks.map(value=>({kind:'task',value}))));
+  assert.deepEqual(restored.map(({value:t})=>displayText(t.notes,t.notesFormatted)),['Bring notes',tasks[1].notes]);
+  assert.equal(displayText('Try :) and <3!'),'Try 🙂 and ❤️!');
+  assert.equal(displayText('a <3.14\n`:(`\nhttps://example.org/:)'),'a <3.14\n`:(`\nhttps://example.org/:)');
+  assert.equal(displayText('[Review \\[Q2\\]](https://example.org/)',true),'Review [Q2]');
+  assert.equal(webAddress('file:///private'),'');
+  assert.doesNotMatch(journalBodyHtml('[x](javascript:bad) <img src=x>',true),/<a |<img/);
+});
+
 test('book search stops at the page boundary and updates its index after a title changes',()=>{
   const rows=new Map(Array.from({length:80},(_,i)=>{
     const item=makeJournal(day,{title:'Chapter '+i,bookOnly:true,id:'j:'+String(i).padStart(2,'0'),created:stamp});
@@ -48,15 +73,21 @@ test('book search stops at the page boundary and updates its index after a title
   }));
   const picker=new Journal(rows);
   picker.rebuild();
+  assert.equal(picker.searchText.size,0);
   let visits=0;
   const firstPage=()=>picker.search('chapter','','',41,()=>{visits++;return true;},{includeBookOnly:true});
   const page=firstPage();
   assert.equal(visits,41);
+  assert.equal(picker.searchText.size,41);
   assert.equal(page[0].id,'j:79');
-  const changed={...page[0],title:'Updated'};
+  const changed={...page[0],title:'Updated :)',formatted:true,body:'Pack the **blue** [cup](https://example.org/shop) today.'};
   rows.set(changed.id,changed);
   picker.recordChanged(page[0],changed);
   assert.equal(firstPage()[0].id,'j:78');
+  for(const phrase of ['blue cup today','example.org/shop','Updated 🙂','Updated :)']){
+    assert.deepEqual(picker.search(phrase,'','',41,undefined,{includeBookOnly:true}),[changed]);
+    assert.deepEqual(picker.search(phrase),[]);
+  }
   assert.deepEqual(picker.search(''),[]);
 });
 
@@ -105,6 +136,10 @@ test('book visibility updates personal search, counts, calendar and task referen
   const library=openJournal(records);
   assert.equal(library.datedCount(day),1);
   assert.deepEqual(library.entries(day),[personal]);
+  const timeline=library.timeline();
+  assert.deepEqual(timeline,[personal]);
+  assert.equal(library.timeline(),timeline);
+  assert.equal(library.searchText.size,0);
   assert.deepEqual(library.references('seeds'),[personal]);
   assert.deepEqual(library.search('Garden'),[personal]);
   assert.deepEqual(library.search('🌱','','',1,()=>true,{includeBookOnly:true}),[saved]);
@@ -112,6 +147,8 @@ test('book visibility updates personal search, counts, calendar and task referen
   assert(!Object.hasOwn(records.get(id),'bookOnly'));
   assert.equal(library.datedCount(day),2);
   assert.equal(library.references('seeds').length,2);
+  assert.equal(library.timeline().length,2);
+  assert.equal(library.entries(day).length,2);
   await library.writeEntry(library.setBookOnly(id,true));
   assert.deepEqual(library.search('🌱'),[]);
   assert.equal(library.datedCount(day),1);
@@ -456,6 +493,13 @@ test('recurrence undo preserves successors with alarms, edits, children or resto
   const entry={...budgetEntry(),taskIds:[next.id],deleted:stamp};
   tasks.delete('child');journals.set(entry.id,entry);
   assert(!disposableOccurrence(next,tasks,journals),'A restorable journal still refers to this occurrence.');
+  // The bulk path can check all successors without rescanning either collection.
+  const other={...next,id:'another'};
+  tasks.set(other.id,other);
+  const links=occurrenceLinks(tasks,journals);
+  const lookup={get:id=>tasks.get(id)};
+  assert(!disposableOccurrence(next,lookup,null,links));
+  assert(disposableOccurrence(other,lookup,null,links));
 });
 
 test('task undo preserves independent edits and rejects concurrent changes to the same field',()=>{

@@ -45,7 +45,7 @@ In the app, open **Settings → Help & privacy → Browse feature guide** and se
 
 On a phone, open **Tasks**. On a computer, use the sidebar. Choose **Edit** beside **My lists** to reorder lists and groups by dragging or using the arrows. In a list, press and hold a top-level task title and drag it into another section. Choose **Undo** to reverse the move.
 
-Use **List actions → List notes & checklists** to pin an entry, add a reminder or create a reusable checklist. These stay out of shared task copies. A full workspace backup includes them.
+Choose **Add to list** to pin an entry, add a reminder or create a reusable checklist. A pin shows the entry title and excerpt on that list. These notes and checklists stay out of shared task copies. A full workspace backup includes them.
 
 In **Calendar**, choose **Week** or **Month** and select a date to preview your plans and journal entries. Choose **Review → Week** to look back at completed work and open plans.
 
@@ -53,7 +53,7 @@ In **Tasks + Journal**, select a sentence in a saved entry and choose **Create t
 
 Attach an original photo or PDF to a task or journal entry. Large files transfer in parts. Leave free space on each device and in your cloud account. To turn a screenshot into a task, use [Smart Capture](docs/smart-capture.md) and choose whether to keep the image.
 
-In **Journal → Books**, arrange entries in reading order without changing their dates. A **Book only** page stays out of the personal timeline, general journal search and Daily brief. Search page titles inside the book to find it. On a phone, use **Contents** to return to your results. In a wide window, resize the panes or choose **Focus mode**. [Books in Journal](docs/journal-books.md)
+In **Journal → Books**, arrange entries in reading order without changing their dates. A **Book only** page stays out of the personal timeline, general journal search and Daily brief. **Search this book** finds titles, text and tags within the open book. On a phone, use **Contents** to return to your results. In a wide window, resize or hide each pane, expand the reading area or choose **Focus mode**. [Books in Journal](docs/journal-books.md)
 
 ![Balcony garden with the book shelf, page titles and Two cuttings from Maya open side by side](docs/screenshots/journal/book-panes.png)
 

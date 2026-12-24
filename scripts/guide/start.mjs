@@ -6,7 +6,7 @@ export default async function({page,open,shot}){
   await shot('welcome');
   await open('desktop','linked-task');
   await loc('.journal-reading').getByText('Find a clay pot for the mint.').selectText();
-  await loc('.journal-selection-task').click();
+  await loc('[data-action=journal-create-task]:visible').click();
   await loc('#journal-task-form [name=list]').selectOption('projects');
   await loc('#journal-task-form [name=planned]').fill('2026-12-19');
   await shot('create');

@@ -519,6 +519,9 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "load", "all":
                 value = try await workspace.perform { try $0.records(content: command == "all") }
                 if command == "load" { refreshReminders() }
+            case "storageUpgrade":
+                let apply = data["apply"] as? Bool == true
+                value = try await workspace.perform { try $0.storageUpgrade(apply: apply) }
             #if !targetEnvironment(macCatalyst)
             case "completionHaptic":
                 if view.window?.windowScene?.activationState == .foregroundActive {
@@ -628,6 +631,8 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 } else { value = result }
             case "readDrafts": value = try await workspace.perform { try $0.readDrafts() }
             case "draftFileRead": value = try await workspace.perform { try $0.readDraftFile(data["id"] as? String ?? "") }
+            case "syncFileInfo", "syncFileCheck", "syncBlobPack", "syncBlobRead", "syncBlobDrop":
+                value = try await workspace.perform { try $0.diskOperation(command, data) }
             case "filePart":
                 guard let key = data["id"] as? String, let index = data["index"] as? Int else { throw HostError(message: "Invalid file part request.") }
                 value = try await workspace.perform { try $0.filePart(id: key, index: index, draft: data["draft"] as? Bool == true).base64EncodedString() }
@@ -692,7 +697,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
             case "syncChunk": value = try await workspace.perform { try $0.syncChunk(data) }
             case "syncDisconnect": value = try await workspace.perform { try $0.disconnectSync(keepPending: data["keepPending"] as? Bool ?? false) }
             case "missedReminders", "dismissMissed": value = [Any]()
-            case "asset": value = try await workspace.perform { try $0.asset(id: data["id"] as? String ?? "") as Any? ?? NSNull() }
+            case "asset": value = try await workspace.perform { try $0.asset(id: data["id"] as? String ?? "", stream: data["stream"] as? Bool == true) as Any? ?? NSNull() }
             case "imagePreview":
                 guard let key = data["id"] as? String, let edge = data["edge"] as? Int, [320, 1600].contains(edge) else {
                     throw HostError(message: "Invalid image preview request.")

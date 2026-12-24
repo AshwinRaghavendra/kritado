@@ -1,5 +1,6 @@
 import {dayKey, shiftDay, validDay, dateOf,localMomentAt} from './model.js';
 import {boundedText,localMoment} from './phase1.js';
+import {textCopy} from './journal-format.js';
 export {boundedText as joinJournalExport};
 
 const dateLine=date=>date.replaceAll('-','');
@@ -353,7 +354,7 @@ export function taskNotesText(tasks, listName, attachmentName, sectionName=t=>t.
     let separator='';
     for(const task of tasks){
       const lines=[task.title,...taskNoteFields(task,listName(task.listId),sectionName(task)).map(([key,value])=>key+': '+value)];
-      if(task.notes)lines.push('', 'Notes', task.notes);
+      if(task.notes)lines.push('', 'Notes', task.notesFormatted?textCopy(task.notes):task.notes);
       if(task.steps?.length)lines.push('', 'Checklist', ...task.steps.map(step=>(step.done?'[x] ':'[ ] ')+step.text));
       const names=attachmentNames(task,attachmentName);
       if(names.length)lines.push('', 'Attachment names', ...names.map(name=>'- '+name));
@@ -389,7 +390,7 @@ export function journalText(entries,markdown,kind,details=()=>[]) {
         for(const line of meta)yield markdown?markdownNotes(line):line;
         yield '';
       }
-      yield markdown?markdownNotes(entry.body):entry.body;yield '';
+      yield markdown?markdownNotes(entry.body):entry.formatted?textCopy(entry.body):entry.body;yield '';
     }
   }
   return boundedText(lines(),'\n');

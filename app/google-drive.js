@@ -1,30 +1,33 @@
-import {bytesOf,conserveResources} from './file-parts.js';
+import {bytesOf} from './file-parts.js';
 import {syncDigest} from './sync-crypto.js';
 
 // Drive permits duplicate names. Resolve the immutable file ID before reading,
 // and verify both name and content before acknowledging a retried upload.
-const marker='kritado-workspace-v2.bin';
+import {packedName,blobName,packMarker} from './sync-pack.js';
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(value);
 const generationId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const objectName=/^(?:kritado-workspace-v2|k[23]-[a-f0-9-]{36}-[0-9]{1,16}|file3-[0-9a-f]{64})\.bin$/;
 
-async function confirmedBytes(saved,body){
+async function confirmedBytes(saved,body,prepared){
   // The bridge carries base64, but Drive stores the three-byte K4. header
   // followed by raw ciphertext. Index pages and legacy files stay UTF-8.
-  const bytes=body.startsWith('K4.')?bytesOf(btoa('K4.')+body.slice(3)):new TextEncoder().encode(body);
-  if(saved.size!==undefined&&saved.size!==String(bytes.length))
+  const bytes=prepared?null:body.startsWith('K4.')?bytesOf(btoa('K4.')+body.slice(3)):new TextEncoder().encode(body);
+  if(saved.size!==undefined&&saved.size!==String(prepared?.size??bytes.length))
     throw Error('Google Drive returned a different file size. Sync paused.');
   if(saved.sha256Checksum===undefined)return false;
-  const digest=Array.from(await syncDigest(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+  const digest=prepared?.sha256Checksum??Array.from(await syncDigest(bytes),n=>n.toString(16).padStart(2,'0')).join('');
   if(saved.sha256Checksum!==digest)throw Error('Google Drive returned a different file checksum. Sync paused.');
   return saved.size!==undefined;
 }
 
 export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspace=null){
   if(prefix&&!/^qa-[a-f0-9-]{36}-$/.test(prefix))throw Error('Invalid Google Drive test workspace.');
-  let account='',generation='',cursor='',markerId='',boundMarker='';
+  let account='',generation='',cursor='',markerId='',boundMarker='',marker='kritado-workspace-v2.bin';
+  let cursorKey='',nextToken='',checkedAt=-Infinity;
+  const idsByName=new Map();
+  const accepts=name=>marker===packMarker?name===marker||packedName(name):objectName.test(name);
   const physical=name=>prefix+(name===marker?'':generation)+name;
-  function checkName(name){if(!objectName.test(name))throw Error('Invalid Google Drive object name.');}
+  function checkName(name){if(!accepts(name)||marker===packMarker&&name!==marker&&generation!=='g-'+name.slice(2,38)+'-')throw Error('Invalid Google Drive object name.');}
   async function send(op,args={}){
     const result=await request('googleDriveRequest',{op,...args});
     if(result.status===404&&(op==='read'||op==='remove'))return null;
@@ -85,7 +88,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
     for(const id of ids){
       const raw=await send('read',{id});
       const data=JSON.parse(raw);
-      if(!generationId.test(data?.id)||!['kritado-sync-2','kritado-sync-4','kritado-sync-5','kritado-sync-text-1','kritado-sync-text-4','kritado-sync-text-5'].includes(data.format)||
+      if(!generationId.test(data?.id)||!(marker===packMarker?['kritado-sync-7','kritado-sync-text-7']:['kritado-sync-2','kritado-sync-4','kritado-sync-5','kritado-sync-text-1','kritado-sync-text-4','kritado-sync-text-5']).includes(data.format)||
           !/^[A-Za-z0-9+/]{43}=$/.test(data.key)||Object.keys(data).length!==3)
         throw Error('A Google Drive workspace marker is damaged. Sync paused.');
       const existing=choices.get(data.id);
@@ -96,7 +99,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       for(const f of page.files){
         if(f.trashed||!f.name?.startsWith(prefix+'g-'))continue;
         const name=f.name.slice(prefix.length+2),candidate=choices.get(name.slice(0,36));
-        if(candidate&&name[36]==='-'&&objectName.test(name.slice(37)))candidate.count++;
+        if(candidate&&name[36]==='-'&&accepts(name.slice(37)))candidate.count++;
       }
     }
     const used=[...choices.values()].filter(c=>c.count);
@@ -117,7 +120,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       throw Error('Could not reserve Google Drive files.');
     return ids;
   }
-  async function putChunk(filename,body,verify,ids,reserved,created){
+  async function putChunk(filename,body,verify,ids,reserved,created,prepared){
     const key=reservationKey(filename);
     if(!ids.length){
       storage.setItem(key,reserved);
@@ -128,7 +131,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       }
       // A retry can return 409, and Drive can omit checksums. In either case
       // confirm the reserved ID still names this part before reading it back.
-      if(!saved||!await confirmedBytes(saved,body)){
+      if(!saved||!await confirmedBytes(saved,body,prepared)){
         ids=await identities(filename);
         if(!ids.includes(reserved))throw Error('Google Drive has not confirmed the upload. Try again.');
       }
@@ -136,7 +139,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
     // Equal plaintext can have distinct authenticated ciphertext. Check every
     // reused object, even when it was created by another device.
     for(const id of ids){
-      const saved=await send('read',{id});
+      const saved=await send('read',{id,...(prepared?{stream:true}:{}),...(marker===packMarker?{name:filename}:{})});
       if(saved!==body&&(!saved||!verify||!await verify(saved)))throw Error('Conflicting Google Drive file contents. Sync paused.');
     }
     storage.removeItem(key);
@@ -151,9 +154,23 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
   }
   const api={
     service:'Google Drive',
-    async verifyMarker(){
+    usePacks(){if(boundMarker)throw Error('Reconnect Google Drive.');marker=packMarker;},
+    begin(actor){
+      checkedAt=-Infinity;
+      cursorKey=reservationKey('changes.'+generation+actor);
+      cursor=storage.getItem(cursorKey)||'';nextToken='';
+    },
+    finish(ok){
+      if(cursorKey&&ok&&nextToken){cursor=nextToken;storage.setItem(cursorKey,cursor);}
+      checkedAt=-Infinity;nextToken='';idsByName.clear();
+    },
+    async verifyMarker(writing=false){
+      // Within a packed upload the immutable marker is checked again after
+      // each write. Avoid repeating marker election for every file.
+      if(writing&&cursorKey&&performance.now()-checkedAt<10000)return;
       if(await resolveMarker()!==markerId)throw Error('The Google Drive workspace changed or was cleared. Reconnect explicitly.');
       await verifyMarker();
+      if(cursorKey)checkedAt=performance.now();
     },
     async identity(){
       const data=await send('identity');
@@ -165,54 +182,35 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       if(!generationId.test(id)||!markerId)throw Error('Invalid Drive workspace.');
       generation='g-'+id+'-';boundMarker=body;
     },
-    async get(name,bound){
+    async get(name,bound,stream=false){
       checkName(name);
-      const id=name===marker?await resolveMarker(bound):name.startsWith('file3-')?(await identities(physical(name)))[0]:await lookup(physical(name));
+      const id=name===marker?await resolveMarker(bound):idsByName.get(name)||(name.startsWith('file3-')||blobName.test(name)?
+        (await identities(physical(name)))[0]:await lookup(physical(name)));
       if(name===marker)markerId=id||'';
       if(!id)return null;
-      const body=await send('read',{id});
+      const body=await send('read',{id,...(stream?{stream}:{}),...(blobName.test(name)?{name:physical(name)}:{})});
+      if(body===null&&marker===packMarker&&!blobName.test(name))api.retryListing();
       if(body===null&&name===marker)throw Error('The Google Drive workspace changed during sync. Try again.');
       return body;
     },
-    async uploadChunks(names,sendChunk){
-      if(!generation||!names.length||names.length>16||new Set(names).size!==names.length||names.some(n=>!/^file3-[0-9a-f]{64}\.bin$/.test(n)))throw Error('Invalid Drive upload.');
-      await api.verifyMarker();
-      const existing=await matchingFiles(names.map(physical));
-      const created=new Map(),reserved=new Map(),fresh=[];
-      for(const [filename,ids] of existing){
-        if(ids.size)continue;
-        const id=storage.getItem(reservationKey(filename));
-        if(validId(id))reserved.set(filename,id);
-        else fresh.push(filename);
-      }
-      if(fresh.length){
-        const pool=await reserve(fresh.length);
-        fresh.forEach((filename,i)=>reserved.set(filename,pool[i]));
-      }
-      const upload=name=>sendChunk(name,(part,body,verify)=>{
-        if(part!==name)throw Error('Invalid attachment part.');
-        const filename=physical(name),ids=[...existing.get(filename).keys()];
-        return putChunk(filename,body,verify,ids,reserved.get(filename),created);
-      });
-      try{
-        const parallel=conserveResources()?1:2;
-        for(let i=0;i<names.length;i+=parallel){
-          // Drain both requests before failing, so no writer outlives the guard.
-          const results=await Promise.allSettled(names.slice(i,i+parallel).map(upload));
-          const failure=results.find(r=>r.status==='rejected');
-          if(failure)throw failure.reason;
-        }
-      }finally{
-        if(await send('read',{id:markerId})!==boundMarker){
-          for(const [name,id] of created)await remove(name,id);
-          throw Error('Google Drive was reset while this device was uploading. Local changes are safe.');
-        }
-      }
-    },
-    async create(name,body,verify){
+    async create(name,body,verify,prepared){
       checkName(name);
-      if(name.startsWith('file3-'))return api.uploadChunks([name],(n,create)=>create(n,body,verify));
-      if(name!==marker)await api.verifyMarker();
+      if(blobName.test(name)){
+        // The shared pack writer already controls transfer concurrency.
+        await api.verifyMarker(true);
+        const filename=physical(name),ids=await identities(filename),created=new Map();
+        let reserved=storage.getItem(reservationKey(filename));
+        if(!ids.length&&!validId(reserved))[reserved]=await reserve(1);
+        try{await putChunk(filename,body,verify,ids,reserved,created,prepared);}
+        finally{
+          if(await send('read',{id:markerId})!==boundMarker){
+            if(created.has(filename))await remove(filename,created.get(filename));
+            throw Error('Google Drive was reset while this device was uploading. Local changes are safe.');
+          }
+        }
+        return;
+      }
+      if(name!==marker)await api.verifyMarker(true);
       const filename=physical(name);
       const key=reservationKey(filename);
       let id=name===marker?await resolveMarker():await lookup(filename);
@@ -229,7 +227,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
           throw Error('Google Drive has not confirmed the upload. Try again.');
         }
       }
-      // openCloud reads and validates the elected marker before any upload.
+      // The initial connection reads and validates the elected marker before any upload.
       if(name===marker){storage.removeItem(key);return;}
       if(name!==marker){
         // A reset can revoke the generation between our check and the upload.
@@ -246,7 +244,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
     },
     async removeBatch(name,etag){
       checkName(name);
-      if(!generation||!name.startsWith('k3-')||!/^"[A-Za-z0-9_-]{1,200}"$/.test(etag))throw Error('Invalid batch identity.');
+      if(!generation||!(name.startsWith('k3-')||name.startsWith('d-'))||!/^"[A-Za-z0-9_-]{1,200}"$/.test(etag))throw Error('Invalid batch identity.');
       await verifyMarker();
       const id=etag.slice(1,-1),filename=physical(name);
       if(await lookup(filename)!==id)return false;
@@ -259,9 +257,10 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       for(const id of await identities(prefix+marker)){
         if(id!==markerId&&await send('read',{id})===boundMarker)aliases.push(id);
       }
-      return {folder:account,generation:bound.id,markerId,...(aliases.length?{aliases}:{})};
+      return {folder:account,generation:bound.id,markerId,...(marker===packMarker?{protocol:7}:{}),...(aliases.length?{aliases}:{})};
     },
     async resumeReset(ticket){
+      if(ticket.protocol===7)marker=packMarker;
       if(!generationId.test(ticket.generation)||!validId(ticket.markerId)||await api.identity()!==ticket.folder)
         throw Error('Sign in to the Google account where this reset began.');
       // Files are create-only. Deleting the original ID cannot touch a successor
@@ -282,7 +281,8 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       for await(const page of listing('list')){
         for(const f of page.files){
           if(!f.trashed&&typeof f.name==='string'&&f.name.startsWith(stem)&&
-              /^(?:k[23]-[a-f0-9-]{36}-[0-9]{1,16}|file3-[a-f0-9]{64})\.bin$/.test(f.name.slice(stem.length))){
+              (marker===packMarker?packedName(f.name.slice(stem.length))&&f.name.slice(stem.length+2,stem.length+38)===ticket.generation:
+                /^(?:k[23]-[a-f0-9-]{36}-[0-9]{1,16}|file3-[a-f0-9]{64})\.bin$/.test(f.name.slice(stem.length)))){
             retired.push(f);if(retired.length===100)break;
           }
         }
@@ -294,7 +294,7 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
       if(!removed)throw Error('Google Drive is still updating its file list. Resume clearing the workspace in a moment.');
       return false;
     },
-    retryListing(){cursor='';},
+    retryListing(){cursor='';nextToken='';if(cursorKey)storage.removeItem(cursorKey);idsByName.clear();},
     async *pages(incremental=false,versions=false){
       if(generation)await api.verifyMarker();
       function names(files){
@@ -302,20 +302,31 @@ export function googleDrive(request,prefix='',storage=localStorage,chooseWorkspa
           .flatMap(f=>{
             const relative=f.name.slice((prefix+generation).length);
             const name=generation?relative:relative.replace(/^g-[a-f0-9-]{36}-/,'');
-            if(!objectName.test(name)||!validId(f.id))return [];
+            if(!(accepts(name)||!generation&&objectName.test(name))||!validId(f.id))return [];
+            if(marker===packMarker&&packedName(name)){
+              const prior=idsByName.get(name);
+              if(prior&&prior!==f.id&&!blobName.test(name))throw Error('Duplicate Google Drive sync object. Sync paused.');
+              // A raced upload may produce two IDs for equivalent encrypted
+              // media. Select deterministically. Every frame is verified again.
+              if(!prior||f.id<prior)idsByName.set(name,f.id);
+            }
             return [versions?{name,etag:'"'+f.id+'"'}:name];
           });
       }
       if(incremental&&cursor){
         for await(const page of listing('changes',{token:cursor})){
-          if(!page){cursor='';break;}
+          // A sleeping peer can see both creation and retirement of a delta
+          // after compaction. Relist the current snapshot before applying it.
+          if(!page||page.changes.some(c=>c.removed||!c.file||c.file.trashed)){
+            api.retryListing();break;
+          }
           yield names(page.changes.map(c=>c.file).filter(Boolean));
-          if(page.newStartPageToken){cursor=page.newStartPageToken;return;}
+          if(page.newStartPageToken){if(cursorKey)nextToken=page.newStartPageToken;else cursor=page.newStartPageToken;return;}
         }
       }
       const start=incremental?(await send('start')).startPageToken:'';
       for await(const page of listing('list'))yield names(page.files);
-      if(incremental)cursor=start;
+      if(incremental){if(cursorKey)nextToken=start;else cursor=start;}
     }
   };
   return api;

@@ -95,14 +95,21 @@ export function undoTaskChange(before,after,current) {
   return restored;
 }
 
+// Evaluate once per undo, against the latest records. Restorable entries
+// and children still count as links even while they are in Trash.
+export function occurrenceLinks(tasks,journals) {
+  const linked=new Set();
+  for(const task of tasks.values())if(task.parentId)linked.add(task.parentId);
+  for(const entry of journals.values())for(const id of entry.taskIds||[])linked.add(id);
+  return linked;
+}
+
 // Earlier workspace formats omit empty optional fields, and native stores may reorder keys.
-export function disposableOccurrence(expected,tasks,journals) {
+export function disposableOccurrence(expected,tasks,journals,links) {
   const current=tasks.get(expected.id);
   const defaults={dailySelection:'',calendarStart:null,calendarAlarms:null,completedLocal:null};
   if(!current||!sameValue({...defaults,...current},{...defaults,...expected}))return false;
-  for(const task of tasks.values())if(task.parentId===current.id)return false;
-  for(const entry of journals.values())if(entry.taskIds?.includes(current.id))return false;
-  return true;
+  return !(links||occurrenceLinks(tasks,journals)).has(current.id);
 }
 
 export function localMomentAt(instant){
@@ -524,15 +531,47 @@ function validateBackup(data,individualSyncRecord,stages) {
   if (!supported || !Array.isArray(data.records) || data.records.length > 100000) {
     throw new Error('Choose a Kritado workspace backup.');
   }
-  let bytes = 0;
-  const records = [];
-  const seen = new Set();
-  for (const record of data.records) {
+  const reader=backupReader(stages,individualSyncRecord);
+  for(const record of data.records)reader.add(record);
+  return reader.finish();
+}
+
+// Android BackupTransfer stores a four-byte length plus JSONObject UTF-8, which
+// also escapes forward slashes. Check the normalized records that replacement
+// will dispatch. Streamed file bytes stay on disk, only the stage token travels.
+export function restoreSize(total,recordBytes){
+  const next=total+recordBytes+4;
+  if(recordBytes>16*1024*1024||next>MAX_BACKUP)
+    throw Error('The backup exceeds the restore limit for saved records. Files in separate backup frames do not count toward it.');
+  return next;
+}
+
+function restoreBudget(){
+  const encoder=new TextEncoder();
+  let total=0,count=0;
+  return (row,streamed=false)=>{
+    if(++count>100000)throw Error('The backup exceeds the supported record limit.');
+    if(streamed&&row.kind==='attachment'&&!row.value.draftFile){
+      const {id,name,mime,byteLength}=row.value;
+      row={kind:'attachment',value:{id,name,mime,byteLength:byteLength||MAX_FILE,draftFile:'0'.repeat(36)}};
+    }
+    const text=JSON.stringify(row);
+    let bytes=encoder.encode(text).byteLength;
+    for(let i=text.indexOf('/');i>=0;i=text.indexOf('/',i+1))bytes++;
+    total=restoreSize(total,bytes);
+  };
+}
+
+// The streamed reader hands over one complete record at a time. Discard each
+// source object after normalization and wait until EOF to resolve references.
+export function backupReader(stages,individualSyncRecord=false){
+  let bytes=0;
+  const records=[],lookup=new Map(),measure=individualSyncRecord?null:restoreBudget();
+  function normalize(record){
     const { kind, value } = record || {};
-    if (!value || !key(value.id) || !['task','list','template','attachment','settings','journal','book'].includes(kind) || seen.has(kind + '/' + value.id)) {
+    if (!value || !key(value.id) || !['task','list','template','attachment','settings','journal','book'].includes(kind) || lookup.has(kind + '/' + value.id)) {
       throw new Error('The backup has an invalid or duplicate record.');
     }
-    seen.add(kind+'/'+value.id);
     let clean = { id: value.id };
     if (kind === 'task') {
       const title = string(value.title,500).trim();
@@ -587,7 +626,7 @@ function validateBackup(data,individualSyncRecord,stages) {
       if(stages){
         const file=stages.get(value.id);
         if(!file||file.name!==clean.name||file.mime!==clean.mime)throw Error('Missing or invalid backup attachment.');
-        records.push({kind,value:file});continue;
+        return {kind,value:file};
       }
       clean.content=string(value.content,Math.ceil(MAX_FILE/3)*4);
       bytes+=clean.content.length;
@@ -603,35 +642,49 @@ function validateBackup(data,individualSyncRecord,stages) {
       clean.defaultList=key(value.defaultList);
       Object.assign(clean,settingsDetails(value),{vacationUntil:day(value.vacationUntil)});
     }
-    records.push({kind,value:clean});
+    return {kind,value:clean};
   }
-  // References in incremental sync may arrive in a later batch.
-  if(individualSyncRecord)return records;
-  for(const row of migrateJournalTemplates(records)){
+  function add(record){
+    const row=normalize(record);
+    measure?.(row,!!stages);
+    lookup.set(row.kind+'/'+row.value.id,row.value);
+    records.push(row);
+  }
+  return {add,finish:()=>individualSyncRecord?records:finishBackup(records,lookup,!!stages)};
+}
+
+function finishBackup(records,lookup,streamed){
+  const templates=migrateJournalTemplates(records);
+  for(const row of templates){
+    lookup.set(row.kind+'/'+row.value.id,row.value);
     if(row.kind==='template')records.push(row);
     else records.find(record=>record.kind==='settings').value=row.value;
   }
-  const lookup = new Map(records.map(({kind,value}) => [kind+'/'+value.id,value]));
-  for(const {kind,value} of migrateBookReferences(records,true)){
+  const chapters=migrateBookReferences(records,true);
+  for(const {kind,value} of chapters){
     const original=lookup.get(kind+'/'+value.id);
     if(!original){
       records.push({kind,value});
       lookup.set(kind+'/'+value.id,value);
-      seen.add(kind+'/'+value.id);
       continue;
     }
     delete original.bookId; delete original.chapterOrder;
     Object.assign(original,value);
   }
   for (const {kind,value} of records) {
-    if (kind==='settings' && value.defaultList && !seen.has('list/'+value.defaultList)) value.defaultList = '';
-    if(kind==='book')for(const id of Object.keys(value.entries))if(!seen.has('journal/'+id))delete value.entries[id];
-    if (kind==='journal'&&[...(value.attachments||[]),...(value.history||[]).flatMap(version=>version.attachments||[])].some(id=>!seen.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
+    if (kind==='settings' && value.defaultList && !lookup.has('list/'+value.defaultList)) value.defaultList = '';
+    if(kind==='book')for(const id of Object.keys(value.entries))if(!lookup.has('journal/'+id))delete value.entries[id];
+    if (kind==='journal'&&[...(value.attachments||[]),...(value.history||[]).flatMap(version=>version.attachments||[])].some(id=>!lookup.has('attachment/'+id))) throw new Error('The backup is missing a journal attachment.');
     if (kind!=='task') continue;
-    if (value.parentId && (value.parentId === value.id || !seen.has('task/'+value.parentId))) value.parentId = '';
+    if (value.parentId && (value.parentId === value.id || !lookup.has('task/'+value.parentId))) value.parentId = '';
     if (!lookup.get('list/'+value.listId)?.sections.some(s=>s.id===value.section)) value.section = '';
-    if (value.listId && !seen.has('list/'+value.listId)) value.listId = '';
-    if (value.attachments.some(id => !seen.has('attachment/' + id))) throw new Error('The backup is missing an attached file.');
+    if (value.listId && !lookup.has('list/'+value.listId)) value.listId = '';
+    if (value.attachments.some(id => !lookup.has('attachment/' + id))) throw new Error('The backup is missing an attached file.');
+  }
+  // Migration may add chapters or templates after the initial measurement.
+  if(templates.length||chapters.length){
+    const measure=restoreBudget();
+    for(const row of records)measure(row,streamed);
   }
   const visited = new Set();
   for (const {kind,value} of records) {

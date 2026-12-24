@@ -10,12 +10,18 @@ test('a late native acknowledgement cannot lose a saved note on the next edit',a
       reply=()=>receive({data:{id,ok:true,value:true}});
     }
   }};
+  const {checkMessageSize,messageLimit}=await import('../app/native.js');
+  assert.equal(messageLimit,513*1024*1024);
+  assert.doesNotThrow(()=>checkMessageSize(messageLimit));
+  assert.throws(()=>checkMessageSize(messageLimit+1),/too large/);
   const {data,commitWorkspace}=await import('../app/workspace.js');
   const {makeTask}=await import('../app/model.js');
   const task=makeTask('Call bookshop',{id:'bookshop',notes:'Before'});
   data.task.set(task.id,task);
   const save=changes=>commitWorkspace([{kind:'task',value:{...data.task.get(task.id),...changes}}],[],()=>{});
   t.mock.timers.enable({apis:['setTimeout']});
+  await assert.rejects(save({notes:1n}),/BigInt/i);
+  assert.equal(disk,undefined,'a serialization failure never reaches the host or holds the write queue');
   const pending=save({notes:'Changed'});
   await new Promise(setImmediate);
   t.mock.timers.tick(30001);

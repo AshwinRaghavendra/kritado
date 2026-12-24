@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspace,client,pair,reverseDrive,reconnect,replayNewestFirst,bothOrders} from './fixtures/sync-peers.mjs';
+import {packedSession,workspace,client,pair,reverseDrive,reconnect,replayNewestFirst,bothOrders} from './fixtures/sync-peers.mjs';
 const {compactSync}=await import('../app/sync.js');
 const {makeTask,readBackup,writeBackup}=await import('../app/model.js');
 const {listSummary,scopedActive}=await import('../app/agenda.js');
@@ -34,7 +34,7 @@ bothOrders('Section additions, renames and order survive restore and relink',asy
   assert.deepEqual(a.values.get(key).sections,[...renamed,section('c')]);
   const moved=[section('c'),...renamed.filter(s=>s.id!=='b2')];
   a.edit(key,{...a.values.get(key),sections:moved});await a.sync();await b.sync();
-  await compactSync({...cloud,call:a.call},Infinity,true);
+  await compactSync({...packedSession(cloud),call:a.call},true);
   const newest=await replayNewestFirst(cloud);
   for(const peer of [a,b,newest])assert.deepEqual(peer.values.get(key).sections,moved);
 });
@@ -245,7 +245,7 @@ bothOrders('Routine checks and guidance survive concurrent edits, reset and stal
   late.routines[0].steps[1].done=false;
   late.guidance.push({id:'late',text:'Old layout'});
   stale.edit(key,late);await stale.sync();await a.sync();await b.sync();
-  await compactSync({...cloud,call:a.call},Infinity,true);
+  await compactSync({...packedSession(cloud),call:a.call},true);
   for(const device of [a,b,stale,await replayNewestFirst(cloud)]){
     assert.deepEqual(device.values.get(key).routines,changed.routines);
     assert(!Object.hasOwn(device.values.get(key),'guidance'));

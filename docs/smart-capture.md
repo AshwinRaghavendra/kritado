@@ -18,7 +18,7 @@ For a clipping without a schedule, choose **Journal** or **Note**. A note is a j
 
 ## What to expect when importing
 
-In **New task**, you can type a title, change the list or pick a date. Choose **Templates**, **Scan screenshot** or **Paste text** to start from existing material. Open **More options** to paste a link, import a file or change how Kritado recognizes dates, lists and tags in typed titles. Canceling the file picker leaves your draft intact.
+In **New task**, you can enter a title, change the list and set dates, reminders or repeats. Choose **Templates**, **Scan screenshot**, **Paste text**, **Paste link** or **Open email or text** to start from existing material. Expand **Text recognition** to change how Kritado reads dates, repeats, lists and tags in titles. Canceling the file picker leaves your draft intact.
 
 When you paste a message or share a screenshot, choose **Task**, **Journal** or **Note**. Only tasks have scheduling options. Switching between these choices keeps your draft and any date corrections.
 

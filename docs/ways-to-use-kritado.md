@@ -16,7 +16,7 @@ Open **Today → Daily brief** for a live summary. In the Journal workspace, ope
 
 Expand **Plan the rest of your day** for suggestions by list and time. To review the week, select a date in Calendar and choose **Review → Week**. You can look back at completed work, decide what to do with unfinished tasks or write a reflection.
 
-Opening the brief leaves your journal unchanged. To keep the summary, choose **Use full brief** to include collapsed items, edit the text and choose **Save**. [Book-only entries](journal-books.md) stay out of the brief.
+Opening the brief leaves your journal unchanged. To keep the summary, choose **Create journal entry from brief** to include collapsed items, edit the text and choose **Save**. [Book-only entries](journal-books.md) stay out of the brief.
 
 ## Organize your lists
 
@@ -99,7 +99,7 @@ You can do all of this offline. Install Kritado to save protected backups or res
 | **Find work that fits the time available** | In **Today → Daily brief → Plan the rest of your day**, enter 20 in **Minutes available**. Include tasks without estimates if you wish. Choose **Open in Search → Save this search** to reuse the filter. |
 | **Follow up while waiting for a reply** | Open the task’s **Schedule**, set **Waiting for a reply · Check back on** to Friday and save. The task appears in Today starting on Friday. Find all waiting tasks under **Search → Filters → Status**. Clear the check-back date when the reply arrives. |
 | **Read a book straight through** | Choose **Previous** or **Next** while reading. Reopen the same book and choose **Continue reading**. Each book remembers its place on this device. |
-| **Export a whole book in reading order** | Choose **Export book as Markdown** below the table of contents. The file contains the book title, chapter headings and entry text in reading order, including original verse breaks. |
+| **Export a whole book in reading order** | Choose **Export Markdown** at the top of the book. The file contains the book title, chapter headings and entry text in reading order, including original verse breaks. |
 | **Recover one item from a backup** | Choose **Settings → Backups and imports → Restore backup → Recover one item**. Search by title, text, tag or journal date, review the item and files, then recover it. For a matching item, **Keep both copies** is selected. Replacing the local item requires an explicit choice. |
 
 ## Make a routine your own

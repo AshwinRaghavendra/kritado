@@ -18,19 +18,19 @@ Use the **…** menu next to the calendar icon on Timeline for **More journal op
 
 ### Format a passage and check the result
 
-1. In the editor, select the words to emphasize. Open **Writing tools → Format** and choose **B** for bold or **I** for italic.
+1. In the editor, select the words to emphasize. Choose **B**, **I** or **U** for bold, italic or underline. On phones, swipe the toolbar to reach the other tools.
 2. For whole lines, select the lines and choose **H** for a heading, the bullet for a bulleted list, **1.** for a numbered list or the quotation mark for a quote.
-3. Open **Writing tools → Preview** to check the formatting. Close the preview to keep writing.
-4. To save without leaving the editor, press **Ctrl+S** or **⌘S**. Choose **Done** once the entry is saved.
+3. Use **Ctrl+B**, **Ctrl+I**, **Ctrl+U** or **Ctrl+K** for bold, italic, underline or links. **Ctrl+Z** undoes your last change. On Apple devices use **Command** in place of **Ctrl**.
+4. To save without leaving the editor, press **Ctrl+S** or **⌘S**. Choose **Back** once the entry is saved.
 
-![Phone editor with the title Potting the mint, two paragraphs, Save and the expanded Writing tools and Format menus](../screenshots/journal/writing-tools.png)
+![Phone editor with the title Potting the mint, two paragraphs, Save and the formatting toolbar](../screenshots/journal/writing-tools.png)
 
 ### Write for another day or correct a date
 
 1. From Timeline, tap a date heading or the calendar icon beside **Books**. Select the day you want in [Calendar](calendar.md).
 2. Choose **Write entry**, check the date in the editor and save your writing.
-3. To move an existing entry, open it and choose **Entry options → Change date**. Check **Recorded** for the original time and time zone.
-4. Set **Entry date** and choose **Apply date**. The entry moves to the selected date and keeps its original recording time.
+3. To move an existing entry, open it and choose **Edit**. Check **Recorded** for the original time and time zone.
+4. Select the date above the title and choose **Save**. The entry moves to the selected date and keeps its original recording time.
 
 ## Start with a template
 
@@ -38,7 +38,7 @@ Use the **…** menu next to the calendar icon on Timeline for **More journal op
 
 1. Choose **Timeline → More journal options → Templates**. Expand **Examples** to see the built-in templates.
 2. Choose **Use** under **Daily reflection**, **Meeting notes** or another template. Replace the prompts with your writing and choose **Save**.
-3. To add prompts below what you’ve already written, open **Writing tools → Use a template**, choose **Use** and confirm **Insert into this entry**. Choose **Keep writing** to leave the draft as it is.
+3. To add prompts below what you’ve already written, open **Templates**, choose **Use** and confirm **Insert into this entry**. Choose **Keep writing** to leave the draft as it is.
 
 ![Journal templates on a phone with the three dots open for Daily reflection and Customize visible next to Use](../screenshots/journal/templates.png)
 
@@ -56,9 +56,9 @@ Use the **…** menu next to the calendar icon on Timeline for **More journal op
 ### Add tags
 
 1. Start an entry or open a saved entry and choose **Edit**.
-2. Choose **Writing tools → Tags**. Enter `garden, mint`. Separate tags with commas. You can use up to 12 tags of 32 characters each.
+2. Choose **Tags**. Enter `garden, mint`. Separate tags with commas. You can use up to 12 tags of 32 characters each.
 3. Choose **Apply tags** and then **Save**. Under **Tags** on the saved entry, tap **#garden** to find other entries with that tag.
-4. To remove a tag, edit the list under **Writing tools → Tags**, choose **Apply tags** and save the entry again.
+4. To remove a tag, edit the list under **Tags**, choose **Apply tags** and save the entry again.
 
 ![Desktop search narrowed to the garden tag and dates from December 12 through 18, with three matching entries](../screenshots/journal/tag-search.png)
 
@@ -68,7 +68,7 @@ Use the **…** menu next to the calendar icon on Timeline for **More journal op
 2. Choose **Filters** and set **From** and **Through**. To find an entry with a URL, choose **Contains → Web link**. The installed app also offers **Photo**, **PDF** and **Voice recording**.
 3. Choose **Show more entries** for older matches. Open a result and choose **Back to search** when you finish reading. In a combined workspace, **Both** searches tasks and journal entries together.
 4. Choose **Clear filters** to remove date and content filters. Select **×** beside a tag to remove it from the search. Close Search to return to Journal.
-5. To read entries from this date in previous years, choose **Timeline → More journal options → On this day**. Choose a tag from **All tags** to narrow the timeline. **Clear filters** restores the full timeline.
+5. To read entries from this date in previous years, choose **Timeline → Filters → On this day**. Choose a tag from **All tags** to narrow the timeline. **Clear filters** restores the full timeline.
 
 To limit excerpts in search and calendar previews, turn off **Settings → Journal → Show journal previews** and choose **Save settings**. Titles may still be visible. Book-only chapters are available through **Books**.
 
@@ -78,7 +78,7 @@ To open a task from your journal or a journal entry from a task, choose **Settin
 
 ### Link an existing task
 
-1. Open **A plan for the balcony** and choose **Edit → Writing tools → Link task**.
+1. Open **A plan for the balcony** and choose **Edit → Link task**.
 2. Enter part of a title in **Find task**. Try **potting** and choose **Collect potting soil** in **Weekend project**. The results exclude tasks already linked to this entry.
 3. Choose **Save**. Select a title under **Linked tasks** to open the task. Choose **Return to open entry** there to go back to the same place in your writing. Any unfinished task edits stay in Drafts.
 4. To remove just the link, edit the entry, choose the cross beside the task and save. Both items remain available.
@@ -114,7 +114,7 @@ To open a task from your journal or a journal entry from a task, choose **Settin
 
 ![Write update on the window box task with a December 18 journal date and an update about the thyme](../screenshots/journal/task-update.png)
 
-For a daily record, edit an entry for a day when you completed tasks and choose **Writing tools → Insert completed tasks**. This adds their titles to the entry as editable text. To include a broader summary or write a weekly reflection, see [Calendar and reviews](calendar.md).
+For a daily record, edit an entry for a day when you completed tasks and choose **Insert completed tasks**. This adds their titles to the entry as editable text. To include a broader summary or write a weekly reflection, see [Calendar and reviews](calendar.md).
 
 ## Attach photos, PDFs and recordings
 
@@ -131,7 +131,7 @@ On Windows and Android, use **Insert → Take photo**, allow camera access and c
 
 ### Find, save or remove a file
 
-1. Open **Timeline → More journal options → Attachment gallery**. Select a thumbnail to open the attachment or select its entry title to read the surrounding text.
+1. Open **Timeline → Filters → Attachment gallery**. Select a thumbnail to open the attachment or select its entry title to read the surrounding text.
 2. Use **Zoom in** and **Fit page** for pictures and PDFs. Use the page arrows in a PDF. Choose **Save original** to keep a separate file.
 3. Open a recording to play it. Use **Save file** to listen in another app if playback is unavailable. Choose **Clear filters** to leave the gallery.
 4. Before detaching a file you still need, save a separate copy and make sure it opens. Edit the entry, open the attachment and choose **Remove attachment**. Close **Insert into entry** and save the entry.
@@ -142,7 +142,7 @@ Check that you have enough space for attachments and local recovery points. If y
 
 ### Resume an unfinished edit
 
-- Choose **Cancel → Keep as draft** to pause without changing the saved entry. In **Drafts**, look for the entry title, book name if applicable, and time. Choose **Open** to resume writing. Drafts stay on this device. In the browser demo they last until the tab closes or reloads.
+- Choose **Back → Keep as draft** to pause without changing the saved entry. In **Drafts**, look for the entry title, book name if applicable, and time. Choose **Open** to resume writing. Drafts stay on this device. In the browser demo they last until the tab closes or reloads.
 - Choose **Keep editing** to stay in the editor or **Save changes** to save the entry. **Discard changes** removes your unsaved edits.
 - After an interruption, choose **Drafts** and then **Open** beside your writing, or open the entry and choose **Resume draft**. If draft recovery is unavailable, save current work before closing the app and use **Retry draft recovery**.
 - If a save fails, keep the editor open and choose **Retry save**. If another device changed the saved passage, choose **Save as new entry** to keep both versions. Compare them before combining the text you want.
@@ -151,7 +151,7 @@ Check that you have enough space for attachments and local recovery points. If y
 
 [Read two earlier versions in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#history)
 
-1. Open a saved entry and choose **Entry options → Version history**. If you’re editing the entry, choose **Writing tools → Version history**.
+1. Choose **History** beside the date of an entry with earlier versions.
 2. Expand **Current saved version** and one of the **Earlier versions**. Compare their timestamps, text and attachments. If restoring would add or remove files, their names appear above the restore button.
 3. Choose **Restore this version** on the version you want. If you have unsaved edits, choose **Keep editing**, save your changes, then reopen version history. **Discard edits and restore** permanently discards your unsaved changes.
 4. Check the restored entry. The saved text it replaced moves into history.
@@ -214,23 +214,23 @@ Book-only chapters don’t appear in Timeline, Calendar, Daily brief, memories, 
 
 [Reorder the garden book in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#reorder)
 
-1. Open **Books → Balcony garden** in the sample. Choose **Reorder**. For a single chapter, the control says **Manage entry**.
+1. Open **Books → Balcony garden** in the sample. Choose **Manage pages**.
 2. Use the up or down arrow beside each chapter to move it. Check the new numbers and choose **Done**.
-3. To remove a title from this book, reopen **Reorder** or **Manage entry** and choose **Remove from book** beside the title. The entry stays in any other books that contain it. If you remove a book-only entry from its last book, find it under **Books → Unfiled**.
+3. To remove a title from this book, reopen **Manage pages** and choose **Remove from book** beside the title. The entry stays in any other books that contain it. If you remove a book-only entry from its last book, find it under **Books → Unfiled**.
 
 ![Balcony garden in Reorder mode with chapter numbers, up and down arrows, Remove from book and Done](../screenshots/journal/reorder.png)
 
-Use **Rename**, edit the name and choose **Save name** to change the book title. **Book options → Delete book** removes the table of contents and its reading order. Check the book name before confirming **Delete book**. Entries and attachments remain available.
+Use **Book options → Rename**, edit the name and choose **Save name** to change the book title. **Book options → Delete book** removes the table of contents and its reading order. Check the book name before confirming **Delete book**. Entries and attachments remain available.
 
 ### Read and resume a book
 
 [Find a chapter in Balcony garden](https://ashwinraghavendra.github.io/kritado/sample.html#book)
 
-1. Open a book. Under **Search page titles**, enter **Maya**. The search checks titles only. Open **Two cuttings from Maya**. Choose **Next** to read **A plan for the balcony**. Previous and Next follow the book’s full reading order.
+1. Open a book. Under **Search this book**, enter **Maya**. This searches titles, text and tags within this book, including book-only pages. Open **Two cuttings from Maya**. Choose **Next** to read **A plan for the balcony**. Previous and Next follow the book’s full reading order.
 
 ![Search page titles narrowed to Two cuttings from Maya, page two of Balcony garden](../screenshots/journal/book-pages.png)
 
-2. In a wide window, the books and page titles stay beside the open entry. Drag a divider to resize a pane. Select a title and press ↑ or ↓ to change pages. Choose **Focus mode** to hide the panes and **Show navigation** to bring them back.
+2. In a wide window, use the top bar to hide or show the sidebar, **Books** or **Pages**, or choose **Use full width**. Drag a divider to resize a pane or double-click to reset. These choices stay on this device. Select a title and press ↑ or ↓ to change pages. Choose **Focus mode** to hide all panes and **Show navigation** to bring them back.
 
 ![Books, page titles and the selected chapter side by side with two adjustable dividers and Focus mode](../screenshots/journal/book-panes.png)
 
@@ -296,14 +296,14 @@ Before sharing, check the entire entry. For a short passage, use **Share a copy*
 
 [Choose export dates in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#journal-export)
 
-1. From **Timeline**, open **More journal options → Export journal**. Set **From** and **Through**. For the garden example, select the past seven days including today (December 12 through 18 in the screenshot).
+1. From **Timeline**, open **More journal options → Export journal**. Choose **Selected day**, **This month** or **All dates**, or set **From** and **Through**. Check the entry count. Book-only pages stay out of timeline exports. Choose **Export a book** to export those separately.
 2. Under **File format**, choose **Plain text** for simple reading, **Markdown** for formatted writing or **Web page** for an HTML file.
 3. With **Web page** selected, check **Embed attached photos** to include pictures. Check **Include dated task notes** if you want updates written from tasks.
 4. Choose **Save export**, then open the saved file and check its dates and contents before sharing it.
 
 ![Export journal on a phone with Web page selected, optional photo embedding and dated task notes included](../screenshots/journal/journal-export.png)
 
-To export a whole book in reading order, open its table of contents and choose **Book options → Export book as Markdown**. It includes chapter text with the original line breaks. Anyone with an exported file can read its contents. Use a [protected workspace backup](data.md) to preserve books, original attachments and version history for recovery.
+To export a whole book in reading order, open its table of contents and choose **Export Markdown** beside **Share book**. It includes chapter text with the original line breaks. Anyone with an exported file can read its contents. Use a [protected workspace backup](data.md) to preserve books, original attachments and version history for recovery.
 
 ## Put an entry on a sticky note
 

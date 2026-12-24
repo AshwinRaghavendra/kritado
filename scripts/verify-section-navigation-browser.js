@@ -20,7 +20,7 @@ export default async page=>{
   const heading=()=>loc('#calendar-heading h1').innerText();
   const menu=async action=>{await click('#day-actions summary');await click('#day-actions [data-action='+action+']');};
   const close=()=>click('#sheet [data-action=close]');
-  const active=()=>loc('#agenda-content .agenda-group:first-child .task-body').evaluateAll(rows=>rows.map(r=>r.dataset.id));
+  const active=()=>loc('#agenda-content .agenda-group').first().locator('.task-body').evaluateAll(rows=>rows.map(r=>r.dataset.id));
   const stored=title=>page.evaluate(async title=>[...(await import('./workspace.js')).data.task.values()].find(t=>t.title===title),title);
   await click(list);
   assert.equal(await loc(list+' small').innerText(),'9');
@@ -49,7 +49,7 @@ export default async page=>{
   assert.equal(await picker.inputValue(),'later');
   await click('[name=unlinkParent]');
   assert.equal(await picker.isVisible(),false);
-  await loc('#task-form textarea[name=notes]').fill('Bring the agenda');
+  await loc('#task-form .rich-input').fill('Bring the agenda');
   await click('#task-form [type=submit]');
   await loc('#sheet').waitFor({state:'hidden'});
   assert.equal((await stored('member1')).section,'later');
@@ -62,7 +62,7 @@ export default async page=>{
   assert.equal(await loc(toggle).getAttribute('aria-expanded'),'false');
   await click(toggle);
   assert.equal(await loc('#agenda-content .agenda-group .group-head .group-count').first().innerText(),'6');
-  await menu('bulk');
+  await click('#agenda-content [data-action=bulk]');
   assert.equal(await loc('#bulk-form [name=task]').count(),6);
   await close();
   await menu('share');
@@ -118,9 +118,9 @@ export default async page=>{
   assert.equal(await heading(),'No section');
   assert.deepEqual(await active(),[(await stored('Loose task')).id]);
   await click(section('later'));
-  await menu('list-edit');
-  await loc('#list-sections input').nth(1).fill('');
-  await click('#list-form [type=submit]');
+  await click('[data-action=manage-section][data-id=later]');
+  await click('#list-sections input[data-id=later] ~ [data-action=section-remove]');
+  await click('#manage-sections [type=submit]');
   await loc('#sheet').waitFor({state:'hidden'});
   assert.equal(await heading(),'Work');
   assert.deepEqual(await counts(),['4','7','0']);

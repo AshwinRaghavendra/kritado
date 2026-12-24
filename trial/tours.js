@@ -8,7 +8,6 @@ const journal=['#rail [data-id=journal]'];
 const settings=['.top-actions [data-action=settings]'];
 const backups=[...settings,'[data-panel=backups] > summary'];
 const books=[...journal,'#journal-books-shortcut'];
-const menu=['#day-actions > summary'];
 const entry=['[data-action=journal-entry-menu]'];
 export const files={
   'receive-list':{format:'kritado-list',version:1,title:'Seed exchange',tasks:[
@@ -30,11 +29,11 @@ export const tours=[
   ['tasks','brief','Read your daily brief','Select the mint reminder to open Weekend project. Back in the brief, try “Not today” to hide it for the day.',null,['#today-attention [data-action=suggest-today]']],
   ['tasks','weekend-project','Organize a project','Select “Add section” and name it “Finishing touches”. Add a task called “Hang the string lights” to that section.',project],
   ['tasks','checklist','Work through a checklist','Check off “Bring two reusable bags”, edit the notes and save the task.',{event:'showTask',id:'soil'}],
-  ['tasks','inbox','Sort your inbox','Choose a list for each task. If you’re unsure where a task belongs, leave it in the Inbox.',null,['#rail [data-id=inbox]',...menu,'#day-actions [data-action=review-inbox]']],
+  ['tasks','inbox','Sort your inbox','Choose a list for each task. If you’re unsure where a task belongs, leave it in the Inbox.',null,['#rail [data-id=inbox]','#agenda-content [data-action=review-inbox]']],
   ['tasks','schedule','Plan a task without changing its deadline','Pick a day to return the drill. You can change the planned date and the due date separately.',{event:'showTask',id:'drill'},['#task-schedule > summary']],
-  ['tasks','repeat','Set a repeating schedule','Change “Water the herbs” to repeat weekly, then pick two days of the week.',{event:'showTask',id:'water:1825'},['#task-schedule > summary','#task-repeat > summary']],
-  ['tasks','bulk','Move several tasks at once','Select a few tasks from Weekend project and choose which list to move them to.',project,[...menu,'#day-actions [data-action=bulk]']],
-  ['tasks','trash','Restore a deleted task','Open “Return the spare tray”, expand “Files and task actions” and select “Restore task”.',null,['#rail [data-id=trash]']],
+  ['tasks','repeat','Set a repeating schedule','Change “Water the herbs” to repeat weekly, then pick two days of the week.',{event:'showTask',id:'water:1825'},['#task-repeat > summary']],
+  ['tasks','bulk','Move several tasks at once','Select a few tasks from Weekend project and choose which list to move them to.',project,['#agenda-content [data-action=bulk]']],
+  ['tasks','trash','Restore a deleted task','Open “Return the spare tray” and select “Restore task”.',null,['#rail [data-id=trash]']],
   ['tasks','quick-add','Try Quick Add','Check the date, time, list and tag Kritado found in the task title before you add it.',{event:'quickAdd',text:'Call tomorrow at 9am @Home #errands'}],
   ['tasks','smart-capture','Try Smart Capture','The invitation gives a workshop date and a reply deadline. Choose the workshop date and check the time.',{event:'sharedContent'}],
   ['tasks','templates','Start with a task template','Choose a template, then edit the steps to fit your task.',{event:'quickAdd'},['#capture-form [data-action=task-templates]']],
@@ -47,7 +46,7 @@ export const tours=[
   ['journal','follow-ups','Create tasks from a journal entry','Put each action on a separate line. Review the suggested tasks and choose a list for each one.',garden,[...entry,'#sheet [data-action=journal-follow-ups]']],
   ['journal','linked-task','Turn a sentence into a task','Select “Find a clay pot for the mint” in the entry, then choose “Create task”.',garden],
   ['journal','history','Compare saved versions','Open an earlier version of the balcony plan. Compare it with the current entry before you restore it.',garden,['[data-action=journal-entry-menu]','#sheet [data-action=journal-history]']],
-  ['journal','book','Find a chapter by title','Search for “Maya” in Balcony garden. Open “Two cuttings from Maya”, then choose Next to read the balcony plan.',null,[...books,'.book-shelf-row']],
+  ['journal','book','Search inside a book','Search for “Maya” or a phrase from a page in Balcony garden. The results stay within this book.',null,[...books,'.book-shelf-row']],
   ['journal','reorder','Reorder chapters','Move a chapter in Balcony garden. The order changes in the book, while your journal stays in date order.',null,[...books,'.book-shelf-row','[data-book-action=arrange]']],
   ['journal','reference','Keep an entry in a book only','Read the planting notes in Balcony garden. This chapter stays out of your journal timeline.',null,[...books,'.book-shelf-row','[data-id="j:trial-reference"].book-chapter']],
   ['journal','share-book','Share selected chapters','Choose which chapters and tags to include. Preview the book before saving a copy.',null,[...books,'.book-shelf-row','[data-book-action=share]']],
@@ -60,7 +59,7 @@ export const tours=[
   ['settings','welcome','Choose your workspace','Start with tasks, a journal or both. Try a guided example before adding anything of your own.'],
   ['settings','planning','Set planning defaults','Choose a default list for new tasks and decide what to do with unfinished plans from yesterday.',null,[...settings,'[data-panel=planning] > summary']],
   ['settings','activity','Review recent activity','Look at the tasks you’ve completed and the journal entries you’ve written.',null,[...settings,'[data-action=activity]']],
-  ['settings','help','Find a feature','Search for “section” or “template” to find step-by-step instructions.',null,[...settings,'[data-panel=help] > summary','[data-action=feature-guide]']],
+  ['settings','help','Find a feature','Choose ? on any main screen for relevant help. Try searching for “recover a deleted task”.',null,['#workspace-help']],
   ['data','import','Try a Microsoft To Do import','Review Weekend plans and the checklist for the farmers market before importing the sample list.',null,[...backups,'[data-action=ms-todo]','#ms-todo-example']],
   ['data','receive-list','Import a shared list','Review the tasks and sections in Seed exchange, then import your own copy.'],
   ['data','receive-book','Import a shared book','Choose which chapters of Kitchen herbs to keep and check their order before importing.'],

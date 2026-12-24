@@ -10,15 +10,17 @@ export function installAppAssets(root, destination) {
     'fonts/Shobhika.otf','fonts/Shobhika-OFL.txt','fonts/NotoSerifKannada.ttf','fonts/NotoSerifKannada-OFL.txt',
     'fonts/NotoSerifTelugu.ttf','fonts/NotoSerifTelugu-OFL.txt',
     'app.js','list-order.js','ms-todo.js','ms-todo-panel.js','agenda.js','record-time.js','model.js','planning.js','semantic.js','planning-panel.js','native.js','phase1.js','drafts.js','handoff.js','journal.js','journal-format.js','journal-media.js','sharing.js','shared-copy.js','share-media.js','journal-media-editor.js','journal-viewer.js','sync-crypto.js',
-    'sync.js','sync-files.js','file-parts.js','file-backup.js','voice-player.js','icloud.js','onedrive.js','google-drive.js','sync-ui.js','sync-review.js','sync-config.js','workspace.js','task-editor.js','android-backup.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js','activity.js','books.js','inbox-review.js','follow-ups.js','item-restore.js','feature-guide.js','settings-help.js','guide-tasks.js','guide-journal.js','guide-platform.js'];
+    'sync.js','sync-pack.js','sync-files.js','file-parts.js','file-backup.js','voice-player.js','icloud.js','onedrive.js','google-drive.js','sync-ui.js','sync-review.js','sync-config.js','workspace.js','task-editor.js','android-backup.js','backup.js','ui.js','welcome.js','calendar-handoff.js','windows-zones.js','activity.js','books.js','inbox-review.js','follow-ups.js','item-restore.js','feature-guide.js','settings-help.js','guide-tasks.js','guide-journal.js','guide-platform.js'];
   assets.push('capture-source.js','smart-capture.js','capture-review.js','calendar-view.js');
-  assets.push('list-notes.js','book-navigation.js','task-drag.js');
+  assets.push('rich-editor.js','emoticons.js');
+  assets.push('list-notes.js','book-navigation.js','task-drag.js','agenda-view.js');
+  assets.push('settings-view.js','overlays.js','search-view.js');
   assets.push('assistant.js','assistant-ui.js','feedback.js','sync-edits.js');
   writeFileSync(join(destination,'assistant-schema.js'),'export default '+readFileSync(join(root,'assistant','tools.json'),'utf8')+';\n');
   for(const asset of assets)copyFileSync(join(root,'app',asset),join(destination,asset));
   // All native hosts accept app.css. Keep feature styles separate in source
   // without expanding the mobile asset allowlists for every new control.
-  const styles=['app.css','list-notes.css','books.css','groups.css','task-drag.css'];
+  const styles=['app.css','settings.css','search.css','list-notes.css','books.css','groups.css','task-drag.css'];
   writeFileSync(join(destination,'app.css'),styles.map(name=>readFileSync(join(root,'app',name),'utf8')).join('\n'));
   copyFileSync(join(root,'LICENSE'),join(destination,'Kritado-LICENSE.txt'));
   copyFileSync(join(root,'NOTICE'),join(destination,'Kritado-NOTICE.txt'));

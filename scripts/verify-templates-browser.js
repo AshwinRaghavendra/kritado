@@ -67,7 +67,7 @@ export default async page=>{
   const taskForm=page.locator('#task-form');
   await taskForm.locator('summary').filter({hasText:'Organize'}).first().click();
   await taskForm.locator('[name=section]').selectOption({label:'Pantry'});
-  await taskForm.locator('[name=notes]').fill('Still a draft');
+  await taskForm.locator('.rich-input').fill('Still a draft');
   await taskForm.locator('#task-schedule>summary').click();
   await button('Add to My picks').click();
   await button('Remove from My picks').waitFor();
