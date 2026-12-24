@@ -41,7 +41,7 @@ import {createJournalBooks,chapterTitle,newlyReadableChapters} from './books.js'
 import {
   DAYS, COLORS, DEFAULT_LIST_COLOR, normalizeListColor, MAX_FILE, dayKey, dateOf, shiftDay, shiftMonth, weekStart,
   showDate, validDay, makeTask, makeJournal, localPlan, quickCapture, nextOccurrence, moveOccurrence, repeatForecast, readBackup, writeBackup, daysBetween,
-  disposableOccurrence,occurrenceLinks,undoTaskChange,sameValue,advanceOccurrence
+  disposableOccurrence,occurrenceLinks,undoTaskChange,sameValue,advanceOccurrence,selectedIds
 } from './model.js';
 import { MAX_JOURNAL_BODY, MAX_JOURNAL_TASKS, APP_PALETTES, normalizePalette, UI_FONTS, normalizeFont, taskDetails, listDetails, settingsDetails, listTemplate, localMoment, canPreviewImage, readTaskFile, writeTaskCsv, taskFingerprint, canParent, auditEdit, completeHistoryNotes } from './phase1.js';
 import {loadDrafts,parseDrafts,removeRetiredTaskFields,encodeDrafts,retainedOnRestore,clearLocalDrafts,journalDraftSnapshot,readJournalDraft,readEditor,writeEditor,taskDraft,taskDraftConflicts} from './drafts.js';
@@ -801,8 +801,17 @@ const phoneLayout=matchMedia('(max-width:690px)');
 // Date suggestions, a draft and larger text all change the space needed to
 // scroll the last task clear of the fixed phone navigation.
 const dock=document.querySelector('.mobile-dock');
+function keepDateVisible(){
+  const cell=document.activeElement;
+  if(!cell?.matches('#calendar .date-cell'))return;
+  const {top,bottom}=cell.getBoundingClientRect();
+  const limit=dock.offsetHeight?dock.getBoundingClientRect().top:innerHeight;
+  if(top<0||bottom>limit)cell.scrollIntoView({block:'nearest'});
+}
+window.addEventListener('resize',keepDateVisible);
 new ResizeObserver(()=>{
   document.documentElement.style.setProperty('--dock-height',dock.offsetHeight+'px');
+  keepDateVisible();
 }).observe(dock);
 const listsTab=document.querySelector('.mobile-nav [data-action=tasks-home]');
 const secondaryScopes=['deadlines','unscheduled','completed','trash'];
@@ -2209,8 +2218,8 @@ function alignJournalToolbar() {
   // Leave pinch zoom under the reader's control.
   const offset=viewport.scale===1?Math.max(0,viewport.offsetTop):0;
   $('journal-pane').style.setProperty('--journal-visible-top',offset+'px');
-  if(viewport.scale===1)$('workspace').style.setProperty('--journal-visible-height',Math.round(viewport.height)+'px');
-  else $('workspace').style.removeProperty('--journal-visible-height');
+  if(viewport.scale===1)document.body.style.setProperty('--journal-visible-height',Math.round(viewport.height)+'px');
+  else document.body.style.removeProperty('--journal-visible-height');
 }
 window.visualViewport?.addEventListener('resize',alignJournalToolbar);
 window.visualViewport?.addEventListener('scroll',alignJournalToolbar);
@@ -4609,7 +4618,9 @@ async function setReminderPrivacy(hidden){
   }
   if(form)refreshSavedSetting(form,'private',hidden);
 }
-const cloudSync=oneDriveSettings({reminderPrivacy,setReminderPrivacy,beforeDrop:protectJournalDrafts,saveBeforeReset:action=>backupSavedActions.set(backupPassword(false,true),action),dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
+const cloudSync=oneDriveSettings({reminderPrivacy,setReminderPrivacy,beforeDrop:protectJournalDrafts,
+  saveBeforeReset:(action,purpose)=>backupSavedActions.set(backupPassword(false,true),{action,purpose}),
+  dialog:settingsDialog('sync-open'),header:sheetHeader,escape,onApplied:(upsert,drop)=>{
   applyWorkspaceChanges(upsert,drop,(previous,next)=>journal.recordChanged(previous,next));
   if(settingsOrigin?.form&&upsert.some(r=>r.kind==='settings'))
     refreshSavedSetting(settingsOrigin.form,'backupInterval',preferences().backupInterval);
@@ -4660,9 +4671,9 @@ function refreshAssistantBooks(access){
   // Grants are local. Membership can change independently on another device.
   const grants=access?.enabled?access.connections:[];
   assistantCount=grants.length;
-  bookGrants=grants.filter(g=>g.bookId);
-  const muted=new Set(grants.filter(g=>g.muted).map(g=>g.bookId));
-  projectBookIds=[...new Set(grants.map(g=>g.bookId).filter(id=>id&&!muted.has(id)))];
+  bookGrants=grants.flatMap(g=>selectedIds(g,'bookId').map(bookId=>({bookId,label:g.label,muted:g.muted})));
+  const muted=new Set(bookGrants.filter(g=>g.muted).map(g=>g.bookId));
+  projectBookIds=[...new Set(bookGrants.map(g=>g.bookId).filter(id=>!muted.has(id)))];
   return projectBookIds;
 }
 async function assistantAvailability(){
@@ -5135,7 +5146,9 @@ async function backupProgress(title,current,prepare){
   panel.innerHTML='<div class="sheet-body"><h2 id="backup-progress-title">'+escape(title)+'</h2>'+
     '<progress aria-labelledby="backup-progress-title" max="1"></progress>'+
     '<footer class="form-actions"><button type="button" class="quiet">Cancel</button></footer></div>';
-  document.body.append(panel);
+  // Keep the progress dialog inside its owner so WebKit exposes the
+  // restore actions again when the nested modal closes.
+  ($('sheet').open?$('sheet'):document.body).append(panel);
   const meter=panel.querySelector('progress'),button=panel.querySelector('button');
   let cancelled=false;
   function cancel(){
@@ -5158,12 +5171,18 @@ async function backupProgress(title,current,prepare){
 }
 async function backup(password=''){
   const originForm=password?$('backup-password'):null;
+  const followUp=backupSavedActions.get(originForm);
   await journal.queue;
   const incomplete=cloudSync.incompleteDownload();
   if(incomplete&&!confirm('Sync stopped before all changes and files arrived. Save a recovery copy of what is on this device? Cancel to finish syncing first.'))return;
   const {stream,records,verify}=await backupSnapshot(native,installedApp?data:null);
-  const rows=journalBackupRows(records,count=>confirm(count+' journal attachment'+(count===1?' is':'s are')+
-    ' missing on this device. Save a recovery copy with all your writing, revisions and available files? Only the copy will omit the missing links. Cancel to sync and try again.'));
+  let affected='';
+  const rows=journalBackupRows(records,(count,entries)=>{
+    affected=entries.slice(0,5).map(entry=>entry.day+(entry.title?' · '+entry.title.slice(0,80):'')).join('\n')+
+      (entries.length>5?'\nAnd '+(entries.length-5)+' more entries':'');
+    return confirm(count+' journal attachment'+(count===1?' is':'s are')+' missing from entries or their history on this device.\n\n'+
+      affected+'\n\nSave a recovery copy with your writing, revisions and available files? Only the copy will omit the missing links. Cancel to recover the originals from another device or backup first.');
+  });
   if(!rows)return;
   let result;
   if(stream){
@@ -5187,9 +5206,24 @@ async function backup(password=''){
     notify('Recovery copy saved with the files available on this device.');
     // On Apple devices this can still unlock a strictly local disconnect
     // when a missing file prevents the pending queue from ever draining.
-    if(isIOS&&originForm&&currentSheet(originForm)&&cloudSync.canDisconnectWithCopy()){
-      const disconnect=backupSavedActions.get(originForm);
-      if(disconnect){verify();originForm.reset();await disconnect();}
+    if(!followUp||!currentSheet(originForm))return;
+    if(followUp.purpose==='disconnect'&&cloudSync.canDisconnectWithCopy()){
+      verify();originForm.reset();await followUp.action();
+    }else if(followUp.purpose==='upgrade'&&rows!==records&&!incomplete&&!cloudSync.incompleteDownload()){
+      // Only a separately confirmed local repair can change the affected
+      // entries. A fresh complete export is still required for migration.
+      verify();
+      if(!confirm('Recovery copy saved. Remove the unavailable file links from these entries and their history on this device?\n\n'+
+        affected+'\n\nThis changes your saved journal. Writing and available files will stay. Missing files cannot be recovered from this copy. Cancel to leave the journal unchanged.'))return;
+      verify();
+      await commit(rows.filter((row,i)=>row!==records[i]));
+      if(!currentSheet(originForm))return;
+      originForm.reset();
+      const message=document.createElement('p');
+      message.setAttribute('role','status');
+      message.textContent='Unavailable links removed. Save a new protected backup to continue the storage update.';
+      originForm.prepend(message);
+      originForm.elements.password.focus();
     }
     return;
   }
@@ -5201,13 +5235,12 @@ async function backup(password=''){
     await commit([changedSettings({lastBackup:now(),backupDismissed:''})]);
     if($('last-backup'))$('last-backup').textContent=backupStatus(preferences());
     if(originForm&&currentSheet(originForm)){
-      const afterSave=backupSavedActions.get(originForm);
       originForm.reset();
       const details=originForm.closest('details');
       if(details){details.open=false;details.querySelector('summary').focus();}
       else if(!settingsBack())closeSheet();
       if($('last-backup'))$('last-backup').textContent=backupStatus(preferences());
-      if(afterSave)await afterSave();
+      if(followUp)await followUp.action();
     }
     notify('Backup saved');
   }

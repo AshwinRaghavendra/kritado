@@ -100,4 +100,40 @@ export default async function run(page){
   });
   assert(layout.status>0&&layout.status<=2*layout.line+1&&layout.writing>=120,
     'Save status must leave room to write '+JSON.stringify(layout));
+  const buttons=page.locator('.journal-card-footer .writing-track button:enabled');
+  await buttons.first().focus();
+  const count=await buttons.count();
+  for(let i=1;i<count;i++){
+    await page.keyboard.press('Tab');
+    assert(await buttons.nth(i).evaluate(button=>{
+      const track=button.closest('.writing-track').getBoundingClientRect();
+      const box=button.getBoundingClientRect();
+      return button===document.activeElement&&box.left>=track.left-1&&box.right<=track.right+1;
+    }),'Focused writing control '+i+' must be fully visible');
+  }
+  // Reproduce the iOS Dynamic Type size independently of the in-app text setting.
+  await resize(375,647);
+  await page.reload();
+  await el('.task-title:visible').waitFor();
+  await page.evaluate(async()=>{
+    document.documentElement.style.setProperty('--ios-body-size','53px');
+    await document.fonts.ready;
+  });
+  assert.equal(await el('.task-title:visible').evaluate(node=>getComputedStyle(node).fontSize),'53px');
+  assert(await page.locator('.nav-item:visible').evaluateAll(items=>items.length===4
+    &&items.every(item=>item.scrollWidth<=item.clientWidth+1)),'Navigation labels must fit');
+  await el('#inline-title').fill('Check the route');
+  await resize(375,305);
+  await tap('.inline-submit');
+  await el('#capture-view').waitFor();
+  assert(await el('#toast').evaluate(toast=>[...toast.children].every(child=>
+    child.scrollWidth<=child.clientWidth+1&&child.getBoundingClientRect().right<=innerWidth+1
+  )),'Task confirmation and both actions must fit above the keyboard');
+  await resize(375,647);
+  await tap('[data-action=journal-open]');
+  await tap('.nav-add[data-action=start-writing]');
+  await el('#capture-view').waitFor();
+  assert(await el('.journal-card-footer').evaluate(footer=>
+    footer.getBoundingClientRect().bottom<=document.getElementById('toast').getBoundingClientRect().top
+  ),'An active Undo action must leave the writing toolbar accessible');
 }

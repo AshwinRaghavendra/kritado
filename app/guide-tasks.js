@@ -188,7 +188,7 @@ export const taskLessons = [
     steps: [
       "Open a task and find Attachments below Notes. Choose Attach file for a document or Choose photo for a picture. Select a supported photo or recording to preview it. Choose Save file to keep a copy or × beside the filename to remove the attachment.",
       "On Windows or Android, choose Record voice note or Take photo. Allow microphone or camera access when prompted, then review and save the recording or photo.",
-      "Make sure each device has room for the original file. If sync pauses after you attach a large file, update Kritado on every device, then choose Settings → Workspace sync → Sync now and confirm."
+      "Make sure each device has room for the original file. In a text-only workspace, photos, recordings and PDFs stay on the device where you added them. Save a protected backup there before moving to another device."
     ]
   },
   {

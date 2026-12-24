@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {dayKey,makeJournal,makeTask,readBackup,writeBackup,shiftDay} from '../app/model.js';
 
 globalThis.chrome={webview:{addEventListener(){}}};
-const {createAssistants,accessState,removeGrant}=await import('../app/assistant.js');
+const {createAssistants,accessState,removeGrant,listIds,bookIds}=await import('../app/assistant.js');
 const schema=JSON.parse(readFileSync(new URL('../assistant/tools.json',import.meta.url)));
 const uuid=()=>crypto.randomUUID(),today=dayKey();
 function setup(){
@@ -31,8 +31,113 @@ function setup(){
   const backup=()=>writeBackup(Object.entries(data).flatMap(([kind,map])=>Array.from(map.values(),value=>({kind,value}))));
   return {call,entry,book,grant,data,save,backup,service,access:()=>accessState(snapshot()),
     connect:other=>state.connections.push(other),disconnect:id=>state=removeGrant(state,id),
+    change:patch=>Object.assign(state.connections.find(g=>g.id===grant.id),patch),
     fail:value=>fail=value,edit:value=>editing=value,restart:()=>service=create()};
 }
+test('explicit selections override legacy IDs, including after access is cleared',()=>{
+  const legacy={listId:'inbox',bookId:'b:one'};
+  assert.deepEqual(listIds(legacy),['inbox']);
+  assert.deepEqual(bookIds(legacy),['b:one']);
+  for(const value of [[],null,'*',['*','',null]]){
+    assert.deepEqual(listIds({...legacy,listIds:value}),[]);
+    assert.deepEqual(bookIds({...legacy,bookIds:value}),[]);
+  }
+  assert.deepEqual(listIds({...legacy,listIds:['work','work','inbox']}),['work','inbox']);
+  assert.deepEqual(bookIds({...legacy,bookIds:['b:two','b:two']}),['b:two']);
+});
+test('multi-list reads follow current membership, page across lists and reject a scope outside the selection',async()=>{
+  const {call,change,save}=setup();
+  const work=save('list',{id:'work',name:'Work'});
+  change({listIds:['inbox','work','work'],edit:true});
+  const future=save('list',{id:'future',name:'Work'});
+  const tasks=['',work.id,future.id].map(listId=>save('task',makeTask('Review',{planned:today,listId})));
+  const {items,nextCursor}=await call('list_task_lists',{limit:1});
+  assert.deepEqual(items,[{id:'inbox',name:'Inbox'}]);
+  assert.deepEqual((await call('list_task_lists',{cursor:nextCursor})).items,[work]);
+  for(const [tool,args] of [['list_today',{}],['search_tasks',{query:'review'}]]){
+    const found=await call(tool,args);
+    assert.deepEqual(found.items.map(t=>t.listId).sort(),['inbox','work']);
+    for(const [index,listId] of ['inbox',work.id].entries())
+      assert.deepEqual((await call(tool,{...args,listId})).items.map(t=>t.id),[tasks[index].id]);
+    assert.equal((await call(tool,{...args,listId:future.id})).error,'denied');
+  }
+  const details=await call('get_task',{id:tasks[1].id});
+  assert.equal(details.listId,work.id);
+  save('task',{...tasks[1],listId:future.id});
+  assert.equal((await call('get_task',{id:tasks[1].id})).error,'not_found');
+  assert.equal((await call('complete_task',{id:tasks[1].id,revision:details.revision,requestId:uuid()})).error,'not_found');
+  save('list',{...work,archived:true});
+  assert.equal((await call('list_today',{listId:work.id})).error,'denied');
+  assert.deepEqual((await call('list_task_lists')).items,items);
+  change({listIds:[],listId:'inbox'});
+  assert.equal((await call('list_today')).error,'denied');
+});
+test('multi-list capture requires a selected destination or a live default and cannot silently switch destinations',async()=>{
+  const {call,change,save,data,restart}=setup();
+  const work=save('list',{id:'work',name:'Work'});
+  save('list',{id:'outside',name:'Other'});
+  change({listIds:['work','inbox'],add:true,edit:true});
+  const add=(fields={})=>call('add_task',{title:'Review',requestId:uuid(),...fields});
+  assert.equal((await add()).error,'invalid_request');
+  assert.equal((await add({listId:'outside'})).error,'denied');
+  change({defaultListId:'outside'});
+  assert.equal((await add()).error,'denied');
+  change({defaultListId:'work'});
+  const requestId=uuid(),created=await add({requestId});
+  assert.equal(data.task.get(created.id).listId,'work');
+  assert.equal(data.task.get((await add({listId:'inbox'})).id).listId,'');
+  const {revision}=await call('get_task',{id:created.id});
+  assert((await call('complete_task',{id:created.id,revision,requestId:uuid()})).ok);
+  save('list',{...work,archived:true});
+  assert.equal((await add()).error,'denied');
+  change({defaultListId:''});
+  assert.equal((await add()).error,'invalid_request');
+  change({defaultListId:'inbox'});
+  assert.equal((await add({listId:'work'})).error,'denied');
+  restart();
+  assert.equal((await add({requestId})).replayed,true);
+  assert.equal(data.task.size,2);
+  change({listIds:['inbox']});
+  assert.equal(data.task.get((await add()).id).listId,'');
+  change({listIds:['missing']});
+  assert.equal((await add()).error,'denied');
+});
+test('project permissions, chapter cursors, write receipts and update heads stay bound to each selected book',async()=>{
+  const {book,grant,call,change,save,data,access,connect,disconnect}=setup();
+  const second=save('book',{id:'b:'+uuid(),name:book.name,entries:{}});
+  change({bookIds:[book.id,second.id],log:true,requestsListId:'inbox'});
+  const outside=save('book',{id:'b:'+uuid(),name:'Later',entries:{}});
+  const chapter=save('journal',makeJournal(today,{bookOnly:true,body:'🌲'.repeat(1500)}));
+  for(const b of [book,second])save('book',{...b,entries:{...b.entries,[chapter.id]:2}});
+  const projects=await call('list_projects',{limit:1});
+  assert.equal(projects.items[0].id,book.id);
+  assert.deepEqual((await call('list_projects',{cursor:projects.nextCursor})).items.map(b=>b.id),[second.id]);
+  const context=(projectId,cursor)=>call('get_project_context',{projectId,...(cursor?{cursor}:{})});
+  const cursor=(await context(book.id)).items[0].nextTextCursor;
+  assert(cursor);
+  assert.equal((await context(second.id,cursor)).error,'conflict');
+  assert.equal((await context(outside.id)).error,'denied');
+  const log=projectId=>call('log_update',{projectId,requestId:uuid(),status:'progress',summary:'Saved'});
+  const first=await log(book.id),other=await log(second.id);
+  assert(first.ok&&other.ok&&first.id!==other.id);
+  assert.deepEqual(access().receipts.map(r=>r.bookId),[second.id,book.id]);
+  assert.equal((await log(outside.id)).error,'denied');
+  for(const projectId of [book.id,second.id]){
+    const question=await call('raise_for_human',{projectId,title:'Choose',issueKey:'same',requestId:uuid()});
+    assert.deepEqual((await context(projectId)).openRequests,[question.id]);
+    assert.equal(data.task.get(question.id).listId,'');
+  }
+  assert.equal(data.task.size,2);
+  assert.equal((await call('search_tasks',{query:'Choose'})).error,'denied');
+  assert.equal((await call('search_journal',{query:'Saved'})).error,'denied');
+  change({bookIds:[second.id],bookId:book.id});
+  assert.equal((await context(book.id,cursor)).error,'denied');
+  assert.equal((await log(book.id)).error,'denied');
+  connect({id:uuid(),label:'Other client',bookIds:[outside.id,second.id]});
+  disconnect(grant.id);
+  assert.deepEqual(Object.keys(access().heads),[second.id]);
+  assert.equal(access().receipts.length,0);
+});
 test('assistant scopes deny by default, allow only the selected saved content and fail closed on revocation',async()=>{
   const t=setup(),{call,entry,grant,data}=t;
   const other=t.save('task',makeTask('Confidential',{listId:'other'}));
@@ -215,6 +320,7 @@ test('journal capture, individual filing and personal search have independent pe
   const file={requestId:uuid(),bookId:book.id,id:made.id,revision:page.revision};
   assert.equal((await call('add_entry_to_book',{...file,bookId:'other'},reader)).error,'denied');
   assert((await call('add_entry_to_book',file,reader)).ok);
+  assert.equal(t.access().receipts[0].bookId,book.id);
   assert(data.book.get(book.id).entries[made.id]);
   assert(!data.journal.get(made.id).bookOnly);
   assert.equal((await call('list_projects')).items.length,0);

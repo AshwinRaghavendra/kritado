@@ -224,8 +224,10 @@ final class Reminders: NSObject {
         let current = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
         let overnight = start > end
         guard overnight ? current >= start || current < end : current >= start && current < end else { return date }
-        let day = overnight && current >= start ? calendar.date(byAdding: .day, value: 1, to: date) ?? date : date
-        return calendar.date(bySettingHour: end / 60, minute: end % 60, second: 0, of: day) ?? date
+        // On fall-back days the first occurrence can be earlier than the
+        // imported alarm. Search forward from its actual instant.
+        let parts = DateComponents(hour: end / 60, minute: end % 60, second: 0)
+        return calendar.nextDate(after: date, matching: parts, matchingPolicy: .nextTime) ?? date
     }
 
 }

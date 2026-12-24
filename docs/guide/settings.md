@@ -234,31 +234,40 @@ Choose **Browse feature guide**. Open **Tasks and planning**, **Journal and book
 
 1. Open **Settings → Help & privacy → Assistant access → Choose access**. If the option is missing, your version of Kritado doesn’t support this integration. Opening the form doesn’t grant access.
 2. On a desktop, enter a unique **Connection name**. On a phone or tablet, check which system integration the form names.
-3. Leave unrelated choices at **No access**. Pick at least one permission from the options below.
+3. Check one or more items under **Task lists** or **Project books**, or choose a **Personal journal** permission. **Select all** includes only the lists or books available now. New ones stay private until you select them.
 4. Check the selected destinations and recipient. Choose **Connect** to apply access immediately, or **Cancel** to leave it off.
 
-- **Task list** lets the assistant read tasks, notes and checklist steps in Inbox or one named list. **Add tasks** lets it create tasks and set requested reminders. **Plan and complete** lets it reschedule and complete tasks, including repeating tasks.
-- **Project book** shares existing and future book-only chapters, including those synced from other devices. Ordinary timeline entries filed in the book stay private under this permission. Create the book in Journal first.
-- **Save updates** lets the client write short progress notes in a daily book-only chapter. **Questions for me** lets it create tasks for new questions in a chosen list without granting general access to that list.
-- **Hide from Daily brief** excludes that book from the optional **Project updates** summary. Hiding the book for one connection hides it for all connections on this device.
+In a long collection, filter by name and use **Select matches** to add the results to your selection. **Clear** unchecks the whole group, including items hidden by the filter.
+
+Selected lists and books are read-only by default. Review the optional permissions before connecting.
+
+- Under **Task lists**, share tasks, notes and checklist steps in the lists you check, including Inbox if selected. **Add tasks** allows new tasks and requested reminders. **Plan and complete** allows rescheduling and completing tasks, including repeats. Each permission applies to every selected list.
+- **Default list for new tasks** is the destination when the assistant omits the list. With several lists, you can leave this unset if your client specifies a list each time. Siri’s **Add a task** shortcut needs a default when you share several lists.
+- Under **Project books**, share existing and future book-only chapters, including those synced from other devices. Ordinary timeline entries filed in a selected book stay private under this permission. **Save updates** allows short progress notes in every selected book.
+- **Questions for me** sends questions from all selected books to one task list. The assistant can create those tasks without reading the list’s other contents.
+- **Hide from Daily brief** keeps selected books out of **Project updates**. Hiding a book for one connection hides it for all connections on this device. The assistant can still read it.
 - Under **Personal journal**, **Add entries** lets the assistant create entries. **Search titles** shares matching titles and dates. **Read one entry** shares the selected text and future edits. **File this entry** lets the assistant add that entry to one chosen book while keeping it in your timeline.
 
 ### Connect the client
 
 1. On Windows or a supported Mac developer installation, choose **Set up client**. Select **Codex**, **Claude Code**, **Claude Desktop**, **VS Code**, **Cursor**, **Hermes** or **CLI** and choose **Copy**.
 2. Copy the example into the client’s private settings. Run command examples in PowerShell on Windows or Terminal on Mac. Keep the configuration out of shared projects. Restart the client session if required.
-3. Close Settings and keep Kritado open, visible and unlocked. Ask the assistant to list the projects it can access or read today’s tasks from the list you selected.
+3. Close Settings and keep Kritado open, visible and unlocked. Ask the assistant to list its projects or read today’s tasks from the lists you selected.
 4. Verify the program path on the first request. On Windows choose **Allow** only for the program you started. Choose **Cancel** for an unexpected prompt. The Windows request expires after 25 seconds. Retry from the client if needed.
 5. Use **Another connection** for each additional desktop client, up to 12 connections. Programs using the same interpreter can share its identity.
 
 On Android 16 or later, one connection covers apps authorized by Android to use AppFunctions. On supported iPhone and iPad installations, one connection covers Siri and Shortcuts. Close Settings and keep Kritado open and unlocked. The actions offered depend on your client.
 
-Codex CLI has been checked on a Windows development build. Other clients and the Mac setup still need verification. See [Assistant compatibility and permissions](../assistants.md) for details.
+Codex CLI has been checked with Windows and signed Mac Catalyst development builds. On Mac, one connection read two selected lists and two project books. The Windows check covered the earlier single-selection setup. See [Assistant compatibility and permissions](../assistants.md) for details.
 
-### Review or stop access
+### Edit, review or stop access
+
+Choose **Edit access** on the connection. Check the updated selections and write permissions, then choose **Save changes**. The same client gets the revised permissions immediately on this device. Its connection ID and setup stay the same. No new pairing is needed.
+
+For long selections, **View lists** and **View books** show all the names. An unavailable default stays selected until you change it. New tasks that rely on that default are blocked. If you remove a list and only one remains, new tasks go to the remaining list.
 
 Open **Daily brief → Project updates** for the latest update per visible project book. Select the book for its history. If you only see its name and date, check **Show journal previews**.
 
 Under **Assistant access → Recent changes**, review up to 100 changes from the last seven days. Choose **Open** to view a saved item. You can **Undo** eligible changes from the current session unless doing so would overwrite newer edits.
 
-To change permissions, choose **Disconnect** for the client and set it up again. **Turn off all access** clears connections and recent change records on this device. Tasks and entries remain. Each device needs its own permissions, including after replacing a workspace.
+Choose **Disconnect** to revoke one client’s access. **Turn off all access** clears connections and recent change records on this device. Tasks and entries remain. Each device needs its own permissions, including after replacing a workspace.

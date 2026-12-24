@@ -164,6 +164,10 @@ final class Store {
         usingWAL = mode == "wal"
         guard usingWAL || mode == "delete" else { throw HostError(message: "Could not configure workspace journaling.") }
         try execute("PRAGMA synchronous=FULL")
+        // Apple's default spill threshold can retain 20,000 dirty pages during
+        // secure deletion of draft blocks. Let the normal page cache set the
+        // threshold while keeping the entire save in one journaled transaction.
+        try execute("PRAGMA main.cache_spill=1")
         try execute("CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(kind,id))")
         try execute("CREATE INDEX IF NOT EXISTS task_reminders ON records(kind) WHERE " + Self.activeReminder)
         try execute("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
@@ -678,7 +682,9 @@ final class Store {
                 let (kind, id) = try identity(row, value)
                 try trackWidgetChange(kind, id, to: value["listId"] as? String)
                 if kind == "attachment" {
-                    try publishAttachment(id, value: &value, restoring: replace)
+                    try autoreleasepool {
+                        try publishAttachment(id, value: &value, restoring: replace || row["recovering"] as? Bool == true)
+                    }
                 }
                 let bytes = try JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
                 let payload = String(decoding: bytes, as: UTF8.self)
@@ -995,9 +1001,14 @@ extension Store {
         while remaining > 0 {
             try Task.checkCancellation()
             let length = min(Self.partBytes, remaining)
-            guard let data = try input.read(upToCount: length), data.count == length else { throw Self.incomplete }
-            check.update(data: data)
-            let index = String((size - remaining) / Self.partBytes), part = Self.hex(SHA256.hash(data: data))
+            // FileHandle can retain each bridged NSData until the actor yields.
+            // Drain it here since the transaction must not yield between blocks.
+            let part = try autoreleasepool {
+                guard let data = try input.read(upToCount: length), data.count == length else { throw Self.incomplete }
+                check.update(data: data)
+                return Self.hex(SHA256.hash(data: data))
+            }
+            let index = String((size - remaining) / Self.partBytes)
             if publishing {
                 try execute("INSERT INTO file_checks VALUES(?,?,?)", [stream, index, part])
             } else {
@@ -1065,16 +1076,20 @@ extension Store {
                 try verifyOriginal(stream: row[0], size: size, digest: row[2], publishing: false)
             }
             for row in try syncRows(legacy) {
-                let id = row[0]
-                guard let payload = try syncRows("SELECT payload FROM records WHERE kind='attachment' AND id=?", [id]).first?.first,
-                      let value = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
-                      value["id"] as? String == id else { throw Self.incomplete }
-                if let content = value["content"] as? String, value["byteLength"] == nil {
-                    try persistInline(id, content: content)
-                    try execute("UPDATE records SET payload=json_remove(payload,'$.content') WHERE kind='attachment' AND id=?", [id])
-                } else if let length = value["byteLength"] as? Int, value["content"] == nil {
-                    try persistStream(id, length: length)
-                } else { throw Self.incomplete }
+                // Release the decoded JSON and its inline base64 string per file.
+                try autoreleasepool {
+                    try Task.checkCancellation()
+                    let id = row[0]
+                    guard let payload = try syncRows("SELECT payload FROM records WHERE kind='attachment' AND id=?", [id]).first?.first,
+                          let value = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+                          value["id"] as? String == id else { throw Self.incomplete }
+                    if let content = value["content"] as? String, value["byteLength"] == nil {
+                        try persistInline(id, content: content)
+                        try execute("UPDATE records SET payload=json_remove(payload,'$.content') WHERE kind='attachment' AND id=?", [id])
+                    } else if let length = value["byteLength"] as? Int, value["content"] == nil {
+                        try persistStream(id, length: length)
+                    } else { throw Self.incomplete }
+                }
             }
             guard try syncRows(legacy + " LIMIT 1").isEmpty else { throw Self.incomplete }
             try execute("COMMIT")

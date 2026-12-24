@@ -64,6 +64,18 @@ export default async page=>{
   await page.locator('#bulk-form').getByText('Check the alarm',{exact:false}).first().waitFor();
   check(!/Old deadline/.test(await page.locator('#bulk-form').innerText()),'Combined day added a task from a different date');
   await page.keyboard.press('Escape');await page.keyboard.press('Escape');await chosen(picked);
+  // Keep the focused date above the dock when a phone rotates or a window shrinks.
+  await cell('2026-12-24').click();
+  await page.keyboard.press('ArrowRight');await chosen('2026-12-25');
+  await page.setViewportSize({width:560,height:360});
+  await page.waitForFunction(()=>{
+    const date=document.querySelector('#calendar .date-cell.chosen:focus');
+    if(!date)return false;
+    const box=date.getBoundingClientRect();
+    return box.top>=0&&box.bottom<=document.querySelector('.mobile-dock').getBoundingClientRect().top
+      &&date.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  });
+  await page.setViewportSize({width:410,height:880});
   await cell('2026-12-31').click();
   await page.keyboard.press('PageDown');await chosen('2027-01-31');
   check(await cell('2027-01-31').evaluate(el=>el===document.activeElement),'Paging lost the selected date');

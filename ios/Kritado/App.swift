@@ -19,8 +19,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                             withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        // UIKit restores the scene from the completion handler. The async delegate
+        // adapter can invoke it on a worker even when the navigation runs on main.
+        Task { @MainActor in
+            defer { completionHandler() }
             let scene = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }.first
             scene?.openReminder(response)
         }
@@ -194,7 +198,9 @@ private final class WorkspaceBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-private final class PDFPreview {
+// The renderer queue owns all PDFKit access. Only the cancellation flag is
+// shared with the main thread, under lock. The source task is immutable.
+private final class PDFPreview: @unchecked Sendable {
     private static let queue = DispatchQueue(label: "Kritado.pdfPreview", qos: .userInitiated)
     let id: String
     let session: String?
@@ -220,7 +226,9 @@ private final class PDFPreview {
             Self.queue.async {
                 continuation.resume(with: Result {
                     guard !self.lock.withLock({ self.closed }) else { throw CancellationError() }
-                    return try self.render(original, page: page, edge: edge)
+                    let result = try self.render(original, page: page, edge: edge)
+                    guard !self.lock.withLock({ self.closed }) else { throw CancellationError() }
+                    return result
                 })
             }
         }

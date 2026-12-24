@@ -1,4 +1,4 @@
-import {browserBridge} from './browser-bridge.js';
+import {browserBridge,seedWorkspace} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
@@ -179,4 +179,103 @@ export default async function run(page){
     return drafts.filter(([key])=>key==='share:'+window.receipt)
       .map(([,draft])=>JSON.parse(draft.snapshot.values.sharedFile[0]).name);
   }),['receipt.pdf']);
+
+  // An upgrade must never treat a recovery copy as a complete backup.
+  await page.unroute('**/native.js');
+  await seedWorkspace(page,({makeJournal})=>[
+    {kind:'journal',value:makeJournal('2026-12-12',{title:'Garden',body:'Saved note',attachments:['kept'],
+      history:[{at:1,body:'Old note\n[[file:missing]]',attachments:['missing']}]})},
+    {kind:'attachment',value:{id:'kept',name:'note.txt',mime:'text/plain',content:btoa('complete')}}
+  ]);
+  const password='synthetic-passphrase';
+  await browserBridge(page,'isIOS',async(command,data,next,password)=>{
+    const events=window.upgradeEvents??=[];
+    if(command==='load'){
+      const rows=await next();
+      for(const row of rows)if(row.kind==='attachment')delete row.value.content;
+      return rows;
+    }
+    if(command==='oneDriveCapability')return true;
+    if(command==='storageUpgrade'){
+      if(data.apply)events.push('upgrade');
+      return {needed:!data.apply};
+    }
+    if(command==='oneDriveRead'){
+      if(location.search==='?unreadable')throw Error('Unreadable connection');
+      return JSON.stringify({provider:'icloud',fullWorkspace:true,bound:{folder:'old-account',id:'old'}});
+    }
+    if(command==='syncLinkInfo')return 'icloud:'+JSON.stringify(['old-account','old','hash',false]);
+    if(command==='syncDisconnect'){events.push('disconnect');return !data.keepPending;}
+    if(command==='oneDriveSave')return true;
+    if(command==='export'){
+      const {unlockBackup}=await import('./backup.js'),{readBackup}=await import('./model.js');
+      const bytes=Uint8Array.from(atob(data.base64),c=>c.charCodeAt(0));
+      window.lastCopy=readBackup(await unlockBackup(bytes,password));
+      events.push('export');return true;
+    }
+    return next();
+  },password);
+  const openSync=async url=>{
+    await page.goto(url);
+    await button('Settings').click();
+    await page.locator('.settings-route[data-action=sync-open]').click();
+  };
+  const upgrade=page.locator('[data-action=sync-upgrade]');
+  const events=()=>page.evaluate(()=>window.upgradeEvents);
+  await openSync(sample+'?unreadable');
+  assert.match(await page.locator('#onedrive-status').innerText(),/Could not read the saved connection/);
+  assert.equal(await upgrade.count(),0);
+  page.once('dialog',d=>d.accept());
+  await page.locator('[data-action=sync-disconnect]').click();
+  await page.locator('[data-action=sync-backup-reset]').waitFor();
+  assert.deepEqual(await events(),['disconnect']);
+
+  await openSync(sample);
+  await upgrade.click();
+  const save=async()=>{
+    await page.locator('#backup-passphrase').fill(password);
+    await page.locator('#backup-password input[name=repeat]').fill(password);
+    await button('Choose where to save').click();
+  };
+  const entry=()=>page.evaluate(async()=>
+    (await (await import('./native.js')).native('all')).find(r=>r.kind==='journal').value);
+  const checkEntry=note=>{
+    assert.equal(note.body,'Saved note');
+    assert.deepEqual(note.attachments,['kept']);
+    assert.equal(note.history[0].body.trim(),'Old note');
+    assert.deepEqual(note.history[0].attachments,[]);
+  };
+  const checkCopy=async()=>{
+    const copy=await page.evaluate(()=>window.lastCopy);
+    assert.equal(copy.find(r=>r.kind==='attachment').value.content,btoa('complete'));
+    checkEntry(copy.find(r=>r.kind==='journal').value);
+  };
+  const original=await entry();
+  for(const repair of [false,true]){
+    const prompts=[];
+    page.once('dialog',d=>{
+      prompts.push(d.message());
+      page.once('dialog',confirm=>{
+        prompts.push(confirm.message());
+        return repair?confirm.accept():confirm.dismiss();
+      });
+      return d.accept();
+    });
+    await save();
+    if(repair)await page.getByText(/Unavailable links removed. Save a new protected backup/).waitFor();
+    else{
+      await page.locator('#toast:visible').filter({hasText:'Recovery copy saved'}).waitFor();
+      assert.deepEqual(await entry(),original);
+    }
+    assert.match(prompts[0],/2026-12-12 · Garden[\s\S]*Only the copy/);
+    assert.match(prompts[1],/2026-12-12 · Garden[\s\S]*changes your saved journal/);
+    await checkCopy();
+    assert.deepEqual(await events(),repair?['export','export']:['export']);
+  }
+  checkEntry(await entry());
+  page.once('dialog',d=>d.accept());
+  await save();
+  await page.locator('#onedrive-status:visible').filter({hasText:'Local files are ready'}).waitFor();
+  assert.deepEqual(await events(),['export','export','export','upgrade','disconnect']);
+  await checkCopy();
 }

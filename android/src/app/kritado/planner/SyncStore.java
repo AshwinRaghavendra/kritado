@@ -83,6 +83,13 @@ final class SyncStore {
                 db.setTransactionSuccessful();
                 return result;
             }
+            // Undo provisional comparison pages before paging the dirty queue.
+            if(request.optBoolean("beginSync")&&result.getLong("clock")==0&&result.optString("pending").isEmpty()&&result.getLong("rev")>0&&
+                scalar(db,"SELECT 1 FROM sync_rows WHERE value IS NOT NULL AND EXISTS(SELECT 1 FROM sync_rows WHERE dirty=1) LIMIT 1")!=null){
+                db.execSQL("UPDATE sync_rows SET value=NULL,dirty=1 WHERE value IS NOT NULL");
+                db.execSQL("UPDATE sync_control SET rev=rev+1");
+                result.put("rev",result.getLong("rev")+1);
+            }
             JSONArray dirty=new JSONArray(),rows=new JSONArray(),seen=new JSONArray();
             String excluded=scalar(db,"SELECT payload FROM records WHERE kind='attachment' AND id=(SELECT id FROM sync_excluded LIMIT 1)");
             String excludedFile=excluded==null?"":new JSONObject(excluded).optString("name");

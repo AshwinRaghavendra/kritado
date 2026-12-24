@@ -227,14 +227,20 @@ test('editing defers incoming changes but sends committed edits without reportin
   assert.equal(s.local.values.get('task/remote').title,'From peer');
 });
 
-test('an unreadable connection offers local recovery without guessing a provider',async()=>{
-  const s=fixture();s.config='incomplete';
+for(const pending of [true,false])test('unreadable connection recovery with storage pending = '+pending,async()=>{
+  const s=fixture();s.config='incomplete';s.storagePending=pending;
   const act=await s.start();
   assert.match(s.html,/Disconnect this device/);
-  assert.doesNotMatch(s.html,/Sync now|Sign in again|Connect OneDrive|Connect Google Drive/);
+  assert.doesNotMatch(s.html,/Sync now|Sign in again|Connect OneDrive|Connect Google Drive|Back up and update storage/);
   await act('connect');await act('google');
   assert.equal(s.config,'incomplete');assert.equal(s.candidate,null);
   await act('disconnect');assert.equal(s.config,'');
+  if(pending){
+    assert.match(s.html,/Back up and update storage/);
+    assert.deepEqual(s.upgrades,[false]);
+    await act('upgrade');await s.backedUp();
+    assert.deepEqual(s.upgrades,[false,true]);
+  }
   assert.match(s.html,/Connect Google Drive/);
 });
 

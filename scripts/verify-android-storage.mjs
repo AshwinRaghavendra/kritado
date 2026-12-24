@@ -141,6 +141,23 @@ test('Android first link seeds all kinds atomically, edits retain their base and
   assert.equal(db.prepare('SELECT rev FROM sync_control').get().rev,6);
 });
 
+test('Android requeues an interrupted comparison before reading the first page',t=>{
+  const {db,inline}=fixture(t);
+  syncSchema(db);
+  for(let i=0;i<21;i++)inline.run('task','t'+i,'{}',null,null);
+  bind(db);
+  const first=dirty(db);
+  const write=db.prepare(sql('INSERT OR REPLACE INTO sync_rows(k,value,dirty)'));
+  for(const key of first)write.run(key,'base',0,key);
+  assert.equal(dirty(db).length,1);
+  const interrupted=db.prepare(sql('SELECT 1 FROM sync_rows WHERE value IS NOT NULL'));
+  assert.ok(interrupted.get());
+  db.exec(sql('UPDATE sync_rows SET value=NULL,dirty=1'));
+  assert.deepEqual(dirty(db),first);
+  assert.equal(interrupted.get(),undefined);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM records').get().n,21);
+});
+
 test('Android keeps the old queue and triggers until disconnect and rolls back an interrupted switch',t=>{
   const {db,inline}=fixture(t);
   db.exec(sql('CREATE TABLE IF NOT EXISTS sync_control'));

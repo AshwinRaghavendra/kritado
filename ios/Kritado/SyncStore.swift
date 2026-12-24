@@ -125,11 +125,19 @@ extension Store {
                 try execute("INSERT INTO sync_rows(k) SELECT kind||'/'||id FROM records")
             }
             let control = try syncRows("SELECT workspace,actor,rev,clock,pending FROM sync_control")[0]
-            guard control[0] == space, let revision = Int64(control[2]), let clock = Int64(control[3]) else {
+            guard control[0] == space, var revision = Int64(control[2]), let clock = Int64(control[3]) else {
                 throw HostError(message: "This device is linked to another cloud workspace.")
             }
             if let after = request["cleanupAfter"] as? String {
                 return ["actor": control[1], "rev": revision, "clock": clock, "pending": control[4], "cleanup": try readOrphans(after)]
+            }
+            // Until the first clock commits, comparison shadows are provisional.
+            // Undo incomplete pages before returning the first dirty page.
+            if request["beginSync"] as? Bool == true, clock == 0, control[4].isEmpty, revision > 0,
+               try !syncRows("SELECT 1 FROM sync_rows WHERE value IS NOT NULL AND EXISTS(SELECT 1 FROM sync_rows WHERE dirty=1) LIMIT 1").isEmpty {
+                try execute("UPDATE sync_rows SET value=NULL,dirty=1 WHERE value IS NOT NULL")
+                try execute("UPDATE sync_control SET rev=rev+1")
+                revision += 1
             }
             let after = request["dirtyAfter"] as? String ?? ""
             guard after.isEmpty || valid(after, recordKey) else { throw HostError(message: "Invalid sync cursor.") }

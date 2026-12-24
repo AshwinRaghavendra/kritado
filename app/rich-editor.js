@@ -190,6 +190,13 @@ function attachBar(bar){
   }
   new ResizeObserver(affordance).observe(bar);
   track.addEventListener('scroll',affordance);
+  // A partially visible button can receive Tab focus without scrolling.
+  // Move only the toolbar so the editor keeps its position and selection.
+  track.addEventListener('focusin',event=>{
+    const button=event.target.getBoundingClientRect(),view=track.getBoundingClientRect();
+    if(button.left<view.left)track.scrollLeft-=Math.ceil(view.left-button.left);
+    else if(button.right>view.right)track.scrollLeft+=Math.ceil(button.right-view.right);
+  });
   scroll.onclick=()=>{
     if(scroll.classList.contains('at-end'))track.scrollLeft=0;
     else {

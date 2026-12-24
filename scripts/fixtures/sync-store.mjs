@@ -6,8 +6,13 @@ export function syncStore({actor=crypto.randomUUID(),values=new Map(),clock=0}={
   let rev=0,pending='';
   const records=()=>Array.from(values,([key,value])=>({kind:key.split('/')[0],value}));
 
-  function read({keys,names,dirtyAfter=''}){
+  function read({keys,names,dirtyAfter='',beginSync=false}){
     assert.ok(keys.length<=20&&names.length<=200,'syncRead exceeds native page limits');
+    if(beginSync&&!clock&&!pending&&rev&&dirty.size&&shadows.size){
+      for(const key of shadows.keys())dirty.add(key);
+      shadows.clear();
+      rev++;
+    }
     const changes=[...dirty].filter(key=>key>dirtyAfter&&
       !(key.startsWith('attachment/')&&blocked.has(key.slice(11)))).sort().slice(0,20);
     const rows=[...new Set([...changes,...keys])].map(key=>{

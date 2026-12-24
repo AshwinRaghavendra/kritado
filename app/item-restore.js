@@ -8,16 +8,28 @@ import {mediaParts,mediaToken,mediaFileIds,mediaText} from './journal-media.js';
 const titleOf=(kind,value)=>value.title||(kind==='journal'?value.body.split('\n',1)[0].trim().slice(0,100):'')||'Untitled entry';
 const typeName=kind=>kind==='task'?'Task':'Journal entry';
 
+// Local reads only decide whether an existing attachment can be reused.
+// A damaged original needs a fresh manifest. Backup read errors must surface.
+async function localCandidate(read){
+  try{return await read();}catch(error){
+    if(error?.name==='AbortError')throw error;
+    return null;
+  }
+}
+
 // Compare the original bytes, including the final partial frame. A staged
 // restore has a temporary ID even when the device already has the same file.
 async function matches(current,file,native){
   if(!current||current.name!==file.name||current.mime!==file.mime)return false;
+  if(!isStream(current)&&!current.content)return false;
   const length=value=>isStream(value)?4*Math.ceil(value.byteLength/3):value.content.length;
   if(length(file)!==length(current))return false;
   if(isStream(file)&&isStream(current)&&file.byteLength!==current.byteLength)return false;
   const count=Math.ceil(length(file)/partChars);
   for(let i=0;i<count;i++){
-    if(await readPart(native,current,i)!==await readPart(native,file,i,!!file.draftFile))return false;
+    const saved=await localCandidate(()=>readPart(native,current,i));
+    if(saved===null)return false;
+    if(saved!==await readPart(native,file,i,!!file.draftFile))return false;
   }
   return true;
 }
@@ -46,13 +58,16 @@ export async function recoverItem({kind,value},files,data,mode,readFile,native){
     for(const candidate of candidates){
       const meta=data.attachment.get(candidate);
       if(!meta||meta.name!==file.name||meta.mime!==file.mime||used.has(candidate))continue;
-      if(await matches(await readFile(candidate),file,native)){
+      const current=await localCandidate(()=>readFile(candidate));
+      if(await matches(current,file,native)){
         remap.set(oldId,candidate);used.add(candidate);break;
       }
     }
     if(remap.has(oldId))continue;
     const fileId=independent||data.attachment.has(oldId)?crypto.randomUUID():oldId;
-    upsert.push({kind:'attachment',value:{...file,id:fileId}});remap.set(oldId,fileId);
+    // Recovery permits native repair of a damaged digest from verified bytes.
+    // Keep this flag outside the saved attachment and sync payload.
+    upsert.push({kind:'attachment',recovering:true,value:{...file,id:fileId}});remap.set(oldId,fileId);
   }
   if(value.attachments)item.attachments=value.attachments.map(id=>remap.get(id));
   if(kind==='journal'){

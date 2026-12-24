@@ -1,11 +1,14 @@
 export const platformLessons = [
   {
-    id:'assistant-access', title:'Share a list or project book with an assistant', requires:['assistant'],
+    id:'assistant-access', title:'Share lists and project books with an assistant', requires:['assistant'],
     steps:[
       'Open Settings → Help & privacy → Assistant access → Choose access. Your assistant may send shared content to its provider. It can make changes you allow without asking each time.',
-      'For project updates, select a Project book and turn on Save updates. The assistant can read chapters marked Keep in books only, including future chapters. Under Questions for me, you can choose a list for follow-up tasks.',
-      'Choose Connect. On Windows or Mac, open Set up client and copy the configuration. Close Settings and keep Kritado open. Confirm the program’s identity before approving its first request. On phones, permissions apply to the system assistant integration.',
-      'Open Daily brief → Project updates to catch up. In Settings → Connected assistants you can review recent changes, undo an action when available or disconnect.'
+      'Check items under Task lists and Project books. Use Select all, or filter by name and choose Select matches. Clear unchecks the whole group. New lists and books stay private until you select them.',
+      'Start with read-only access. Add tasks and Plan and complete apply to every selected list. If the assistant omits the list, it uses your Default list for new tasks. Siri needs a default when you share several lists and enable Add tasks.',
+      'Selected books share existing and future book-only chapters. Save updates applies to all selected books. Questions for me sends follow-up tasks to one list. Personal journal access is separate.',
+      'Choose Connect. On Windows or Mac, open Set up client and copy the configuration. Close Settings and keep Kritado open. Confirm the program’s identity before approving its first request. On phones and tablets, access covers the system integration.',
+      'Use Edit access → Save changes to update permissions immediately on this device without pairing again. Review Recent changes, undo an eligible action or disconnect in Assistant access.',
+      'Open Daily brief → Project updates to catch up. Hide from Daily brief leaves selected books out of the summary while keeping them shared.'
     ]
   },
   {
@@ -257,7 +260,10 @@ export const platformLessons = [
       'Open Settings → Workspace sync. Use OneDrive across platforms or Google Drive where available on Windows and Android. Choose the same provider and account on both devices. Your cloud account stores your encrypted data and recovery key.',
       'Check the example alert before you connect. Turn on Hide task titles in reminder notifications on each device where you want generic reminders.',
       'Use the sync icon at the top to check progress or review a file that stayed on this device. If Sync paused appears above your workspace, choose Review changes. To protect both copies before resolving a conflict, pause and save a protected backup on each device first.',
-      'Moving from an earlier version? Check every device for unsent edits. On the complete device, choose Back up and update storage if prompted. Keep your protected backup. Create the new workspace here first. Older cloud files stay separate. Wait for Synced before connecting other devices.',
+      'Moving from an earlier version? Check every device for unsent edits and files that stayed local. On the device with the complete library, choose Back up and update storage if offered. Keep your protected backup and passphrase.',
+      'Missing journal files? Cancel and try to recover the originals first. A recovery copy saves your writing, revisions and available files. It cannot authorize the update.',
+      'Once downloads finish, you may be asked separately to remove unavailable links from saved entries and their history. This changes your journal on this device. Cancel to keep the links. If you remove them, save a new, complete protected backup before confirming the update.',
+      'Check your files before creating the new workspace on this device. The old cloud copy stays separate. Wait for Synced before connecting the other updated devices.',
       'When creating a workspace, choose Include supported attachments to sync photos, recordings and PDFs. If you choose UTF-8 text attachments only, other files stay on the device where you added them.',
       'Under Sync on this device, choose how often to sync. Automatic sends saved edits promptly and checks every 2 to 15 seconds while Kritado is visible and online. Incoming changes wait until you finish editing. You can also choose every minute, every five minutes or only when you select Sync now.',
       'Where available, choose Clean up sync history to remove redundant changes. To stop syncing and keep the cloud copy, choose Disconnect this device. To delete the Google Drive copy, choose Clear Google Drive workspace, save a protected backup and confirm. Local tasks and entries stay on your device.'

@@ -118,21 +118,19 @@ export default async page=>{
   await send('touchStart',start);
   await send('touchMove',{...start,y:start.y-110});
   await send('touchMove',{...start,y:start.y-180});
-  await send('touchEnd');
   await page.waitForFunction(()=>scrollY>30);
+  // Arm the listener before release so even a short fling finishes before
+  // the sidebar click and the next touch. Chromium can cancel a hold mid-fling.
+  const swipe=await page.evaluateHandle(()=>{
+    const state={ended:false};
+    document.addEventListener('scrollend',()=>state.ended=true,{once:true});
+    return state;
+  });
+  await send('touchEnd');
+  await page.waitForFunction(state=>state.ended,swipe);
   assert(!await el('#sheet').isVisible());
   assert.deepEqual(await order(),['a','b','z']);
 
-  // Finish the touch fling before switching input devices. Otherwise Edge
-  // can consume the first sidebar click to stop momentum scrolling.
-  await page.waitForFunction(async()=>{
-    const initial=scrollY;
-    for(let frame=0;frame<4;frame++){
-      await new Promise(requestAnimationFrame);
-      if(scrollY!==initial)return false;
-    }
-    return true;
-  });
   await list('Manual');
   await title('parent').waitFor();
   await page.setViewportSize({width:320,height:850});
@@ -146,7 +144,8 @@ export default async page=>{
     const box=await control.boundingBox();
     assert(box&&box.width>=44&&box.height>=44,control+' needs a 44 by 44 touch target');
   }
-  // Use Chromium's touch input path for the hold and the OS cancellation.
+  // CDP touches skip actionability checks. Wait for a stable phone target.
+  await title('last').click({trial:true});
   await send('touchStart',await point(title('last')));
   await el('.task-lift').waitFor();
   await send('touchMove',await point(title('next'),.1));

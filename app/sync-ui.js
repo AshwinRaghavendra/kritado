@@ -77,7 +77,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
       }catch(error){show(error.message);}
       finally{busy=false;if(visible())open();}
       if(config&&!disconnecting&&!upgrading())await startConnection().catch(connectionFailed);
-    });
+    },'upgrade');
   }
   const visible=()=>Boolean(document.querySelector('#sheet[open] #onedrive-panel'));
   // A display hint only. Keep the filename and provider error out of local storage and the app header.
@@ -196,7 +196,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
       dialog(header('Workspace sync')+'<p>Install Kritado to sync across devices. To save a copy of your demo data, choose Settings → Backups and imports → Export readable backup before leaving this page. The file isn’t encrypted.</p>');
       return;
     }
-    if(upgrading()&&!disconnecting){
+    if(upgrading()&&!disconnecting&&!unreadable){
       dialog(header('Workspace sync')+'<div id="onedrive-panel">'+
         '<p>Save a protected backup before updating storage. Keep the backup and its password until you’ve checked your files.</p>'+
         (previous?'<p>Sync is paused. Start on the device with all your data. Check other devices for unsent edits first. The old cloud copy stays separate.</p>':'')+
@@ -215,7 +215,9 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
     const apple=config?.provider==='icloud'||Boolean(restoredCloud);
     const google=config?.provider==='google';
     const title='Workspace sync';
-    dialog(header(title)+'<div id="onedrive-panel">'+(google?'<p>Your tasks, journal, books and supported files sync to a private app folder in your Google Drive. The folder also holds the recovery key.</p>':apple?
+    dialog(header(title)+'<div id="onedrive-panel">'+
+      '<p id="onedrive-status" class="hint" role="status">'+escape(status)+'</p>'+
+      (google?'<p>Your tasks, journal, books and supported files sync to a private app folder in your Google Drive. The folder also holds the recovery key.</p>':apple?
       '<p>Sync this workspace between iPhone and iPad using the same Apple Account. Your sync records and recovery key are stored in your private iCloud database.</p>':
       isIOS&&!config&&!inheritedLink?
       '<p>Use iCloud between iPhone and iPad, or OneDrive to include Windows and Android. Both sync tasks, lists, journals, books, supported files, templates and preferences.</p>'+
@@ -237,7 +239,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
         (reminderPrivacy()?' checked':'')+'> Hide task titles in reminder notifications</label>'+
         '<p class="hint" id="sync-privacy-help">Choose what can appear on this device’s lock screen. Saved when you start connecting. <span aria-live="polite"></span></p>':'')+
       '<p class="hint" id="sync-issue" hidden></p>'+
-      '<p id="onedrive-status" class="hint" role="status">'+escape(status)+'</p><div class="settings-controls">'+
+      '<div class="settings-controls">'+
       controls(apple,google)+'</div></div>');
     showConnection();
     const privacy=document.querySelector('#sync-privacy');
@@ -579,7 +581,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
       if(trial)return;
       if(unreadable&&!['sync-disconnect','sync-backup-reset'].includes(name))return;
       if(busy&&name!=='sync-cancel'){show('Wait for the current operation to finish.');return;}
-      if(upgrading()&&!disconnecting){
+      if(upgrading()&&!disconnecting&&!unreadable){
         if(name==='sync-upgrade')await upgrade();else open();
         return;
       }
@@ -627,7 +629,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
           try{await save({disconnecting:true});await finishDisconnect();}
           catch(error){show(error.message);}
           finally{busy=false;if(visible())open();}
-        });
+        },'disconnect');
         return;
       }
       if(name==='sync-disconnect'){
@@ -656,7 +658,7 @@ export function oneDriveSettings({dialog,header,escape,canApply,canUpload=()=>tr
   addEventListener('focus',resume);
   addEventListener('kritado-native',event=>{if(event.detail?.event==='resumed')resume();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTimer();else resume();});
-  return {action,incompleteDownload,canDisconnectWithCopy:()=>isIOS&&backupReset&&!upgrading(),schedule(journal=false){
+  return {action,incompleteDownload,canDisconnectWithCopy:()=>isIOS&&backupReset&&(!upgrading()||unreadable),schedule(journal=false){
     activeAt=Date.now();
     localRevision++;
     if(!upgrading()&&config?.fullWorkspace&&!config.reset&&!needsDecision&&!unreadable)

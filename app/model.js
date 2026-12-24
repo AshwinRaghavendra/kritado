@@ -2,6 +2,14 @@ import {captureZone,readZone,completionDay,completionFields} from './record-time
 import { scheduleSnapshot, taskDetails, listDetails, listExtras, settingsDetails, listTemplate, limitTaskHistory, journalDetails, currentRecord, bookRecord, legacyChapterFields, MAX_BOOK_ENTRIES, JOURNAL_TYPES, MAX_JOURNAL_BODY, boundedText } from './phase1.js';
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+// Local assistant grants used a single ID before multiple selection. An
+// explicitly cleared selection must never fall back to an older permission.
+export function selectedIds(grant,field){
+  const ids=Object.hasOwn(grant,field+'s')?grant[field+'s']:[grant[field]];
+  if(!Array.isArray(ids))return [];
+  return [...new Set(ids.filter(key))];
+}
 export const COLORS = Object.freeze({indigo:'Blue', royal:'Royal blue', ochre:'Gold', ocean:'Ocean', plum:'Plum', brick:'Brick', slate:'Slate'});
 export const DEFAULT_LIST_COLOR = 'indigo';
 export const normalizeListColor = color => Object.hasOwn(COLORS,color) ? color : DEFAULT_LIST_COLOR;

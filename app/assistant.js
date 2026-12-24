@@ -1,5 +1,5 @@
 // This boundary projects saved content. Never return raw records, local settings or drafts.
-import {advanceOccurrence,dayKey,disposableOccurrence,localPlan,makeJournal,makeTask,quickCapture,sameValue,validDay} from './model.js';
+import {advanceOccurrence,dayKey,disposableOccurrence,localPlan,makeJournal,makeTask,quickCapture,sameValue,selectedIds,validDay} from './model.js';
 import {planTask,undoPlan} from './task-editor.js';
 import {MAX_JOURNAL_BODY,localMoment} from './phase1.js';
 import {tasksForDay,scopedActive,dayOrder} from './agenda.js';
@@ -70,12 +70,14 @@ export function projectEntries(data,book){
 export function ordinary(entry){
   return entry&&!entry.deleted&&!entry.bookOnly&&entry.type!=='taskNote';
 }
+export const listIds=grant=>selectedIds(grant,'listId');
+export const bookIds=grant=>selectedIds(grant,'bookId');
 export function listFor(data,id){
   if(id==='inbox')return {id:'',name:'Inbox'};
   const list=id&&data.list.get(id);
   if(list&&!list.deleted&&!list.archived)return list;
 }
-const taskSummary=t=>({id:t.id,title:t.title,planned:t.planned,plannedTime:t.plannedTime||'',
+const taskSummary=t=>({id:t.id,listId:t.listId||'inbox',title:t.title,planned:t.planned,plannedTime:t.plannedTime||'',
   due:t.due,dueTime:t.dueTime||'',completed:!!t.completed});
 const journalSummary=e=>({id:e.id,title:e.title||'',day:e.day});
 const update=(kind,value)=>({upsert:[row(kind,value)],id:value.id});
@@ -95,9 +97,13 @@ async function chapterPage(book,entry,continuation){
 }
 
 async function projectOperation(data,state,grant,tool,args,date){
-  const book=data.book.get(grant.bookId);
-  if(tool==='list_projects')return page(book?[{id:book.id,name:book.name}]:[],args);
-  requireAccess(book&&book.id===args.projectId);
+  const ids=bookIds(grant);
+  if(tool==='list_projects'){
+    const books=ids.map(id=>data.book.get(id)).filter(book=>book&&!book.deleted);
+    return page(books.map(({id,name})=>({id,name})),args);
+  }
+  const book=ids.includes(args.projectId)&&data.book.get(args.projectId);
+  requireAccess(book&&!book.deleted&&book.id===args.projectId);
   if(tool==='get_project_context'){
     const continuation=chapterCursor.exec(args.cursor||'');
     if(continuation){
@@ -142,10 +148,16 @@ async function projectOperation(data,state,grant,tool,args,date){
 }
 
 async function taskOperation(data,grant,tool,args,date,carry){
-  const list=listFor(data,grant.listId);
-  if(tool==='list_task_lists')return page(list?[{id:grant.listId,name:list.name}]:[],args);
-  requireAccess(list&&(!args.listId||args.listId===grant.listId));
-  const allowed=t=>t&&!t.deleted&&!t.skipped&&t.listId===list.id;
+  const ids=listIds(grant);
+  const lists=new Map();
+  for(const id of ids){
+    if(args.listId&&args.listId!==id)continue;
+    const list=listFor(data,id);
+    if(list)lists.set(id,list);
+  }
+  if(tool==='list_task_lists')return page(Array.from(lists,([id,list])=>({id,name:list.name})),args);
+  requireAccess(lists.size);
+  const allowed=t=>t&&!t.deleted&&!t.skipped&&typeof t.listId==='string'&&lists.get(t.listId||'inbox')?.id===t.listId;
   const day=dayKey(date);
   if(tool==='search_tasks'||tool==='list_today'){
     const tasks=[...data.task.values()].filter(allowed).map(localPlan);
@@ -155,6 +167,11 @@ async function taskOperation(data,grant,tool,args,date,carry){
   }
   if(tool==='add_task'){
     requireAccess(grant.add);
+    // A removed list must never cause a write to land in the last live list.
+    const target=args.listId||(ids.length===1?ids[0]:grant.defaultListId);
+    requireAccess(target,'invalid_request');
+    const list=lists.get(target);
+    requireAccess(list);
     const input=quickCapture(args.title,[],[],day);
     // Do not silently schedule repeats or alarms through title recognition.
     const parsed=input.repeat||args.planned||args.reminder?{title:args.title.trim()}:input;
@@ -211,9 +228,10 @@ export function accessState(info){
 }
 export function removeGrant(state,id){
   const connections=state.connections.filter(g=>g.id!==id);
+  const shared=new Set(connections.flatMap(bookIds));
   return {...state,connections,enabled:connections.length>0,
     receipts:state.receipts.filter(r=>r.connectionId!==id),
-    heads:Object.fromEntries(Object.entries(state.heads||{}).filter(([key])=>connections.some(g=>g.bookId===key)))};
+    heads:Object.fromEntries(Object.entries(state.heads||{}).filter(([key])=>shared.has(key)))};
 }
 
 const taskTools=new Set(['list_task_lists','list_today','search_tasks','get_task','add_task','plan_task','complete_task']);
@@ -247,6 +265,8 @@ export function createAssistants({data,schema,commit,native,busy=()=>false,carry
     requireAccess(!busy(false,upsert),'busy');
     const before=upsert.map(({kind,value})=>data[kind].get(value.id));
     const receipt={connectionId,requestId:args.requestId,hash,tool,id,at:date.getTime()};
+    if(tool==='log_update')receipt.bookId=args.projectId;
+    if(tool==='add_entry_to_book')receipt.bookId=args.bookId;
     state.receipts=[receipt,...state.receipts.slice(0,99)];
     await commit(upsert,[],{assistantTicket:ticket,assistantState:JSON.stringify(state)});
     if(upsert.length){

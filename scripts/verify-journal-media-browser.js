@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 export default async function run(page){
+  const mac=process.platform==='darwin';
+  const documentEnd=mac?'Meta+ArrowDown':'Control+End';
+  const documentStart=mac?'Meta+ArrowUp':'Control+Home';
   const sample=new URL('./sample.html',page.url()).href;
   // The browser fixture supplies only file selection, staging and a page bitmap.
   // Exercise the same draft, editor, viewer and settings as an installed app.
@@ -44,9 +47,9 @@ export default async function run(page){
   const master=page.locator('.journal-text');
   const editor=page.locator('.journal-writing-field .rich-input');
   await editor.fill('Before the walk.\nAfter the walk.');
-  await page.keyboard.press('Control+Home');
+  await page.keyboard.press(documentStart);
   await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Home');
+  await page.keyboard.press(mac?'Meta+ArrowLeft':'Home');
   await page.getByRole('button',{name:'Insert',exact:true}).click();
   await page.getByRole('button',{name:'Choose file',exact:true}).click();
   const fields=page.locator('.journal-segments .rich-input');
@@ -70,12 +73,12 @@ export default async function run(page){
   // subsequent typing on either side of a file must retain both edits.
   await fields.last().fill('2*3*4 and C++ and C++');
   await fields.first().selectText();
-  await page.keyboard.press('Control+b');
-  await fields.last().press('Control+End');
+  await page.keyboard.press('ControlOrMeta+b');
+  await fields.last().press(documentEnd);
   await page.keyboard.type('!');
   assert.match(await master.inputValue(),/\*\*Before the walk\.\*\*/);
   assert.equal(await fields.last().innerText(),'2*3*4 and C++ and C++!');
-  await fields.first().press('Control+Home');
+  await fields.first().press(documentStart);
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   await page.getByRole('button',{name:'Move to cursor',exact:true}).click();

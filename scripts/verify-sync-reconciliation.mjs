@@ -2,7 +2,7 @@ import test from 'node:test';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {packedSession,workspace,client,pair,reconnect} from './fixtures/sync-peers.mjs';
-const {compactSync,pruneDeletedShadows,decodeBatch}=await import('../app/sync.js');
+const {compactSync,pruneDeletedShadows,decodeBatch,syncTasks}=await import('../app/sync.js');
 const {dayKey,makeJournal,makeTask,readBackup,writeBackup}=await import('../app/model.js');
 const {graphDrive,openFastCloud}=await import('../app/onedrive.js');
 const openCloud=(drive,bound)=>openFastCloud(drive,bound,false,()=>true);
@@ -312,6 +312,61 @@ test('Relinking keeps local and cloud choices distinct',async()=>{
   await independent.sync();
   const elsewhere=client(separate);await elsewhere.sync();
   assert.equal(elsewhere.values.get(key).notes,'Edited while disconnected');
+});
+
+// A new packed session uses only the joining device's saved native state.
+test('Interrupted first-link decisions cover every page on retry',async()=>{
+  for(const count of [19,20,21,39,40,41,60])for(const choice of ['local','cloud']){
+    const cloud=await workspace(),writer=client(cloud),copy=client(cloud);
+    for(let n=0;n<count;n++){
+      const id='item'+n,task=makeTask('Remote '+n,{id});
+      writer.edit('task/'+id,task);
+      copy.edit('task/'+id,{...task,title:'Local '+n});
+    }
+    await writer.sync();
+    const originals=structuredClone(copy.values),files=new Map(cloud.files),reviews=[];
+    const resume=(decision,call=copy.call)=>syncTasks({...packedSession(cloud),call,
+      resolveConflicts:info=>{reviews.push(info.count);return decision;}});
+    await assert.rejects(resume(choice==='cloud'?'local':'cloud',(command,data)=>{
+      if(command==='commit'&&data.syncTxn.clock>0)throw Error('Stopped before final comparison page');
+      return copy.call(command,data);
+    }),/Stopped before final/);
+    assert.equal(copy.call('syncRead',{keys:[],names:[]}).clock,0);
+    assert.deepEqual(copy.values,originals);
+    assert.deepEqual(cloud.files,files);
+    const expected=choice==='local'?originals:structuredClone(writer.values);
+    await resume(choice);
+    await resume(null);
+    assert.deepEqual(reviews,[count,count]);
+    const fresh=client(cloud);
+    await fresh.sync();await writer.sync();
+    for(const peer of [copy,writer,fresh])assert.deepEqual(peer.values,expected);
+  }
+});
+
+test('A change to an earlier comparison page invalidates the entire review',async()=>{
+  const cloud=await workspace(),writer=client(cloud),copy=client(cloud);
+  for(let n=0;n<21;n++){
+    const id='item'+n,task=makeTask('Remote',{id});
+    writer.edit('task/'+id,task);copy.edit('task/'+id,{...task,title:'Local'});
+  }
+  await writer.sync();
+  const before=new Map(cloud.files);
+  let key;
+  await assert.rejects(copy.sync({resolveConflicts:()=>'cloud',call(command,data){
+    const result=copy.call(command,data);
+    if(command==='commit'&&!key){
+      key=data.syncTxn.shadows[0].key;
+      copy.edit(key,{...copy.values.get(key),title:'Edited while comparing'});
+    }
+    return result;
+  }}),/changed while connecting/);
+  assert.deepEqual(cloud.files,before);
+  assert.equal(copy.values.get(key).title,'Edited while comparing');
+  await assert.rejects(copy.sync({resolveConflicts:info=>{assert.equal(info.count,21);return null;}}),e=>e.needsDecision);
+  await copy.sync({resolveConflicts:()=>'local'});
+  const fresh=client(cloud);await fresh.sync();
+  assert.equal(fresh.values.get(key).title,'Edited while comparing');
 });
 
 // Nested list differences matter, even when every title is identical. No
