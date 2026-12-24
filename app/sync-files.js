@@ -2,7 +2,7 @@ import {MAX_FILE} from './model.js';
 import {canPreviewImage} from './phase1.js';
 import {syncDigest} from './sync-crypto.js';
 
-import {bytesOf,partBytes,partChars,readPart,originals,isStream,conserveResources} from './file-parts.js';
+import {bytesOf,partBytes,partChars,readPart,originals,isStream} from './file-parts.js';
 export const chunkName=/^file3-[0-9a-f]{64}[.]bin$/;
 export class UnsupportedLocalFile extends Error {}
 export class RejectedAttachment extends Error {}
@@ -116,7 +116,7 @@ const validParts=parts=>Array.isArray(parts)&&parts.every(part=>typeof part==='s
 
 // A short file has the original manifest. For longer ones walk backwards in
 // pages when sending so receivers can follow the hashes in normal read order.
-export async function manifestFor(asset,textOnly=false,call,send,windowSize=1){
+export async function manifestFor(asset,textOnly=false,call,send,nativeFrames=false){
   let mime;
   try{
     mime=isStream(asset)?fileType(asset.name,asset.mime):checkedAttachment(asset).mime;
@@ -127,57 +127,58 @@ export async function manifestFor(asset,textOnly=false,call,send,windowSize=1){
   let next='',processed=0;
   for(let page=Math.floor((count-1)/pageSize);page>=0;page--){
     const parts=[],end=Math.min((page+1)*pageSize,count);
-    for(let index=page*pageSize;index<end;){
-      const batch=new Map();
-      for(const last=Math.min(index+windowSize,end);index<last;index++){
-        const content=await readPart(call,asset,index);
-        const name=await nameFor(bytesOf(content));
-        parts.push(name);processed++;
-        if(send&&!batch.has(name))batch.set(name,{content,index:processed});
+    for(let index=page*pageSize;index<end;index++){
+      let name,frame,content;
+      if(nativeFrames){
+        const info=await call('syncFileInfo',{id:asset.id,index,draft:false});
+        name='file3-'+info?.digest+'.bin';
+        if(!chunkName.test(name)||info.length!==Math.min(partBytes,asset.byteLength-index*partBytes))
+          throw Error('The saved file changed. Retry the sync.');
+        frame={id:asset.id,index,digest:info.digest,length:info.length};
+      }else{
+        content=await readPart(call,asset,index);
+        name=await nameFor(bytesOf(content));
       }
-      if(send)await send(batch,count,mime);
+      parts.push(name);processed++;
+      if(send)await send(name,{frame,content,index:processed},count,mime);
     }
     if(count<=pageSize)return {name:asset.name,mime,file:{chars,parts}};
     const index={parts,next};
     next=await pageName(index);
-    if(send)await send(new Map([[next,{page:index}]]),count,mime);
+    if(send)await send(next,{page:index},count,mime);
   }
   return {name:asset.name,mime,file:{chars,root:next}};
 }
 
-export async function uploadFile(id,{drive,cipher,call,onProgress=()=>{},textOnly}){
-  const asset=await call('asset',{id});
+// Retain just this frame for the conflict check, never its source asset.
+function matchesPart(cipher,name,page,content){
+  return async existing=>{
+    const other=await cipher.open(name,existing);
+    return page?JSON.stringify(page)===JSON.stringify(other):other===content;
+  };
+}
+
+export async function uploadFile(id,{drive,cipher,call,onProgress=()=>{},textOnly,parts}){
+  const nativeFrames=Boolean(drive.stageFrame&&parts);
+  const asset=await call('asset',{id,stream:nativeFrames});
   if(!asset)throw Error('Attachment changed during sync. Retry.');
   const policy={};
   let last=0;
-  return manifestFor(asset,textOnly,call,async(batch,count,mime)=>{
-    cipher.beforeFile?.(asset);
-    const missing=[];
+  return manifestFor(asset,textOnly,call,async(name,{frame,page,content,index},count,mime)=>{
+    if(!parts&&await call('syncChunk',{name,direction:'sent'}))return;
+    if(index&&(index===count||Date.now()-last>=250)){
+      onProgress('Uploading '+asset.name+' · part '+index+' of '+count);last=Date.now();
+    }
+    const mode=count>pageSize?(page?'index':'stream'):undefined;
+    if(frame)return parts.add(name,frame,null,mode);
     policy.media=/^(image|audio)\//.test(mime);
-    for(const name of batch.keys()){
-      if(!await call('syncChunk',{name,direction:'sent'}))missing.push(name);
-    }
-    if(!missing.length)return;
-    async function send(name,create){
-      const {page,content,index}=batch.get(name);
-      if(index&&(index===count||Date.now()-last>=250)){
-        onProgress('Uploading '+asset.name+' · part '+index+' of '+count);last=Date.now();
-      }
-      const body=page?await cipher.seal(name,page):cipher.sealPart?
-        await cipher.sealPart(name,content,policy):await cipher.seal(name,content);
-      await create(name,body,async existing=>{
-        const other=await cipher.open(name,existing);
-        return page?JSON.stringify(page)===JSON.stringify(other):other===content;
-      });
-    }
-    const checkpoint=name=>call('syncChunk',{name,direction:'sent',body:'sent'});
-    if(drive.uploadChunks){
-      await drive.uploadChunks(missing,send);
-      for(const name of missing)await checkpoint(name);
-    }else for(const name of missing){
-      await send(name,drive.create.bind(drive));await checkpoint(name);
-    }
-  },drive.uploadChunks?(conserveResources()?4:16):1);
+    const body=page?await cipher.seal(name,page):cipher.sealPart?
+      await cipher.sealPart(name,content,policy):await cipher.seal(name,content);
+    const verify=matchesPart(cipher,name,page,content);
+    if(parts)return parts.add(name,body,verify,mode);
+    await drive.create(name,body,verify);
+    await call('syncChunk',{name,direction:'sent',body:'sent'});
+  },nativeFrames);
 }
 
 export function checkManifest(file){
@@ -187,7 +188,7 @@ export function checkManifest(file){
     throw Error('Invalid attachment manifest.');
 }
 async function* partNames(file,drive,cipher){
-  if(file.parts){yield* file.parts;return;}
+  if(file.parts){for(const name of file.parts)yield [name];return;}
   let next=file.root;
   for(let remaining=Math.ceil(file.chars/partChars);remaining>0;remaining-=pageSize){
     const sealed=await drive.get(next);
@@ -197,19 +198,28 @@ async function* partNames(file,drive,cipher){
           !(remaining>pageSize?typeof page.next==='string'&&chunkName.test(page.next):page.next==='')||
           await pageName(page)!==next)throw Error();
       next=page.next;
-      yield* page.parts;
+      const groups=await drive.streamLocations?.(page.parts);
+      for(const name of page.parts)yield [name,groups?.get(name)];
     }catch{throw new RejectedAttachment('An attachment index failed verification.');}
   }
 }
 
-export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProgress=()=>{},textOnly},received=[]){
+// Get a head start on one frame. A later failure must not prevent the first
+// frame from being verified and checkpointed by the ordered downloader.
+export async function prefetchPart({name,mime,file},{call,drive}){
+  try{fileType(name,mime);}catch{return;}
+  const key=file.parts[0];
+  if(!await call('syncChunk',{name:key,direction:'received'}))return {key,sealed:await drive.get(key)};
+}
+
+export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProgress=()=>{},textOnly,prefetched},received=[]){
   try{mime=fileType(name,mime);checkManifest(file);}
   catch{throw new RejectedAttachment('The attachment metadata is invalid.');}
   if(textOnly&&mime!=='text/plain')throw new RejectedAttachment('A media attachment was refused by this text-only workspace.');
   const pieces=[],count=Math.ceil(file.chars/partChars);
   // A final base64 quartet can straddle the inline byte threshold. Stage that
   // quartet's entire file so every staged download has a resumable receipt.
-  let stage=file.chars>=Math.ceil(MAX_FILE/3)*4?crypto.randomUUID():null;
+  let stage=drive.stageFrame||file.chars>=Math.ceil(MAX_FILE/3)*4?crypto.randomUUID():null;
   let index=0,byteLength=0,last=0,resuming=false;
   // A single encrypted receipt points at the protected partial file. The old
   // 16-part retry cache is sufficient for inline files. Never cache two copies
@@ -226,11 +236,26 @@ export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProg
     if(!resuming)await call('syncChunk',{...resume,body:await cipher.seal(resume.name,{partial:stage})});
   }
   try{
-    for await(const filename of partNames(file,drive,cipher)){
+    for await(const [filename,group] of partNames(file,drive,cipher)){
       if(index===count-1||Date.now()-last>=250){
         onProgress('Downloading '+name+' · part '+(index+1)+' of '+count);last=Date.now();
       }
       const expected=Math.min(partChars,file.chars-index*partChars);
+      if(drive.stageFrame){
+        const length=expected/4*3;
+        let local;
+        if(resuming)try{local=await call('syncFileInfo',{id:stage,index,draft:true});}
+        catch{throw new RejectedAttachment('An incomplete download could not be verified. Retry the sync.');}
+        if(local&&'file3-'+local.digest+'.bin'!==filename)
+          throw new RejectedAttachment('An incomplete download needs to be retried.');
+        if(!local){
+          resuming=false;
+          local=await drive.stageFrame(filename,group,{id:stage,index,length});
+        }
+        if(!Number.isSafeInteger(local?.length)||local.length>length||local.length<length-2||
+            index<count-1&&local.length!==partBytes)throw new RejectedAttachment('A file frame has an incorrect size.');
+        byteLength+=local.length;index++;continue;
+      }
       if(resuming){
         const local=await call('filePart',{id:stage,index,draft:true}).catch(()=>null);
         if(local){
@@ -257,7 +282,7 @@ export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProg
         try{part=await verify(cached);}catch{/* Retry a damaged local checkpoint from cloud storage. */}
       }
       if(part===undefined){
-        const sealed=await drive.get(filename);
+        const sealed=prefetched?.key===filename?prefetched.sealed:await drive.get(filename,group);
         part=await verify(sealed);
         if(!stage)await call('syncChunk',{name:filename,direction:'received',body:sealed});
       }
@@ -272,7 +297,9 @@ export async function downloadFile(id,{name,mime,file},{drive,cipher,call,onProg
         received.push(...(file.parts?.slice(-14)||[]));
         return saved;
       }
-      const saved=await checkStaged({id:stage,name,mime,byteLength},call);
+      const info={id:stage,name,mime,byteLength};
+      if(drive.stageFrame&&await call('syncFileCheck',info)!==true)throw new Error();
+      const saved=drive.stageFrame?info:await checkStaged(info,call);
       // All hosts clear these receipts in the same transaction that promotes
       // the staged file. An editor pause or a rollback must leave both intact.
       received.push(resume.name);

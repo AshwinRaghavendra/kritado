@@ -4,10 +4,14 @@ import assert from 'node:assert/strict';
 export default async page=>{
   const sample=new URL('./sample.html',page.url()).href;
   const saved=()=>page.evaluate(async()=>(await import('./native.js')).native('load'));
-  await seedWorkspace(page,({dayKey,makeTask})=>[
+  let paused=false;
+  await seedWorkspace(page,({dayKey,makeTask},{paused})=>paused?[
+    {kind:'settings',value:{id:'preferences',vacationUntil:dayKey(),carry:'move'}},
+    {kind:'task',value:makeTask('Paused',{id:'paused',planned:dayKey(),reminder:dayKey()+'T10:00'})}
+  ]:[
     {kind:'settings',value:{id:'preferences',quietStart:'22:00',quietEnd:'07:00'}},
     ...['a','b'].map(id=>({kind:'task',value:makeTask(id,{id,planned:dayKey(),repeat:'daily'})}))
-  ]);
+  ],()=>({paused}));
   let platform='isIOS';
   await browserBridge(page,()=>platform,async(command,data,next)=>{
     if(command==='notifications'){
@@ -37,19 +41,28 @@ export default async page=>{
     assert.deepEqual(await page.evaluate(()=>window.alertRequests),[true]);
     await page.keyboard.press('Escape');
     for(const [status,time,message] of [['disabled','10:00','Saved. Access disabled'],['pending','11:00','Saved. Access pending'],
-      ['delayed','12:00','Saved. Access delayed'],['enabled','22:01','Saved. Quiet hours will delay this reminder.'],['enabled','07:00','Task saved']]){
+      ['delayed','12:00','Saved. Access delayed'],['enabled','22:01',/^Saved\. Quiet hours delay reminders until 7:00\s*AM\.$/i],['enabled','07:00','Task saved']]){
       await page.evaluate(status=>window.access=status,status);
       await page.locator('#agenda-content .task-body[data-id=a]').first().click();
       await page.locator('#task-schedule>summary').click();
       const reminder='2032-06-01T'+time;
       await page.locator('#task-form [name=reminder]').fill(reminder);
+      const notice=page.locator('#task-alert-notice');
+      if(time==='22:01')assert.match(await notice.innerText(),/Quiet hours delay reminders until 7:00/i);
+      if(time==='07:00')assert(await notice.isHidden());
       await page.locator('#task-form [type=submit]').click();
       await page.getByText(message,{exact:true}).waitFor();
       assert.equal((await saved()).find(r=>r.kind==='task'&&r.value.id==='a').value.reminder,reminder);
     }
     assert.deepEqual(await page.evaluate(()=>window.alertRequests),[true,false,false,false,false,false]);
   }
-  platform='isWindows';
+  paused=true;
+  await page.goto(sample);
+  assert.match(await page.locator('#agenda-content .alert-notice').innerText(),/automatic moves of unfinished plans/);
+  await page.locator('#agenda-content .task-body').first().click();
+  await page.locator('#task-schedule>summary').click();
+  assert.match(await page.locator('#task-alert-notice').innerText(),/paused through/);
+  paused=false;platform='isWindows';
   await page.goto(sample);
   await page.locator('#today-attention').waitFor();
   const activate=()=>page.evaluate(()=>dispatchEvent(new CustomEvent('kritado-native',{detail:{event:'reminderCompletions'}})));

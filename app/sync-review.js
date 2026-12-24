@@ -48,7 +48,11 @@ export function chooseWorkspace(counts){
     [],counts.map((count,i)=>['Workspace '+(i+1)+' · '+count+' cloud files',i]));
 }
 
-export function resolveConflicts({count,deleted,preview=[],checklist,sections}){
+export function resolveConflicts({count,deleted,preview=[],checklist,sections,localOnly}){
+  if(localOnly){
+    return review('Add items from this device?',count+' item'+(count===1?' is':'s are')+' missing from this cloud workspace. Adding them could bring back items you deleted on another device. Pause to check or make a backup first.',
+      [...preview,...(count>preview.length?['And '+(count-preview.length)+' more']:[])],[['Add to workspace','local']]);
+  }
   if(sections){
     return review('Choose list sections','Two devices changed the sections in “'+sections.title+'”. Choose one version to keep on both. Tasks from omitted sections will appear under No section.',
       [],[['Keep A','local'],['Keep B','cloud']],sections,true);
@@ -58,7 +62,7 @@ export function resolveConflicts({count,deleted,preview=[],checklist,sections}){
       [],[['Keep A','local'],['Keep B','cloud']],checklist);
   }
   const detail=count+' matching record'+(count===1?' differs':'s differ')+'. '+(deleted?deleted+' deleted in the cloud. ':'');
-  return review('Which edits should stay?',detail+'Your choice replaces all conflicting versions on the other side. Pause to save a protected backup first.',
+  return review('Which edits should stay?',detail+'Your choice applies to conflicts only. Items found on just one side will still sync, including Trash. Pause to save a protected backup first.',
     [...preview,...(count>preview.length?['And '+(count-preview.length)+' more']:[])],
     [['Keep this device’s versions','local'],['Use cloud versions'+(deleted?' and deletions':''),'cloud']]);
 }

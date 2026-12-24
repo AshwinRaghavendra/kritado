@@ -3,15 +3,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {syncStore} from './sync-store.mjs';
 globalThis.chrome??={webview:{addEventListener(){}}};
+const {packedSession}=await import('../../app/sync-pack.js');
+export {packedSession};
 const {batchCipher,syncTasks}=await import('../../app/sync.js');
 
 export async function workspace(textOnly=false){
   const workspace=crypto.randomUUID(),cipher=await batchCipher(Buffer.alloc(32,7).toString('base64'),workspace);
   const files=new Map();
+  const physical=logical=>'d-'+workspace+'-'+logical.slice(3,-4)+'.klog';
   async function send(clock,changes,actor=crypto.randomUUID()){
     const name='k3-'+actor+'-'+clock+'.bin';
-    files.set(name,await cipher.seal(name,changes));
+    const item=await packedSession({workspace,cipher,drive}).drive.prepare([[name,changes]],[],false);
+    files.set(item.name,item.body);
     return name;
+  }
+  async function batches(){
+    const session=packedSession({workspace,cipher,drive}),out=[];
+    for await(const page of session.drive.pages(false)){
+      for(const name of page)out.push([name,await session.cipher.open(name,await session.drive.get(name))]);
+    }
+    return out;
   }
   const drive={
     async *pages(_,versions){yield [...files.keys()].map(name=>versions?{name,etag:'"rev"'}:name);},
@@ -22,11 +33,15 @@ export async function workspace(textOnly=false){
     },
     async removeBatch(name){return files.delete(name);}
   };
-  return {workspace,cipher,drive,files,textOnly,send};
+  return {workspace,cipher,drive,files,textOnly,send,physical,batches};
 }
 export function client(cloud,values=new Map()){
   const store=syncStore({values});
-  store.sync=(opts={})=>syncTasks({...cloud,call:store.call,...opts});
+  const session=cloud.drive.packed?cloud:packedSession(cloud);
+  store.sync=(opts={})=>{
+    const active=opts.drive&&!opts.drive.packed?packedSession({...cloud,drive:opts.drive}):{...session,...opts};
+    return syncTasks({call:store.call,...opts,...active});
+  };
   return store;
 }
 export async function pair(){

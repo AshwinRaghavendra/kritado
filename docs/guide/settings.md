@@ -72,7 +72,7 @@ Open **Settings → Planning**. Under **First day of the week**, choose **System
 3. Save the settings and try typing `Water the herbs tomorrow`. Check the suggested date before adding the task.
 4. To keep “tomorrow” in the title while also setting the planned date, turn on **Keep recognized words in the task title**. With that option off, the saved title is **Water the herbs**.
 
-For one task, use **New task → More options → Recognize dates, repeats, lists, and tags**. **Paste text** and **Scan screenshot** work independently of this setting. Scanning requires the installed app.
+For one task, use **New task → Text recognition → Recognize dates, repeats, lists, and tags**. **Paste text** and **Scan screenshot** work independently of this setting. Scanning requires the installed app.
 
 ### Decide what happens to missed plans
 
@@ -98,7 +98,7 @@ In **Settings → Reminders**, choose when you receive alerts and whether they s
 
 1. Turn on **Hide task titles in reminder notifications** for a generic “Task reminder” alert. With it off, the task title can appear on the lock screen. This choice stays on this device. You can also preview it in **Workspace sync** when connecting a new device.
 2. Set both **Quiet hours start** and **Quiet hours end**. For example, a start of 10 PM and an end of 7 AM delay overnight reminders until morning. Clear both times or set matching times to turn quiet hours off.
-3. For a longer break, set **Pause reminders through** to the last day away. Reminders resume the next day. Clear the date to resume sooner.
+3. For a longer break, set **Pause reminders through** to the last day away. Reminders and automatic moves of unfinished plans resume the next day. Clear the date to resume sooner.
 4. Choose **Save settings**. In the installed app, reopen **Reminders → Check reminders**, respond to any permission request and read the status. Test with a task that has a future reminder.
 
 ![Phone preview with task titles hidden and quiet hours running overnight from 10 PM to 7 AM](../screenshots/settings/reminders.png)
@@ -112,7 +112,7 @@ In **Settings → Reminders**, choose when you receive alerts and whether they s
 
 ## Journal previews
 
-In **Settings → Journal**, turn on **Show journal previews** and choose **Save settings** to show excerpts in Calendar, Daily brief and search. Turn it off for more privacy. Calendar previews then show entry counts. Project updates show the book and date. The entries remain readable in Journal.
+In **Settings → Journal**, turn on **Show journal previews** and choose **Save settings** to show excerpts in Calendar, Daily brief and search. With previews off, Calendar shows entry counts and project updates show the book and date. A pin on a task list always shows the entry title and excerpt.
 
 ![Show journal previews turned on with Save settings available](../screenshots/settings/previews.png)
 
@@ -134,7 +134,7 @@ Open **Settings → Activity** for a summary of the last 28 days, including toda
 
 ## Reuse a template
 
-Open **New task → Templates**, **Journal → More journal options → Templates** or **New list → Browse list templates**. Expand **Template library** to switch categories. Your saved templates appear first. Expand **Examples** to see the built-in templates.
+Open **New task → Templates**, **Journal → More journal options → Templates** or **New list → List templates**. Expand **Template library** to switch categories. Your saved templates appear first. Expand **Examples** to see the built-in templates.
 
 ![Template library with Tasks, Journal and Lists and three task examples](../screenshots/settings/templates.png)
 
@@ -146,11 +146,11 @@ Open **New task → Templates**, **Journal → More journal options → Template
 
 ![Customize a copy showing meeting notes and three separate checklist lines](../screenshots/settings/customize.png)
 
-A template accepts up to 200 steps of 500 characters each and 30 tags of 50 characters each. To reuse a task you already have, open **Files and task actions → Save as template** and name it. It copies the title, notes, tags and unchecked steps. Set the schedule and add files when creating the new task.
+A template accepts up to 200 steps of 500 characters each and 30 tags of 50 characters each. To reuse a task you already have, open **More task actions → Save as template** and name it. It copies the title, notes, tags and unchecked steps. Set the schedule and add files when creating the new task.
 
 ### Journal
 
-Choose **Use** beside **Daily reflection**, **Decision log**, **Weekly reflection**, **Morning plan**, **Meeting notes**, **A moment to remember** or **Gratitude**. To add prompts below what you’ve already written, open **Writing tools → Use a template**, choose a template and confirm **Insert into this entry** when asked.
+Choose **Use** beside **Daily reflection**, **Decision log**, **Weekly reflection**, **Morning plan**, **Meeting notes**, **A moment to remember** or **Gratitude**. To add prompts below what you’ve already written, open **Templates**, choose a template and confirm **Insert into this entry** when asked.
 
 Choose **… → Customize** to adapt an example, **New template** to write prompts or **Entry options → Save as template** to start from a saved entry. Remove private details before saving. You can keep ten personal journal templates with up to 1,500 characters of writing prompts each.
 
@@ -185,7 +185,7 @@ On Android, choose **Add task widget**, **Write journal widget** or **Quick capt
 
 On Android you can also long-press the app icon for **Quick Add** or **Write in journal**, or add the **Kritado Quick Add** tile in Quick Settings. On Windows, right-click the taskbar icon for **Quick Add** or **Today**. Try **Ctrl+Shift+N** if the global shortcut is available.
 
-On Windows, **Files and task actions → Enable task links on Windows** sets this copy of Kritado to open task links. Use **Copy task link** on Windows or Android for a shortcut to a task already present on the receiving device.
+On Windows, **More task actions → Enable task links on Windows** sets this copy of Kritado to open task links. Use **Copy task link** on Windows or Android for a shortcut to a task already present on the receiving device.
 
 ### Sticky notes
 

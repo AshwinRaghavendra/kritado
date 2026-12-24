@@ -1,5 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {cpSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {windowsReferences} from './windows-sdk.mjs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -9,10 +10,11 @@ const compiler=join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.3
 const executable=join(cwd,'.build','verify-native-workspace.exe');
 mkdirSync(join(cwd,'.build'),{recursive:true});
 const options=[
+  ...windowsReferences(join(compiler,'..')),
   '/nologo','/target:exe','/platform:x64',
   '/reference:System.Web.Extensions.dll','/reference:System.Security.dll',
   '/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll',
-  ...['Store','AttachmentStore','SyncStore','OneDriveHttp','RecoveryPoints','FileInput','WidgetSource',
+  ...['Store','AttachmentStore','BlobTransfer','SyncStore','OneDriveHttp','RecoveryPoints','FileInput','WidgetSource',
       'CalendarTimes','StickyJournal','AppTypography','PackagedWeb','LocalProtection'].map(name=>join(cwd,'windows',name+'.cs')),
 ];
 execFileSync(compiler,['/out:'+executable,...options,join(cwd,'scripts','VerifyNativeWorkspace.cs')],{cwd,stdio:'inherit'});

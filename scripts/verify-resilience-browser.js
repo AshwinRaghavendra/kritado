@@ -4,12 +4,29 @@ import assert from 'node:assert/strict';
 export default async function run(page){
   const sample=new URL('./sample.html',page.url()).href;
   await page.setViewportSize({width:320,height:640});
+  for(const home of ['tasks','journal']){
+    await browserBridge(page,null,async(command,data,next,home)=>{
+      if(command==='load')return [{kind:'settings',value:{id:'preferences',home,welcomeSeen:true}}];
+      if(command==='ready'&&!window.firstReady){
+        window.firstReady=true;
+        throw Error('Workspace unavailable');
+      }
+      return next();
+    },home);
+    await page.goto(sample);
+    const retry=page.getByRole('button',{name:'Try again',exact:true});
+    await retry.waitFor();
+    assert.equal(await retry.count(),1);
+    await retry.click();
+    await page.locator(home==='journal'?'#journal-pane':'#agenda').waitFor();
+    assert.equal(await retry.count(),0);
+    await page.unroute('**/native.js');
+  }
   await page.goto(sample);
   const button=name=>page.getByRole('button',{name,exact:true}).first();
   const task=page.locator('#agenda-content .task-body').first();
   await task.waitFor();
   await task.click();
-  await page.getByText('Files and task actions',{exact:true}).click();
   assert.equal(await page.locator('[data-action=attach]:visible,[data-action=capture-photo]:visible').count(),0);
   await page.getByText(/Install Kritado to attach files/).waitFor();
   await button('Cancel').click();

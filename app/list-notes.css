@@ -20,7 +20,7 @@
 }
 .list-pin .pin-open {
   display:grid; gap:.26rem; align-content:center; width:100%; min-height:124px;
-  text-align:start; padding:16px min(34%,285px) 16px 18px; overflow-wrap:anywhere;
+  text-align:start; padding:16px clamp(98px,34%,285px) 16px 18px; overflow-wrap:anywhere;
   color:var(--ink); font-weight:400; border-radius:inherit;
 }
 .pin-open:focus-visible { outline-offset:-3px; }
@@ -28,10 +28,10 @@
 .pin-open strong { font-size:1.14rem; line-height:1.3; }
 .pin-open :is(strong,.pin-excerpt) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .list-pin .icon { position:absolute; top:2px; right:2px; color:var(--ink); }
-.list-pin .pin-fold { top:auto; bottom:2px; }
+.list-pin .pin-fold { right:46px; }
 .list-pin.compact .pin-open { padding:12px 98px 12px 14px; min-height:60px; }
-.list-pin.compact .pin-fold { bottom:auto; top:2px; right:46px; }
 .list-pin.compact .pin-source { display:none; }
+.list-pin.compact .list-pin-art { opacity:.15; }
 .list-pin-art {
   pointer-events:none; position:absolute; bottom:0; right:0; width:min(36%,282px);
   color:color-mix(in srgb,var(--list-tint) 68%,var(--accent));
@@ -57,13 +57,43 @@
 .note-row button:first-child { font-size:.96rem; font-weight:650; }
 .note-row :is(small,.quiet),.list-notes-menu small { color:var(--muted); font-size:.85rem; }
 .note-row small { margin-left:auto; white-space:nowrap; }
-.list-routine { margin:16px 0; border-top:1px solid var(--line); padding-top:8px; }
+.list-lines,#list-checklists {
+  position:relative; isolation:isolate; background:var(--surface);
+  border-radius:14px; padding:.3rem 1rem .6rem; color:var(--ink);
+}
+.list-lines {
+  background:linear-gradient(104deg,color-mix(in srgb,var(--bg) 92%,var(--list-tint)),color-mix(in srgb,var(--bg) 96%,var(--list-tint)));
+}
+.reminder-art {
+  pointer-events:none; position:absolute; inset-inline-end:.4rem; bottom:0; z-index:-1;
+  width:min(24%,105px); max-height:92%; opacity:.16; color:var(--list-tint);
+}
+.list-lines .note-row button:first-child { color:color-mix(in srgb,var(--ink) 65%,var(--list-tint)); }
+.list-lines .note-row button:first-child .ui-icon:last-child { width:15px; }
+.list-lines .note-line { padding-inline-start:27px; padding-inline-end:min(14%,80px); line-height:1.5; }
+#list-checklists {
+  margin-block:1.25rem; padding-top:1rem;
+  background:color-mix(in srgb,var(--surface) 94%,var(--list-tint));
+}
+#list-checklists h3 { display:flex; gap:9px; align-items:center; margin:0; font-size:1.04rem; }
+#list-checklists h3 .ui-icon { color:var(--list-tint); }
+#list-checklists>.hint { margin:.2rem 0 .55rem; }
+.list-routine+.list-routine { margin-top:.5rem; }
+.list-routine progress {
+  display:block; width:100%; height:4px; accent-color:var(--list-tint);
+  border:0; border-radius:3px; background:var(--line); margin:0 0 6px;
+}
+.list-routine progress::-webkit-progress-bar { background:var(--line); border-radius:3px; }
+.list-routine progress::-webkit-progress-value { background:var(--list-tint); border-radius:3px; }
+.list-routine .note-row .quiet:not(:disabled) { color:var(--accent); }
+.list-routine .note-row .quiet { padding-inline:6px; }
+.list-routine .note-row button span { min-width:0; }
 .list-lines,.list-routine { min-width:0; }
 .routine-step,.note-line { width:100%; padding:5px 8px 5px 2px; font-weight:400; }
 .routine-step[aria-checked=true] span:last-child { color:var(--muted); text-decoration:line-through; }
 .routine-check { width:19px; height:19px; flex:none; border:1.5px solid var(--stroke); border-radius:5px; display:grid; place-items:center; }
 .routine-check .ui-icon { width:16px; height:16px; }
-.note-line::before { content:""; width:14px; margin-inline:3px; height:1px; background:var(--muted); flex:none; }
+.routine-step[aria-checked=true] .routine-check { background:var(--accent); color:var(--bg); border-color:var(--accent); }
 .note-line span { flex:1; }
 .note-line small { max-width:38%; }
 .list-notes-menu button { justify-content:space-between; width:100%; padding:8px 4px; }
@@ -76,17 +106,20 @@
   :is(.note-row,.list-notes-menu,.brief-note) button:hover,.routine-step:hover,.note-line:hover { background:var(--hover); }
 }
 @media(max-width:690px) {
+  .list-lines,#list-checklists { padding-inline:.75rem; }
+  .list-routine .note-row button:first-child { flex-wrap:wrap; gap:3px 7px; }
+  .list-routine .note-row button span { flex:1 1 4rem; }
   .list-pin .pin-open { padding:14px 54px 16px 14px; min-height:116px; }
-  .pin-open .pin-excerpt { margin-inline-end:18%; }
+  .list-pin:has(.pin-fold) .pin-open { padding-right:98px; }
   .pin-open strong:last-child { margin-inline-end:18%; }
   .list-pin-art { width:30%; }
   .note-row button,.routine-step,.note-line,.list-notes-menu button { min-height:48px; }
 }
-:root[data-contrast=high] .list-pin { background:var(--bg); outline:1px solid var(--ink); }
+:root[data-contrast=high] :is(.list-pin,.list-lines,#list-checklists) { background:var(--bg); outline:1px solid var(--ink); }
 :root[data-contrast=high] :is(.pin-source,.note-line small,.brief-note small) { color:var(--ink); }
 @media(forced-colors:active) {
-  .list-pin-art { display:none; }
-  .list-pin,.routine-check { border:1px solid ButtonText; }
+  .list-pin-art,.reminder-art { display:none; }
+  .list-pin,.list-lines,#list-checklists,.routine-check { border:1px solid ButtonText; }
 }
 @media print {
   #list-header,#list-checklists,.brief-note { display:none!important; }

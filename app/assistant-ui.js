@@ -117,9 +117,9 @@ export function assistantPanel({data,native,commit,busy,carry,draw,work,notify,r
       note((info.system?'Keep Kritado open and unlocked for '+info.system+'.':'Keep Kritado open. Confirm the first connection in the app.')+' Close settings before making changes.')+
       (info.pathTooLong?note('The Mac home path is too long for assistant access. Use a Mac account with a shorter home path.'+(connected?' You can still disconnect here.':'')):
         info.offline?note('The Mac bridge is unavailable. Unlock your Mac and reopen Kritado. You can still disconnect here.'):'')+'</div>'+
-      connections+(canAdd?action(connected?'add':'enable',connected?'Another connection':'Choose access','','primary'):'')+
-      (changes?'<details'+(keepHistory?' open':'')+'><summary>Recent changes</summary>'+note('Up to 100 changes from the last seven days. Undo is available for recent changes in this session.')+
+      (changes?'<details'+(keepHistory?' open':'')+'><summary>Recent changes · '+state.receipts.length+'</summary>'+note('Up to 100 changes from the last seven days. Undo is available for recent changes in this session.')+
         '<ul>'+changes+'</ul></details>':'')+
+      connections+(canAdd?action(connected?'add':'enable',connected?'Another connection':'Choose access','','primary'):'')+
       (connected?action('disable','Turn off all access')+note('Disconnects clients and clears recent changes on this device. Your tasks and entries stay in Kritado.'):'')+
       '<div id="assistant-detail" hidden></div></div>');
     const panel=$('assistant-panel'),detail=$('assistant-detail');

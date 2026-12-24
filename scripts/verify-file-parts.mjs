@@ -12,7 +12,8 @@ const {checkStaged,uploadFile,downloadFile}=await import('../app/sync-files.js')
 const {backupSnapshot,stageBackup,readFileBackup,protectedStage}=await import('../app/file-backup.js');
 const {makeTask,makeJournal,readBackup,writeBackup}=await import('../app/model.js');
 const {batchCipher,syncTasks}=await import('../app/sync.js');
-const cipher=await batchCipher(randomBytes(32).toString('base64'),'local-fixture');
+const {packedSession}=await import('../app/sync-pack.js');
+const workspace=crypto.randomUUID(),cipher=await batchCipher(randomBytes(32).toString('base64'),workspace);
 
 function device(size){
   const id=crypto.randomUUID(),staged=new Map(),sent=new Set(),objects=new Map(),receipts=new Map();
@@ -48,7 +49,20 @@ function device(size){
     assert.equal(list.length,Math.ceil(size/partBytes));
     for(const [i,part] of list.entries())assert.equal(part,source(i));
   }
-  return {id,original,call,objects,receipts,drive,transport:{drive,call,cipher},verify,staged};
+  const session=packedSession({workspace,cipher,drive}),indexes=new Map();
+  async function seedFile(){
+    const parts=session.drive.parts(call);
+    const descriptor=await uploadFile(id,{...session,call,parts});
+    await parts.flush();await parts.drain();
+    indexes.set(descriptor.file,parts.blobs);
+    return descriptor;
+  }
+  async function publish(name,changes){
+    const blobs=indexes.get(changes[0].fields?.file)||[];
+    const item=await session.drive.prepare([[name,changes]],blobs,false);
+    objects.set(item.name,item.body);
+  }
+  return {id,original,call,objects,receipts,drive,transport:{drive,call,cipher},verify,staged,seedFile,publish};
 }
 
 // Record what each native transaction exposes, including intermediate states
@@ -72,8 +86,9 @@ function replica(d,clock=0){
   }
   const drive={...d.drive,async *pages(){yield [...d.objects.keys()].reverse();}};
   const {actor,values,shadows,seen,blocked,edit}=store;
+  const session=packedSession({workspace,cipher,drive});
   return {actor,values,shadows,seen,blocked,edit,drive,call,sent,
-    sync:opts=>syncTasks({workspace:'local-fixture',cipher,drive,call,...opts})};
+    sync:opts=>syncTasks({...session,call,...opts})};
 }
 
 test('independent text travels first and a refused or interrupted original never publishes a broken owner',async()=>{
@@ -87,7 +102,7 @@ test('independent text travels first and a refused or interrupted original never
     attachments:['old','safe'],history:[{body:'Earlier',at:1,attachments:['old','safe']}]}));
   const create=source.drive.create;
   source.drive.create=async(name,...args)=>{
-    if(name.startsWith('file3-'))throw Error('Network interrupted');
+    if(name.endsWith('.kblob'))throw Error('Network interrupted');
     return create(name,...args);
   };
   await assert.rejects(source.sync(),/Network interrupted/);
@@ -106,13 +121,13 @@ test('independent text travels first and a refused or interrupted original never
 test('each native dirty query pages past pending files without skipping owners or returning excluded IDs',t=>{
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  db.exec("CREATE TABLE sync_dirty(k TEXT PRIMARY KEY); CREATE TABLE sync_excluded(id TEXT PRIMARY KEY); INSERT INTO sync_excluded VALUES('blocked')");
-  const insert=db.prepare('INSERT INTO sync_dirty VALUES(?)');
+  db.exec("CREATE TABLE sync_rows(k TEXT PRIMARY KEY,value TEXT,dirty INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID; INSERT INTO sync_rows(k,dirty) VALUES('task/synced',0); CREATE TABLE sync_excluded(id TEXT PRIMARY KEY); INSERT INTO sync_excluded VALUES('blocked')");
+  const insert=db.prepare('INSERT INTO sync_rows(k) VALUES(?)');
   const keys=[...Array.from({length:42},(_,i)=>'attachment/'+i),'journal/j:item','task/plain'].sort();
   for(const key of [...keys,'attachment/blocked'])insert.run(key);
   for(const file of ['windows/SyncStore.cs','ios/Kritado/SyncStore.swift','android/src/app/kritado/planner/SyncStore.java']){
     const source=readFileSync(new URL('../'+file,import.meta.url),'utf8');
-    const query=db.prepare(source.match(/"(SELECT k FROM sync_dirty [^"]+)"/)[1]);
+    const query=db.prepare(source.match(/"(SELECT k FROM sync_rows [^"]+)"/)[1]);
     const result=[];
     for(let i=0;i<3;i++)result.push(...query.all(result.at(-1)||'').map(row=>row.k));
     assert.deepEqual(result,keys,file);
@@ -135,7 +150,7 @@ test('independent edits pass every page of pending files and owners, including h
     let interrupted=false;
     const create=source.drive.create,sent=new Set();
     source.drive.create=async(name,...args)=>{
-      if(name.startsWith('file3-')){
+      if(name.endsWith('.kblob')){
         if(!interrupted&&sent.size===Number(multipart)){interrupted=true;throw Error('Network interrupted');}
         assert(!sent.has(name),'a confirmed part must not be uploaded again');
         sent.add(name);
@@ -148,7 +163,7 @@ test('independent edits pass every page of pending files and owners, including h
     source.edit('task/plain0',makeTask('New text before retry',{id:'plain0'}));
     if(count===24)source.edit('attachment/earlier',{id:'earlier',name:'new.txt',mime:'text/plain',content:btoa('Added before retry')});
     await source.sync();await target.sync();
-    assert.equal(sent.size,count+Number(multipart)+Number(count===24));
+    assert.equal(sent.size,Math.ceil(count/20));
     assert.equal(source.sent.size,0);
     assert.equal(target.values.get('task/plain0').title,'New text before retry');
     assert.deepEqual(target.values.get('journal/j:log').attachments,ids);
@@ -161,7 +176,7 @@ test('a link from an older writer survives delayed delivery and a local edit wit
   for(const seen of [false,true]){
     const d=device(1),target=replica(d,seen?1:0),actor=crypto.randomUUID();
     const name='k3-'+actor+'-1.bin',key='task/linked';
-    d.objects.set(name,await cipher.seal(name,[{key,fields:{title:'Linked'},links:[{id:'file',present:true}]}]));
+    await d.publish(name,[{key,fields:{title:'Linked'},links:[{id:'file',present:true}]}]);
     if(seen){
       target.seen.add(name);
       target.values.set(key,makeTask('Linked',{id:'linked',attachments:['file']}));
@@ -170,14 +185,14 @@ test('a link from an older writer survives delayed delivery and a local edit wit
     await assert.rejects(target.sync(),/linked attachment/);
     assert.deepEqual(target.values.get(key).attachments,[]);
     target.edit(key,{...target.values.get(key),notes:'Edited locally'});
-    const descriptor=await uploadFile(d.id,d.transport);
+    const descriptor=await d.seedFile();
     const fileName='k3-'+actor+'-2.bin';
-    d.objects.set(fileName,await cipher.seal(fileName,[{key:'attachment/file',fields:descriptor}]));
+    await d.publish(fileName,[{key:'attachment/file',fields:descriptor}]);
     await target.sync();
     assert.equal(target.values.get(key).notes,'Edited locally');
     assert.deepEqual(target.values.get(key).attachments,['file']);
     const removed='k3-'+actor+'-5.bin';
-    d.objects.set(removed,await cipher.seal(removed,[{key:'attachment/file',fields:null}]));
+    await d.publish(removed,[{key:'attachment/file',fields:null}]);
     await target.sync();
     assert.deepEqual(target.values.get(key).attachments,[]);
   }
@@ -202,18 +217,18 @@ test('a previously checked library repairs stale journal links without forgettin
   assert.deepEqual(hidden.attachments,[]);assert.deepEqual(hidden.history[0].attachments,[]);
   assert.equal(hidden.body,'Latest\n');assert.equal(hidden.history[0].body,'Past\n');
   const name='k3-'+crypto.randomUUID()+'-6.bin';
-  d.objects.set(name,await cipher.seal(name,[{key:'attachment/late',fields:await uploadFile(d.id,d.transport)}]));
+  await d.publish(name,[{key:'attachment/late',fields:await d.seedFile()}]);
   await target.sync();
   assert.deepEqual(target.values.get(key),source);
 });
 
 test('completed stage survives an editor pause and a failed commit without downloading again',async()=>{
   const d=device(16*partBytes+7),target=replica(d),name='k3-'+crypto.randomUUID()+'-1.bin';
-  const descriptor=await uploadFile(d.id,d.transport);
-  d.objects.set(name,await cipher.seal(name,[{key:'attachment/'+d.id,fields:descriptor}]));
+  const descriptor=await d.seedFile();
+  await d.publish(name,[{key:'attachment/'+d.id,fields:descriptor}]);
   await assert.rejects(target.sync({canApply:()=>false}),/paused/);
   assert.equal(d.staged.size,1);assert.equal(d.receipts.size,1);assert(!target.seen.has(name));
-  target.drive.get=async key=>{assert.equal(key,name);return d.objects.get(name);};
+  target.drive.get=async key=>{assert(key.endsWith('.klog'));return d.objects.get(key);};
   await assert.rejects(target.sync({commitRecords:()=>{throw Error('rolled back');}}),/rolled back/);
   assert.equal(d.staged.size,1);assert.equal(d.receipts.size,1);assert(!target.seen.has(name));
   await target.sync();
@@ -224,7 +239,7 @@ test('completed stage survives an editor pause and a failed commit without downl
 test('upgrade retracts an already published unsupported link and scans only once per actor',async()=>{
   const d=device(1),source=replica(d,1),target=replica(d);
   const name='k3-'+crypto.randomUUID()+'-1.bin',key='task/log';
-  d.objects.set(name,await cipher.seal(name,[{key,fields:{title:'Log'},links:[{id:'old',present:true}]}]));
+  await d.publish(name,[{key,fields:{title:'Log'},links:[{id:'old',present:true}]}]);
   source.seen.add(name);source.blocked.add('old');
   source.values.set('attachment/old',{id:'old',name:'old.dat',mime:'application/octet-stream',content:btoa('old')});
   source.values.set(key,makeTask('Log',{id:'log',attachments:['old']}));
@@ -240,10 +255,10 @@ test('upgrade retracts an already published unsupported link and scans only once
 
 test('deleting several originals unlinks each atomically with a single owner scan',async()=>{
   const d=device(1),target=replica(d),actor=crypto.randomUUID();
-  const ids=['one','two','three'],descriptor=await uploadFile(d.id,d.transport);
+  const ids=['one','two','three'],descriptor=await d.seedFile();
   const send=async(clock,change)=>{
     const name='k3-'+actor+'-'+clock+'.bin';
-    d.objects.set(name,await cipher.seal(name,[change]));
+    await d.publish(name,[change]);
   };
   for(const [i,id] of ids.entries())await send(i+1,{key:'attachment/'+id,fields:descriptor});
   await send(4,{key:'task/log',fields:{title:'Log'},links:ids.map(id=>({id,present:true}))});
@@ -312,6 +327,87 @@ test('a legacy unsupported original cannot produce a broken backup',async()=>{
   await assert.rejects(stageBackup(async(cmd,p)=>cmd==='asset'?{...file,content:'YWJj'}:d.call(cmd,p),
     '',[{kind:'attachment',value:file}]),/unsupported file/);
   assert.equal(d.staged.size,0);
+});
+
+test('legacy inline text survives readable and protected v3 backups with its links and bytes',async()=>{
+  const d=device(0),content=Buffer.from('Read again · ಕನ್ನಡ').toString('base64');
+  const original={id:d.id,name:'notes.txt',mime:'application/octet-stream',content};
+  const [{value:file},task,journal]=readBackup(writeBackup([
+    {kind:'attachment',value:original},
+    {kind:'task',value:makeTask('Read',{attachments:[d.id]})},
+    {kind:'journal',value:makeJournal('2026-12-17',{body:'Today',history:[{at:1,body:'Earlier',attachments:[d.id]}]})}
+  ]));
+  const call=async(cmd,p)=>cmd==='asset'?file:d.call(cmd,p);
+  const rows=[{kind:'attachment',value:{id:file.id,name:file.name,mime:file.mime}},task,journal];
+  for(const password of ['','temporary test password']){
+    const backup=await stageBackup(call,password,rows);
+    if(!password){
+      const archive=JSON.parse(Buffer.from(d.staged.get(backup.id)[0],'base64').toString());
+      assert.equal(archive.records[0].value.mime,'text/plain');
+    }
+    const [{value:asset},savedTask,savedJournal]=await readFileBackup(call,backup,password);
+    assert.equal(asset.mime,'text/plain');
+    assert.equal(asset.id,d.id);
+    assert.deepEqual(d.staged.get(asset.draftFile),[content]);
+    assert.deepEqual(savedTask.value.attachments,[asset.id]);
+    assert.deepEqual(savedJournal.value.history[0].attachments,[asset.id]);
+  }
+  assert.deepEqual(file,original);
+});
+
+test('older v3 generic text metadata requires valid content and a matching extension',async()=>{
+  const d=device(0);
+  async function read(mime,content){
+    const row={kind:'attachment',value:{id:d.id,name:'notes.txt',mime,byteLength:Buffer.byteLength(content,'base64')}};
+    const bytes=Buffer.from('{"v":3,"format":"kritado","records":[\n'+JSON.stringify(row)+'\n,"'+content+'"\n]}\n');
+    d.staged.set('archive',[bytes.toString('base64')]);
+    return readFileBackup(d.call,{id:'archive',byteLength:bytes.length});
+  }
+  const generic='application/octet-stream';
+  await assert.rejects(read(generic,'/wA='));
+  await assert.rejects(read('application/pdf','YWJj'));
+  assert.deepEqual([...d.staged.keys()],['archive']);
+  const [{value}]=await read(generic,'YWJj');
+  assert.equal(value.mime,'text/plain');
+  assert.deepEqual(d.staged.get(value.draftFile),['YWJj']);
+});
+
+test('portable restore accounts for native row lengths and rejects malformed records before reading more frames',async()=>{
+  const {restoreSize}=await import('../app/model.js');
+  const row=16*1024*1024,total=256*1024*1024;
+  assert.equal(restoreSize(total-row-4,row),total);
+  assert.throws(()=>restoreSize(total-row-3,row),/restore limit/);
+  assert.throws(()=>restoreSize(0,row+1),/restore limit/);
+  const d=device(0),file={id:d.id,byteLength:partBytes+1};
+  const malformed='{"v":3,"format":"kritado","records":[\n{"kind":"task","value":{"id":"a","title":""}}\n';
+  const frame=Buffer.alloc(partBytes,32);frame.write(malformed);
+  d.staged.set(file.id,[frame.toString('base64')]);
+  await assert.rejects(readFileBackup(d.call,file),/without a title/);
+  assert.equal(d.staged.size,1);
+});
+
+test('full backups reject missing task, journal and revision attachments before publishing',async()=>{
+  const d=device(0),attachments=[d.id];
+  for(const row of [
+    {kind:'task',value:makeTask('Read',{attachments})},
+    {kind:'journal',value:makeJournal('2026-12-17',{body:'Now',attachments})},
+    {kind:'journal',value:makeJournal('2026-12-17',{body:'Now',history:[{at:1,body:'Then',attachments}]})}
+  ]){
+    assert.throws(()=>writeBackup([row]),/missing/);
+    await assert.rejects(stageBackup(d.call,'temporary test password',[row]),/missing/);
+    assert.equal(d.staged.size,0);
+  }
+});
+
+test('a small backup detects edits during the native snapshot and while choosing a destination',async()=>{
+  const task=makeTask('Read'),workspace={task:new Map([[task.id,task]]),attachment:new Map()};
+  const all=async()=>[{kind:'task',value:structuredClone(task)}];
+  const snapshot=await backupSnapshot(all,workspace);
+  assert.equal(snapshot.stream,false);
+  snapshot.verify();
+  workspace.task.set(task.id,{...task,title:'Read again'});
+  assert.throws(snapshot.verify,/workspace changed/);
+  await assert.rejects(backupSnapshot(async()=>{workspace.task.clear();return all();},workspace),/workspace changed/);
 });
 
 test('a paged original exceeds 96 MiB, deduplicates and verifies every frame',async()=>{

@@ -1,5 +1,7 @@
 package app.kritado.planner;
 
+import android.icu.lang.UCharacter;
+import android.icu.lang.UProperty;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.text.Normalizer;
@@ -109,7 +111,7 @@ final class WidgetSource {
             }
             if(text.contains(term))continue;
             if(term.length()<=3)return false;
-            if(words==null)words=text.split("[^\\p{L}\\p{N}]+");
+            if(words==null)words=text.split("[^\\p{L}\\p{M}\\p{N}]+");
             boolean matched=false;
             for(String word:words)if(oneEdit(term,word)){matched=true;break;}
             if(!matched)return false;
@@ -202,11 +204,21 @@ final class WidgetSource {
             if(branch!=null){branch.sort(MANUAL.reversed());pending.addAll(branch);}
         }
     }
-    private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
     private static final java.util.regex.Pattern NUMBER=java.util.regex.Pattern.compile("\\p{N}");
     private static final java.util.regex.Pattern IDENTIFIER=java.util.regex.Pattern.compile("[\\p{L}\\p{M}\\p{N}_-]+");
     static final WidgetSource MISSING=new WidgetSource("","","Choose a list","","",false,"",false,null);
-    private static String normalize(String value){return MARKS.matcher(Normalizer.normalize(value,Normalizer.Form.NFD)).replaceAll("").toLowerCase(Locale.ROOT);}
+    private static String normalize(String value){
+        // Match the app's Diacritic property. Removing every combining mark
+        // also removes vowel signs and merges distinct words and references.
+        String text=Normalizer.normalize(value,Normalizer.Form.NFD);
+        StringBuilder folded=new StringBuilder(text.length());
+        for(int i=0;i<text.length();){
+            int code=text.codePointAt(i);
+            if(!UCharacter.hasBinaryProperty(code,UProperty.DIACRITIC))folded.appendCodePoint(code);
+            i+=Character.charCount(code);
+        }
+        return folded.toString().toLowerCase(Locale.ROOT);
+    }
     private static boolean oneEdit(String a,String b){
         if(Math.abs(a.length()-b.length())>1)return false;
         if(a.length()>b.length()){String smaller=b;b=a;a=smaller;}

@@ -52,10 +52,10 @@ export default async function run(page){
   await first('#task-schedule>summary').click();
   assert.equal(await pick.getAttribute('aria-pressed'),'false');
   assert.equal(await pick.innerText(),'Add to My picks');
-  const notes=first('#task-form [name=notes]');
+  const notes=first('#task-form .rich-input');
   await notes.fill('Keep this');
   await page.keyboard.insertText('x'.repeat(40004));
-  assert.equal(await notes.inputValue(),'Keep this');
+  assert.equal(await notes.innerText(),'Keep this');
   await page.evaluate(()=>window.holdWrite=true);
   await first('#task-form [type=submit]').click();
   await page.waitForFunction(()=>window.finishWrite);
@@ -64,7 +64,7 @@ export default async function run(page){
   assert.ok(await first('#task-form').isVisible());
   await page.evaluate(()=>{window.holdWrite=false;window.finishWrite(true);});
   await first('#task-form:not([inert])').waitFor();
-  assert.equal(await notes.inputValue(),'Keep this');
+  assert.equal(await notes.innerText(),'Keep this');
   await notes.fill('');
   await first('[data-action=start-task-focus]').click();
   assert.equal(await first('#focus-form [name=task]').inputValue(),id);
@@ -80,6 +80,11 @@ export default async function run(page){
   const back=first('#journal-back');
   await back.waitFor();
   assert.match(await back.innerText(),/Back to task/);
+  await page.setViewportSize({width:320,height:720});
+  assert.equal(await back.getAttribute('aria-label'),'Back to task');
+  const options=first('.journal-reader-actions [data-action=journal-entry-menu]');
+  assert.ok(Math.abs((await options.boundingBox()).y-(await back.boundingBox()).y)<6,'Reader options wrapped');
+  await page.setViewportSize({width:390,height:844});
   const tomorrow=await page.evaluate(async()=>{const {shiftDay,dayKey}=await import('./model.js');return shiftDay(dayKey(),1);});
   await page.clock.install({time:await page.evaluate(day=>Date.parse(day+'T01:00'),tomorrow)});
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));

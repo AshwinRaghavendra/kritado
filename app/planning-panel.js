@@ -40,7 +40,7 @@ function briefSections(brief,calendar=false){
   function attentionLabel(task){
     if(current&&isOverdue(task,day,minute))return 'Overdue · '+(task.due===day?clock(day,task.dueTime):showDate(task.due));
     if(task.due===day)return clock(day,task.dueTime)||(current?'Due today':'Due');
-    if(current&&task.checkBack&&task.checkBack<=day)return 'Check back';
+    if(current&&task.checkBack&&task.checkBack<=day)return 'Waiting for reply';
     return 'Missed · '+showDate(task.planned);
   }
   function scheduleLabel(task){
@@ -117,7 +117,9 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
       (!calendar&&home!=='tasks'&&projects()?'<button type="button" class="quiet" data-action="brief-projects" aria-expanded="false">Project updates</button><div class="brief-projects" hidden></div>':'')+
       (home!=='tasks'&&(!calendar||canSave)?'<div class="brief-actions">'+
         (!calendar?'<button type="button" data-action="brief-reflect" data-id="'+escape(day)+'">'+reflect+'</button>':'')+
-        (canSave?'<button type="button" data-action="brief-save" data-layer="'+escape(home)+'" data-id="'+escape(day)+'">Use full brief</button>':'')+'</div>':'');
+        (canSave?'<button type="button" data-action="brief-save" data-layer="'+escape(home)+'" data-id="'+escape(day)+'">Create journal entry from brief</button>'+
+          '<button type="button" class="quiet" data-action="brief-preview" data-layer="'+escape(home)+'" data-id="'+escape(day)+'" aria-expanded="false">Preview entry</button>'+
+          '<div class="brief-preview" hidden></div>':'')+'</div>':'');
   }
   function briefHtml(day,scope,layer){return content(brief(day,scope,layer),true);}
   function more(day,button){
@@ -196,17 +198,19 @@ export function createPlanningPanel({tasks,lists,calendarWeekStart,preferences,d
     $('planning-status').textContent=message+' ';
     if(undo){const b=document.createElement('button');b.type='button';b.className='quiet';b.dataset.action='planner-undo';b.textContent='Undo';$('planning-status').append(b);}
   }
-  function open(scope){
+  function open(scope,minutes=null){
     undo=null;limits.clear();expanded.clear();
     const showTasks=preferences().home!=='journal';
     const options=showTasks?[['all','All lists'],['inbox','Inbox'],...lists().map(l=>[l.id,l.name])]:[];
     dialog(sheetHeader('Daily brief',showDate(now()))+
-      '<div class="planning-panel">'+(showTasks?'<div class="planning-summary"><div id="planning-progress"></div>'+
-      '<button type="button" class="quiet" data-action="focus">'+(preferences().focus?'View timer':'Focus')+'</button></div>':'')+
-      (showTasks?'<details id="planning-tools"><summary>Plan the rest of your day</summary>'+
+      '<div class="planning-panel"><div class="planning-summary">'+
+      (showTasks?'<div id="planning-progress"></div><button type="button" class="quiet" data-action="focus">'+(preferences().focus?'View timer':'Focus')+'</button>':'')+
+      '<button type="button" class="quiet" data-action="activity">Activity</button></div>'+
+      (showTasks?'<details id="planning-tools"'+(minutes===null?'':' open')+'><summary>Plan the rest of your day</summary>'+
+      '<p class="hint">Picking a task adds it to Today and keeps its original plan date.</p>'+
       '<div class="form-grid"><label>List<select id="planning-scope">'+options.map(([id,name])=>
         '<option value="'+escape(id)+'"'+(id===scope?' selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>'+
-      '<label>Minutes available<input type="number" id="planning-minutes" min="1" max="1440" placeholder="Any"></label></div>'+
+      '<label>Minutes available<input type="number" id="planning-minutes" min="1" max="1440" placeholder="Any" value="'+(minutes||'')+'"></label></div>'+
       '<label class="check-label" hidden><input type="checkbox" id="planning-unknown"> Include tasks without estimates</label>'+
       '<div id="planning-status" role="status"></div><div id="planning-facts"></div></details>':'<div id="planning-facts" hidden></div>')+
       '<div id="brief-content"></div></div>');

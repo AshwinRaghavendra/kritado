@@ -16,14 +16,12 @@ export default async function run(page){
   await page.goto(new URL('./sample.html#weekend-project',page.url()).href);
   const tap=selector=>page.locator(selector).first().click();
   const requests=()=>page.evaluate(()=>window.pinRequests);
-  await tap('#day-actions summary');
   await tap('[data-action=widget]:visible');
   await page.waitForFunction(()=>window.pinRequests?.length);
   assert.deepEqual(await requests(),[{kind:'agenda',source:'list/projects'}]);
 
   await tap('[data-action=journal-open]:visible');
   await tap('.journal-timeline-entry');
-  await tap('[data-action=journal-entry-menu]:visible');
   await tap('[data-action=journal-sticky]:visible');
   const pin=page.locator('[data-action=journal-pin]');
   const entry=await pin.getAttribute('data-id');

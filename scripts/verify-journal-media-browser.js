@@ -12,6 +12,7 @@ export default async function run(page){
     if(command!=='pdfPage')return next();
     (window.testPdfPages??=[]).push(data.page);
     if(data.session)(window.viewSessions??=[]).push(data.session);
+    if(data.session&&window.failPreview){window.failPreview=false;return null;}
     const canvas=document.createElement('canvas');
     canvas.width=120;canvas.height=180;
     return {pages:2,image:canvas.toDataURL('image/jpeg').split(',')[1]};
@@ -41,11 +42,14 @@ export default async function run(page){
   else await page.getByRole('button',{name:'Journal',exact:true}).click();
   await page.locator('.nav-add[data-action=start-writing]:visible').click();
   const master=page.locator('.journal-text');
-  await master.fill('Before the walk.\nAfter the walk.');
-  await master.evaluate(el=>el.setSelectionRange(17,17));
+  const editor=page.locator('.journal-writing-field .rich-input');
+  await editor.fill('Before the walk.\nAfter the walk.');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Home');
   await page.getByRole('button',{name:'Insert',exact:true}).click();
   await page.getByRole('button',{name:'Choose file',exact:true}).click();
-  const fields=page.locator('.journal-segment');
+  const fields=page.locator('.journal-segments .rich-input');
   await fields.first().waitFor();
   assert.equal(await fields.count(),2);
   for(const field of [master,...await fields.all()]){
@@ -54,6 +58,7 @@ export default async function run(page){
     assert.equal(await field.getAttribute('enterkeyhint'),'enter');
   }
   // Inserting a file should not leave us with separate per-paragraph limits.
+  await fields.last().focus();
   assert.equal(await fields.last().evaluate(field=>{
     const paste=new Event('paste',{bubbles:true,cancelable:true});
     Object.defineProperty(paste,'clipboardData',{value:{getData:()=> 'x'.repeat(39990)}});
@@ -61,51 +66,59 @@ export default async function run(page){
     return paste.defaultPrevented;
   }),true);
   assert.match(await master.inputValue(),/After the walk/);
+  // One paragraph activating formatting cannot reinterpret another, and
+  // subsequent typing on either side of a file must retain both edits.
+  await fields.last().fill('2*3*4 and C++ and C++');
+  await fields.first().selectText();
+  await page.keyboard.press('Control+b');
+  await fields.last().press('Control+End');
+  await page.keyboard.type('!');
+  assert.match(await master.inputValue(),/\*\*Before the walk\.\*\*/);
+  assert.equal(await fields.last().innerText(),'2*3*4 and C++ and C++!');
+  await fields.first().press('Control+Home');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.getByRole('button',{name:'Move to cursor',exact:true}).click();
+  assert.match(await master.inputValue(),/^\*\*Be\*\*\n\[\[file:[^\n]+\]\]\n\*\*fore the walk\.\*\*/);
+  assert.equal(await fields.last().locator('strong').first().innerText(),'fore the walk.');
+  assert.match(await fields.last().innerText(),/2\*3\*4 and C\+\+ and C\+\+!/);
+  await fields.first().fill('Before the walk.');
   await fields.last().fill('A long sentence that wraps at different widths. '.repeat(25));
-  // Simulate a WebView without native autosizing after a delayed font load.
-  assert.ok(await fields.last().evaluate(field=>{
-    const supports=CSS.supports,style=field.style.cssText;
-    try{
-      CSS.supports=(...args)=>args[0]!=='field-sizing'&&supports.call(CSS,...args);
-      field.style.fieldSizing='fixed';
-      field.style.height='1px';
-      if(field.scrollHeight<=field.clientHeight+2)return false;
-      document.fonts.dispatchEvent(new Event('loadingdone'));
-      return field.scrollHeight<=field.clientHeight+2;
-    }finally{
-      CSS.supports=supports;
-      field.style.cssText=style;
-    }
-  }),'Delayed fonts must not clip a paragraph beside an attachment');
+  // Visual paragraphs reflow naturally even when fonts finish loading late.
+  await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
   for(const width of [700,320,390]){
     await page.setViewportSize({width,height:844});
     await page.waitForFunction(()=>{
-      const field=document.querySelector('.journal-segment:last-child');
+      const field=document.querySelector('.journal-segments .rich-input:last-child');
       return field&&field.scrollHeight<=field.clientHeight+2;
     });
   }
-  await fields.last().fill('\nI took the long way home.');
+  await fields.last().fill('I took the long way home.');
   await fields.last().selectText();
-  await page.locator('#journal-writing-actions>summary').click();
-  await page.locator('.journal-editor-tools summary').click();
-  await page.locator('[data-action=journal-format][data-style=heading]').click();
+  await page.locator('[data-rich=heading]').click();
   assert.equal(await fields.count(),2);
   assert.match(await master.inputValue(),/\n\[\[file:[^\n]+\]\]\n## I took the long way home\./);
-  await page.locator('#journal-writing-actions>summary').click();
   await page.locator('[data-action=journal-template]:visible').click();
   await page.locator('[data-action=journal-use-template]:visible').first().click();
   await page.locator('#insert-journal-template').click();
-  await page.waitForFunction(()=>document.activeElement.matches('.journal-segment:last-child'));
-  assert.ok((await fields.last().inputValue()).length>40);
+  await page.waitForFunction(()=>document.activeElement.matches('.journal-segments .rich-input:last-child'));
+  assert.ok((await fields.last().innerText()).length>40);
   await fields.last().fill('\nI took the long way home.');
   await page.locator('[data-action=journal-save]:visible').click();
   const file=page.locator('.journal-reading [data-action=journal-file]');
+  await page.evaluate(()=>{window.failPreview=true;});
   await file.click();
+  await sheet.getByRole('button',{name:'Retry preview'}).click();
   const status=sheet.locator('.reader-status');
   await page.waitForFunction(()=>document.querySelector('.reader-status')?.textContent==='Page 1 of 2');
   await sheet.getByRole('button',{name:'Next page'}).click();
   await page.waitForFunction(()=>document.querySelector('.reader-status')?.textContent==='Page 2 of 2');
   assert.ok(await sheet.getByRole('button',{name:'Next page'}).isDisabled());
+  assert.ok(await sheet.getByRole('button',{name:'Next page'}).evaluate(b=>b===document.activeElement));
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(()=>document.querySelector('.reader-status')?.textContent==='Page 1 of 2');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(()=>document.querySelector('.reader-status')?.textContent==='Page 2 of 2');
   await sheet.getByRole('button',{name:'Zoom in'}).click();
   await sheet.getByRole('button',{name:'Fit page'}).waitFor();
   for(const width of [320,390,1024]){
@@ -150,7 +163,7 @@ export default async function run(page){
   if(await discard.isVisible())await discard.click();
   assert.ok(!(await page.locator('.journal-reading').innerText()).includes('An unsaved change'));
   await page.locator('#journal-back').click();
-  await page.locator('.journal-tools summary').click();
+  await page.locator('#journal-filter-menu summary').click();
   await page.locator('[data-action=journal-gallery]').click();
   assert.equal(await page.locator('.journal-gallery-tile').count(),1);
   assert.ok(await page.locator('.journal-views [data-id=timeline][aria-pressed=true]').isVisible());

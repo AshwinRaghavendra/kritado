@@ -34,6 +34,7 @@ export async function native(command,data={}){
     case 'writeDrafts':drafts=data.drafts;return true;
     case 'missedReminders':case 'sharedInbox':case 'dismissMissed':return [];
     case 'googleDriveCapability':return false;
+    case 'storageUpgrade':return {needed:false};
     case 'ready':return sample.sampleLaunch?.(tour)??tour.launch??null;
     case 'appearance':case 'oneDriveRead':case 'syncLinkInfo':case 'readableBackupRead':return null;
     case 'handleBack':case 'showKeyboard':return false;

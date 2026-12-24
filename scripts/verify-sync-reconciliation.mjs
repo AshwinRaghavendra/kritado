@@ -1,15 +1,17 @@
 import test from 'node:test';
+import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {workspace,client,pair,reconnect} from './fixtures/sync-peers.mjs';
+import {packedSession,workspace,client,pair,reconnect} from './fixtures/sync-peers.mjs';
 const {compactSync,pruneDeletedShadows,decodeBatch}=await import('../app/sync.js');
 const {dayKey,makeJournal,makeTask,readBackup,writeBackup}=await import('../app/model.js');
-const {graphDrive,openCloud}=await import('../app/onedrive.js');
+const {graphDrive,openFastCloud}=await import('../app/onedrive.js');
+const openCloud=(drive,bound)=>openFastCloud(drive,bound,false,()=>true);
 const {withJournalBody}=await import('../app/journal.js');
 
 // Keep the encrypted batch pending across missing or replaced markers, a
 // folder switch, and binding changes between attempts or after a Graph PUT.
 for(const fault of ['missing','replacement','folder','refresh','network','after'])test('Pending batch survives OneDrive fault '+fault,async()=>{
-  const marker='kritado-workspace-v2.bin',objects=new Map();
+  const marker='kritado-workspace-v3.bin',objects=new Map();
   let folder='folder',attempts=0,armed=false;
   async function request(command,{url,method,body}){
     if(command==='oneDriveSignIn'){
@@ -42,12 +44,145 @@ for(const fault of ['missing','replacement','folder','refresh','network','after'
   await assert.rejects(peer.sync(),error=>error.bindingChanged===true);
   assert(peer.pending);assert.equal(peer.values.get('task/one').title,'One');
   assert.equal(attempts,['refresh','network','after'].includes(fault)?1:0);
-  assert.equal([...objects.keys()].filter(k=>k.startsWith('k3-')).length,1+Number(fault==='after'));
+  assert.equal([...objects.keys()].filter(k=>/[.]k(pack|log)$/.test(k)).length,1+Number(fault==='after'));
   if(fault==='after')await assert.rejects(openCloud(drive()),/marker is missing/);
   folder='folder';objects.set(marker,original);
   await assert.rejects(peer.sync(),error=>error.bindingChanged===true);
   await peer.sync(await openCloud(drive(),session.bound));
   assert(!peer.pending);assert.equal(objects.size,3);
+});
+
+test('Relist a delta replaced by compaction and stop incomplete first-link reviews',async()=>{
+  const cloud=await workspace(),name=await cloud.send(1,[{key:'task/a',fields:{title:'Original'}}]);
+  const delta=cloud.physical(name),snapshot=await packedSession(cloud).drive.prepare(await cloud.batches(),[],true);
+  let listings=0;
+  const drive={...cloud.drive,async *pages(){yield [++listings<3?delta:snapshot.name];},create:assert.fail};
+  cloud.files.delete(delta);cloud.files.set(snapshot.name,snapshot.body);
+  const joining=client({...cloud,drive});
+  joining.edit('task/a',makeTask('Edited locally',{id:'a'}));
+  await assert.rejects(joining.sync(),/changed while connecting/);
+  assert.equal(joining.seen.size,0);assert.equal(joining.pending,'');
+  assert.equal(joining.values.get('task/a').title,'Edited locally');
+  const empty=client({...cloud,drive});await empty.sync();
+  assert.equal(listings,3);assert.equal(empty.values.get('task/a').title,'Original');
+});
+
+test('OneDrive packs retain verified blobs, resume interrupted receipts and respect throttling',async()=>{
+  const files=new Map(),sent=new Set(),requests=[],marker='kritado-workspace-v3.bin';
+  let throttle=true,throttleManifest=true;
+  const request=async(_,d)=>{
+    const json=data=>({status:200,body:JSON.stringify(data)});
+    if(d.url.includes('select=id,parentReference'))return json({id:'folder',parentReference:{driveId:'drive'},cTag:'n'+files.size});
+    if(d.url.includes('/children?'))return json({value:[...files.keys()].map(name=>({name}))});
+    const name=d.url.match(/approot:\/([^:]+):\/content/)[1];
+    if(d.method==='GET')return files.has(name)?{status:200,body:files.get(name)}:{status:404};
+    if(name!==marker){
+      requests.push(name);
+      if(throttle&&name.endsWith('.kblob'))return {status:429,retryAfter:'39'};
+      if(!throttle&&throttleManifest&&/[.]k(pack|log)$/.test(name))return {status:429,retryAfter:'17'};
+    }
+    if(files.has(name))return {status:409};
+    files.set(name,d.body);return json({});
+  };
+  const connect=bound=>openCloud(graphDrive('test',{access_token:'fixture',expires_in:3600},()=>{},request),bound);
+  let session=await connect();
+  const source=client(session),ids=Array.from({length:12},(_,i)=>'file'+i);
+  for(const id of ids)source.edit('attachment/'+id,{id,name:id+'.txt',mime:'text/plain',content:btoa('Note '+id)});
+  source.edit('task/owner',makeTask('Attached',{id:'owner',attachments:ids}));
+  let interrupt=true;
+  const call=(cmd,d)=>{
+    if(cmd==='syncChunk'){
+      if(d.body)sent.add(d.name);
+      return sent.has(d.name)?'sent':'';
+    }
+    if(cmd==='commit'&&d.syncTxn.seen&&interrupt&&!throttleManifest){
+      interrupt=false;
+      source.edit('task/new',makeTask('Concurrent edit',{id:'new'}));
+    }
+    return source.call(cmd,d);
+  };
+  await assert.rejects(source.sync({call}),error=>error.retryAfter===39);
+  assert.equal(requests.length,1);assert.equal(sent.size,0);
+  assert(requests[0].endsWith('.kblob'));
+  throttle=false;
+  await assert.rejects(source.sync({call}),error=>error.retryAfter===17);
+  const retry=JSON.parse(source.pending);
+  assert.equal(requests.length,3);assert.equal(sent.size,1);
+  assert.equal(retry.name,requests.at(-1));
+  assert.equal(source.seen.size,0);
+  throttleManifest=false;
+  await assert.rejects(source.sync({call}),/stale revision/);
+  assert.deepEqual(JSON.parse(source.pending),retry);
+  session=await connect(session.bound);
+  await source.sync({...session,call});
+  assert.equal(requests.filter(n=>n.endsWith('.kblob')).length,2);
+  const count=requests.length;await source.sync({...session,call});assert.equal(requests.length,count);
+  const reader=client(await connect());await reader.sync();
+  assert.deepEqual(reader.values.get('task/owner').attachments,ids);
+  assert.equal(reader.values.get('task/new').title,'Concurrent edit');
+  for(const id of ids)assert.equal(reader.values.get('attachment/'+id).content,btoa('Note '+id));
+});
+
+test('A failed second blob download resumes from the verified first ten frames',async()=>{
+  const cloud=await workspace(),writer=client(cloud),reader=client(cloud);
+  const content=Buffer.concat([Buffer.from('%PDF-1.4\n'),randomBytes(4*1024*1024),Buffer.from('\n%%EOF')]).toString('base64');
+  writer.edit('attachment/long',{id:'long',name:'long.pdf',mime:'application/pdf',content});
+  await writer.sync();
+  const checkpoints=new Map(),gets=[];
+  const call=(cmd,d)=>{
+    if(cmd!=='syncChunk')return reader.call(cmd,d);
+    if(d.body)checkpoints.set(d.name,d.body);
+    return checkpoints.get(d.name);
+  };
+  const drive={...cloud.drive,parallel:4,createGroup:assert.fail,async get(name){
+    if(name.endsWith('.kblob')&&gets.push(name)===2)throw Error('Interrupted');
+    return cloud.drive.get(name);
+  }};
+  await assert.rejects(reader.sync({drive,call}),/Interrupted/);
+  assert.equal(reader.seen.size,0);
+  assert.equal(checkpoints.size,10);
+  await reader.sync({drive,call});
+  assert.equal(gets.length,3);assert.equal(gets[2],gets[1]);
+  assert.equal(reader.values.get('attachment/long').content,content);
+});
+
+test('Parallel OneDrive retries renew once and cannot cross a changed workspace',async()=>{
+  const epoch=crypto.randomUUID();
+  const items=['a','b','c'].map(letter=>'p-'+epoch+'-'+letter.repeat(64)+'.kblob');
+  for(const during of ['refresh','postcheck']){
+    let marker='original',refreshes=0,writes=0;
+    const drive=graphDrive('',{brokerAccount:'fixture',access_token:'first',expires_in:3600},()=>{},async(cmd,d)=>{
+      if(cmd==='oneDriveSignIn'){
+        refreshes++;marker='replaced';return {access_token:'second',expires_in:3600};
+      }
+      if(d.method==='GET')return {status:200,body:d.url.includes('approot?')?
+        JSON.stringify({id:'folder',parentReference:{driveId:'drive'}}):marker};
+      writes++;
+      if(during==='refresh')return {status:401};
+      marker='replaced';return {status:201};
+    });
+    drive.usePacks?.();await drive.identity();drive.bindGeneration(epoch,marker);
+    const results=await Promise.allSettled(items.map(name=>drive.create(name,'fixture')));
+    assert(results.every(r=>r.status==='rejected'&&r.reason.bindingChanged));
+    assert.equal(writes,items.length);
+    assert.equal(refreshes,Number(during==='refresh'));
+  }
+});
+
+test('Waiting files and historical links leave room for 20 ready records per upload',async()=>{
+  const cloud=await workspace(),source=client(cloud);
+  for(let i=0;i<58;i++)source.edit('attachment/f'+i,{id:'f'+i,name:'f.txt',mime:'text/plain',content:btoa('sample '+i)});
+  for(let i=0;i<18;i++)source.edit('journal/j:'+i,makeJournal('2026-12-12',
+    {id:'j:'+i,body:'Now',history:[{at:1,body:'Before',attachments:['f57']}]}));
+  for(let i=0;i<400;i++)source.edit('task/t'+i,makeTask('Ready',{id:'t'+i}));
+  await source.sync();
+  const sizes=(await cloud.batches()).map(([,rows])=>rows.filter(row=>row.key.startsWith('task/')).length).filter(Boolean);
+  assert.deepEqual(sizes,Array(20).fill(20));
+  const [first,second]=cloud.files.keys();
+  assert.ok(first.endsWith('.kpack')&&second.endsWith('.kblob'));
+  const fresh=client(cloud);await fresh.sync();
+  assert.equal(fresh.values.size,476);
+  assert.deepEqual(fresh.values.get('journal/j:0').history[0].attachments,['f57']);
 });
 
 // Immutable batches are fetched once on a normal first link, whether the
@@ -68,10 +203,13 @@ test('First link downloads immutable batches once',async()=>{
       joining.edit(key,mode==='matching'?row:{...row,title:'Changed'});
     }
     if(mode==='conflicting')await assert.rejects(joining.sync(),e=>e.needsDecision);
-    reads=0;await joining.sync({resolveConflicts:()=>{assert.equal(mode,'conflicting');return 'cloud';}});
+    reads=0;await joining.sync({resolveConflicts:info=>{
+      if(info.localOnly){assert.equal(mode,'unrelated');return 'local';}
+      assert.equal(mode,'conflicting');return 'cloud';
+    }});
     assert.equal(reads,100,mode);assert.equal(joining.values.get('task/item1').title,'item1');
     reads=0;await joining.sync();assert.equal(reads,0);
-    for(const name of cloud.files.keys())if(name.startsWith('k3-'+joining.actor+'-'))cloud.files.delete(name);
+    for(const name of cloud.files.keys())if(name.includes(joining.actor))cloud.files.delete(name);
   }
 });
 
@@ -164,7 +302,7 @@ test('Relinking keeps local and cloud choices distinct',async()=>{
   await assert.rejects(orphan.sync(),/resolve differences/);
   await orphan.sync({resolveConflicts:stats=>{assert.equal(stats.deleted,1);return 'cloud';}});
   assert(!orphan.values.has(key));
-  await compactSync({...cloud,call:original.call},Infinity,true);
+  await compactSync({...packedSession(cloud),call:original.call},true);
   const clean=client(cloud);await clean.sync();
   assert(!clean.values.has(key));
   const revive=client(cloud,new Map(fresh.values));

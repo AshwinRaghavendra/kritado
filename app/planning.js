@@ -1,6 +1,37 @@
 import {completionDay} from './record-time.js';
-import {shiftDay} from './model.js';
+import {repeatForecast,shiftDay} from './model.js';
 import {tasksForDay} from './agenda.js';
+import {creationDay} from './activity.js';
+
+// Count scheduled occurrences through the review date. Completion-based
+// repeats have no later obligation until their current task is completed.
+export function habitProgress(rows,first,through){
+  const habits=new Map(), scheduled=[], active=new Map();
+  if(first>through)return habits;
+  for(const t of rows){
+    if(!t.habit||t.deleted||t.skipped)continue;
+    const id=t.series||t.id, schedule=t.occurrenceSchedule||t;
+    const completed=t.completed?completionDay(t):'';
+    const date=schedule.due||schedule.planned||schedule.reminder?.slice(0,10)||t.seed||completed||creationDay(t);
+    if(!habits.has(id))habits.set(id,{name:t.title,dates:new Set(),done:new Set()});
+    const habit=habits.get(id);
+    if(!t.completed){
+      habit.name=t.title;
+      if(t.repeat!=='none'&&t.repeatFrom!=='completion'&&!t.repeatPaused){
+        scheduled.push({...t,seed:t.seed||date});
+        active.set(t.id,habit);
+      }
+    }
+    if(date<first||date>through)continue;
+    habit.dates.add(date);
+    if(completed&&completed<=through)habit.done.add(date);
+  }
+  for(const [date,previews] of repeatForecast(scheduled,first,through,first)){
+    for(const t of previews)active.get(t.id).dates.add(date);
+  }
+  for(const [id,habit] of habits)if(!habit.dates.size)habits.delete(id);
+  return habits;
+}
 
 const byDeadline = (a,b) => a.due.localeCompare(b.due) ||
   (a.dueTime||'24:00').localeCompare(b.dueTime||'24:00') || a.id.localeCompare(b.id);

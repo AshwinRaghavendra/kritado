@@ -3,22 +3,91 @@ import {mediaParts} from './journal-media.js';
 import {recordedAt} from './record-time.js';
 
 import {escape as journalEscape} from './ui.js';
+import {emoticons} from './emoticons.js';
 export {journalEscape};
 
-function inline(text) {
-  const tokens=/\\[\\*_>#.-]|\*\*[^*\n]+\*\*|\*[^*\n]+\*/g;
-  let output='', start=0;
-  for(const {0:match,index} of text.matchAll(tokens)){
-    output+=journalEscape(text.slice(start,index));
-    if(match.startsWith('\\'))output+=journalEscape(match.slice(1));
-    else if(match.startsWith('**'))output+='<strong>'+journalEscape(match.slice(2,-2))+'</strong>';
-    else output+='<em>'+journalEscape(match.slice(1,-1))+'</em>';
-    start=index+match.length;
+const marks={'**':'strong','*':'em','++':'u','~~':'s'};
+export function webAddress(text){
+  if(!/^https:\/\/[^\s<>"\\]+$/i.test(text)||text.length>2048)return '';
+  try{
+    const url=new URL(text),href=url.href.replaceAll('(','%28').replaceAll(')','%29');
+    return url.username||url.password||href.length>2048?'':href;
   }
-  return output+journalEscape(text.slice(start));
+  catch{return '';}
+}
+
+// Only build fixed elements. A literal or incomplete markup delimiter stays text.
+function inline(text,mode='read',links=true) {
+  const plain=mode==='plain'||mode==='copy', escape=plain?value=>value:journalEscape;
+  const pieces=[],stack=[];
+  const tokens=/\\[\\*>#.\-+~[\]]|\[((?:\\.|[^\\[\]\n]){1,4096})\]\((https?:\/\/[^\s()]{1,2048})\)|\*{1,3}|\+\+|~~/gi;
+  let start=0;
+  for(const {0:match,index,1:label,2:url} of text.matchAll(tokens)){
+    pieces.push(escape(text.slice(start,index)));
+    start=index+match.length;
+    if(match.startsWith('\\')){pieces.push(escape(match.slice(1)));continue;}
+    if(label){
+      const href=links&&webAddress(url);
+      if(!href){pieces.push(escape(match));continue;}
+      const title=inline(label,mode,false);
+      if(plain)pieces.push(mode==='copy'&&title!==href?title+' ('+href+')':title);
+      else pieces.push('<a href="'+escape(href)+'" rel="noopener noreferrer">'+title+'</a>');
+      continue;
+    }
+    const flags=match==='***'?(stack.at(-1)?.flag==='**'?['**','*']:stack.at(-1)?.flag==='*'?['*','**']:['**','*']):[match];
+    for(const flag of flags){
+      const open=stack.at(-1);
+      if(open?.flag===flag){
+        stack.pop();
+        pieces[open.pos]=plain?'':'<'+marks[flag]+'>';
+        if(!plain)pieces.push('</'+marks[flag]+'>');
+      }else{
+        stack.push({flag,pos:pieces.length});
+        pieces.push(flag);
+      }
+    }
+  }
+  return pieces.join('')+escape(text.slice(start));
+}
+
+export function plainText(body){
+  return body.split('\n').map(line=>inline(line.replace(/^(?:#{1,3}|[-+*]|\d+\.|>)\s+/,''),'plain')).join('\n');
+}
+// A plain-text copy still needs list structure and link destinations.
+export function textCopy(body){
+  return body.split('\n').map(line=>inline(line.replace(/^#{1,3}\s+/,''),'copy')).join('\n');
+}
+export function displayText(body='',formatted=false){
+  return emoticons(formatted?plainText(body):body);
+}
+
+function listStart(marker){
+  const start=parseInt(marker,10);
+  return start>1&&start<=2147483647?' start="'+start+'"':'';
+}
+
+// One editable block per authored line, including deliberate empty lines.
+export function editableBody(body,formatted){
+  if(!body)return '';
+  let list='',result='';
+  for(const line of body.split(/\r\n?|\n/)){
+    const prefix=formatted&&/^(#{1,3}|[-+*]|\d+\.|>)\s+/.exec(line);
+    const marker=prefix?.[1]||'';
+    const tag=marker.startsWith('#')?'h'+(marker.length+1):marker==='>'?'blockquote':marker?'li':'div';
+    const next=tag==='li'?(/\d/.test(marker)?'ol':'ul'):'';
+    if(list!==next){
+      if(list)result+='</'+list+'>';
+      if(next)result+='<'+next+(next==='ol'?listStart(marker):'')+'>';
+      list=next;
+    }
+    const html=formatted?inline(line.slice(prefix?prefix[0].length:0),'edit'):journalEscape(line);
+    result+='<'+tag+'>'+(html||'<br>')+'</'+tag+'>';
+  }
+  return result+(list?'</'+list+'>':'');
 }
 
 export function journalBodyHtml(body,formatted) {
+  body=emoticons(body);
   if(!formatted){
     const text=body.replace(/\r\n?/g,'\n'), paragraphs=[];
     let start=0;
@@ -33,11 +102,11 @@ export function journalBodyHtml(body,formatted) {
     return paragraphs.map(part=>'<p class="journal-literal">'+journalEscape(part)+'</p>').join('');
   }
   const output=[];
-  let type='', lines=[];
+  let type='',start='',lines=[];
   function flush() {
     if(!lines.length)return;
-    if(type==='ul'||type==='ol')output.push('<'+type+'>'+lines.map(line=>'<li>'+inline(line)+'</li>').join('')+'</'+type+'>');
-    else output.push('<'+type+'>'+lines.map(inline).join('<br>')+'</'+type+'>');
+    if(type==='ul'||type==='ol')output.push('<'+type+start+'>'+lines.map(line=>'<li>'+inline(line)+'</li>').join('')+'</'+type+'>');
+    else output.push('<'+type+'>'+lines.map(line=>inline(line)).join('<br>')+'</'+type+'>');
     lines=[];
   }
   for(const line of body.split(/\r\n?|\n/)){
@@ -53,6 +122,7 @@ export function journalBodyHtml(body,formatted) {
     }
     const next=bullet?(/\d/.test(bullet[1])?'ol':'ul'):quote?'blockquote':'p';
     if(next!==type)flush();
+    if(!lines.length)start=next==='ol'?listStart(bullet[1]):'';
     type=next;
     lines.push(bullet?.[2]??quote?.[1]??line);
   }
@@ -70,7 +140,7 @@ export function journalDetailsText(entry,attachmentName) {
 
 function* articleParts(entry,label,attachmentName,photoSource) {
   const details=journalDetailsText(entry,attachmentName);
-  yield '<article><h1>'+journalEscape(entry.title||label)+'</h1><p class="journal-meta">'+journalEscape(entry.day)+'</p>';
+  yield '<article><h1>'+journalEscape(emoticons(entry.title||label))+'</h1><p class="journal-meta">'+journalEscape(entry.day)+'</p>';
   if(details.length)yield '<p class="journal-meta">'+details.map(journalEscape).join(' · ')+'</p>';
   const placed=new Set();
   for(const part of mediaParts(entry.body,entry.attachments)){

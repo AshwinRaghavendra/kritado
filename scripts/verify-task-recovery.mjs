@@ -18,6 +18,9 @@ test('reused search text follows list renames, task edits and exact references',
   assert.equal(match('INV-5423')(task,'Work'),false);
   assert.ok(match('INV-5423')({...task,title:'Call about INV-5423'},'Work'));
   assert.ok(match('INV-54230')(task,'Work'));
+  const multilingual=makeTask('Café कि1 ಕಿ1 కి1');
+  assert.ok(match('cafe कि1 ಕಿ1 కి1')(multilingual));
+  for(const query of ['कु1','ಕು1','కు1'])assert.equal(match(query)(multilingual),false);
 });
 
 test('task drafts keep independent changes and preserve overlapping edits across restart',()=>{

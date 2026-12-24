@@ -11,6 +11,7 @@ export default async page=>{
   const saved=async()=>await page.evaluate(async names=>(await (await import('./native.js')).native('load'))
     .filter(row=>row.kind==='journal'&&names.includes(row.value.title)).map(row=>row.value).sort((a,b)=>a.title.localeCompare(b.title)),names);
   const shortcut=page.locator('#journal-books-shortcut');
+  const editor=page.locator('.journal-card .rich-input:visible');
   const createBook=async name=>{
     await action('create').click();await page.locator('#book-name').fill(name);
     await page.locator('#book-name-form button[type=submit]').click();
@@ -56,7 +57,7 @@ export default async page=>{
     await page.getByRole('button',{name:'Journal',exact:true}).click();
     for(const [name,text] of verses){
       await page.locator('.journal-toolbar [data-action=start-writing]:visible').click();
-      await page.locator('.journal-title-field:visible').fill(name);await page.locator('.journal-text:visible').fill(text);
+      await page.locator('.journal-title-field:visible').fill(name);await editor.fill(text);
       await page.locator('[data-action=journal-save]:visible').click();await page.locator('[data-action=journal-edit]:visible').waitFor();
       await back();
     }
@@ -90,7 +91,7 @@ export default async page=>{
     await chapter('Saraswati').click();await page.locator('[data-action=journal-edit]:visible').click();
     if(!await page.locator('.journal-book-notice:visible').count())throw Error('Missing notice that edits update all books.');
     const edit=saraswati.body+'\n\nಓಂ ಶಾಂತಿಃ ॥';
-    await page.locator('.journal-text:visible').fill(edit);
+    await editor.fill(edit);
     await page.locator('[data-action=journal-save]:visible').click();await page.locator('[data-action=journal-edit]:visible').waitFor();
     const nav=page.locator('.book-reading-nav');
     if(!(await nav.innerText()).includes('1 of 2'))throw Error('Editing lost the current chapter position.');
@@ -106,6 +107,7 @@ export default async page=>{
     await back();
     const edited=await saved();
     await action('arrange').click();await action('remove').and(page.locator('[data-id="'+saraswati.id+'"]')).click();
+    await page.locator('#book-pages [data-book-action=remove]:focus').waitFor();
     await action('arrange').click();
     await checkIds([shanti.id,ganapati.id]);
     await openBook(second);await checkIds([saraswati.id,ganapati.id]);
@@ -140,7 +142,7 @@ export default async page=>{
     await action('write').click();
     names.push('Quiet chapter');
     await page.locator('.journal-title-field:visible').fill('Quiet chapter');
-    await page.locator('.journal-text:visible').fill('Keep this entry in Books.');
+    await editor.fill('Keep this entry in Books.');
     await page.locator('[data-action=journal-cancel]:visible').click();
     await page.locator('#journal-leave-draft').click();
     if((await saved()).some(e=>e.title==='Quiet chapter'))throw Error('Pausing published an unfinished chapter.');
@@ -148,8 +150,7 @@ export default async page=>{
     const draft=page.locator('#sheet li').filter({hasText:'Quiet chapter'});
     if(!/Reading notes · .*\d+:\d+/.test(await draft.innerText()))throw Error('The chapter draft needs a book and time.');
     await draft.locator('[data-action=open-draft]').click();
-    if(await page.locator('.journal-text:visible').inputValue()!=='Keep this entry in Books.')throw Error('Paused chapter lost its body.');
-    await page.locator('#journal-writing-actions>summary').click();
+    if(await editor.innerText()!=='Keep this entry in Books.')throw Error('Paused chapter lost its body.');
     await page.locator('[data-action=journal-link-task]:visible').click();
     await page.locator('#journal-link-form').filter({hasText:'won’t link back'}).waitFor();
     await page.locator('#sheet [data-action=close]').click();
@@ -229,6 +230,27 @@ export default async page=>{
       throw Error('Import did not open the book alongside its pages.');
     const bounds=await Promise.all([shelf,list,reader].map(node=>node.boundingBox()));
     if(bounds.some((b,i)=>i&&b.x<bounds[i-1].x+bounds[i-1].width))throw Error('Book panes overlap.');
+    for(const [id,element] of [['rail',page.locator('#rail')],['shelf',shelf],['pages',list]]){
+      const button=page.locator('[data-pane='+id+']');
+      await button.click();
+      if(await element.isVisible()||!await reader.isVisible())throw Error('Pane did not collapse independently: '+id);
+      await button.click();await element.waitFor();
+    }
+    const rail=page.getByRole('separator',{name:'Sidebar width'});
+    const width=await rail.getAttribute('aria-valuenow');
+    await rail.press('ArrowRight');
+    if(await rail.getAttribute('aria-valuenow')===width)throw Error('Sidebar did not resize.');
+    await rail.dblclick();
+    if(await rail.getAttribute('aria-valuenow')!==width)throw Error('Sidebar divider did not reset.');
+    await page.setViewportSize({width:2880,height:1024});
+    await page.waitForFunction(before=>document.querySelector('[data-resize=rail]').getAttribute('aria-valuenow')!==before,width);
+    const comfort=(await reader.boundingBox()).width;
+    const expand=page.locator('[data-pane=expand]');
+    await expand.click();
+    const expanded=await reader.boundingBox();
+    if(expanded.width<=comfort||expanded.x+expanded.width<2800)throw Error('Full width left an unused margin.');
+    await expand.click();await page.setViewportSize({width:1360,height:800});
+    await page.waitForFunction(before=>document.querySelector('[data-resize=rail]').getAttribute('aria-valuenow')===before,width);
     const divider=page.getByRole('separator',{name:'Pages width'});
     const before=(await list.boundingBox()).width;
     await divider.press('ArrowRight');
@@ -239,12 +261,20 @@ export default async page=>{
     if((await list.boundingBox()).width<=before+16)throw Error('Dragging the divider did not resize pages.');
     await search.fill('NOTEBOOK page 2');
     if((await toc()).join()!==full.slice(19,29).join())throw Error('Page search changed the manual order.');
+    await search.press('ArrowDown');
+    if(!await chapter(pages[19]).evaluate(row=>row===document.activeElement)||
+      await page.locator('.journal-read-title:visible').innerText()!==pages[0])throw Error('Focusing the first match opened a page.');
+    await page.keyboard.press('ArrowUp');
+    if(!await search.evaluate(node=>node===document.activeElement))throw Error('Could not return to page search.');
     await search.press('Enter');await checkPage(19);
     await active.press('ArrowDown');await checkPage(20);
     await active.press('End');await checkPage(28);
     await active.press('Home');await checkPage(19);
     await search.fill('several paragraphs');
-    if(await action('chapter').count()||!await page.locator('#book-results:visible').count())throw Error('Page search included body text.');
+    await checkIds([full[19]]);
+    if((await list.innerText()).includes('several paragraphs'))throw Error('Book search exposed a disabled excerpt.');
+    await search.fill('Keep this entry in Books.');
+    if(await action('chapter').count())throw Error('Search crossed the book boundary.');
     await search.press('Escape');await checkIds(full);
     await chapter(pages[19]).click();
     await reader.evaluate(el=>{el.scrollTop=540;});
@@ -260,18 +290,21 @@ export default async page=>{
     if(await reader.evaluate(el=>el.scrollTop)!==420||Math.abs(await list.evaluate(el=>el.scrollTop)-top)>1)
       throw Error('Book switch lost page or list position.');
     await page.locator('[data-action=journal-edit]:visible').click();
-    await page.locator('.journal-text:visible').fill('Unsaved page draft');
+    await editor.fill('Unsaved page draft');
     await chapter(pages[18]).click();
     await page.locator('#journal-leave-keep').click();
-    if(await page.locator('.journal-text:visible').inputValue()!=='Unsaved page draft')throw Error('Switching pages discarded an edit.');
+    if(await editor.innerText()!=='Unsaved page draft')throw Error('Switching pages discarded an edit.');
     await action('open').filter({hasText:'Essays'}).click();
     await page.locator('#journal-leave-discard').click();
     await chapter('Quiet chapter').waitFor();
     await page.keyboard.press('n');
-    await page.locator('.journal-text:visible').fill('Unlisted private body');
+    await editor.fill('Unlisted private body');
     await page.locator('[data-action=journal-save]:visible').click();
     await active.filter({hasText:'Untitled entry'}).waitFor();
     if((await list.innerText()).includes('Unlisted private body'))throw Error('Disabled previews leaked a chapter body.');
+    await search.fill('unlisted PRIVATE');
+    if(await action('chapter').count()!==1||!await active.isVisible())throw Error('Book-only body was not searchable inside the book.');
+    await search.press('Escape');
     await action('open').filter({hasText:'Field notes'}).click();await checkPage(19);
     await page.setViewportSize({width:390,height:740});
     await page.getByRole('button',{name:'Contents',exact:true}).click();

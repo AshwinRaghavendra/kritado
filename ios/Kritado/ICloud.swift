@@ -8,12 +8,12 @@ import Foundation
 enum ICloud {
     static let containerID = "iCloud.com.ashwinraghavendra.kritado"
     private static let recordType = "KritadoObject"
-    private static let marker = "kritado-workspace-v2.bin"
-    private static let maxBytes = 4 * 1024 * 1024
+    private static let maxBytes = SyncObject.blobLimit
 
     private static func fail(_ text: String) -> HostError { HostError(message: text) }
     private static func validName(_ name: String) -> Bool {
-        name == marker || name.range(of: #"\A(k[23]-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[1-9][0-9]{0,14}\.bin|file3-[a-f0-9]{64}\.bin|snapshot1-[a-f0-9]{64})\z"#, options: .regularExpression) != nil
+        SyncObject.current(name) || SyncObject.legacy(name) ||
+            name.range(of: #"\Asnapshot1-[a-f0-9]{64}\z"#, options: .regularExpression) != nil
     }
 
     static func perform(_ action: String, _ input: [String: Any]) async throws -> Any {
@@ -49,11 +49,12 @@ enum ICloud {
                 let page = try await db.recordZoneChanges(inZoneWith: zone.zoneID, since: token, desiredKeys: [], resultsLimit: 32)
                 for result in page.modificationResultsByID.values { _ = try result.get() }
                 let removed = page.deletions.map { $0.recordID.recordName }
-                guard !removed.contains(where: { validName($0) && !$0.hasPrefix("snapshot1-") }) else {
+                guard !removed.contains(where: SyncObject.current) else {
                     throw fail("iCloud sync data was removed. Keep a protected backup and recover the cloud workspace before continuing.")
                 }
                 let next = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
-                return ["names": page.modificationResultsByID.keys.map(\.recordName).filter { validName($0) && !$0.hasPrefix("snapshot1-") },
+                // Advance even an all-legacy page using the original CloudKit cursor.
+                return ["names": page.modificationResultsByID.keys.map(\.recordName).filter(SyncObject.current),
                         "next": next.base64EncodedString(), "more": page.moreComing] as [String: Any]
             } catch let error as CKError where error.code == .changeTokenExpired { return ["expired": true] }
         }
@@ -65,29 +66,65 @@ enum ICloud {
             catch let error as CKError where error.code == .unknownItem { return NSNull() }
             guard record.recordType == recordType, let asset = record["payload"] as? CKAsset, let file = asset.fileURL,
                   let size = record["size"] as? NSNumber, (1...maxBytes).contains(size.intValue) else { throw ObjectError.invalid }
+            if name.hasSuffix(".kblob"), input["stream"] as? Bool == true {
+                return try SyncDiskFile.receive(file, size: size.intValue)
+            }
             let packed = try ShareInbox.readFile(file, limit: maxBytes + 65536)
             guard !packed.isEmpty else { throw ObjectError.invalid }
+            if name.hasSuffix(".kblob"), packed.starts(with: "K4.".utf8) {
+                guard packed.count == size.intValue, let text = SyncObject.binaryText(packed) else { throw ObjectError.invalid }
+                return text
+            }
             var clear = [UInt8](repeating: 0, count: size.intValue + 1)
             let count = packed.withUnsafeBytes { src -> Int in
                 guard let start = src.bindMemory(to: UInt8.self).baseAddress else { return 0 }
                 return compression_decode_buffer(&clear, size.intValue + 1, start, packed.count, nil, COMPRESSION_ZLIB)
             }
-            guard count == size.intValue, let text = String(bytes: clear.prefix(count), encoding: .utf8) else { throw ObjectError.invalid }
+            guard count == size.intValue else { throw ObjectError.invalid }
+            if name.hasSuffix(".kblob") {
+                guard let text = SyncObject.binaryText(Data(clear.prefix(count))) else { throw ObjectError.invalid }
+                return text
+            }
+            guard !SyncObject.current(name) || count <= SyncObject.textLimit,
+                  let text = String(bytes: clear.prefix(count), encoding: .utf8) else { throw ObjectError.invalid }
             return text
         }
-        guard action == "create", let text = input["body"] as? String, (1...maxBytes).contains(text.utf8.count) else {
+        guard action == "create", let text = input["body"] as? String, !text.isEmpty, name != SyncObject.previousMarker else {
             throw fail("Invalid iCloud upload.")
         }
-        let bytes = Array(text.utf8), capacity = bytes.count + 65536
-        var packed = [UInt8](repeating: 0, count: capacity)
-        let count = compression_encode_buffer(&packed, capacity, bytes, bytes.count, nil, COMPRESSION_ZLIB)
-        guard count > 0 else { throw fail("Could not compress the iCloud object.") }
+        if name.hasSuffix(".kblob"), text.hasPrefix("stream:") {
+            let upload = try SyncDiskFile.find(text, upload: name)
+            return try await save(db, id, upload.url, size: upload.size)
+        }
+        let bytes: Data
+        if SyncObject.current(name) { bytes = try SyncObject.upload(text, name: name) }
+        else {
+            guard text.utf8.count <= maxBytes else { throw fail("Invalid iCloud upload.") }
+            bytes = Data(text.utf8)
+        }
+        let payload: Data
+        if name.hasSuffix(".kblob") {
+            // K4 members already carry compressed and encrypted content.
+            payload = bytes
+        } else {
+            let capacity = bytes.count + 65536
+            var packed = [UInt8](repeating: 0, count: capacity)
+            let count = bytes.withUnsafeBytes { src -> Int in
+                guard let start = src.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_encode_buffer(&packed, capacity, start, bytes.count, nil, COMPRESSION_ZLIB)
+            }
+            guard count > 0 else { throw fail("Could not compress the iCloud object.") }
+            payload = Data(packed.prefix(count))
+        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        try Data(packed.prefix(count)).write(to: file, options: [.atomic, .completeFileProtection])
+        try payload.write(to: file, options: [.atomic, .completeFileProtection])
+        return try await save(db, id, file, size: bytes.count)
+    }
+    private static func save(_ db: CKDatabase, _ id: CKRecord.ID, _ file: URL, size: Int) async throws -> Bool {
         let record = CKRecord(recordType: recordType, recordID: id)
         record["payload"] = CKAsset(fileURL: file)
-        record["size"] = NSNumber(value: bytes.count)
+        record["size"] = NSNumber(value: size)
         do {
             let result = try await db.modifyRecords(saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged)
             guard let saved = result.saveResults[id] else { throw fail("iCloud did not confirm the upload.") }

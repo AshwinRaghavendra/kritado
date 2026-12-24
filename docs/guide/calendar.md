@@ -58,7 +58,7 @@ On Windows, open **Week** and drag a planned task from the selected day’s agen
 ### Write for the selected date
 
 1. Choose **Tasks + Journal** or **Journal only**, select the date and choose **Write entry**. Check the date at the top of the editor.
-2. Write the entry. If the day has completed tasks and both workspaces are enabled, choose **Writing tools → Insert completed tasks** to append their titles.
+2. Write the entry. If the day has completed tasks and both workspaces are enabled, choose **Insert completed tasks** to append their titles.
 3. Edit the text and choose **Save**. Changing a task later won’t change the text you copied. To open the task from your journal, [link it to the entry](journal.md).
 
 You can also start in **Journal → Timeline**. Choose a date heading to open that date in Calendar, or choose the calendar icon beside **Books** to start with today. **Back to timeline** returns to your place.
@@ -68,7 +68,7 @@ You can also start in **Journal → Timeline**. Choose a date heading to open th
 1. Select a date in **Calendar**. Choose **Review**, then **Day** if you see **Weekly review**. For today’s brief, you can also open **Today → Daily brief**. If you use only Journal, look for **Daily brief** beside **Books**.
 2. Check the date. Read the sections that apply, such as **Needs attention**, **Completed**, **Coming up**, **From your journal** and **On this day**. Open a title for details.
 3. Choose **Show more** to expand any section you want to include in the draft. Only visible items are copied. In Calendar, review **Open plans** separately.
-4. If Journal is enabled and there’s activity to include, choose **Use full brief**. All items in the current scope are included, even in collapsed groups. Remove any details you want to leave out, add your thoughts and choose **Save**.
+4. If Journal is enabled and there’s activity to include, choose **Preview entry**, then **Create journal entry from brief**. All items in the current scope are included, even in collapsed groups. Remove any details you want to leave out, add your thoughts and choose **Save**.
 5. To write in your own words, choose **Write a reflection**. Choose **Open reflection** to continue a saved one.
 
 ## Review the week and decide what carries over
@@ -76,7 +76,7 @@ You can also start in **Journal → Timeline**. Choose a date heading to open th
 [Try a weekly review in the demo](https://ashwinraghavendra.github.io/kritado/sample.html#review)
 
 1. In **Calendar**, choose **Tasks + Journal**, open **Week**, select a date and choose **Review**. You can also switch to **Week** from a daily brief in Calendar. In **Journal only**, you can view daily briefs but not weekly reviews.
-2. Check the date range and the **Completed** count. If you used the focus timer or tracked habits, review your focus time on completed tasks and your habit streaks.
+2. Check the date range and the **Completed** count. If you used the focus timer or tracked habits, review your focus time on completed tasks and your scheduled habit progress.
 3. **Open plans** lists unfinished tasks you planned for that week. To match the screenshot, open **Collect potting soil → Schedule**, set **Plan for** to a day this week (December 18 in the example) and choose **Save changes** before opening the review.
 
 ![Weekly review for December 13 through 19 showing 15 completions and one open plan with three actions](../screenshots/journal/weekly-review.png)

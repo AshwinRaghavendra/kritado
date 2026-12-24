@@ -20,7 +20,6 @@ export default async function({page,open,shot}){
     await open(size,'weekend-project');
     await el('#agenda [data-id=balcony].task-body').waitFor();
   };
-  const files=()=>click('#task-form .detail-extra > summary');
 
   await open('phone','list-notes');
   await el('.pin-open').waitFor();
@@ -59,7 +58,7 @@ export default async function({page,open,shot}){
   await el('#capture-title').fill('Find a clay pot for the mint');
   await click('#capture-form [type=submit]');
   await el('#sheet').waitFor({state:'hidden'});
-  await menu('review-inbox');
+  await click('#agenda-content [data-action=review-inbox]');
   await el('#review-list').selectOption('projects');
   await shot('review-inbox');
 
@@ -80,7 +79,6 @@ export default async function({page,open,shot}){
 
   await open('desktop');
   await task('soil');
-  await click('#task-schedule > summary');
   await field('planned').fill('2026-12-18');
   await field('plannedTime').fill('14:30');
   await field('duration').fill('20');
@@ -104,7 +102,7 @@ export default async function({page,open,shot}){
 
   await open('phone');
   await task('drill');
-  await field('notes').fill('Meet at the garden gate.');
+  await el('#task-form .rich-input').fill('Meet at the garden gate.');
   await click('#task-checklist > summary');
   for(const step of ['Charge the battery','Pack the drill bits','Bring the case']){
     await action('step-add');
@@ -114,12 +112,11 @@ export default async function({page,open,shot}){
   await shot('checklist');
   await saveEdit();
   await task('drill');
-  await field('notes').fill('Meet by the side entrance.');
+  await el('#task-form .rich-input').fill('Meet by the side entrance.');
   await saveEdit();
   await task('drill');
-  await files();
   await el('#task-form summary').filter({hasText:'Recent edits'}).click();
-  await scrollTo('#task-form .detail-extra');
+  await scrollTo('#task-form .task-disclosure:has(.history-entry)');
   await shot('history');
 
   await project();
@@ -143,7 +140,7 @@ export default async function({page,open,shot}){
   await el('#section-name').fill('Watering');
   await shot('new-section');
   await close();
-  await menu('bulk');
+  await click('#agenda-content [data-action=bulk]');
   await click('#bulk-form input[value=sill]');
   await click('#bulk-form input[value=soil]');
   await shot('bulk');
@@ -194,7 +191,6 @@ export default async function({page,open,shot}){
   await shot('editable-copy');
 
   await open('desktop');
-  await click('#rail-library summary');
   await scope('completed');
   await menu('repeat-cleanup');
   await el('#repeat-cleanup-form [name=list]').selectOption('home');
@@ -202,13 +198,10 @@ export default async function({page,open,shot}){
 
   await open('phone');
   await task('drill');
-  await files();
   await action('trash');
   await click('.nav-item[data-action=tasks-home]');
-  await click('#rail-library summary');
   await scope('trash');
   await task('drill');
-  await files();
-  await scrollTo('#task-form .detail-extra');
+  await scrollTo('#task-form .form-actions');
   await shot('restore');
 }

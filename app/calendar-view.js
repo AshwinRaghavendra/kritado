@@ -1,6 +1,49 @@
+import {emoticons} from './emoticons.js';
 import {calendarDayItems} from './activity.js';
-import {dateOf,shiftDay} from './model.js';
+import {dateOf,shiftDay,shiftMonth,validDay} from './model.js';
 import {escape,fmt,formatClock,icon,longDate,now,weekDayFormat} from './ui.js';
+
+export function calendarRange({mode,date},weekStart){
+  const month=mode==='month';
+  const firstOfMonth=date.slice(0,7)+'-01';
+  const first=weekStart(month?firstOfMonth:date);
+  const last=shiftDay(month?weekStart(shiftDay(shiftMonth(firstOfMonth,1),-1)):first,6);
+  return {first,last,month};
+}
+
+const calendarSteps={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
+export function calendarKey(event,weekStart,select,page){
+  const cell=event.target.closest('#calendar .date-cell');
+  if(!cell||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return false;
+  const {key}=event;
+  if(key==='PageUp'||key==='PageDown'){
+    event.preventDefault();
+    page(key==='PageUp'?-1:1);
+    return true;
+  }
+  const date=cell.dataset.id;
+  let next;
+  if(Object.hasOwn(calendarSteps,key))next=shiftDay(date,calendarSteps[key]);
+  else if(key==='Home'||key==='End')next=shiftDay(weekStart(date),key==='Home'?0:6);
+  if(!validDay(next))return false;
+  event.preventDefault();
+  select(next);
+  return true;
+}
+
+export function focusDate(grid,dock){
+  const cell=grid.querySelector('.date-cell.chosen');
+  if(!cell)return;
+  cell.focus({preventScroll:true});
+  cell.scrollIntoView({block:'nearest'});
+  // On short screens keep both the selected date and preview within reach.
+  const heading=grid.querySelector('.selected-agenda .calendar-agenda-heading');
+  if(!dock?.offsetHeight||!heading)return;
+  const bottom=dock.getBoundingClientRect().top;
+  const delta=heading.getBoundingClientRect().bottom+40-bottom;
+  const room=cell.getBoundingClientRect().top;
+  if(delta>0&&room>0)window.scrollBy(0,Math.min(delta,room));
+}
 
 export function weekLabel(start){
   const end=shiftDay(start,6);
@@ -32,9 +75,13 @@ function agendaLines(day,{open,done,entries,entry,forecasts},color,week,selected
     if(!plan&&clock&&(!due||!record.dueTime))times.push('Reminder '+formatClock(day,clock));
     if(due&&record.dueTime)times.push('Due '+formatClock(day,record.dueTime));
     else if(due&&!sharedDeadline)times.push('Due');
-    const body=icon('circle')+'<span class="calendar-text">'+escape(record.title)+'</span>'+
+    const body='<span class="calendar-text">'+escape(emoticons(record.title))+'</span>'+
       (times.length?'<span class="calendar-clock">'+times.map(escape).join('<br>')+'</span>':'');
-    return line('task-line '+color(record),body,'task',record.id,drag);
+    const style='task-line '+color(record);
+    if(!selected)return line(style,'<span class="date-task-dot" aria-hidden="true"></span>'+body,'task',record.id,drag);
+    return '<span class="calendar-task-preview"><button type="button" class="check" data-action="complete" data-id="'+escape(record.id)+
+      '" aria-label="Complete '+escape(emoticons(record.title))+'"><span aria-hidden="true"></span></button>'+
+      line(style,body+icon('chevron-right'),'task',record.id,drag)+'</span>';
   });
   if(sharedDeadline){
     if(rows.length>deadlines.length)lines.splice(deadlines.length,0,'<span class="calendar-section">Also planned</span>');
@@ -44,7 +91,7 @@ function agendaLines(day,{open,done,entries,entry,forecasts},color,week,selected
   if(done)lines.push(line('calendar-secondary',icon('circle-check')+done+' completed','open-day','completed'));
   if(entries){
     const label=entry?.title||count(entries,'journal entry','journal entries');
-    const text=icon('notebook-pen')+'<span class="calendar-text">'+escape(label)+'</span>';
+    const text=icon('notebook-pen')+'<span class="calendar-text">'+escape(emoticons(label))+'</span>';
     if(entry?.title){
       lines.push(line('journal-line',text,'journal-view-entry',entry.id));
       if(entries>1)lines.push(line('calendar-extra','+'+count(entries-1,'more entry','more entries'),'open-day','journal'));
@@ -55,7 +102,7 @@ function agendaLines(day,{open,done,entries,entry,forecasts},color,week,selected
     // Week already names every series and its days below the agenda.
     const text=week?count(forecasts.length,'repeat preview'):(first.tentative?'Estimated repeat · ':'Repeat preview · ')+first.title;
     lines.push(line('calendar-secondary',icon('calendar-clock')+
-      '<span class="calendar-text">'+escape(text)+'</span>'+(!week&&remaining?'+'+remaining:''),'open-day','repeats'));
+      '<span class="calendar-text">'+escape(emoticons(text))+'</span>'+(!week&&remaining?'+'+remaining:''),'open-day','repeats'));
   }
   return '<span class="calendar-lines">'+lines.join('')+'</span>';
 }
@@ -76,7 +123,7 @@ function dateSummary({open,done,entries,forecasts},color,month){
     (first?'<span class="month-task-count '+color(first)+'">'+(open.length>99?'99+':open.length)+'</span>':
       done?'<span class="day-done">✓</span>':forecasts.length?icon('calendar-clock'):'')+
     (entries?icon('book-open'):'')+'</span>'+
-    (month&&first?'<span class="month-title">'+escape(first.title)+'</span>':'');
+    (month&&first?'<span class="month-title">'+escape(emoticons(first.title))+'</span>':'');
 }
 
 function repeatSummary(series,limit){
@@ -85,7 +132,7 @@ function repeatSummary(series,limit){
     const consecutive=shiftDay(days[0],days.length-1)===days.at(-1);
     const label=days.length===7?'Every day':consecutive&&days.length>2?weekday(days[0])+' – '+weekday(days.at(-1)):days.map(weekday).join(', ');
     return '<button data-action="repeat-preview" data-id="'+escape(id)+'" data-days="'+days.join(' ')+'">'+icon('calendar-clock')+
-      '<span class="calendar-text">'+escape(title)+'</span><span class="calendar-clock">'+(tentative?'Estimated · ':'')+escape(label)+'</span></button>';
+      '<span class="calendar-text">'+escape(emoticons(title))+'</span><span class="calendar-clock">'+(tentative?'Estimated · ':'')+escape(emoticons(label))+'</span></button>';
   }).join('')+(series.size>limit?'<button data-action="more">Show more repeat previews</button>':'')+'</section>';
 }
 
@@ -108,7 +155,7 @@ export function calendarGrid({first,last,month},selected,cells,forecast,{entryCo
       entries?count(entries,'journal entry','journal entries'):'',content.entry?.title,
       forecasts.length?count(forecasts.length,'repeat preview'):''].filter(Boolean).join(', ');
     buttons.push('<button class="date-cell'+(month?' month-cell':'')+(outside?' outside':'')+(chosen?' chosen':'')+(current?' current':'')+
-      '" aria-label="'+escape(label)+'" aria-pressed="'+chosen+'"'+(current?' aria-current="date"':'')+
+      '" aria-label="'+escape(emoticons(label))+'" aria-pressed="'+chosen+'"'+(current?' aria-current="date"':'')+
       ' tabindex="'+(chosen?0:-1)+'" data-action="date" data-id="'+day+'"><span class="calendar-date">'+
       (month?'':'<span class="week-label">'+(current?'Today':escape(weekday(day)))+'</span>')+
       '<span class="date-number">'+dateOf(day).getDate()+'</span></span>'+
@@ -122,5 +169,5 @@ export function calendarGrid({first,last,month},selected,cells,forecast,{entryCo
   }
   if(otherDays)detail+='<section class="week-others"><h2>Other days this week</h2>'+otherDays+'</section>';
   return (month?'<div class="month-weekdays">'+Array.from({length:7},(_,i)=>'<span>'+escape(weekday(shiftDay(first,i)))+'</span>').join('')+'</div>':'')+
-    '<div class="calendar-grid '+(month?'month-grid':'week-strip')+'">'+buttons.join('')+'</div>'+detail+repeatSummary(series,limit);
+    '<div class="calendar-grid '+(month?'month-grid':'week-strip')+'" role="group" aria-label="Choose a date">'+buttons.join('')+'</div>'+detail+repeatSummary(series,limit);
 }

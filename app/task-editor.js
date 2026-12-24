@@ -1,5 +1,5 @@
 import {stageAttachment} from './sync-files.js';
-import {makeTask,localPlan} from './model.js';
+import {makeTask,localPlan,moveOccurrence,undoTaskChange} from './model.js';
 import {auditEdit} from './phase1.js';
 
 // Keep distinct checkbox taps in order. A second tap on a pending row
@@ -47,6 +47,20 @@ export async function stageTaskFile(form,task,asset,{native,current,changed,phot
   changed();
 }
 
+// Previews use moveOccurrence directly. Every committed reschedule keeps
+// the same bounded history as an edit made in the full task form.
+export function planTask(task,day,scope='plan',shiftAlerts=false){
+  const moved=moveOccurrence(task,day,scope,shiftAlerts);
+  return moved===task?task:auditEdit(task,moved);
+}
+
+export function undoPlan(before,after,current){
+  // History can include a newer, unrelated edit. Keep that history and add
+  // the schedule being undone only when the affected fields are still safe.
+  const restored=undoTaskChange({...before,history:after.history},after,current);
+  return restored&&auditEdit(current,restored);
+}
+
 export function taskEditTransaction(previous,edited,changes,usedElsewhere){
   const attachments=taskFileIds(previous,changes);
   const task=auditEdit(previous,{...edited,attachments});
@@ -62,7 +76,7 @@ export function taskEditTransaction(previous,edited,changes,usedElsewhere){
 export function duplicateTask(task){
   const t=localPlan(task);
   return makeTask(t.title,{
-    listId:t.listId,section:t.section,parentId:t.parentId,notes:t.notes,tags:[...t.tags],
+    listId:t.listId,section:t.section,parentId:t.parentId,notes:t.notes,...(t.notesFormatted?{notesFormatted:true}:{}),tags:[...t.tags],
     steps:t.steps.map(({text})=>({text,done:false})),attachments:[...t.attachments],priority:t.priority,
     planned:t.planned,plannedTime:t.plannedTime,due:t.due,dueTime:t.dueTime,duration:t.duration,
     reminder:t.reminder,extraReminders:[...t.extraReminders],checkBack:t.checkBack,habit:t.habit,

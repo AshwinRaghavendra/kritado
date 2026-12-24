@@ -26,7 +26,7 @@ export function syncStore({actor=crypto.randomUUID(),values=new Map(),clock=0}={
     rev+=1+upsert.length+drop.length;
     clock=t.clock;
     pending=t.pending;
-    if(t.seen)seen.add(t.seen);
+    if(t.seen)for(const name of [t.seen].flat())seen.add(name);
     if(t.blocked){blocked.add(t.blocked.slice(11));dirty.delete(t.blocked);}
     for(const {key,shadow} of t.shadows){
       shadows.set(key,shadow);

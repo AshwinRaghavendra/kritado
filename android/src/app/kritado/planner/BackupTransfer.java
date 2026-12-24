@@ -45,10 +45,12 @@ final class BackupTransfer implements Closeable {
         file=new RandomAccessFile(temp,"rw");
         if(!temp.delete()){file.close();throw new IOException("Private backup storage is unavailable.");}
     }
-    void add(JSONObject row) throws JSONException {
+    void add(JSONObject row) throws JSONException {add(row,false);}
+    void add(JSONObject row,boolean workspaceRead) throws JSONException {
         byte[] bytes=row.toString().getBytes(StandardCharsets.UTF_8);
         try{
-            if(count>=100000||bytes.length>16*1024*1024||file.length()+bytes.length+4>256L*1024*1024)
+            // A portable backup limit must never lock an existing workspace out of the app.
+            if(bytes.length>16*1024*1024||(!workspaceRead&&(count>=100000||file.length()+bytes.length+4>256L*1024*1024)))
                 throw new IOException("Workspace exceeds the backup limit.");
             file.writeInt(bytes.length);file.write(bytes);count++;
         }catch(IOException error){throw new JSONException(error.getMessage());}

@@ -1,6 +1,7 @@
-import {makeJournal} from './model.js';
+import {makeJournal,validDay} from './model.js';
 import {journalHistory, MAX_JOURNAL_BODY, validBookId} from './phase1.js';
 import {mediaFileIds,mediaToken} from './journal-media.js';
+import {displayText} from './journal-format.js';
 import {isStream,originals} from './file-parts.js';
 
 const chronological=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
@@ -8,14 +9,22 @@ export const journalKey=value=>value.normalize('NFKC').toLowerCase();
 export const journalHasContent=entry=>Boolean(entry.body.trim()||entry.title||entry.tags?.length||
   entry.attachments?.length||entry.taskIds?.length||entry.history?.length);
 export const journalHashtag=tag=>tag.startsWith('#')?tag:'#'+tag;
-const searchIndex=entry=>journalKey([entry.body,entry.title,...(entry.tags||[]).map(journalHashtag)].join('\n'));
+function searchIndex(entry){
+  // Keep link addresses and literal emoticons searchable alongside the words
+  // readers see. Plain entries need just one copy in the in-memory index.
+  const fields=[entry.body,entry.title,...(entry.tags||[]).map(journalHashtag)];
+  const body=displayText(entry.body,entry.formatted),title=displayText(entry.title);
+  if(body!==entry.body)fields.push(body);
+  if(title!==entry.title)fields.push(title);
+  return journalKey(fields.join('\n'));
+}
 export const journalKind=entry=>({taskNote:'Task note',daily:'Daily review',weekly:'Weekly review'}[entry.type]||'Journal entry');
 
 const contentKeys=['body','title','formatted'];
 const contentOf=entry=>({body:entry.body,title:(entry.title||'').trim(),formatted:entry.formatted===true});
 const sameContent=(first,second)=>contentKeys.every(key=>first[key]===second[key]);
-const metadataKeys=['tags','taskIds','attachments'];
-const equalList=(a=[],b=[])=>a.length===b.length&&a.every((value,i)=>value===b[i]);
+const metadataKeys=['tags','taskIds','attachments','day'];
+const equalList=(a=[],b=[])=>typeof a==='string'||typeof b==='string'?a===b:a.length===b.length&&a.every((value,i)=>value===b[i]);
 const sameMetadata=(a,b)=>metadataKeys.every(key=>Object.hasOwn(a,key)===Object.hasOwn(b,key)&&equalList(a[key],b[key]));
 const metadataConflict=(base,patch,saved)=>base.bookOnly&&!saved.bookOnly||Object.entries(patch||{}).some(([key,values])=>
   !equalList(base[key],saved[key])&&!equalList(values,saved[key]));
@@ -110,6 +119,9 @@ export class Journal {
     this.byDay=new Map();
     this.byTask=new Map();
     this.searchText=new Map();
+    this.revision=0;
+    this.dayOrder=new Map();
+    this.timelineOrder=null;
     this.bookSearchOrder=null;
     this.blank=new Map();
     this.pending=new Map();
@@ -131,32 +143,45 @@ export class Journal {
     return [...(this.byTask.get(id)?.values()||[])].sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a));
   }
 
-  search(query,from='',to='',limit=60,include=()=>true,{includeBookOnly=false}={}) {
-    const needle=journalKey(query.trim()), results=[];
-    const matches=entry=>journalHasContent(entry)&&include(entry)&&(!needle||this.searchText.get(entry.id)?.includes(needle));
-    if(includeBookOnly){
-      if(limit<=0)return [];
-      // Only the book picker includes private chapters. Reuse its order
-      // between keystrokes, never the personal timeline's membership.
-      this.bookSearchOrder??=[...this.records.values()].filter(entry=>!entry.deleted)
-        .sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a));
-      for(const entry of this.bookSearchOrder){
-        if(from&&entry.day<from)break;
-        if((!to||entry.day<=to)&&matches(entry))results.push(entry);
-        if(results.length>=limit)break;
+  // Saved records are replaced on edits. Index only text a query inspects,
+  // including book-only text only when a book specifically asks for it.
+  matches(entry,needle) {
+    if(!entry||entry.deleted)return false;
+    if(!needle)return true;
+    if(!this.searchText.has(entry.id))this.searchText.set(entry.id,searchIndex(entry));
+    return this.searchText.get(entry.id).includes(needle);
+  }
+
+  savedDay(day) {
+    const entries=this.byDay.get(day);
+    if(!entries)return [];
+    if(!this.dayOrder.has(day))this.dayOrder.set(day,[...entries.values()].sort(chronological));
+    return this.dayOrder.get(day);
+  }
+
+  timeline() {
+    if(!this.timelineOrder){
+      const rows=[];
+      for(const day of [...this.byDay.keys()].sort().reverse()){
+        const entries=this.savedDay(day);
+        for(let i=entries.length-1;i>=0;i--)rows.push(entries[i]);
       }
-      return results;
+      this.timelineOrder=Object.freeze(rows);
     }
-    const days=[...this.byDay.keys()].sort().reverse();
-    for(const day of days){
-      if((from&&day<from)||(to&&day>to))continue;
-      const entries=[...this.byDay.get(day).values()].sort((a,b)=>chronological(b,a));
-      for(const entry of entries){
-        if(matches(entry)){
-          results.push(entry);
-          if(results.length===limit)return results;
-        }
-      }
+    return this.timelineOrder;
+  }
+
+  search(query,from='',to='',limit=60,include=()=>true,{includeBookOnly=false}={}) {
+    if(limit<=0)return [];
+    const needle=journalKey(query.trim()),results=[];
+    if(includeBookOnly){
+      this.bookSearchOrder??=[...this.records.values()].filter(entry=>!entry.deleted&&journalHasContent(entry))
+        .sort((a,b)=>b.day.localeCompare(a.day)||chronological(b,a));
+    }
+    for(const entry of includeBookOnly?this.bookSearchOrder:this.timeline()){
+      if(from&&entry.day<from)break;
+      if((!to||entry.day<=to)&&include(entry)&&this.matches(entry,needle))results.push(entry);
+      if(results.length>=limit)break;
     }
     return results;
   }
@@ -198,7 +223,10 @@ export class Journal {
   }
 
   rebuild() {
+    this.revision++;
     this.bookSearchOrder=null;
+    this.timelineOrder=null;
+    this.dayOrder.clear();
     this.byDay.clear();
     this.byTask.clear();
     this.searchText.clear();
@@ -206,7 +234,6 @@ export class Journal {
       this.discardBlank(entry.id);
       this.reconcileDraft(entry);
       this.index(entry);
-      if(!entry.deleted)this.searchText.set(entry.id,searchIndex(entry));
     }
     for(const [id,draft] of this.pending){
       if(draft.wasSaved&&!this.records.has(id))queueMicrotask(()=>this.statusChanged(id));
@@ -214,8 +241,12 @@ export class Journal {
   }
 
   recordChanged(before,after) {
-    this.bookSearchOrder=null;
+    this.revision++;
+    this.bookSearchOrder=this.timelineOrder=null;
+    if(after)this.dayOrder.delete(after.day);
     if(before){
+      this.dayOrder.delete(before.day);
+      this.searchText.delete(before.id);
       const entries=this.byDay.get(before.day);
       entries?.delete(before.id);
       if(entries&&!entries.size)this.byDay.delete(before.day);
@@ -225,11 +256,6 @@ export class Journal {
         if(entries&&!entries.size)this.byTask.delete(id);
       }
     }
-    if(!after||after.deleted){
-      if(before)this.searchText.delete(before.id);
-    }else if(!before||before.deleted||['body','title','tags'].some(key=>before[key]!==after[key])){
-      this.searchText.set(after.id,searchIndex(after));
-    }
     if(after){
       this.blank.delete(after.id);
       this.reconcileDraft(after);
@@ -238,9 +264,9 @@ export class Journal {
   }
 
   entries(day) {
-    const rows=[...(this.byDay.get(day)?.values()||[])];
+    const rows=this.savedDay(day).slice(),saved=rows.length;
     for(const entry of this.blank.values())if(entry.day===day&&!entry.bookOnly)rows.push(entry);
-    return rows.sort(chronological);
+    return rows.length===saved?rows:rows.sort(chronological);
   }
 
   datedCount(day) {
@@ -350,7 +376,7 @@ export class Journal {
   }
 
   setMetadata(id,key,values,files){
-    if(!metadataKeys.includes(key)||!Array.isArray(values))return false;
+    if(!metadataKeys.includes(key)||(key==='day'?typeof values!=='string'||!validDay(values):!Array.isArray(values)))return false;
     const entry=this.editing(id);
     if(!entry||entry.deleted)return false;
     const draft=this.pending.get(id)||{entry,wasSaved:this.records.has(id),...contentOf(entry)};

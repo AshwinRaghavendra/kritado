@@ -51,7 +51,7 @@ let windowsQueue=Promise.resolve();
 export function native(command,data={}) {
   if(command==='commit'&&delayedWrites.size)return Promise.reject(Error('Wait for the previous save to finish.'));
   if(isAndroid&&!ios){
-    if(command==='all')return import('./android-backup.js').then(m=>m.androidSnapshot(request));
+    if(command==='all'||command==='load')return import('./android-backup.js').then(m=>m.androidSnapshot(request,command==='load'));
     if(command==='commit'&&data.replace)return import('./android-backup.js').then(m=>m.androidRestore(request,data));
     if(command==='recovery')return import('./android-backup.js').then(m=>m.androidRecovery(request,data));
     if(command==='export')return import('./android-backup.js').then(m=>m.androidExport(request,data));
@@ -62,18 +62,46 @@ export function native(command,data={}) {
   const next=windowsQueue.then(async()=>{
     if(command!=='load')return request(command,data);
     const rows=await request('workspaceRows',{});
-    return rows.map(row=>Array.isArray(row)?{kind:row[0],value:JSON.parse(row[1])}:row);
+    // Release each serialized payload as soon as its parsed record is ready.
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i];
+      if(Array.isArray(row))rows[i]={kind:row[0],value:JSON.parse(row[1])};
+    }
+    return rows;
   });
   windowsQueue=next.catch(()=>{});
   return next;
 }
+// Store.MessageLimit and Store.MESSAGE_LIMIT count UTF-16 units, including the
+// envelope. The hosts reject oversized messages before they can read an ID.
+export const messageLimit=513*1024*1024;
+export function checkMessageSize(length){
+  if(length>messageLimit)throw Error('This change is too large to send. Save fewer items at a time.');
+}
+function checkWindowsMessage(message){
+  const {command,data}=message;
+  if(command!=='commit'||!Array.isArray(data.upsert)){
+    checkMessageSize(JSON.stringify(message).length);
+    return;
+  }
+  // WebView2 accepts objects. Avoid serializing a whole restore twice.
+  let size=JSON.stringify({...message,data:{...data,upsert:[]}}).length;
+  checkMessageSize(size);
+  for(const [index,row] of data.upsert.entries()){
+    size+=(JSON.stringify(row)??'null').length+(index?1:0);
+    checkMessageSize(size);
+  }
+}
 async function request(command,data) {
   const port = await android;
   if (!port && !windows && !ios) throw new Error('Open the Kritado app to use this feature.');
+  const id=++sequence,message={id,command,data};
+  const wire=port?JSON.stringify(message):null;
+  if(port)checkMessageSize(wire.length);
+  else if(windows)checkWindowsMessage(message);
   return new Promise((resolve, reject) => {
-    const id = ++sequence;
     const bulkWrite = command === 'commit' && (data.replace || (data.upsert?.length || 0) + (data.drop?.length || 0) >= 1000);
-    const fileTransfer=command==='readSharedFile'||command==='recovery'&&(data.assetId||data.action==='read')||command==='export'&&data.assetId||command==='pick'&&['attachment','photo','captureImage','backup'].includes(data.purpose);
+    const fileTransfer=command==='syncFileCheck'||command==='storageUpgrade'&&data.apply||command==='readSharedFile'||command==='recovery'&&(data.assetId||data.action==='read')||command==='export'&&data.assetId||command==='pick'&&['attachment','photo','captureImage','backup'].includes(data.purpose);
     const timeout = setTimeout(() => {
       if(command==='commit'){waiting(id,true);return;}
       pending.delete(id);
@@ -81,8 +109,7 @@ async function request(command,data) {
     }, fileTransfer?2147483647:['oneDriveSignIn','googleDriveAuthorize','microsoftTodoSignIn'].includes(command)?1230000 : ['export', 'pick', 'recovery', 'backupSeal', 'backupOpen', 'backupSnapshot', 'shareImage', 'shareText', 'sharePdf', 'shareCopy', 'calendarEvent', 'dictation', 'saveChecklistPdf'].includes(command) ? 300000 : bulkWrite || command==='recognizeImage' ? 120000 : 30000);
     pending.set(id, { resolve, reject, timeout });
     try {
-      const message = { id, command, data };
-      if (port) port.postMessage(JSON.stringify(message));
+      if (port) port.postMessage(wire);
       else if (ios) ios.postMessage(message);
       else windows.postMessage(message);
     } catch (error) {

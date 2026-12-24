@@ -7,6 +7,62 @@ using System.IO;
 using System.Linq;
 
 namespace Kritado {
+    // Only the offline test executable can create a pre-upgrade database directly.
+    internal sealed partial class Store {
+        internal void SeedLegacySync(bool bound){
+            Execute("DROP TRIGGER sync_rows_insert");
+            Execute("DROP TRIGGER sync_rows_delete");
+            Execute("DROP TABLE sync_rows");
+            Execute("CREATE TABLE sync_dirty(k TEXT PRIMARY KEY)");
+            Execute("CREATE TABLE sync_shadow(k TEXT PRIMARY KEY,value TEXT NOT NULL)");
+            Execute("CREATE TABLE sync_scope(workspace TEXT PRIMARY KEY)");
+            Execute(@"CREATE TRIGGER sync_insert AFTER INSERT ON records WHEN EXISTS(SELECT 1 FROM sync_control)
+                BEGIN INSERT OR REPLACE INTO sync_dirty(k) VALUES(NEW.kind||'/'||NEW.id);
+                UPDATE sync_control SET rev=rev+1; END");
+            if(!bound)return;
+            Execute("INSERT INTO sync_control VALUES(1,'legacy','previous',7,5,?)",LocalProtection.Encrypt("unsent"));
+            Execute("INSERT INTO sync_scope VALUES('legacy')");
+            Execute("INSERT INTO sync_shadow VALUES('task/old',?)",LocalProtection.Encrypt("prior"));
+            Execute("INSERT INTO sync_dirty VALUES('task/old')");
+        }
+        internal bool PendingLegacySync(int edits){
+            return LegacySync()&&Query("SELECT 1 FROM sqlite_master WHERE name='sync_rows'").Count==0&&
+                Query("SELECT k FROM sync_dirty").Count==1+edits&&
+                LocalProtection.Decrypt(Query("SELECT value FROM sync_shadow WHERE k='task/old'").Single()[0])=="prior"&&
+                LocalProtection.Decrypt(Query("SELECT pending FROM sync_control WHERE actor='previous' AND clock=5 AND rev=?",(7+edits).ToString()).Single()[0])=="unsent";
+        }
+        internal bool UnifiedSync(){
+            return !LegacySync()&&Query("SELECT 1 FROM sqlite_master WHERE name IN ('sync_scope','sync_shadow','sync_insert')").Count==0&&
+                Query("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name LIKE 'sync_%'").Count==2&&
+                Query("SELECT 1 FROM sqlite_master WHERE name='sync_rows' AND sql LIKE '%WITHOUT ROWID'").Count==1&&
+                Query("SELECT 1 FROM sqlite_master WHERE name='sync_pending_rows' AND sql LIKE '%WHERE dirty=1'").Count==1;
+        }
+        internal bool BlocksDowngrade(){
+            return Query("PRAGMA user_version")[0][0]=="6";
+        }
+        internal void SeedLegacyAttachments(byte[] bytes){
+            string token=Guid.NewGuid().ToString("D"),content=Convert.ToBase64String(bytes);
+            using(var input=new MemoryStream(bytes))StageStream(token,input);
+            Execute("UPDATE attachment_files SET owner='stream' WHERE token=?",token);
+            Execute("INSERT INTO records VALUES('attachment','stream',?,NULL,NULL,?)",
+                LocalProtection.Encrypt(json.Serialize(new{id="stream",name="old.pdf",byteLength=bytes.Length})),DecimalText(content.Length));
+            Execute("INSERT INTO records VALUES('attachment','inline',?,?,NULL,?)",
+                LocalProtection.Encrypt(json.Serialize(new{id="inline",name="old.txt"})),LocalProtection.Encrypt(content),DecimalText(content.Length));
+            Execute("PRAGMA user_version=5");
+        }
+        internal Action InterruptLegacyAttachment(){
+            string token=Query("SELECT token FROM attachment_files WHERE owner='stream'")[0][0];
+            string part=Query("SELECT content FROM attachment_parts WHERE token=? AND part=1",token)[0][0];
+            Execute("DELETE FROM attachment_parts WHERE token=? AND part=1",token);
+            return ()=>Execute("INSERT INTO attachment_parts VALUES(?,1,?)",token,part);
+        }
+        internal bool SavedBytesOnDisk(){
+            return Query("SELECT 1 FROM records WHERE content IS NOT NULL").Count==0&&
+                Query("SELECT 1 FROM attachment_parts JOIN attachment_files USING(token) WHERE owner IS NOT NULL").Count==0&&
+                Query("PRAGMA user_version")[0][0]=="6";
+        }
+    }
+
     internal static class VerifyNativeWorkspace {
         static void Check(bool result,string message){
             if(!result)throw new Exception(message);
@@ -34,6 +90,12 @@ namespace Kritado {
             store.Commit(Map(new {upsert=rows,drop=new object[0]}));
             Check(store.WidgetTasks("today").Tasks.Any(t=>t.Id=="zz"),"A later page must include the adjusted local plan.");
             Check(store.WidgetTasks("filter/mine").Tasks.Single().Id=="one","Numeric identifiers must match exactly.");
+            var sample=Map(new {title="Caf\u00e9 \u0915\u093f1 \u0c95\u0cbf1 \u0c15\u0c3f1"});
+            Func<string,bool> matches=query=>new WidgetSource("filter/marks","Marks",query:query).Matches(
+                sample,new Dictionary<string,string>(),"","","",false,true);
+            Check(matches("cafe \u0915\u093f1 \u0c95\u0cbf1 \u0c15\u0c3f1")&&
+                !matches("\u0915\u09411")&&!matches("\u0c95\u0cc11")&&!matches("\u0c15\u0c411"),
+                "Search must fold accents and preserve Indic vowel signs in numeric references.");
             var due=store.TakeDue();
             Check(due.Count==2&&due.All(t=>t.Title=="Task reminder")&&due.Select(t=>t.Id).OrderBy(s=>s).SequenceEqual(new[]{"one","two"}),"Group unique due tasks and mask titles.");
             Check(store.TakeDue()==null,"Already delivered alerts cannot fire twice.");
@@ -145,6 +207,53 @@ namespace Kritado {
                 Check(read.GetAwaiter().GetResult(),"A queued read cannot prepare a statement after Quit.");
             }
         }
+        static void TestSyncMigration(bool bound){
+            string file=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()+".sqlite3");
+            var request=Map(new {workspace="legacy",keys=new string[0],names=new string[0]});
+            try{
+                using(var store=new Store(file)){
+                    store.Commit(Map(new {upsert=new[]{new {kind="task",value=new {id="old"}}},drop=new object[0]}));
+                    store.SeedLegacySync(bound);
+                }
+                using(var store=new Store(file)){
+                    if(bound){
+                        Check(store.SyncLinkInfo()=="legacy"&&store.PendingLegacySync(0),"Preserve a legacy binding and its pending write on startup.");
+                        bool refused=false;
+                        try{store.SyncRead(request);}catch(ArgumentException){refused=true;}
+                        Check(refused,"Do not read a legacy binding as a new sync generation.");
+                        refused=false;
+                        try{
+                            store.Commit(Map(new {upsert=new object[0],drop=new object[0],syncTxn=new {
+                                workspace="legacy",rev=7,clock=8,seen="",pending="",shadows=new object[0]}}));
+                        }catch(ArgumentException){refused=true;}
+                        Check(refused&&store.PendingLegacySync(0),"Reject stale acknowledgments without clearing the previous pending write.");
+                        store.Commit(Map(new {upsert=new[]{new {kind="book",value=new {id="new"}}},drop=new object[0]}));
+                        Check(store.PendingLegacySync(1)&&store.Load(true).Count==2,"Keep legacy tracking active and all local records readable before disconnect.");
+                        store.SyncDisconnect();
+                    }
+                    Check(store.SyncLinkInfo()==null&&store.UnifiedSync(),"Only unbound stores install the new row schema.");
+                    request["workspace"]="fresh";
+                    request["dirtyAfter"]="invalid";
+                    bool failed=false;
+                    try{store.SyncRead(request);}catch(ArgumentException){failed=true;}
+                    Check(failed&&store.SyncLinkInfo()==null&&!store.BlocksDowngrade(),"Roll back binding, seeding and the downgrade guard on an invalid first read.");
+                    request.Remove("dirtyAfter");
+                    var page=Map(store.SyncRead(request));
+                    Check(store.BlocksDowngrade(),"An older app must not install legacy triggers over a text-only binding.");
+                    var dirty=((object[])page["dirty"]).Cast<string>().ToArray();
+                    Check(dirty.SequenceEqual(bound?new[]{"book/new","task/old"}:new[]{"task/old"})&&page["pending"]==null,
+                        "Seed the new binding with local records only.");
+                    store.Commit(Map(new {upsert=new object[0],drop=new object[0],syncTxn=new {
+                        workspace="fresh",rev=page["rev"],clock=1,seen="",pending="retry",
+                        shadows=dirty.Select(key=>new {key,shadow="current"}).ToArray()}}));
+                }
+                using(var store=new Store(file)){
+                    var page=Map(store.SyncRead(request));
+                    Check(store.UnifiedSync()&&((object[])page["dirty"]).Length==0&&page["pending"].Equals("retry"),
+                        "Reopening must preserve the new pending write without seeding again.");
+                }
+            }finally{File.Delete(file);}
+        }
         static void TestSyncRevision(Store store){
             var request=Map(new {workspace="offline",keys=new string[0],names=new string[0]});
             var before=Map(store.SyncRead(request));
@@ -179,6 +288,20 @@ namespace Kritado {
                 workspace="offline",rev=state["rev"],clock=1,seen="",pending="",shadows}}));
             state=Map(store.SyncRead(request));
             Check(((object[])state["dirty"]).Length==0,"Normal sync clears the dirty flag.");
+            store.Commit(Map(new {upsert=new object[0],drop=new object[0],syncTxn=new {
+                workspace="offline",rev=state["rev"],clock=1,seen="",pending="",keepDirty=true,
+                shadows=new[]{new {key="journal/page",shadow="updated"}}}}));
+            state=Map(store.SyncRead(request));
+            Check(((object[])state["dirty"]).Length==0,"keepDirty must leave a previously clean row clean.");
+            store.Commit(Map(new {upsert=new[]{new {kind="attachment",value=new {id="image",name="fixed.png",content="AQ=="}}},drop=new object[0]}));
+            state=Map(store.SyncRead(request));
+            page=((object[])state["rows"]).Select(Store.Object).Single(row=>row["key"].Equals("journal/page"));
+            Check(((object[])state["dirty"]).Length==2&&((object[])page["blockedLinks"]).Length==0&&page["shadow"].Equals("updated"),
+                "Replacing an excluded attachment must queue owners again without replacing their bases.");
+            store.Commit(Map(new {upsert=new[]{new {kind="journal",value=new {id="page",title="New"}}},drop=new object[0]}));
+            state=Map(store.SyncRead(request));
+            page=((object[])state["rows"]).Select(Store.Object).Single(row=>row["key"].Equals("journal/page"));
+            Check(page["shadow"].Equals("updated"),"INSERT OR REPLACE must preserve the journal comparison base.");
             var deleted=Enumerable.Range(0,20).Select(i=>new {key="task/"+i.ToString("D2"),shadow="old"}).ToArray();
             store.Commit(Map(new {upsert=new object[0],drop=new object[0],syncTxn=new {
                 workspace="offline",rev=state["rev"],clock=2,seen="",pending="",shadows=deleted}}));
@@ -210,6 +333,32 @@ namespace Kritado {
             var saved=Store.Object(Map(store.Load(true).Single())["value"]);
             var revision=Store.Object(((object[])saved["history"]).Single());
             Check(notes.Equals(saved["notes"])&&earlier.Equals(revision["notes"]),"Multilingual task and revision must round-trip.");
+        }
+        static void TestNativeTransfer(Store store){
+            var key=Convert.ToBase64String(new byte[32]);
+            var workspace=Guid.NewGuid().ToString();
+            var original=Enumerable.Repeat((byte)65,Store.PartBytes+51).ToArray();
+            string id=Guid.NewGuid().ToString(),draft=Guid.NewGuid().ToString();
+            store.Commit(Map(new {upsert=new[]{new {kind="attachment",value=new {id,name="test.txt",mime="text/plain",content=Convert.ToBase64String(original)}}},drop=new object[0]}));
+            var frames=Enumerable.Range(0,2).Select(index=>{
+                var info=Map(store.SyncFileInfo(Map(new {id,index})));
+                return new {id,index,digest=info["digest"],length=info["length"]};
+            }).ToArray();
+            var keys=frames.Select(x=>x.digest).ToArray();
+            var pack=Map(store.SyncBlobPack(Map(new {key,workspace,frames})));
+            var source=(string)pack["body"];
+            var body=BlobTransfer.Read(source,stream=>BlobTransfer.Receive(stream));
+            try{
+                Check((int)pack["size"]<original.Length&&(bool)store.SyncBlobRead(Map(new {key,workspace,keys,body})),
+                    "A reused native group must verify every frame.");
+                foreach(var frame in frames)store.SyncBlobRead(Map(new {key,workspace,keys,body,id=draft,frame.digest,frame.index,frame.length}));
+                Check(store.SyncFileCheck(Map(new {id=draft,byteLength=original.Length,mime="text/plain"})),"The staged text must validate.");
+                using(var file=store.OpenAttachment(draft,true))Check(FileInput.Read(file,original.Length).SequenceEqual(original),"Native K4 recovery must preserve all bytes.");
+                BlobTransfer.Read(body,stream=>{stream.Position=stream.Length-1;int b=stream.ReadByte();stream.Position--;stream.WriteByte((byte)(b ^ 1));return true;});
+                bool rejected=false;
+                try{store.SyncBlobRead(Map(new {key,workspace,keys,body}));}catch(Exception){rejected=true;}
+                Check(rejected,"Damaged file frames cannot be acknowledged.");
+            }finally{BlobTransfer.Drop(body);BlobTransfer.Drop(source);}
         }
         static void TestAttachmentParts(Store store){
             string token=Guid.NewGuid().ToString("D");
@@ -261,6 +410,82 @@ namespace Kritado {
             var wire=DriveFileBody.Upload(source,name);
             Check(wire.Length==part.Length+3&&DriveFileBody.Download(wire)==source,"Encrypted parts must travel as binary.");
             Check(DriveFileBody.Download(DriveFileBody.Upload("AA==",name))=="AA==","Old envelopes must still round-trip.");
+        }
+        static void TestAttachmentMigration(){
+            string file=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()+".sqlite3");
+            string folder=file+".attachments",draft=Guid.NewGuid().ToString("D");
+            var bytes=new byte[Store.PartBytes+19];
+            new Random(63).NextBytes(bytes);
+            string content=Convert.ToBase64String(bytes);
+            Func<Store,bool> needed=store=>(bool)Map(store.StorageUpgrade(false))["needed"];
+            Action<Store,string> drop=(store,id)=>store.Commit(Map(new{upsert=new object[0],drop=new[]{new{kind="attachment",id}}}));
+            try{
+                using(var store=new Store(file)){
+                    Check(!needed(store),"A new workspace needs no migration.");
+                    store.SeedLegacyAttachments(bytes);
+                    store.StagePart(draft,0,"AQI=");
+                }
+                using(var store=new Store(file)){
+                    Check(needed(store)&&!Directory.Exists(folder),"Opening or checking a legacy library must not publish files.");
+                    Check(Map(store.Asset("inline"))["content"].Equals(content),"Legacy inline originals must remain readable.");
+                    Check(store.FilePart("stream",1,false)==Convert.ToBase64String(bytes,Store.PartBytes,19),"Legacy streamed originals must remain readable.");
+                    var repair=store.InterruptLegacyAttachment();
+                    bool failed=false;
+                    try{store.StorageUpgrade(true);}catch(IOException){failed=true;}
+                    Check(failed&&needed(store)&&Map(store.Asset("inline"))["content"].Equals(content),"An incomplete original must abort migration.");
+                    repair();
+                    Check(!(bool)Map(store.StorageUpgrade(true))["needed"]&&!needed(store)&&store.SavedBytesOnDisk(),"Migrate all saved bytes only on request.");
+                    Check(store.FilePart(draft,0,true)=="AQI=","Do not migrate an unowned draft.");
+                    Check(Directory.GetFiles(folder).Length==2,"Inline and streamed copies with identical bytes must share two blocks.");
+                    Check(Map(store.Asset("inline"))["content"].Equals(content),"Preserve the inline bridge contract.");
+                    var all=store.Load(true).Select(row=>Store.Object(Map(row)["value"])).ToList();
+                    Check(all.Single(row=>Store.Read(row,"id")=="inline")["content"].Equals(content)&&
+                        !all.Single(row=>Store.Read(row,"id")=="stream").ContainsKey("content"),"Small backup reads preserve both storage contracts.");
+                    store.Commit(Map(new{upsert=new[]{new{kind="attachment",value=new{id="another",content}}},drop=new object[0]}));
+                    Check(Directory.GetFiles(folder).Length==2&&store.SavedBytesOnDisk(),"A new duplicate must reuse both files.");
+                    failed=false;
+                    try{
+                        store.Commit(Map(new{replace=true,upsert=new object[]{
+                            new{kind="attachment",value=new{id="other",draftFile=draft,byteLength=2}},
+                            new{kind="task",value=new{id=""}}},drop=new object[0]}));
+                    }catch(ArgumentException){failed=true;}
+                    Check(failed&&store.FilePart(draft,0,true)=="AQI="&&Directory.GetFiles(folder).Length==2,
+                        "A failed replacement must restore staging and remove only new unused bytes.");
+                    string marker=Path.Combine(folder,Guid.NewGuid().ToString("N")+".pending");
+                    File.WriteAllText(marker,"");
+                    File.WriteAllText(marker+".tmp","interrupted write");
+                    File.WriteAllText(Path.Combine(folder,new string('e',64)+".block"),"orphan");
+                }
+                using(var store=new Store(file)){
+                    Check(Directory.GetFiles(folder).Length==2&&!needed(store),"Reopen must reconcile interrupted file cleanup.");
+                    drop(store,"stream");drop(store,"another");
+                    Check(Directory.GetFiles(folder).Length==2&&Map(store.Asset("inline"))["content"].Equals(content),
+                        "Removing some owners must preserve every shared block.");
+                    var block=Directory.GetFiles(folder,"*.block").First();
+                    var sealedBytes=File.ReadAllBytes(block);
+                    Check(sealedBytes.Length!=Store.PartBytes&&sealedBytes.Length!=19,"Disk blocks must be protected.");
+                    sealedBytes[sealedBytes.Length-1]^=1;
+                    File.WriteAllBytes(block,sealedBytes);
+                    bool refused=false;
+                    try{store.Asset("inline");}catch(IOException){refused=true;}
+                    Check(refused,"A damaged protected block cannot be exported.");
+                    refused=false;
+                    try{store.StorageUpgrade(true);}catch(IOException){refused=true;}
+                    Check(refused,"A damaged existing block cannot pass migration verification.");
+                    store.Commit(Map(new{replace=true,upsert=new[]{new{kind="attachment",value=new{id="inline",content}}},drop=new object[0]}));
+                    Check(Map(store.Asset("inline"))["content"].Equals(content)&&Directory.GetFiles(folder).Length==2,
+                        "Restoring a good copy must repair a damaged block with identical expected contents.");
+                    drop(store,"inline");
+                    Check(Directory.GetFiles(folder).Length==0&&store.FilePart(draft,0,true)=="AQI=",
+                        "The final owner releases both blocks without affecting the draft.");
+                }
+            }finally{
+                File.Delete(file);
+                if(Directory.Exists(folder)){
+                    foreach(string item in Directory.GetFiles(folder))File.Delete(item);
+                    Directory.Delete(folder);
+                }
+            }
         }
         static void TestBookWidgets(Store store){
             const string id="j:chapter";
@@ -336,12 +561,16 @@ namespace Kritado {
         }
         static void Main(){
             TestQueuedReminderRead();
+            TestSyncMigration(false);
+            TestSyncMigration(true);
             using(var store=new Store(":memory:"))TestWidgetActions(store);
             using(var store=new Store(":memory:"))TestSyncRevision(store);
             using(var store=new Store(":memory:"))TestAssistantState(store);
             using(var store=new Store(":memory:"))TestBookWidgets(store);
             using(var store=new Store(":memory:"))TestRecovery(store);
             using(var store=new Store(":memory:"))TestAttachmentParts(store);
+            using(var store=new Store(":memory:"))TestNativeTransfer(store);
+            TestAttachmentMigration();
             using(var store=new Store(":memory:"))TestMultilingualHistory(store);
             using(var store=new Store(":memory:"))TestRemindersAndWidgets(store);
             TestReminderActions();

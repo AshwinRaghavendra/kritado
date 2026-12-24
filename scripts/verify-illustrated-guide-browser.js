@@ -101,7 +101,7 @@ export default async page=>{
     schedule:'#task-schedule[open]',repeat:'#task-repeat[open]',bulk:'#bulk-form',
     trash:'#agenda-content [data-id=tray]','quick-add':'#capture-title','smart-capture':'[data-choices] button',
     templates:'.template-categories',search:'#search-field',focus:'#focus-form',lists:'#list-order',
-    timeline:'.journal-timeline-entry',write:'.journal-text',prompts:'#sheet-title:has-text("Journal templates")',
+    timeline:'.journal-timeline-entry',write:'.journal-writing-field .rich-input',prompts:'#sheet-title:has-text("Journal templates")',
     'follow-ups':'#follow-up-lines','linked-task':'.journal-reading:has-text("Find a clay pot")',
     history:'.journal-history [data-version="1"]',book:'#book-search',
     reorder:'[data-book-action=arrange][aria-pressed=true]',reference:'.journal-reading:has-text("runners")',

@@ -32,7 +32,7 @@ final class OneDriveHttp {
             OneDriveAccount.REDIRECT.equals(form.get("redirect_uri"))&&form.containsKey("code")&&form.get("code").length()<=16384&&
             form.containsKey("code_verifier")&&form.get("code_verifier").matches("[A-Za-z0-9_-]{43}");
     }
-    static JSONObject send(JSONObject d,boolean testing,boolean todo)throws Exception{
+    static JSONObject send(JSONObject d,boolean testing,boolean todo,SyncBlobs blobs)throws Exception{
         String address=d.getString("url"),token=d.optString("token"),body=d.optString("body");
         if(address.length()>32768||token.length()>64000||!token.matches("[!-~]*"))throw new IOException("Invalid Microsoft request.");
         URL url=new URL(address);
@@ -45,31 +45,30 @@ final class OneDriveHttp {
         String itemId="(?:[A-Za-z0-9!_.:-]|%21|%3[Aa]){1,512}";
         String graphPath="/v1[.]0/(?:me/drive/special/approot(?:/children|:/[A-Za-z0-9.-]+:/content)?|(?:drives/"+itemId+"|me/drive)/items/"+itemId+"/children)";
         boolean graph=url.getHost().equals("graph.microsoft.com")&&url.getPath().matches(graphPath);
-        String actorPattern="[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
-        String batchPath="/v1[.]0/me/drive/special/approot:/"+(testing?"(?:qa-"+actorPattern+"-)?":"");
+        String batchPath="/v1[.]0/me/drive/special/approot:/"+(testing?"(?:qa-"+DrivePayload.UUID+"-)?":"");
         boolean remove=method.equals("DELETE")&&url.getHost().equals("graph.microsoft.com")&&url.getQuery()==null&&d.optString("body").isEmpty()&&
-            !d.optString("token").isEmpty()&&url.getPath().matches(batchPath+"k3-"+actorPattern+"-[1-9][0-9]{0,14}[.]bin")&&
+            !d.optString("token").isEmpty()&&url.getPath().matches(batchPath+DrivePayload.REMOVABLE)&&
             d.optString("ifMatch").matches("\"[!#-~]{1,200}\"");
         byte[] upload=null;
-        boolean file=graph&&url.getPath().matches(".*/(?:qa-"+actorPattern+"-)?file3-[a-f0-9]{64}[.]bin:/content");
+        SyncBlobs.Blob stream=null;
+        String name="";
         if(graph&&url.getPath().endsWith(":/content")){
-            String uuid="[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
-            String name=(testing?"(?:qa-"+uuid+"-)?":"")+"(?:kritado-workspace-v2|k[23]-"+uuid+"-[1-9][0-9]{0,14}|file3-[a-f0-9]{64})[.]bin";
-            if(!url.getPath().matches("/v1[.]0/me/drive/special/approot:/"+name+":/content"))throw new IOException("Invalid OneDrive filename.");
+            java.util.regex.Matcher file=java.util.regex.Pattern.compile(batchPath+"("+DrivePayload.MARKER+"|"+DrivePayload.OBJECT+"):/content").matcher(url.getPath());
+            if(!file.matches())throw new IOException("Invalid OneDrive filename.");
+            name=file.group(1);
             if(method.equals("GET")&&url.getQuery()!=null)throw new IOException("Invalid OneDrive download.");
             if(method.equals("PUT")){
-                if(!"@microsoft.graph.conflictBehavior=fail".equals(url.getQuery())||body.isEmpty()||body.length()>1700000)
-                    throw new IOException("Invalid OneDrive upload.");
-                if(url.getPath().endsWith("kritado-workspace-v2.bin:/content")){
-                    if(!body.matches("\\{\"format\":\"kritado-sync-(?:2|4|text-1|text-4)\",\"id\":\""+uuid+"\",\"key\":\"[A-Za-z0-9+/]{43}=\"\\}"))
-                        throw new IOException("Invalid OneDrive marker.");
-                }else upload=DrivePayload.upload(body,file);
+                if(!"@microsoft.graph.conflictBehavior=fail".equals(url.getQuery()))throw new IOException("Invalid OneDrive upload.");
+                if(body.startsWith("stream:"))stream=blobs.upload(body,name);
+                else upload=DrivePayload.upload(body,name);
             }
         }
         if(method.equals("PUT")&&!url.getPath().endsWith(":/content"))throw new IOException("Invalid OneDrive upload.");
         if((graph||remove||todo)&&(token.isEmpty()||method.equals("GET")&&!body.isEmpty()))throw new IOException("Invalid Graph request.");
         if(!secure(url)||!(todo||remove||auth&&method.equals("POST")||graph&&(method.equals("GET")||method.equals("PUT"))))throw new IOException("Invalid Microsoft request.");
         boolean download=graph&&method.equals("GET")&&url.getPath().endsWith(":/content");
+        boolean receive=d.optBoolean("stream");
+        if(receive&&(!download||!name.endsWith(".kblob")))throw new IOException("Invalid stream request.");
         for(int redirects=0;redirects<4;redirects++){
             HttpURLConnection c=(HttpURLConnection)url.openConnection();
             try{
@@ -77,9 +76,12 @@ final class OneDriveHttp {
                 if((todo||graph||remove)&&redirects==0)c.setRequestProperty("Authorization","Bearer "+d.getString("token"));
                 if(remove)c.setRequestProperty("If-Match",d.getString("ifMatch"));
                 if(method.equals("PUT")||method.equals("POST")){
-                    c.setDoOutput(true);c.setRequestProperty("Content-Type",auth?"application/x-www-form-urlencoded":file?"application/octet-stream":"text/plain");
-                    byte[] bytes=upload==null?body.getBytes(StandardCharsets.UTF_8):upload;c.setFixedLengthStreamingMode(bytes.length);
-                    try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+                    c.setDoOutput(true);c.setRequestProperty("Content-Type",auth?"application/x-www-form-urlencoded":name.contains("file3-")||name.endsWith(".kblob")?"application/octet-stream":"text/plain");
+                    byte[] bytes=upload==null?body.getBytes(StandardCharsets.UTF_8):upload;
+                    c.setFixedLengthStreamingMode(stream==null?bytes.length:stream.size());
+                    try(OutputStream out=c.getOutputStream()){
+                        if(stream!=null)stream.copyTo(out);else out.write(bytes);
+                    }
                 }
                 int status=c.getResponseCode();
                 if(status>=300&&status<400&&download){
@@ -89,12 +91,14 @@ final class OneDriveHttp {
                     continue;
                 }
                 try(InputStream input=status>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                    if(receive&&status==200)return new JSONObject().put("status",status).put("body",blobs.receive(name,input));
+                    int limit=download&&status==200?DrivePayload.downloadLimit(name):1800000;
                     byte[] chunk=new byte[8192];int n;
                     while(input!=null&&(n=input.read(chunk))!=-1){
-                        if(out.size()+n>1800000)throw new IOException("OneDrive response is too large.");
+                        if(out.size()+n>limit)throw new IOException("OneDrive response is too large.");
                         out.write(chunk,0,n);
                     }
-                    String text=DrivePayload.download(out.toByteArray(),download&&file&&status==200);
+                    String text=DrivePayload.download(out.toByteArray(),download&&status==200?name:null);
                     return new JSONObject().put("status",status).put("body",text).put("retryAfter",c.getHeaderField("Retry-After"));
                 }
             }finally{c.disconnect();}

@@ -17,6 +17,7 @@ export function currentRecord(kind,value) {
 }
 
 export const taskDetails = value => ({
+  ...(value.notesFormatted===true?{notesFormatted:true}:{}),
   ...(value.checkBack!==undefined?{checkBack:dateOnly(value.checkBack)}:{}),
   plannedTime: clock(value.plannedTime), dueTime: clock(value.dueTime),
   duration: integer(value.duration, 1440), parentId: id(value.parentId),
@@ -36,6 +37,7 @@ export const taskDetails = value => ({
   history: Array.isArray(value.history) ? value.history.slice(0, 6).map(h => ({
     at: Number.isSafeInteger(h?.at) && h.at > 0 && h.at < 253402300799000 ? h.at : 0,
     title: text(h?.title, 500), notes: typeof h?.notes === 'string' ? h.notes.slice(0,40000) : '',
+    ...(h?.notesFormatted===true?{notesFormatted:true}:{}),
     notesComplete: completeHistoryNotes(h), planned: text(h?.planned,10), due: text(h?.due,10),
     ...(typeof h?.plannedTime==='string'?{plannedTime:clock(h.plannedTime),duration:integer(h.duration,1440)}:{}),
     ...(typeof h?.dueTime==='string'?{dueTime:clock(h.dueTime)}:{})
@@ -434,9 +436,9 @@ export function limitTaskHistory(task, versions=task.history || []) {
 export function auditEdit(previous, updated) {
   const {title, notes, planned, due} = previous;
   const schedule={plannedTime:previous.plannedTime||'',dueTime:previous.dueTime||'',duration:previous.duration||0};
-  if (!['title','notes','planned','due'].some(k=>previous[k]!==updated[k]) &&
+  if (!['title','notes','notesFormatted','planned','due'].some(k=>previous[k]!==updated[k]) &&
       !Object.keys(schedule).some(k=>schedule[k]!==(updated[k]??(k==='duration'?0:''))))return limitTaskHistory(updated);
-  return limitTaskHistory(updated,[{at:Date.now(),title,notes,notesComplete:true,planned,due,...schedule},...(previous.history||[])]);
+  return limitTaskHistory(updated,[{at:Date.now(),title,notes,notesComplete:true,...(previous.notesFormatted?{notesFormatted:true}:{}),planned,due,...schedule},...(previous.history||[])]);
 }
 
 export function canPreviewImage(mime,content){return previewImagePixels(mime,content)>0;}

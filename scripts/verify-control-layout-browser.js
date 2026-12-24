@@ -2,7 +2,7 @@ import {browserBridge} from './browser-bridge.js';
 import assert from 'node:assert/strict';
 
 export default async function run(page){
-  // Native-only actions change the location of Writing tools and the width of Calendar.
+  // Include the installed app’s attachment actions in the toolbar.
   await browserBridge(page,'isAndroid');
   const resize=(width,height)=>page.setViewportSize({width,height});
   const el=selector=>page.locator(selector).first();
@@ -63,17 +63,17 @@ export default async function run(page){
   await resize(405,864);
   await tap('[data-action=journal-open]');
   await tap('.nav-add[data-action=start-writing]');
-  const entry=el('.journal-text');
+  const entry=el('.journal-writing-field .rich-input');
   await entry.fill('Leave the notes for Friday.');
-  await tap('#journal-writing-actions>summary');
-  await checkMenu('.journal-tool-palette');
-  await tap('.journal-editor-tools summary');
   for(const [width,height] of [[320,360],[405,844],[1194,826]]){
     await resize(width,height);
-    await checkMenu('.journal-tool-palette');
+    const bar=el('.journal-card-footer .writing-bar');
+    const rect=await bar.boundingBox();
+    assert(rect.x>=0&&rect.x+rect.width<=width+1&&rect.y+rect.height<=height+1);
+    for(const button of [bar.locator('[data-rich=bold]'),bar.locator('[data-rich=redo]')])
+      await button.click({trial:true});
   }
-  await close();
-  assert.equal(await entry.inputValue(),'Leave the notes for Friday.');
+  assert.equal(await entry.innerText(),'Leave the notes for Friday.');
   await resize(390,780);
   await tap('[data-action=journal-add-file]');
   const actions=page.locator('#journal-file-controls .journal-actions button');
@@ -86,7 +86,7 @@ export default async function run(page){
     assert(cells.every((r,i)=>r.x===cells[0].x&&r.height>=44&&(!i||r.y>=cells[i-1].bottom)));
   }
   await close();
-  assert.equal(await entry.inputValue(),'Leave the notes for Friday.');
+  assert.equal(await entry.innerText(),'Leave the notes for Friday.');
   // Large type stacks status under Save. The keyboard leaves little vertical space.
   await resize(320,360);
   await useLargeText();

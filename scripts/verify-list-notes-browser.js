@@ -27,7 +27,7 @@ export default async page=>{
   const label=action=>'[data-action=list-note-'+action+']';
   const note=action=>tap('#sheet '+label(action));
   const open=async action=>{await tap('#day-actions summary');await tap('#day-actions [data-action='+action+']');};
-  const manage=async name=>{await open('list-note-manage');await note(name);};
+  const manage=async name=>{await tap(label('manage')+':visible');await note(name);};
   const list=id=>tap('#rail [data-action=scope][data-id='+id+']');
   const saved=()=>page.evaluate(async()=>(await import('./workspace.js')).data.list.get('studio'));
   const tint=()=>el('html').getAttribute('data-tint');
@@ -104,8 +104,10 @@ export default async page=>{
   const step=el('.routine-step').first();
   await step.click();
   await el('.routine-step[aria-checked=true]').waitFor();
+  assert.equal(await el('.list-routine progress').evaluate(p=>p.position),1/3);
   await tap(label('reset'));
   await el('.routine-step[aria-checked=true]').waitFor({state:'detached'});
+  assert.equal(await el('.list-routine progress').evaluate(p=>p.position),0);
   await tap('#toast-undo');
   await el('.routine-step[aria-checked=true]').waitFor();
   await el('#toast-undo').waitFor({state:'hidden'});
@@ -138,9 +140,11 @@ export default async page=>{
     data.settings.get('preferences').journalPreviews=false;
   });
   await list('outside');
-  assert.equal((await el('.pin-open strong').innerText()),'Pinned journal entry');
-  assert(!await el('.pin-excerpt').count());
-  await tap('.pin-open');await tap('[data-action=journal-entry-menu]:visible');
+  assert.equal(await el('.pin-open strong').innerText(),'A slower start');
+  assert.match(await el('.pin-excerpt').innerText(),/before breakfast/);
+  assert.doesNotMatch(await el('.pin-open').innerText(),/Field notes|Book private/);
+  await tap('.pin-open');await tap('[data-action=journal-visibility-options]:visible');
+  assert.match(await el('.book-visibility').innerText(),/Garden/);
   await tap('[data-action=journal-visibility]');await tap('#journal-back');
   await list('studio');await list('outside');assert(!await el('.pin-open').count());
   await manage('pin');
@@ -152,8 +156,13 @@ export default async page=>{
   await tap('[data-action=journal-entry-menu]:visible');await tap('[data-action=journal-visibility]');
   await el('#sheet').waitFor({state:'hidden'});
   await list('outside');await el('.pin-open').waitFor();
+  await page.evaluate(async()=>{
+    const entry=(await import('./workspace.js')).data.journal.get('j:reading');
+    Object.assign(entry,{title:'',formatted:true,body:'\n**A headline**\nA paragraph after it.'});
+  });
   await list('studio');
-  await el('.pin-open').waitFor();
+  assert.equal(await el('.pin-open strong').innerText(),'A headline');
+  assert.equal(await el('.pin-excerpt').innerText(),'A paragraph after it.');
   await page.setViewportSize({width:320,height:650});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 };

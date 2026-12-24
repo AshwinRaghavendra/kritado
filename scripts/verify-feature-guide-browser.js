@@ -10,6 +10,15 @@ export default async page=>{
   const rows=()=>page.evaluate(async()=>(await import('./native.js')).native('load'));
   const check=(value,message)=>{if(!value)throw Error(message);};
   const testedLessons=new Set();
+  await page.goto(sample+'#month');
+  await page.locator('#calendar-switch').waitFor();
+  await page.locator('#workspace-help').click();
+  await topic('task-calendar').click();
+  await back.click();
+  await topic('task-calendar').waitFor();
+  await page.keyboard.press('Escape');
+  await guide.waitFor({state:'hidden'});
+  await page.goto('about:blank');
   const restoreSample=await seedWorkspace(page);
   try{
     await page.setViewportSize({width:320,height:720});
@@ -17,6 +26,7 @@ export default async page=>{
       await page.goto(sample);
       const select=page.locator('#welcome-flow [name=home]');
       await select.selectOption(home);
+      check(await sheet.locator('[data-action=welcome-import]').isVisible()===(home!=='journal'),'Import shortcut ignores workspace choice');
       if(!await browse.isVisible())await sheet.getByText('Explore the guide',{exact:true}).click();
     await browse.click();
       await guide.waitFor({state:'visible'});
@@ -57,7 +67,9 @@ export default async page=>{
       check(await select.inputValue()===home&&await browse.evaluate(node=>node===document.activeElement),'Welcome selection or focus lost');
       check((await rows()).length===0,'Tutorial changed workspace records');
     }
-    await sheet.locator('[data-action=welcome-finish]').click();
+    await sheet.locator('[data-action=welcome-import]').click();
+    await sheet.locator('[data-action=ms-todo]').waitFor();
+    await page.keyboard.press('Escape');
     const nav=page.locator('.mobile-nav button:visible');
     await nav.first().waitFor();
     for(const button of await nav.all()){

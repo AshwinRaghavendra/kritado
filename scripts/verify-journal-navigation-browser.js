@@ -23,11 +23,13 @@ export default async page=>{
   await action('journal-library-more').click();
   assert.equal(await page.locator('.journal-timeline-entry').count(),48);
   assert.equal(await heading.count(),1);
+  assert.ok(await page.locator('.journal-timeline-entry').nth(24).evaluate(row=>row===document.activeElement));
   assert.equal(await page.locator('.journal-timeline-entry time').count(),48);
   assert.equal(await page.locator('.journal-tools [data-id=day]').count(),0);
   // Date browsing must preserve pagination and not change the next writing date.
   await heading.click();
   assert.equal(await page.locator('#calendar-layer').inputValue(),'journal');
+  assert.equal(await page.locator('.journal-preview:visible').count(),0);
   assert.equal(await page.locator('#calendar .date-cell.chosen').getAttribute('data-id'),'2026-12-01');
   await action('journal-calendar-back').click();
   assert.ok(await heading.evaluate(button=>document.activeElement===button));
@@ -37,7 +39,7 @@ export default async page=>{
   await more();await action('journal-template').click();await action('journal-use-template').click();
   assert.equal(await page.locator('#journal-entries').getAttribute('data-day'),'2026-12-14');
   await page.locator('.journal-title-field').fill('Reflection');
-  await page.locator('#journal-writing-actions>summary').click();await action('journal-details').click();
+  await action('journal-details').click();
   await page.locator('#journal-tags').fill('#Walk, walk');
   await page.locator('#journal-details-form [type=submit]').click();
   await action('journal-save').click();
@@ -53,7 +55,7 @@ export default async page=>{
   assert.ok(!await page.locator('.journal-status').isVisible());
   assert.ok(!await page.locator('.journal-selection-task').isVisible());
   await reading.selectText();
-  await page.locator('.journal-selection-task').click();
+  await action('journal-create-task').click();
   assert.equal(await page.locator('#journal-task-title').inputValue(),'Private text');
   assert.match(await page.locator('#journal-task-form').innerText(),/Linked to Garden/);
   await page.locator('#journal-task-title').fill('Send the estimate');
@@ -80,13 +82,16 @@ export default async page=>{
   await more();await action('journal-search').click();
   const query=page.locator('#journal-query'),hits=page.locator('.journal-result');
   await query.fill('#garden');
+  await hits.first().filter({hasText:'Garden '}).waitFor();
   assert.equal(await hits.count(),60);
   await action('journal-search-more').click();
   assert.equal(await hits.count(),63);
   assert.ok(!await hits.first().locator('.journal-preview').count());
   await query.fill('#walk');
+  await hits.first().filter({hasText:'Reflection'}).waitFor();
   assert.equal(await hits.count(),1);
   await query.fill('garden');
+  await hits.first().filter({hasText:'Garden '}).waitFor();
   assert.equal(await hits.count(),60);
   await page.locator('#sheet [data-action=close]').click();
 
@@ -101,15 +106,33 @@ export default async page=>{
   // Pausing requires a confirmed local write, even on retry. Neither attempt
   // should change the saved entry or expose the draft body in the list.
   await entry.click();await action('journal-edit').click();
-  const field=page.locator('.journal-text:visible'),text='Local draft only.\n'.repeat(80);
+  const field=page.locator('.journal-writing-field .rich-input:visible'),text='Local draft only.\n'.repeat(80);
   await page.evaluate(()=>{window.rejectDraftWrites=true;});
   await field.fill(text);
   const reader=page.locator('.journal-page-scroll:visible');
-  await field.evaluate(el=>el.setSelectionRange(300,300));
+  const copies=await field.evaluate(el=>{
+    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+    let pos=300,node;
+    while((node=walker.nextNode())){
+      if(pos<=node.length){getSelection().collapse(node,pos);break;}
+      pos-=node.length+1;
+    }
+    const clone=Range.prototype.cloneContents;
+    let copies=0;
+    Range.prototype.cloneContents=function(){copies++;return clone.call(this);};
+    try{
+      for(let i=0;i<=pos;i++){
+        getSelection().collapse(node,i);
+        el.dispatchEvent(new Event('pointerup'));
+      }
+      return copies;
+    }finally{Range.prototype.cloneContents=clone;}
+  });
+  assert.equal(copies,0);
   await reader.evaluate(el=>{el.scrollTop=400;});
   await action('journal-cancel').click();await page.locator('#journal-leave-draft').click();
   await page.locator('#journal-leave-error').filter({hasText:'Could not keep'}).waitFor();
-  assert.equal(await field.inputValue(),text);
+  assert.equal(await page.locator('.journal-text').inputValue(),text);
   await page.evaluate(()=>{window.rejectDraftWrites=false;});
   await page.locator('#journal-leave-draft').click();
   await action('journal-edit').filter({hasText:'Resume draft'}).waitFor();
@@ -117,8 +140,9 @@ export default async page=>{
   await action('journal-back').click();await page.locator('#drafts-button').click();
   assert.doesNotMatch(await page.locator('#sheet').innerText(),/Local draft only/);
   await page.locator('[data-action=open-draft][data-id^="journal:"]').click();
-  assert.equal(await field.inputValue(),text);
-  assert.equal(await field.evaluate(el=>el.selectionStart),300);
+  await field.waitFor();
+  assert.equal(await page.locator('.journal-text').inputValue(),text);
+  assert.equal(await page.locator('.journal-text').evaluate(el=>el.selectionStart),300);
   assert.equal(await reader.evaluate(el=>el.scrollTop),400);
   await page.evaluate(()=>{
     const text=JSON.stringify({format:'kritado-list',version:1,title:'Supplies',tasks:[{title:'Pack the seeds'}]});

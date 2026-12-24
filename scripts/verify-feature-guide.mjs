@@ -30,6 +30,7 @@ for(const platform of ['trial','windows','android','ios','mac']){
       for(const id of visible)reached.add(id);
       if(home!=='tasks')assert(ids(findLessons(groups,'  HERBS reading  ')).includes('journal-books'));
       assert.equal(findLessons(groups,'zzzzzzzzunknown').length,0);
+      if(home!=='journal')assert(ids(findLessons(groups,'How do I recover a deleted task?')).includes('task-completion'));
     }
   }
 }

@@ -1,12 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspace,client,pair,reverseDrive,reconnect,replayNewestFirst,bothOrders} from './fixtures/sync-peers.mjs';
+import {packedSession,workspace,client,pair,reverseDrive,reconnect,replayNewestFirst,bothOrders} from './fixtures/sync-peers.mjs';
 const {compactSync}=await import('../app/sync.js');
 const {makeJournal,makeTask,readBackup,writeBackup,advanceOccurrence,calendarIndex,disposableOccurrence}=await import('../app/model.js');
 const {completedRepeats,scopedActive}=await import('../app/agenda.js');
 const {auditEdit}=await import('../app/phase1.js');
 const {withJournalBody,withJournalRevision}=await import('../app/journal.js');
 const {protectBackup,unlockBackup}=await import('../app/backup.js');
+
+test('visual notes and legacy plain text retain their interpretation on a second device',async()=>{
+  const {a,b}=await pair(),key='task/review';
+  const literal=makeTask('Review',{id:'review',notes:'2026. Roadmap\nC++ and C++'});
+  a.edit(key,literal);await a.sync();await b.sync();
+  assert.equal(b.values.get(key).notes,literal.notes);
+  assert(!b.values.get(key).notesFormatted);
+  const formatted=auditEdit(literal,{...literal,notesFormatted:true,notes:'**Read** [the plan](https://example.org/)'});
+  a.edit(key,formatted);await a.sync();await b.sync();
+  assert.equal(b.values.get(key).notesFormatted,true);
+  assert.equal(b.values.get(key).notes,formatted.notes);
+  assert.equal(b.values.get(key).history[0].notes,literal.notes);
+});
 
 // Force both outcomes to win, regardless of reconnect order. A fresh copy
 // must be able to reopen the occurrence and remove its untouched successor.
@@ -55,7 +68,7 @@ for(const index of [0,9])test('Repeat across a page boundary at occurrence '+(in
   for(let i=0;i<19;i++)peer.edit('task/a'+i,makeTask('Earlier '+i,{id:'a'+i}));
   const {after,next}=advanceOccurrence(task,new Map());
   peer.edit(key,after);peer.edit('task/'+next.id,next);await peer.sync();
-  const batches=await Promise.all([...cloud.files].map(([name,body])=>cloud.cipher.open(name,body)));
+  const batches=(await cloud.batches()).map(([,changes])=>changes);
   const decision=batches.find(changes=>changes.some(c=>c.key===key&&c.fields.completed));
   assert(decision.some(c=>c.key==='task/'+next.id&&c.fields.created===after.completed));
 });
@@ -73,7 +86,7 @@ test('Sparse repeat outcomes converge on upgrade',async()=>{
   const value=makeTask('Earlier task',{id:'legacy',repeat:'weekly',...fields,skipped});
   const shadow=JSON.stringify({values:{...fields,skipped,title:value.title},stamps:{completed:[2,actor],skipped:[3,actor]}});
   upgrade.call('commit',{upsert:[{kind:'task',value}],drop:[],syncTxn:{rev:0,clock:3,pending:'',shadows:[{key,shadow}]}});
-  for(const name of cloud.files.keys())upgrade.seen.add(name);
+  for(const [name] of await cloud.batches())upgrade.seen.add(name);
   await upgrade.sync();await fresh.sync({drive:reverseDrive(cloud)});
   for(const peer of [fresh,upgrade]){
     const current=peer.values.get(key);
@@ -100,7 +113,7 @@ bothOrders('Independent checklist changes survive duplicate labels and concurren
     device.edit(j,withJournalRevision(prior,{title:'Title '+i,body:reverse?'Story '+i:prior.body}));
   }
   await reconnect(a,b,reverse);
-  for(const device of [a,b])await compactSync({...cloud,call:device.call},Infinity,true);
+  for(const device of [a,b])await compactSync({...packedSession(cloud),call:device.call},true);
   const cold=await replayNewestFirst(cloud);
   const password='Offline sync fixture';
   const protectedCopy=await protectBackup(writeBackup(cold.records()),password);
@@ -192,7 +205,7 @@ test('Legacy note deltas retain the matching title and schedule',async()=>{
   await cloud.send(2,[{key,fields:{notes:'B',history}}]);
   for(const order of [[...cloud.files.keys()],[...cloud.files.keys()].reverse()]){
     const reader=client(cloud);
-    await reader.sync({drive:{...cloud.drive,async *pages(){yield order;}}});
+    await reader.sync({drive:{...cloud.drive,async *pages(){yield order.map(n=>n.startsWith('k3-')?cloud.physical(n):n);}}});
     const saved=reader.values.get(key),copy=saved.history.find(v=>v.notes==='B');
     assert.equal(saved.title,'Changed');
     assert.deepEqual([copy.title,copy.due,copy.dueTime,copy.duration],['Pack',task.due,'15:00',10]);
@@ -265,7 +278,7 @@ for(const reverseTie of [false,true])test('Legacy and annotated edits converge w
   let expected;
   for(const order of [[original,old,modern],[original,modern,old],[modern,old,original],[old,modern,original]]){
     const reader=client(cloud);
-    await reader.sync({drive:{...cloud.drive,async *pages(){yield order;}}});
+    await reader.sync({drive:{...cloud.drive,async *pages(){yield order.map(n=>n.startsWith('k3-')?cloud.physical(n):n);}}});
     const task=reader.values.get(key);
     assert.deepEqual(task.steps,steps(true,true));
     assert.deepEqual([task,...task.history].map(t=>t.notes).sort(),['Legacy','Modern']);
@@ -274,7 +287,7 @@ for(const reverseTie of [false,true])test('Legacy and annotated edits converge w
   const renamed=await cloud.send(3,[{key,fields:{steps:[{text:'Compass',done:true}]}}],b);
   for(const order of [[original,modern,renamed],[original,renamed,modern]]){
     const reader=client(cloud);
-    await assert.rejects(reader.sync({drive:{...cloud.drive,async *pages(){yield order;}}}),e=>e.needsDecision);
+    await assert.rejects(reader.sync({drive:{...cloud.drive,async *pages(){yield order.map(n=>n.startsWith('k3-')?cloud.physical(n):n);}}}),e=>e.needsDecision);
   }
 });
 

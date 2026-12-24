@@ -27,10 +27,31 @@ function normalize(text){
   return text.toLocaleLowerCase().normalize('NFC').trim();
 }
 
+const intents={
+  'task-completion':'restore deleted lost missing recover bring back undo remove trash task',
+  'journal-trash':'restore deleted lost missing recover bring back undo remove trash journal entry note',
+  'workspace-restore':'restore recover lost missing deleted task entry note backup bring back',
+  'workspace-sync':'sync transfer copy move new phone device computer offline backup one drive',
+  'workspace-icloud':'sync transfer copy move new phone device ipad iphone apple cloud',
+  'task-calendar':'move change reschedule date tasks next week',
+  'task-list-notes':'keep in mind reminder routine recurring checklist',
+  'task-smart-capture':'scan screenshot appointment email picture',
+  'task-capture':'add create new task',
+  'task-bulk':'select multiple many tasks move together',
+  'journal-write':'add new note diary create journal entry',
+  'journal-books':'organize chapters pages group entries',
+  'journal-history':'restore earlier version undo changes edits',
+  'settings-appearance':'theme text size dark mode color colour',
+  'settings-reminders':'alert alarm notification ring sound',
+  'settings-activity':'analytics stats statistics summary progress charts',
+  'assistant-access':'claude codex permissions history undo'
+};
 export function findLessons(sections,query){
-  const terms=normalize(query).split(/\s+/).filter(Boolean);
+  const words=normalize(query).replace(/[?!,]/g,' ').split(/\s+/).filter(Boolean);
+  const keywords=words.filter(word=>!['how','can','do','i','to','a','the','my','an','where','is','are','did','get','on','in'].includes(word));
+  const terms=keywords.length?keywords:words;
   return sections.map(section=>({...section,lessons:section.lessons.filter(lesson=>{
-    const text=normalize([section.title,lesson.title,...lesson.steps].join(' '));
+    const text=normalize([section.title,lesson.title,intents[lesson.id],...lesson.steps].join(' '));
     return terms.every(term=>text.includes(term));
   })})).filter(section=>section.lessons.length);
 }
@@ -39,6 +60,8 @@ export function openFeatureGuide(trigger,home,platform,services){
   const dialog=document.getElementById('feature-guide');
   if(dialog.open)return;
   const groups=guideSections(home,platform,services);
+  const lessons=groups.flatMap(group=>group.lessons);
+  const suggested=(services?.topics||[]).map(id=>lessons.find(item=>item.id===id)).filter(Boolean).slice(0,3);
   let section=null,lesson=null,previousScroll=0,sectionScroll=0;
   dialog.innerHTML='<div class="sheet-body"><button type="button" class="quiet" id="guide-back" hidden></button>'+
     '<header class="sheet-header"><h2 id="feature-guide-title" tabindex="-1">Feature guide</h2>'+
@@ -55,7 +78,7 @@ export function openFeatureGuide(trigger,home,platform,services){
     const query=search.value.trim();
     title.textContent=lesson?.title??section?.title??'Feature guide';
     back.hidden=!lesson&&!section;
-    back.innerHTML=icon('chevron-left')+escape(lesson?(section?.title??'Search results'):'Feature guide');
+    back.innerHTML=icon('chevron-left')+escape(lesson?(section?.title??(query?'Search results':'Feature guide')):'Feature guide');
     get('guide-search-label').hidden=Boolean(lesson||section);
     get('guide-status').textContent='';
     if(lesson){
@@ -70,7 +93,9 @@ export function openFeatureGuide(trigger,home,platform,services){
         get('guide-status').textContent=count+' matching '+(count===1?'topic':'topics');
       }
     }else{
-      results.innerHTML=groups.map(group=>row('data-section',group.id,group.title)).join('');
+      results.innerHTML=(suggested.length?'<h3>On this screen</h3>'+
+        suggested.map(item=>row('data-lesson',item.id,item.title)).join('')+'<h3>All topics</h3>':'')+
+        groups.map(group=>row('data-section',group.id,group.title)).join('');
     }
   }
   function goBack(){
@@ -90,7 +115,7 @@ export function openFeatureGuide(trigger,home,platform,services){
       section=groups.find(group=>group.id===button.dataset.section);
     }else{
       previousScroll=dialog.scrollTop;
-      lesson=groups.flatMap(group=>group.lessons).find(item=>item.id===button.dataset.lesson);
+      lesson=lessons.find(item=>item.id===button.dataset.lesson);
     }
     render();dialog.scrollTop=0;title.focus({preventScroll:true});
   };
@@ -100,6 +125,7 @@ export function openFeatureGuide(trigger,home,platform,services){
   dialog.oncancel=event=>{event.preventDefault();goBack();};
   dialog.onclose=()=>{
     if(dialog.open)return;
+    services?.onClose?.();
     dialog.replaceChildren();
     if(trigger.isConnected&&trigger.getClientRects().length)trigger.focus({preventScroll:true});
   };

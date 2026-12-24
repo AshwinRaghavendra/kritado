@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private final java.util.Set<String> sharedThisSession=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final GoogleGrant googleGrant=new GoogleGrant(this);
     private final ExecutorService syncNetwork=Executors.newSingleThreadExecutor();
+    private final ExecutorService graphNetwork=Executors.newFixedThreadPool(8);
     private WebView web;
     private WebMessagePort channel;
     private PermissionRequest mediaRequest;
@@ -78,6 +79,7 @@ public final class MainActivity extends Activity {
     private boolean ready;
     private android.print.PrintJob checklistJob;
     private final BackupTransfer.Pool transfers=new BackupTransfer.Pool();
+    private SyncBlobs syncBlobs;
     private PendingFile pendingFile;
     private int signInTicket;
     private String signInState;
@@ -115,6 +117,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        syncBlobs=new SyncBlobs(getApplicationContext());
         if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);
         active=new java.lang.ref.WeakReference<>(this);
         boolean restoring=state!=null&&state.containsKey("shareReceipt");
@@ -576,7 +579,7 @@ public final class MainActivity extends Activity {
                         case "googleDriveRequest":{
                             final int ticket=id;syncNetwork.execute(()->{
                                 try{
-                                    JSONObject response=GoogleDriveHttp.send(d,googleGrant.token());
+                                    JSONObject response=GoogleDriveHttp.send(d,googleGrant.token(),syncBlobs);
                                     if(response.getInt("status")==401)googleGrant.clear();
                                     reply(ticket,response);
                                 }catch(Exception e){fail(ticket,"Google Drive request failed. Your changes are saved on this device.");}
@@ -592,11 +595,16 @@ public final class MainActivity extends Activity {
                             runOnUiThread(()->startSignIn(ticket,d,todo));break;
                         }
                         case "oneDriveHttp":case "microsoftTodoRead":{
-                            final int ticket=id;boolean todo=req.getString("command").equals("microsoftTodoRead");syncNetwork.execute(()->{
-                                try{reply(ticket,OneDriveHttp.send(d,(getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0,todo));}
+                            final int ticket=id;boolean todo=req.getString("command").equals("microsoftTodoRead");graphNetwork.execute(()->{
+                                try{reply(ticket,OneDriveHttp.send(d,(getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0,todo,syncBlobs));}
                                 catch(Exception error){fail(ticket,OneDriveHttp.failure(error));}
                             });break;
                         }
+                        case "syncFileInfo":reply(id,syncBlobs.info(d));break;
+                        case "syncFileCheck":syncBlobs.check(d);reply(id,true);break;
+                        case "syncBlobPack":reply(id,syncBlobs.pack(d));break;
+                        case "syncBlobRead":reply(id,syncBlobs.read(d));break;
+                        case "syncBlobDrop":syncBlobs.drop(d.getString("body"));reply(id,true);break;
                         case "syncChunk":reply(id,SyncStore.chunk(store.getWritableDatabase(),d));break;
                         case "syncLinkInfo":reply(id,SyncStore.scalar(store.getReadableDatabase(),"SELECT workspace FROM sync_control"));break;
                         case "syncRead":reply(id,SyncStore.read(store.getWritableDatabase(),d));break;
@@ -622,7 +630,17 @@ public final class MainActivity extends Activity {
                         }
                         case "backupSnapshot":{
                             BackupTransfer t=transfers.create(this,"snapshot");
-                            try{store.snapshot(t);t.file.seek(0);reply(id,new JSONObject().put("token",t.token).put("count",t.count));}
+                            try{
+                                boolean metadataOnly=d.optBoolean("metadataOnly");
+                                JSONArray inline=store.snapshot(t,metadataOnly);
+                                if(metadataOnly&&t.count==0){
+                                    transfers.end(t.token);
+                                    reply(id,inline);
+                                }else{
+                                    t.file.seek(0);
+                                    reply(id,new JSONObject().put("token",t.token).put("count",t.count));
+                                }
+                            }
                             catch(Exception error){transfers.end(t.token);throw error;}
                             break;
                         }
@@ -681,7 +699,7 @@ public final class MainActivity extends Activity {
                             });
                             break;
                         }
-                        case "asset": reply(id,store.asset(d.getString("id")));break;
+                        case "asset": reply(id,store.asset(d.getString("id"),d.optBoolean("stream")));break;
                         case "missedReminders": reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
                         case "widgetPreview":
                             if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)throw new IllegalArgumentException("Invalid operation.");
@@ -698,6 +716,7 @@ public final class MainActivity extends Activity {
                             store.dismissMissed(d.getString("id"),ReminderReceiver.missedCutoff());
                             reply(id,store.missedReminders(ReminderReceiver.missedCutoff()));break;
                         case "attachmentSize": reply(id,store.attachmentSize());break;
+                        case "storageUpgrade":reply(id,store.storageUpgrade(Boolean.TRUE.equals(d.opt("apply"))));break;
                         case "retryShared":reply(id,recoverShare(d.getString("id")));break;
                         case "discardSharedReceipt":
                         case "shareHandled":{
@@ -1175,13 +1194,14 @@ public final class MainActivity extends Activity {
         signInHandler.removeCallbacks(cancelSignIn);
         if(shareConfirmation!=null)shareConfirmation.dismiss();
         syncNetwork.shutdownNow();
+        graphNetwork.shutdownNow();
         shareReader.shutdownNow();
         recognition.shutdownNow();
         if(channel!=null){channel.close();channel=null;}
         if(speech!=null){speech.destroy();speech=null;}
         if(mediaRequest!=null){mediaRequest.deny();mediaRequest=null;}
         if(active.get()==this)active.clear();
-        web.destroy();worker.execute(transfers::close);worker.shutdown();super.onDestroy();
+        web.destroy();worker.execute(transfers::close);worker.execute(syncBlobs::close);worker.shutdown();super.onDestroy();
     }
     private static final class FileTooLarge extends IOException {}
     private interface DocumentWriter { void write(OutputStream out)throws Exception; }

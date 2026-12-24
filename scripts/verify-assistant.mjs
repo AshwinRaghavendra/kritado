@@ -229,7 +229,7 @@ test('reject unknown inputs, malformed fields, unexpected scope and invalid cale
   assert.equal(t.data.task.size,0);
 });
 test('Today pages begin with due work and planning does not move an alarm or deadline',async()=>{
-  const {grant,save,call,data}=setup();
+  const {grant,save,call,data,service,access}=setup();
   const list=save('list',{id:uuid(),name:'Work'});
   Object.assign(grant,{listId:list.id,edit:true});
   const picked=save('task',makeTask('Prepare',{listId:list.id,dailySelection:today}));
@@ -245,6 +245,11 @@ test('Today pages begin with due work and planning does not move an alarm or dea
   assert((await call('plan_task',{id:overdue.id,day,revision,requestId:uuid()})).ok);
   const after=data.task.get(overdue.id);
   assert.deepEqual([after.planned,after.due,after.reminder],[day,due,reminder]);
+  assert.equal(after.history[0].planned,overdue.planned);
+  await service.revert(service.keyFor(access().receipts[0]));
+  const reverted=data.task.get(overdue.id);
+  assert.equal(reverted.planned,overdue.planned);
+  assert.equal(reverted.history[0].planned,day);
   data.list.set(list.id,{...list,deleted:1});
   assert.equal((await call('list_today')).error,'denied');
 });

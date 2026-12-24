@@ -1,0 +1,64 @@
+.sheet-body :is(#search-field,#journal-query) { font-size:1.08rem; }
+.search-scopes { display:flex; flex-wrap:wrap; gap:0 6px; margin-block-end:8px; border-block-end:1px solid var(--line); }
+.search-scopes button { min-height:44px; min-width:44px; padding-inline:10px; color:var(--muted); font-weight:550; }
+.search-scopes button[aria-pressed=true] { color:var(--accent); text-decoration:underline; text-underline-offset:.4em; }
+.search-filter-fields { display:grid; gap:8px; padding-block:4px 12px; }
+.search-filter-fields .form-actions { padding:0; margin:0; }
+:is(#search-filters,#journal-search-filters) summary { min-height:44px; color:var(--muted); font-weight:550; }
+#search-filter-count,#journal-filter-count { font-weight:400; font-size:.85rem; overflow-wrap:anywhere; }
+.search-filter-fields .clear-search { justify-self:start; padding-inline-start:0; color:var(--accent); }
+.search-shortcuts { display:flex; align-items:center; flex-wrap:wrap; gap:2px 6px; }
+.search-shortcuts button { min-height:44px; padding-inline:9px; color:var(--muted); font-size:.88rem; }
+.search-shortcuts button[aria-pressed=true] { background:var(--selected); color:var(--accent); font-weight:650; text-decoration:underline; text-underline-offset:.25em; }
+#search-panels[data-scope=both].query-empty .search-shortcuts { display:none; }
+#search-panels #filter-form { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:12px; }
+#filter-form>* { grid-column:1 / -1; }
+#filter-form:has(#save-search:not([hidden])):not(:has(details[open])) #search-filters { grid-column:1; }
+#filter-form:not(:has(details[open])) #save-search { grid-column:2; }
+#search-panels form { gap:4px; }
+#search-panels .both-heading { display:none; }
+#search-panels[data-scope=both] .both-heading { display:block; margin-top:12px; }
+#search-panels[data-scope=both].query-empty :is(.both-heading,#search-filters,.search-matches,#search-in-journal) { display:none; }
+.search-prompt { display:none; }
+#search-panels[data-scope=both].query-empty .search-prompt {
+  display:block; padding-block:14px; font-size:.92rem; line-height:1.5;
+}
+#search-tag { align-self:start; padding-inline-start:0; color:var(--accent); overflow-wrap:anywhere; }
+#search-panels .form-grid { grid-template-columns:repeat(auto-fit,minmax(min(9.5rem,100%),1fr)); }
+#search-panels summary { min-height:44px; color:var(--muted); gap:10px; }
+#search-panels .search-results { margin-top:0; }
+#search-panels .search-matches[inert] { visibility:hidden; }
+#search-panels .search-results:not(:empty),#search-panels .journal-results:not(:empty) { border-block-start:1px solid var(--line); }
+#search-panels [data-action=more-results],#search-panels [data-action=journal-search-more] {
+  width:100%; margin-top:6px; min-height:44px; white-space:normal; color:var(--accent); background:var(--surface);
+}
+#search-panels :is(.task-body,.journal-result) { scroll-margin-block:8px; }
+#search-panels .search-matches>.hint { margin:10px 0 5px; }
+.search-shortcuts button:hover { background:var(--hover); }
+@media(max-width:400px) and (min-height:541px){
+  #filter-form:has(#save-search:not([hidden])):not(:has(details[open])) #search-filters,
+  #filter-form:not(:has(details[open])) #save-search { grid-column:1 / -1; }
+}
+#search-panels .search-elsewhere { color:var(--accent); padding-inline:0; min-height:44px; }
+#search-panels .search-matches:has(.search-elsewhere) .group-empty { margin-bottom:0; padding-bottom:0; }
+#search-panels #search-results:not(:empty)+#search-related,
+#search-panels[data-scope=both] #search-in-journal .both-heading {
+  border-block-start:1px solid var(--line); margin-block-start:10px; padding-block-start:12px;
+}
+#save-search summary { color:var(--accent); font-weight:520; }
+/* With a phone keyboard open, leave the first match visible. The full
+   filter panel still offers all the shortcut choices. */
+@media(max-height:540px){
+  .search-shortcuts { display:none; }
+  .sheet-body:has(>#search-panels) .sheet-header { margin-block-end:4px; }
+  #search-panels #filter-form { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); column-gap:8px; }
+  #search-panels summary { gap:4px; font-size:.9rem; }
+}
+#save-search .form-actions { padding-top:6px; }
+#search-panels :is(form,.search-matches) { min-width:0; }
+@media(min-width:900px){
+  #sheet:has(#search-panels:not([data-scope=both])>div:not([hidden]) form>details[open]) { max-width:920px; }
+  #search-panels:not([data-scope=both])>div:has(form>details[open]) {
+    display:grid; grid-template-columns:minmax(16rem,36%) minmax(0,1fr); gap:30px; align-items:start;
+  }
+}

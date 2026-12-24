@@ -3,6 +3,8 @@ import CryptoKit
 import Foundation
 import Security
 import UIKit
+import ImageIO
+import zlib
 
 private let clientID = "42fdad43-6ebc-411d-8b78-e119f6703c53"
 private let driveScope = "https://graph.microsoft.com/Files.ReadWrite.AppFolder offline_access"
@@ -12,6 +14,54 @@ private let folder = "/v1.0/me/drive/special/approot"
 
 private func matches(_ text: String, _ pattern: String) -> Bool {
     text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+}
+
+// Shared by Graph and the private CloudKit zone. Keep the 3-byte K4 header
+// inside the provider limit and use Base64 only at the WebView boundary.
+enum SyncObject {
+    static let marker = "kritado-workspace-v3.bin"
+    static let previousMarker = "kritado-workspace-v2.bin"
+    static let blobLimit = 4 * 1024 * 1024
+    static let encodedLimit = 4 * ((blobLimit - 3 + 2) / 3)
+    static let textLimit = 1_700_000
+    private static let clock = "[1-9][0-9]{0,14}"
+    private static let sequence = uuidPattern + "-" + uuidPattern + "-" + clock
+    static func current(_ name: String) -> Bool {
+        name == marker || matches(name, "s-" + sequence + "[.]kpack|d-" + sequence + "[.]klog|p-" + uuidPattern + "-[a-f0-9]{64}[.]kblob")
+    }
+    static func legacy(_ name: String) -> Bool {
+        name == previousMarker || matches(name, "k[23]-" + uuidPattern + "-" + clock + "[.]bin|file3-[0-9a-f]{64}[.]bin")
+    }
+    static func upload(_ text: String, name: String) throws -> Data {
+        let blob = name.hasSuffix(".kblob")
+        guard !text.isEmpty, name != previousMarker, text.utf8.count <= (blob ? encodedLimit + 3 : textLimit) else {
+            throw HostError(message: "Invalid sync upload.")
+        }
+        if blob || (name.hasPrefix("file3-") && text.hasPrefix("K4.")) {
+            let encoded = String(text.dropFirst(3))
+            guard text.hasPrefix("K4."), let sealed = Data(base64Encoded: encoded),
+                  (28...(blobLimit - 3)).contains(sealed.count), sealed.base64EncodedString() == encoded else {
+                throw HostError(message: "Invalid encrypted file upload.")
+            }
+            return Data("K4.".utf8) + sealed
+        }
+        if name == marker {
+            let pattern = "\\{\"format\":\"kritado-sync-(?:text-)?7\",\"id\":\"" + uuidPattern + "\",\"key\":\"[A-Za-z0-9+/]{43}=\"\\}"
+            guard matches(text, pattern), let obj = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String],
+                  let key = obj["key"], let raw = Data(base64Encoded: key), raw.count == 32, raw.base64EncodedString() == key else {
+                throw HostError(message: "Invalid workspace marker.")
+            }
+        } else {
+            guard let sealed = Data(base64Encoded: text), sealed.count >= 28, sealed.base64EncodedString() == text else {
+                throw HostError(message: "Invalid encrypted upload.")
+            }
+        }
+        return Data(text.utf8)
+    }
+    static func binaryText(_ data: Data) -> String? {
+        guard (31...blobLimit).contains(data.count), data.starts(with: "K4.".utf8) else { return nil }
+        return "K4." + data.dropFirst(3).base64EncodedString()
+    }
 }
 
 private func secureURL(_ url: URL) -> Bool {
@@ -114,16 +164,16 @@ final class MicrosoftConnection: NSObject, ASWebAuthenticationPresentationContex
         if command == "syncDigest", let bytes = data["bytes"] as? String, bytes.utf8.count <= 48 * 1024 * 1024, let raw = Data(base64Encoded: bytes) {
             return Data(SHA256.hash(data: raw)).base64EncodedString()
         }
+        let binary = data["binary"] as? Bool == true
         guard let keyText = data["key"] as? String, keyText.utf8.count == 44, let bytes = Data(base64Encoded: keyText), bytes.count == 32,
               let space = data["workspace"] as? String, matches(space, uuidPattern), let name = data["name"] as? String, name.utf8.count < 128,
-              let text = data["text"] as? String, text.utf8.count <= 1_700_000 else { throw HostError(message: "Invalid sync cryptography request.") }
-        let binary = data["binary"] as? Bool == true
+              let text = data["text"] as? String, text.utf8.count <= (binary ? SyncObject.encodedLimit : SyncObject.textLimit) else { throw HostError(message: "Invalid sync cryptography request.") }
         let context = binary ? "Kritado 4/" : "Kritado 2/"
         let key = SymmetricKey(data: bytes), aad = Data((context + space + "/" + name).utf8)
         if command == "syncSeal" {
             let payload: Data
             if binary {
-                guard let raw = Data(base64Encoded: text), raw.base64EncodedString() == text else {
+                guard let raw = Data(base64Encoded: text), raw.count <= SyncObject.blobLimit - 31, raw.base64EncodedString() == text else {
                     throw HostError(message: "Invalid binary sync payload.")
                 }
                 payload = raw
@@ -133,7 +183,7 @@ final class MicrosoftConnection: NSObject, ASWebAuthenticationPresentationContex
             }
             return combined.base64EncodedString()
         }
-        if command == "syncOpen", let sealed = Data(base64Encoded: text), sealed.base64EncodedString() == text {
+        if command == "syncOpen", let sealed = Data(base64Encoded: text), sealed.count <= SyncObject.blobLimit - 3, sealed.base64EncodedString() == text {
             let box = try AES.GCM.SealedBox(combined: sealed)
             let payload = try AES.GCM.open(box, using: key, authenticating: aad)
             if binary { return payload.base64EncodedString() }
@@ -147,15 +197,19 @@ final class MicrosoftConnection: NSObject, ASWebAuthenticationPresentationContex
 // Each hop receives a fresh GET without account headers or session cookies.
 private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
     let allowed: Bool
-    private let fileDownload: Bool
+    private let downloadName: String
     private var remaining = 3
-    private static let limit = 1_800_000
+    private let limit: Int
     private var body = Data()
     private var rejectedSize = false
+    private var streamed: SyncDiskFile?
+    private let streamDownload: Bool
     private let continuation: CheckedContinuation<[String: Any], Error>
-    init(allowed: Bool, fileDownload: Bool, continuation: CheckedContinuation<[String: Any], Error>) {
+    init(allowed: Bool, downloadName: String, streamDownload: Bool, continuation: CheckedContinuation<[String: Any], Error>) {
         self.allowed = allowed
-        self.fileDownload = fileDownload
+        self.downloadName = downloadName
+        self.streamDownload = streamDownload
+        limit = downloadName.hasSuffix(".kblob") ? SyncObject.blobLimit : SyncObject.current(downloadName) ? SyncObject.textLimit : 1_800_000
         self.continuation = continuation
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -166,12 +220,18 @@ private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        rejectedSize = response.expectedContentLength > Self.limit
+        rejectedSize = response.expectedContentLength > limit
+        if streamDownload, (response as? HTTPURLResponse)?.statusCode == 200 {
+            do { streamed = try SyncDiskFile() }
+            catch { completionHandler(.cancel); return }
+        }
         completionHandler(rejectedSize ? .cancel : .allow)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard data.count <= Self.limit - body.count else { rejectedSize = true; dataTask.cancel(); return }
-        body.append(data)
+        guard data.count <= limit - body.count else { rejectedSize = true; dataTask.cancel(); return }
+        if let streamed {
+            do { try streamed.append(data) } catch { dataTask.cancel() }
+        } else { body.append(data) }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         defer { session.finishTasksAndInvalidate() }
@@ -182,11 +242,13 @@ private final class MicrosoftTransfer: NSObject, URLSessionDataDelegate {
         }
         guard !(300..<400).contains(http.statusCode) else { continuation.resume(throwing: HostError(message: "Microsoft download redirect was refused.")); return }
         let text: String
-        if fileDownload, http.statusCode == 200, body.starts(with: "K4.".utf8) {
-            guard body.count >= 3 + 28, body.count <= 3 + 1_275_000 else {
+        if let streamed {
+            do { text = try streamed.publish() } catch { continuation.resume(throwing: error); return }
+        } else if http.statusCode == 200, downloadName.hasSuffix(".kblob") || (downloadName.hasPrefix("file3-") && body.starts(with: "K4.".utf8)) {
+            guard let decoded = SyncObject.binaryText(body), downloadName.hasSuffix(".kblob") || body.count <= 3 + 1_275_000 else {
                 continuation.resume(throwing: HostError(message: "Invalid OneDrive file data.")); return
             }
-            text = "K4." + body.dropFirst(3).base64EncodedString()
+            text = decoded
         } else if let response = String(data: body, encoding: .utf8) {
             text = response
         } else {
@@ -207,7 +269,8 @@ enum MicrosoftHTTP {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = method
         var redirect = false
-        var fileDownload = false
+        var downloadName = ""
+        var upload: SyncDiskFile?
         if !todo && url.host == "login.microsoftonline.com" && path == "/consumers/oauth2/v2.0/token" {
             guard method == "POST", parts.query == nil, token.isEmpty, body.utf8.count <= 64_000,
                   let formURL = URLComponents(string: "?" + body.replacingOccurrences(of: "+", with: "%20")) else { throw HostError(message: "Invalid token request.") }
@@ -234,33 +297,17 @@ enum MicrosoftHTTP {
                 let content = path.hasSuffix(":/content")
                 let suffix = String(path.dropFirst(folder.count + 2))
                 let name = content ? String(suffix.dropLast(9)) : suffix
-                let batch = "k[23]-" + uuidPattern + "-[1-9][0-9]{0,14}[.]bin"
-                let marker = name == "kritado-workspace-v2.bin"
-                guard marker || matches(name, batch) || matches(name, "file3-[0-9a-f]{64}[.]bin") else { throw HostError(message: "Invalid OneDrive filename.") }
+                guard SyncObject.current(name) || SyncObject.legacy(name) else { throw HostError(message: "Invalid OneDrive filename.") }
                 switch method {
                 case "GET" where content && parts.query == nil:
                     redirect = true
-                    fileDownload = name.hasPrefix("file3-")
+                    downloadName = name
                 case "PUT" where content && parts.query == "@microsoft.graph.conflictBehavior=fail":
-                    guard !body.isEmpty, body.utf8.count <= 1_700_000 else { throw HostError(message: "Invalid OneDrive upload.") }
-                    if name.hasPrefix("file3-"), body.hasPrefix("K4.") {
-                        let encoded = String(body.dropFirst(3))
-                        guard let sealed = Data(base64Encoded: encoded), sealed.count >= 28, sealed.base64EncodedString() == encoded else {
-                            throw HostError(message: "Invalid encrypted file upload.")
-                        }
-                        request.httpBody = Data("K4.".utf8) + sealed
-                        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                        break
-                    } else if marker {
-                        guard let obj = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: String], obj.count == 3,
-                              ["kritado-sync-2","kritado-sync-4","kritado-sync-5","kritado-sync-text-1","kritado-sync-text-4","kritado-sync-text-5"].contains(obj["format"] ?? ""), matches(obj["id"] ?? "", uuidPattern),
-                              let key = Data(base64Encoded: obj["key"] ?? ""), key.count == 32 else { throw HostError(message: "Invalid OneDrive marker.") }
-                    } else {
-                        guard let sealed = Data(base64Encoded: body), sealed.count >= 28, sealed.base64EncodedString() == body else { throw HostError(message: "Invalid encrypted upload.") }
-                    }
-                    request.httpBody = Data(body.utf8)
-                    request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
-                case "DELETE" where !content && name.hasPrefix("k3-") && parts.query == nil && body.isEmpty:
+                    if name.hasSuffix(".kblob"), body.hasPrefix("stream:") {
+                        upload = try SyncDiskFile.find(body, upload: name)
+                    } else { request.httpBody = try SyncObject.upload(body, name: name) }
+                    request.setValue(upload != nil || body.hasPrefix("K4.") ? "application/octet-stream" : "text/plain", forHTTPHeaderField: "Content-Type")
+                case "DELETE" where !content && (name.hasPrefix("k3-") || name.hasPrefix("d-")) && parts.query == nil && body.isEmpty:
                     guard let etag = data["ifMatch"] as? String, matches(etag, "\"[!#-~]{1,200}\"") else { throw HostError(message: "Invalid batch version.") }
                     request.setValue(etag, forHTTPHeaderField: "If-Match")
                 default: throw HostError(message: "Invalid OneDrive operation.")
@@ -277,9 +324,229 @@ enum MicrosoftHTTP {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 25
         return try await withCheckedThrowingContinuation { continuation in
-            let transfer = MicrosoftTransfer(allowed: redirect, fileDownload: fileDownload, continuation: continuation)
+            let transfer = MicrosoftTransfer(allowed: redirect, downloadName: downloadName,
+                streamDownload: downloadName.hasSuffix(".kblob") && data["stream"] as? Bool == true, continuation: continuation)
             let session = URLSession(configuration: config, delegate: transfer, delegateQueue: nil)
-            session.dataTask(with: request).resume()
+            if let upload { session.uploadTask(with: request, fromFile: upload.url).resume() }
+            else { session.dataTask(with: request).resume() }
         }
+    }
+}
+
+// A transfer ticket can reference only a protected temporary file created by
+// this process. A received ticket cannot be reused as an upload capability.
+final class SyncDiskFile: @unchecked Sendable {
+    private final class Registry: @unchecked Sendable {
+        let lock = NSLock()
+        var files: [String: SyncDiskFile] = [:]
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KritadoEncryptedTransfers", isDirectory: true)
+        init() {
+            // This folder is private to the host process, never an app group.
+            if let old = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                for url in old where UUID(uuidString: url.lastPathComponent) != nil { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+    }
+    private static let registry = Registry()
+    static let invalid = HostError(message: "Could not verify the sync file. Retry the transfer.")
+    let url: URL
+    private let upload: String?
+    private var writer: FileHandle?
+    private(set) var size = 0
+    private var hash = SHA256()
+    init(upload: String? = nil) throws {
+        self.upload = upload
+        let folder = Self.registry.folder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        url = folder.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: url, options: [.withoutOverwriting, .completeFileProtection])
+        writer = try FileHandle(forWritingTo: url)
+    }
+    deinit {
+        try? writer?.close()
+        try? FileManager.default.removeItem(at: url)
+    }
+    func append(_ data: Data) throws {
+        guard let writer, data.count <= SyncObject.blobLimit - size else { throw Self.invalid }
+        try writer.write(contentsOf: data)
+        if upload != nil { hash.update(data: data) }
+        size += data.count
+    }
+    func publish() throws -> String {
+        guard let writer, size >= 31 else { throw Self.invalid }
+        try writer.close()
+        self.writer = nil
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        guard try input.read(upToCount: 3) == Data("K4.".utf8) else { throw Self.invalid }
+        let id = "stream:" + UUID().uuidString.lowercased()
+        let registry = Self.registry
+        registry.lock.lock()
+        defer { registry.lock.unlock() }
+        guard registry.files.count < 48 else { throw Self.invalid }
+        registry.files[id] = self
+        return id
+    }
+    var checksum: String { hash.finalize().map { String(format: "%02x", $0) }.joined() }
+    static func receive(_ source: URL, size: Int) throws -> String {
+        let file = try SyncDiskFile()
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        while let data = try input.read(upToCount: 32768), !data.isEmpty { try file.append(data) }
+        guard size == file.size else { throw invalid }
+        return try file.publish()
+    }
+    static func find(_ body: String, upload name: String? = nil) throws -> SyncDiskFile {
+        registry.lock.lock()
+        defer { registry.lock.unlock() }
+        guard let file = registry.files[body], name == file.upload else { throw invalid }
+        return file
+    }
+    static func drop(_ id: String) {
+        registry.lock.lock()
+        defer { registry.lock.unlock() }
+        registry.files.removeValue(forKey: id)
+    }
+}
+
+extension Store {
+    private static func transferHash(_ raw: Data) -> String {
+        SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+    }
+    // Use gzip framing on every platform. Never expand past a single native part.
+    private static func transferCodec(_ input: Data, compress: Bool) throws -> Data {
+        var stream = z_stream()
+        let length = Int32(MemoryLayout<z_stream>.size)
+        let status = compress
+            ? deflateInit2_(&stream, Z_BEST_SPEED, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, length)
+            : inflateInit2_(&stream, 31, ZLIB_VERSION, length)
+        guard status == Z_OK else { throw SyncDiskFile.invalid }
+        defer { if compress { deflateEnd(&stream) } else { inflateEnd(&stream) } }
+        var buffer = Data(count: Self.partBytes + 1)
+        let result = input.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+            buffer.withUnsafeMutableBytes { (target: UnsafeMutableRawBufferPointer) -> Int32 in
+                stream.next_in = UnsafeMutablePointer(mutating: source.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(source.count)
+                stream.next_out = target.bindMemory(to: Bytef.self).baseAddress
+                stream.avail_out = uInt(target.count)
+                return compress ? deflate(&stream, Z_FINISH) : inflate(&stream, Z_FINISH)
+            }
+        }
+        if compress && (result != Z_STREAM_END || Int(stream.total_out) + 1 > input.count * 9 / 10) {
+            return Data([0]) + input
+        }
+        guard result == Z_STREAM_END, stream.avail_in == 0, (1...Self.partBytes).contains(Int(stream.total_out)) else {
+            throw SyncDiskFile.invalid
+        }
+        buffer.count = Int(stream.total_out)
+        return compress ? Data([1]) + buffer : buffer
+    }
+    func diskOperation(_ command: String, _ data: [String: Any]) throws -> Any {
+        let bad = SyncDiskFile.invalid
+        let body = data["body"] as? String ?? ""
+        if command == "syncBlobDrop" { SyncDiskFile.drop(body); return true }
+        if command == "syncFileInfo" || command == "syncFileCheck" {
+            guard let id = data["id"] as? String else { throw bad }
+            if command == "syncFileCheck" {
+                guard let mime = data["mime"] as? String, let size = data["byteLength"] as? Int,
+                      size > 0, try syncRows("SELECT size FROM file_streams WHERE draft=?", [id]).first?.first == String(size) else { throw bad }
+                return try validTransferFile(id, mime, size)
+            }
+            let draft = data["draft"] as? Bool == true
+            guard let index = data["index"] as? Int, index >= 0, index < Int.max / Self.partBytes else { throw bad }
+            if draft, try syncRows("SELECT 1 FROM file_streams WHERE draft=? AND size>?", [id, String(index * Self.partBytes)]).isEmpty { return NSNull() }
+            let bytes = try filePart(id: id, index: index, draft: draft)
+            return ["digest": Self.transferHash(bytes), "length": bytes.count] as [String: Any]
+        }
+        guard let epoch = data["workspace"] as? String, matches(epoch, uuidPattern),
+              let encoded = data["key"] as? String, let raw = Data(base64Encoded: encoded), raw.count == 32 else { throw bad }
+        let key = SymmetricKey(data: raw)
+        func aad(_ digest: String) -> Data { Data("Kritado 4/\(epoch)/file3-\(digest).bin".utf8) }
+        let frames = data["frames"] as? [[String: Any]] ?? []
+        let keys = command == "syncBlobPack" ? frames.map { $0["digest"] as? String ?? "" } : data["keys"] as? [String] ?? []
+        guard (1...256).contains(keys.count), Set(keys).count == keys.count, keys.allSatisfy({ matches($0, "[0-9a-f]{64}") }) else { throw bad }
+        if command == "syncBlobPack" {
+            let hash = keys.count == 1 ? keys[0] : Self.transferHash(Data(("Kritado group 7\n" + keys.joined(separator: "\n")).utf8))
+            let file = try SyncDiskFile(upload: "p-\(epoch)-\(hash).kblob")
+            try file.append(Data("K4.".utf8))
+            for (frame, digest) in zip(frames, keys) {
+                guard let id = frame["id"] as? String, let index = frame["index"] as? Int, index >= 0,
+                      index < Int.max / Self.partBytes else { throw bad }
+                let bytes = try filePart(id: id, index: index, draft: false)
+                guard bytes.count == frame["length"] as? Int, Self.transferHash(bytes) == digest else { throw bad }
+                let clear = bytes.count >= 4096 ? try Self.transferCodec(bytes, compress: true) : Data([0]) + bytes
+                guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: aad(digest)).combined else { throw bad }
+                var header = (UInt32(sealed.count) | 0x80000000).bigEndian
+                try file.append(withUnsafeBytes(of: &header) { Data($0) })
+                try file.append(sealed)
+            }
+            return ["body": try file.publish(), "size": file.size, "sha256Checksum": file.checksum] as [String: Any]
+        }
+        guard command == "syncBlobRead" else { throw bad }
+        let file = try SyncDiskFile.find(body)
+        let input = try FileHandle(forReadingFrom: file.url)
+        defer { try? input.close() }
+        let wanted = data["digest"] as? String
+        var pending: Data?
+        var offset = 3
+        for digest in keys {
+            try input.seek(toOffset: UInt64(offset))
+            guard let header = try input.read(upToCount: 4), header.count == 4, header[0] & 128 != 0 else { throw bad }
+            let length = header.reduce(0) { $0 * 256 + Int($1) } & 0x7fffffff
+            offset += length + 4
+            guard (30...(Self.partBytes + 29)).contains(length), offset <= file.size else { throw bad }
+            if let wanted, wanted != digest { continue }
+            guard let sealed = try input.read(upToCount: length), sealed.count == length else { throw bad }
+            let clear = try AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: key, authenticating: aad(digest))
+            guard let codec = clear.first, codec <= 1 else { throw bad }
+            let bytes = codec == 1 ? try Self.transferCodec(Data(clear.dropFirst()), compress: false) : Data(clear.dropFirst())
+            guard Self.transferHash(bytes) == digest else { throw bad }
+            if wanted != nil { pending = bytes }
+        }
+        guard offset == file.size else { throw bad }
+        if wanted == nil { return true }
+        guard let bytes = pending, let id = data["id"] as? String, let index = data["index"] as? Int,
+              let length = data["length"] as? Int, (bytes.count...(bytes.count + 2)).contains(length) else { throw bad }
+        try stagePart(id: id, index: index, bytes: bytes)
+        return ["length": bytes.count]
+    }
+
+    private func validTransferFile(_ id: String, _ mime: String, _ size: Int) throws -> Bool {
+        let last = (size - 1) / Self.partBytes
+        func read(_ i: Int) throws -> Data { try filePart(id: id, index: i, draft: true) }
+        if mime == "text/plain" {
+            var carry = Data()
+            for index in 0...last {
+                var bytes = carry
+                bytes.append(try read(index))
+                if bytes.contains(where: { $0 < 9 || (14...31).contains($0) || $0 == 127 }) { return false }
+                // Complete a UTF-8 sequence that straddles two native parts.
+                carry = Data()
+                if index < last {
+                    let tail = bytes.suffix(4)
+                    if let start = tail.lastIndex(where: { $0 & 0xc0 != 0x80 }), bytes[start] >= 0xc0 {
+                        let count = bytes[start] < 0xe0 ? 2 : bytes[start] < 0xf0 ? 3 : 4
+                        if bytes.count - start < count { carry = Data(bytes[start...]); bytes.removeLast(carry.count) }
+                    }
+                }
+                if String(data: bytes, encoding: .utf8) == nil { return false }
+            }
+            return true
+        }
+        let head = try read(0)
+        if mime == "application/pdf" {
+            var tail = last == 0 ? head : try read(last)
+            if last > 0 && tail.count < 1536 { tail = Data(try read(last - 1).suffix(1536)) + tail }
+            return matches(String(decoding: head.prefix(8), as: UTF8.self), "%PDF-(?:1[.][0-9]|2[.]0)") &&
+                   tail.suffix(1536).range(of: Data("%%EOF".utf8)) != nil
+        }
+        if mime == "audio/webm" {
+            return head.starts(with: [26,69,223,163]) && head.prefix(192).range(of: Data("webm".utf8)) != nil
+        }
+        guard let type = ["image/jpeg": "public.jpeg", "image/png": "public.png", "image/webp": "org.webmproject.webp"][mime],
+              let source = CGImageSourceCreateWithData(head as CFData, nil), CGImageSourceGetType(source) as String? == type,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return (1...8192).contains(width) && (1...8192).contains(height) && width * height <= 30_000_000
     }
 }

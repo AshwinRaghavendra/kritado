@@ -4,16 +4,19 @@ import {syncStore} from './fixtures/sync-store.mjs';
 
 globalThis.chrome={webview:{addEventListener(){}}};
 const {batchCipher,compactSync,syncTasks}=await import('../app/sync.js');
+const {uploadFile}=await import('../app/sync-files.js');
+const {packedSession}=await import('../app/sync-pack.js');
 const {graphDrive}=await import('../app/onedrive.js');
 const actor=crypto.randomUUID(),peer=crypto.randomUUID(),workspace=crypto.randomUUID();
 const name=(a,clock)=>'k3-'+a+'-'+clock+'.bin';
+const delta=(a,clock)=>'d-'+workspace+'-'+a+'-'+clock+'.klog';
 
 test('Compaction preserves restored records, tombstones and shared file parts within a bounded scan',async()=>{
   const cipher=await batchCipher(btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),workspace);
-  const files=new Map(),known=new Set();
+  const files=new Map(),writer=packedSession({workspace,cipher,drive:{}}).drive;
   async function put(a,clock,...changes){
-    const n=name(a,clock);
-    files.set(n,await cipher.seal(n,changes));known.add(n);
+    const item=await writer.prepare([[name(a,clock),changes]],[],false);
+    files.set(item.name,item.body);
   }
   const task=fields=>({key:'task/meeting',fields});
   const journal=(body,clock)=>({key:'journal/j:meeting',fields:{body,updated:clock},bodyAt:clock});
@@ -50,19 +53,20 @@ test('Compaction preserves restored records, tombstones and shared file parts wi
   await put(actor,24,{key:'task/deleted',fields:null},book({'j:outro':400,'j:added':750}));
   await put(actor,25,{key:'task/returned',fields:{title:'Recreated'},revive:true});
   files.set('kritado-workspace-v2.bin','recovery');files.set('foreign.txt','data');
-  const call=async(cmd,{names})=>{assert.equal(cmd,'syncRead');return {actor,seen:names.filter(n=>known.has(n))};};
+  const call=async cmd=>{assert.equal(cmd,'syncRead');return {actor};};
   const drive={
     async *pages(changes,versions){
       const names=[...files.keys()];
       for(let i=0;i<names.length;i+=8)yield versions?names.slice(i,i+8).map(n=>({name:n,etag:'"version"'})):names.slice(i,i+8);
     },
     async get(n){return files.get(n)??null;},
-    async removeBatch(n,etag){assert.equal(etag,'"version"');assert(n.startsWith('k3-'+actor));return files.delete(n);}
+    async create(n,body){assert(n.startsWith('s-'+workspace+'-'+actor)||n.startsWith('p-'+workspace));assert(!files.has(n));files.set(n,body);},
+    async removeBatch(n,etag){assert.equal(etag,'"version"');assert(n.startsWith('d-'+workspace+'-'+actor));return files.delete(n);}
   };
   async function restore(reverse=false){
     const {values,shadows,call}=syncStore({actor:peer});
     const source=reverse?{...drive,async *pages(){yield [...files.keys()].reverse();}}:drive;
-    await syncTasks({workspace,drive:source,cipher,call});
+    await syncTasks({...packedSession({workspace,drive:source,cipher}),call});
     return {records:Object.fromEntries(values),existence:Object.fromEntries([...shadows].map(([k,v])=>[k,JSON.parse(v).existence??null]))};
   }
   const before=await restore(),newestFirst=await restore(true);
@@ -88,34 +92,53 @@ test('Compaction preserves restored records, tombstones and shared file parts wi
   assert.equal(before.records['journal/j:meeting'].history.length,6);
   assert(!Object.hasOwn(before.records['journal/j:meeting'],'mood'));
   assert.deepEqual(before.records['journal/j:meeting'].history.find(v=>v.title==='Original title'),beforeRename);
-  const options={workspace,drive,cipher,call};
+  const options={...packedSession({workspace,drive,cipher}),call};
   assert.equal((await compactSync(options)).checked,0);
-  known.delete(name(actor,4)); // An unacknowledged object is never pruned.
-  const compacted=await compactSync(options,Infinity,true);
-  assert(compacted.removed>=10);
-  assert.equal(files.has(name(actor,4)),true);
-  assert(!files.has(name(actor,5)),'Retired metadata should not pin a superseded batch.');
+  const compacted=await compactSync(options,true);
+  assert.equal(compacted.removed,30);
+  for(let i=1;i<=25;i++)assert(!files.has(delta(actor,i)));
   assert.deepEqual(await restore(),before);
-  for(const n of [name(actor,1),name(actor,2),name(actor,23),name(actor,24),name(actor,25),name(peer,15),'foreign.txt','kritado-workspace-v2.bin'])assert(files.has(n));
-  assert.equal((await compactSync(options,Infinity,true)).removed,0);
+  for(const n of [delta(peer,15),'foreign.txt','kritado-workspace-v2.bin'])assert(files.has(n));
+  assert.equal((await compactSync(options,true)).removed,0);
 
   for(let i=26;i<=135;i++)await put(actor,i,task({notes:'New '+i}));
-  const pass=await compactSync(options);
-  assert.equal(pass.checked,48);assert(pass.next>0);assert(pass.removed<=47);
-  const next=await compactSync(options,pass.next,true);
-  assert(next.checked<=48);assert(next.next<pass.next);
+  for(const count of [32,32,32,14]){
+    const pass=await compactSync(options,true);
+    assert.equal(pass.checked,count);assert.equal(pass.removed,count);
+    assert.equal(pass.hasMore,count===32);
+  }
+  assert.equal((await restore()).records['task/meeting'].notes,'New 135');
 
   // A verified deletion from the same writer covers older links and manifests.
   // Retention must never infer that chunk contents are unreferenced globally.
-  const chunk='file3-'+'e'.repeat(64)+'.bin';
-  files.set(chunk,'shared bytes');
-  await put(actor,150,{key:'attachment/report',fields:{name:'report.txt',mime:'text/plain',file:{chars:4,parts:[chunk]}}});
+  const asset=op=>op==='asset'?{id:'report',name:'report.txt',mime:'text/plain',content:btoa('Notes')}:null;
+  const parts=options.drive.parts(asset);
+  const descriptor=await uploadFile('report',{...options,call:asset,parts});
+  await parts.flush();await parts.drain();
+  const blob=[...files.keys()].find(n=>n.endsWith('.kblob'));
+  assert(blob);
+  await put(actor,150,{key:'attachment/report',fields:descriptor});
   await put(actor,151,{key:'task/report',fields:{title:'Report'},links:[{id:'report',present:true}]});
   await put(actor,152,{key:'task/report',fields:null});
   await put(actor,153,{key:'attachment/report',fields:null});
-  await compactSync(options,Infinity,true);
-  assert(!files.has(name(actor,150))&&!files.has(name(actor,151)));
-  assert(files.has(name(actor,152))&&files.has(name(actor,153))&&files.has(chunk));
+  await compactSync(options,true);
+  for(let i=150;i<=153;i++)assert(!files.has(delta(actor,i)));
+  assert(files.has(blob));
+  const records=(await restore()).records;
+  assert(!records['task/report']&&!records['attachment/report']);
+
+  // A full 256-receipt delta cannot combine with even one more change.
+  // Retire only the two later rows and retain that first object verbatim.
+  const entries=Array.from({length:256},(_,i)=>[name(actor,154+i),[task({notes:'Revision '+i})]]);
+  const full=await writer.prepare(entries,[],false);
+  files.set(full.name,full.body);
+  await put(actor,410,task({title:'Updated'}));
+  await put(actor,411,task({notes:'Most recent'}));
+  assert.deepEqual(await compactSync(options,true),{checked:3,removed:2,hasMore:false});
+  assert.equal(files.get(full.name),full.body);
+  assert(!files.has(delta(actor,410))&&!files.has(delta(actor,411)));
+  const result=(await restore()).records['task/meeting'];
+  assert.equal(result.title,'Updated');assert.equal(result.notes,'Most recent');
 });
 
 test('Graph deletes only versioned batches from the bound workspace',async()=>{
@@ -123,18 +146,18 @@ test('Graph deletes only versioned batches from the bound workspace',async()=>{
   const graph=graphDrive('',{access_token:'fixture',expires_in:3600},()=>{},async(cmd,d)=>{
     if(d.method==='GET'){
       if(d.url.includes('select=id,parentReference'))return {status:200,body:JSON.stringify({id:'folder',parentReference:{driveId:'drive'}})};
-      assert(d.url.includes('kritado-workspace-v2.bin'));
+      assert(d.url.includes('kritado-workspace-v3.bin'));
       return {status:200,body:marker};
     }
     requests++;assert.equal(d.method,'DELETE');assert.equal(d.ifMatch,'"rev"');
-    assert.equal(new URL(d.url).pathname,'/v1.0/me/drive/special/approot:/'+name(actor,1));
+    assert.equal(new URL(d.url).pathname,'/v1.0/me/drive/special/approot:/'+delta(actor,1));
     return {status,body:''};
   });
-  await graph.identity();graph.bindGeneration(workspace,marker);
-  for(status of [404,412,204])assert.equal(await graph.removeBatch(name(actor,1),'"rev"'),status===204);
-  for(const n of ['foreign.txt','kritado-workspace-v2.bin','file3-'+'0'.repeat(64)+'.bin',name(actor,1).replace('k3-','k2-')])await assert.rejects(graph.removeBatch(n,'"rev"'));
-  await assert.rejects(graph.removeBatch(name(actor,1),'*'));
+  graph.usePacks?.();await graph.identity();graph.bindGeneration(workspace,marker);
+  for(status of [404,412,204])assert.equal(await graph.removeBatch(delta(actor,1),'"rev"'),status===204);
+  for(const n of ['foreign.txt','kritado-workspace-v3.bin','file3-'+'0'.repeat(64)+'.bin',name(actor,1)])await assert.rejects(graph.removeBatch(n,'"rev"'));
+  await assert.rejects(graph.removeBatch(delta(actor,1),'*'));
   marker='replacement';
-  await assert.rejects(graph.removeBatch(name(actor,1),'"rev"'),error=>error.bindingChanged===true);
+  await assert.rejects(graph.removeBatch(delta(actor,1),'"rev"'),error=>error.bindingChanged===true);
   assert.equal(requests,3);
 });

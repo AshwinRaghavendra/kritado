@@ -17,7 +17,8 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** Each independently authenticated record can be read by index, even after restart.
- * SQLite owns the reference. Saving a draft never copies the original a second time. */
+ * SQLite maps logical owners to a content digest. The encrypted file keeps its
+ * original random token because the token authenticates each frame. */
 final class AttachmentParts {
     static final int PART=384*1024;
     private static final int IV=12, OVERHEAD=IV+16, RECORD=PART+OVERHEAD;
@@ -98,6 +99,10 @@ final class AttachmentParts {
             throw new IllegalArgumentException("Invalid file part.");
         byte[] bytes=Base64.decode(content,Base64.NO_WRAP);
         if(!content.equals(Base64.encodeToString(bytes,Base64.NO_WRAP)))throw new IOException("Invalid file encoding.");
+        append(app,token,index,bytes);
+    }
+    static void append(Context app,String token,long index,byte[] bytes)throws Exception{
+        if(index<0||index>Long.MAX_VALUE/RECORD||bytes.length==0||bytes.length>PART)throw new IOException("Invalid file part.");
         if(index!=0&&owned(Store.get(app).getReadableDatabase(),token))throw new IOException("This file is already saved.");
         File dest=index==0?create(app,token):path(app,token);
         if(dest.length()!=index*RECORD)throw new IOException("File parts arrived out of order.");
@@ -106,19 +111,102 @@ final class AttachmentParts {
             out.getFD().sync();
         }catch(Exception e){dest.delete();throw e;}
     }
+    static void schema(SQLiteDatabase db){
+        // Leave legacy tokens and inline data untouched until a confirmed upgrade.
+        db.execSQL("CREATE TABLE IF NOT EXISTS file_parts(owner TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,bytes INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS file_objects(hash TEXT PRIMARY KEY NOT NULL,token TEXT UNIQUE NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS file_refs(owner TEXT PRIMARY KEY NOT NULL,hash TEXT NOT NULL)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS file_ref_hash ON file_refs(hash)");
+        db.execSQL("CREATE VIEW IF NOT EXISTS saved_files AS SELECT owner,token,bytes,NULL AS hash FROM file_parts UNION ALL SELECT owner,token,bytes,hash FROM file_refs JOIN file_objects USING(hash)");
+    }
     private static boolean owned(SQLiteDatabase db,String token){
-        return SyncStore.scalar(db,"SELECT owner FROM file_parts WHERE token=?",token)!=null;
+        return SyncStore.scalar(db,"SELECT token FROM file_parts WHERE token=? UNION ALL SELECT token FROM file_objects WHERE token=?",token,token)!=null;
     }
     static void forget(SQLiteDatabase db,String id,Set<String> retired){
-        String token=SyncStore.scalar(db,"SELECT token FROM file_parts WHERE owner=?",id);
-        if(token!=null){
-            retired.add(token);
-            db.delete("file_parts","owner=?",new String[]{id});
+        String token=SyncStore.scalar(db,"SELECT token FROM saved_files WHERE owner=?",id);
+        if(token==null)return;
+        db.delete("file_parts","owner=?",new String[]{id});
+        db.delete("file_refs","owner=?",new String[]{id});
+        db.execSQL("DELETE FROM file_objects WHERE token=? AND NOT EXISTS(SELECT 1 FROM file_refs WHERE hash=file_objects.hash)",new Object[]{token});
+        retired.add(token);
+    }
+    static void forgetAll(SQLiteDatabase db,Set<String> retired){
+        try(android.database.Cursor files=db.rawQuery("SELECT DISTINCT token FROM saved_files",null)){
+            while(files.moveToNext())retired.add(files.getString(0));
+        }
+        db.delete("file_parts",null,null);
+        db.delete("file_refs",null,null);
+        db.delete("file_objects",null,null);
+    }
+    // Read back the authenticated plaintext, including the final frame, before
+    // publishing a reference. The digest never enters a backup or sync record.
+    private static String scan(Context app,String token,long size,OutputStream out)throws Exception{
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        try(RandomAccessFile in=new RandomAccessFile(path(app,token),"r")){
+            if(size<=0||plainSize(in.length())!=size)throw new IOException("Incomplete attachment.");
+            SecretKey key=key(false);
+            for(long offset=0;offset<size;offset+=PART){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                byte[] bytes=read(in,key,token,offset/PART);
+                digest.update(bytes);
+                if(out!=null)out.write(bytes);
+            }
+        }
+        return Base64.encodeToString(digest.digest(),Base64.NO_WRAP);
+    }
+    static void publish(Context app,SQLiteDatabase db,String id,String token,long size)throws Exception{
+        link(app,db,id,token,size,scan(app,token,size,null));
+    }
+    static void publishInline(Context app,SQLiteDatabase db,String id,String content,Set<String> created)throws Exception{
+        if(!Store.validAttachment(content))throw new IOException("Invalid attachment data.");
+        byte[] bytes=Base64.decode(content,Base64.NO_WRAP);
+        if(!content.equals(Base64.encodeToString(bytes,Base64.NO_WRAP)))throw new IOException("Invalid attachment encoding.");
+        String hash=Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes),Base64.NO_WRAP);
+        String token=SyncStore.scalar(db,"SELECT token FROM file_objects WHERE hash=?",hash);
+        if(token==null){
+            token=UUID.randomUUID().toString();
+            stage(app,new ByteArrayInputStream(bytes),token);
+            created.add(token);
+        }
+        if(!hash.equals(scan(app,token,bytes.length,null)))throw new IOException("Cannot verify the saved attachment.");
+        link(app,db,id,token,bytes.length,hash);
+    }
+    private static void link(Context app,SQLiteDatabase db,String id,String token,long size,String hash)throws Exception{
+        String shared=SyncStore.scalar(db,"SELECT token FROM file_objects WHERE hash=? AND bytes=?",hash,Long.toString(size));
+        if(shared==null){
+            db.execSQL("INSERT INTO file_objects(hash,token,bytes) VALUES(?,?,?)",new Object[]{hash,token,size});
+        }else if(!shared.equals(token)&&!hash.equals(scan(app,shared,size,null))){
+            throw new IOException("Cannot verify the shared attachment.");
+        }
+        db.execSQL("INSERT INTO file_refs(owner,hash) VALUES(?,?)",new Object[]{id,hash});
+    }
+    static void verifyObjects(Context app,SQLiteDatabase db)throws Exception{
+        try(android.database.Cursor objects=db.rawQuery("SELECT token,bytes,hash FROM file_objects",null)){
+            while(objects.moveToNext()){
+                if(!scan(app,objects.getString(0),objects.getLong(1),null).equals(objects.getString(2)))
+                    throw new IOException("Cannot verify the saved attachment.");
+            }
         }
     }
-    static void publish(Context app,SQLiteDatabase db,String id,String token,long size){
-        if(size<=0||plainSize(path(app,token).length())!=size)throw new IllegalArgumentException("Incomplete attachment.");
-        db.execSQL("INSERT INTO file_parts(owner,token,bytes) VALUES(?,?,?)",new Object[]{id,token,size});
+    // Keep the small-attachment bridge contract. Streamed records still use
+    // filePart, while small reads and legacy backups receive bounded Base64.
+    static String inlineContent(Context app,SQLiteDatabase db,String id){
+        try(android.database.Cursor rows=db.rawQuery("SELECT token,bytes,hash FROM saved_files WHERE owner=?",new String[]{id})){
+            if(!rows.moveToFirst())return null;
+            long size=rows.getLong(1);
+            if(size<=0||size>Store.FILE_LIMIT)throw new IOException("Invalid attachment size.");
+            ByteArrayOutputStream out=new ByteArrayOutputStream((int)size);
+            if(!scan(app,rows.getString(0),size,out).equals(rows.getString(2)))throw new IOException("Invalid attachment.");
+            return Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP);
+        }catch(Exception error){throw new IllegalArgumentException("Could not verify the saved attachment.",error);}
+    }
+    static void discardUnused(Context app,Set<String> tokens){
+        for(String token:tokens){
+            try{discard(app,token);}
+            catch(IOException|RuntimeException deferred){
+                android.util.Log.w("Kritado","A retired attachment will be cleared on the next cleanup.");
+            }
+        }
     }
     static void discard(Context app,String token)throws IOException{
         if(!owned(Store.get(app).getReadableDatabase(),token))Files.deleteIfExists(path(app,token).toPath());
@@ -163,7 +251,7 @@ final class AttachmentParts {
 
     private static String token(Context app,String id,boolean draft)throws IOException{
         if(draft)return id;
-        String token=SyncStore.scalar(Store.get(app).getReadableDatabase(),"SELECT token FROM file_parts WHERE owner=?",Store.id(id));
+        String token=SyncStore.scalar(Store.get(app).getReadableDatabase(),"SELECT token FROM saved_files WHERE owner=?",Store.id(id));
         if(token==null)throw new IOException("File is unavailable.");
         return token;
     }
@@ -185,6 +273,10 @@ final class AttachmentParts {
             return read(in,key(false),token,index);
         }
     }
+    static long stagedSize(Context app,String id)throws IOException{
+        File stage=pendingSnapshot(app,id);
+        return stage.isFile()?plainSize(stage.length()):0;
+    }
     static BitmapFactory.Options imageOptions(byte[] first,int edge,int pixels)throws IOException{
         BitmapFactory.Options options=new BitmapFactory.Options();
         options.inJustDecodeBounds=true;
@@ -203,30 +295,36 @@ final class AttachmentParts {
         }
         return options;
     }
+    static InputStream draftStream(Context app,String token)throws Exception{
+        SecretKey key=key(false);
+        return stream(new RandomAccessFile(path(app,token),"r"),key,token,new byte[0]);
+    }
+    private static InputStream stream(RandomAccessFile in,SecretKey key,String token,byte[] first){
+        return new InputStream(){
+            ByteArrayInputStream buffer=new ByteArrayInputStream(first);
+            long index=first.length==0?0:1;
+            @Override public int read(byte[] bytes,int off,int len)throws IOException{
+                if(len==0)return 0;
+                if(buffer.available()==0){
+                    if(in.getFilePointer()==in.length())return -1;
+                    try{buffer=new ByteArrayInputStream(AttachmentParts.read(in,key,token,index++));}
+                    catch(Exception error){throw new IOException("Unreadable attachment.",error);}
+                }
+                return buffer.read(bytes,off,len);
+            }
+            @Override public int read()throws IOException{
+                byte[] value=new byte[1];return read(value,0,1)<0?-1:value[0]&255;
+            }
+            @Override public void close()throws IOException{in.close();}
+        };
+    }
     static Bitmap sampleImage(Context app,String id,boolean draft,int edge,int pixels)throws Exception{
         String token=token(app,id,draft);
         try(RandomAccessFile in=new RandomAccessFile(path(app,token),"r")){
             SecretKey key=key(false);
             byte[] first=read(in,key,token,0);
             BitmapFactory.Options options=imageOptions(first,edge,pixels);
-            // Feed the decoder one authenticated frame at a time. It never sees a path.
-            InputStream stream=new InputStream(){
-                ByteArrayInputStream buffer=new ByteArrayInputStream(first);
-                long index=1;
-                @Override public int read(byte[] bytes,int off,int len)throws IOException{
-                    if(len==0)return 0;
-                    if(buffer.available()==0){
-                        if(in.getFilePointer()==in.length())return -1;
-                        try{buffer=new ByteArrayInputStream(AttachmentParts.read(in,key,token,index++));}
-                        catch(Exception error){throw new IOException("Unreadable image.",error);}
-                    }
-                    return buffer.read(bytes,off,len);
-                }
-                @Override public int read()throws IOException{
-                    byte[] value=new byte[1];return read(value,0,1)<0?-1:value[0]&255;
-                }
-            };
-            return BitmapFactory.decodeStream(stream,null,options);
+            return BitmapFactory.decodeStream(stream(in,key,token,first),null,options);
         }
     }
     static String imagePreview(Context app,String id,boolean draft,int edge)throws Exception{
@@ -241,16 +339,15 @@ final class AttachmentParts {
         }finally{bitmap.recycle();}
     }
     static void export(Context app,String id,boolean draft,OutputStream out)throws Exception{
-        String token=token(app,id,draft);
-        try(RandomAccessFile in=new RandomAccessFile(path(app,token),"r")){
-            long size=plainSize(in.length());
-            if(!draft&&!Long.toString(size).equals(SyncStore.scalar(Store.get(app).getReadableDatabase(),
-                "SELECT bytes FROM file_parts WHERE owner=? AND token=?",id,token)))throw new IOException("Incomplete attachment.");
-            SecretKey key=key(false);
-            for(long offset=0;offset<size;offset+=PART){
-                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-                out.write(read(in,key,token,offset/PART));
-            }
+        if(draft){
+            scan(app,id,plainSize(path(app,id).length()),out);
+            return;
+        }
+        try(android.database.Cursor row=Store.get(app).getReadableDatabase().rawQuery(
+                "SELECT token,bytes,hash FROM saved_files WHERE owner=?",new String[]{Store.id(id)})){
+            if(!row.moveToFirst())throw new IOException("File is unavailable.");
+            String hash=scan(app,row.getString(0),row.getLong(1),out);
+            if(!row.isNull(2)&&!hash.equals(row.getString(2)))throw new IOException("Cannot verify the exported attachment.");
         }
     }
 }
